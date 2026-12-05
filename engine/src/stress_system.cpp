@@ -243,7 +243,7 @@ auto StressSystem::HasRoot() -> bool {
   if (root && app.IsEntity(root) && Internal(app).GetEntityName(root) == ROOT_NAME)
     return true;
   // Found again by its name, which a scene keeps where it may not keep the id.
-  const auto *scene = Internal(app).Scenes().Get();
+  const auto *scene = Internal(app).GetScene();
   root = scene ? scene->Entities().GetID(ROOT_NAME) : EntityID{};
   return static_cast<bool>(root);
 }

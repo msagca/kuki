@@ -36,9 +36,6 @@ public:
   auto Input() const -> const InputManager & {
     return app.inputManager;
   }
-  auto Scenes() -> SceneManager & {
-    return app.sceneManager;
-  }
   auto GetWindow() const -> GLFWwindow * {
     return app.window;
   }
@@ -57,7 +54,7 @@ public:
   auto GetDescription() const -> const ApplicationDescription & {
     return app.desc;
   }
-  /// @brief The archetypes every scene of this application is given when it is made.
+  /// @brief The archetypes the scene is given when it is made.
   ///
   /// The engine's own, unless a `SystemApplication` was given a `World` that adds to them.
   auto GetArchetypes() const -> const std::vector<ArchetypeSpec> & {
@@ -116,18 +113,13 @@ public:
   auto PickOverlay(const glm::vec2 &position) -> int {
     return app.PickOverlay(position);
   }
-  auto CreateScene(std::string name = "") -> SceneID;
-  /// @brief A scene by name, or the active one. Null when there is none. A game has no scene to
-  /// hold: what it reads of one is `Application::GetCamera` and `GetSceneSingleton`.
-  auto GetScene(const std::string &name = "") -> Scene * {
-    return app.sceneManager.Get(name);
+  /// @brief The one scene. A game has no scene to hold: what it reads of one is
+  /// `Application::GetCamera` and `GetSceneSingleton`.
+  auto GetScene() -> Scene * {
+    return app.scene.get();
   }
-  auto GetScene(const std::string &name = "") const -> const Scene * {
-    return std::as_const(app.sceneManager).Get(name);
-  }
-  /// @brief Makes an existing scene the active one. False when nothing goes by that name.
-  auto SwitchScene(const std::string &name) -> bool {
-    return app.sceneManager.Switch(name);
+  auto GetScene() const -> const Scene * {
+    return app.scene.get();
   }
   /// @brief The unchecked creation `World` checks, for the builder and the scene loader, which
   /// have a mask and not a type. See `Application::CreateEntity`.
@@ -149,75 +141,69 @@ public:
   /// @brief Rebinds a loaded model's entities to the model's meshes and nodes. See
   /// `AssetManager::ResolveModelInstance`.
   auto ResolveModelInstance(const EntityID, const AssetID) -> void;
-  /// @brief The active scene's entities, every archetype at once, unchecked.
+  /// @brief The scene's entities, every archetype at once, unchecked.
   ///
   /// For the engine's own systems, which serve whatever world they are listed in and so cannot
   /// name it; a game's queries go through its `World`, which refuses one that matches nothing.
   /// These and the forwards below do nothing, or answer nothing, when no scene is active.
   template <typename... T>
   auto ForEachEntity(this auto &&self, auto &&func) -> void {
-    if (auto scene = self.ActiveScene(); scene)
+    if (auto scene = self.GetScene(); scene)
       scene->Entities().template ForEach<T...>(std::forward<decltype(func)>(func));
   }
   auto ForEachRootEntity(this auto &&self, auto &&func) -> void {
-    if (auto scene = self.ActiveScene(); scene)
+    if (auto scene = self.GetScene(); scene)
       scene->Entities().ForEachRoot(std::forward<decltype(func)>(func));
   }
   auto ForEachChildEntity(this auto &&self, const EntityID parent, auto &&func) -> void {
-    if (auto scene = self.ActiveScene(); scene)
+    if (auto scene = self.GetScene(); scene)
       scene->Entities().ForEachChild(parent, std::forward<decltype(func)>(func));
   }
   auto GetEntityName(const EntityID id) const -> std::string {
-    const auto scene = ActiveScene();
+    const auto scene = GetScene();
     return scene ? scene->Entities().GetName(id) : "";
   }
   auto RenameEntity(const EntityID id, std::string name) -> bool {
-    auto scene = ActiveScene();
+    auto scene = GetScene();
     return scene && scene->Entities().Rename(id, std::move(name));
   }
   auto EntityHasChildren(const EntityID id) const -> bool {
-    const auto scene = ActiveScene();
+    const auto scene = GetScene();
     return scene && scene->Entities().HasChildren(id);
   }
   auto GetEntitySignature(const EntityID id) const -> ComponentMask {
-    const auto scene = ActiveScene();
+    const auto scene = GetScene();
     return scene ? scene->Entities().GetSignature(id) : ComponentMask{};
   }
   auto GetEntityComponentTypes(const EntityID id) const -> std::vector<ComponentType> {
-    const auto scene = ActiveScene();
+    const auto scene = GetScene();
     return scene ? scene->Entities().GetComponentTypes(id) : std::vector<ComponentType>{};
   }
   auto GetEntityComponent(const EntityID id, const ComponentType type) -> std::optional<ComponentVariant> {
-    auto scene = ActiveScene();
+    auto scene = GetScene();
     if (!scene)
       return std::nullopt;
     return scene->Entities().GetComponent(id, type);
   }
   auto GetEntityCount() const -> size_t {
-    const auto scene = ActiveScene();
+    const auto scene = GetScene();
     return scene ? scene->Entities().GetCount() : 0;
   }
   /// @brief An entity's bounds around its origin, its own or its pool's. See `EntityManager::GetBounds`.
   auto GetEntityBounds(const EntityID id) const -> BoundingBox {
-    const auto scene = ActiveScene();
+    const auto scene = GetScene();
     return scene ? scene->Entities().GetBounds(id) : BoundingBox{};
   }
   auto DeleteEntities() -> void {
-    if (auto scene = ActiveScene(); scene)
+    if (auto scene = GetScene(); scene)
       scene->Clear();
   }
   auto SetActiveCamera(const EntityID id) -> bool {
-    auto scene = ActiveScene();
+    auto scene = GetScene();
     return scene && scene->SetActiveCamera(id);
   }
 private:
   Application &app;
-  auto ActiveScene() -> Scene * {
-    return app.sceneManager.Get();
-  }
-  auto ActiveScene() const -> const Scene * {
-    return std::as_const(app.sceneManager).Get();
-  }
 };
 inline auto Internal(Application &app) -> ApplicationInternal {
   return ApplicationInternal(app);

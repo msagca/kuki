@@ -13,8 +13,6 @@
 #include <utility>
 #include <vector>
 namespace kuki {
-Scene::Scene(const SceneID id)
-  : id(id) {}
 auto Scene::Clear() -> void {
   entityManager.Clear();
   rigs.Clear();

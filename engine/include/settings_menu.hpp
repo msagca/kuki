@@ -87,7 +87,7 @@ public:
   /// For a game that studies or tunes the lighting, on a page of its choosing (its own, usually),
   /// rather than on the graphics page every game has: they are a researcher's knobs, and a player who
   /// turned the weight floor up would be left with a renderer that leaks for no reason they could
-  /// see. Each value is read from the active scene when shown and written back when moved, so it
+  /// see. Each value is read from the scene when shown and written back when moved, so it
   /// follows a scene change; a row is hidden while the scene has no `IndirectLighting`, and the probe
   /// rows and views where the backend has no probe field (`RendererCapabilities`). What a change costs
   /// is in `indirect_lighting.hpp`: the trace values wind the probes' running mean back, so the field

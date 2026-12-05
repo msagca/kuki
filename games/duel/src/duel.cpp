@@ -73,7 +73,6 @@ auto SetupDuel(Application &app) -> void {
   // placing what is already loaded.
   LoadStages(app);
   DuelWorld::Game(app, "Kuki Duel")
-    .Scene("Main")
     // From the side and a little above the waist, far enough back to keep both figures in frame
     // across the whole floor.
     .Entity<CameraObject>("Camera")

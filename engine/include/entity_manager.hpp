@@ -80,7 +80,7 @@ public:
   /// @brief Tells this manager about an archetype, so that entities can be made of it.
   ///
   /// Declaring one twice does nothing. A scene is given every archetype of its application's
-  /// `World` when it is made (`SceneManager::Create`), so this is seldom called by hand.
+  /// `World` when it is made (`Application::SetArchetypes`), so this is seldom called by hand.
   auto Declare(const ArchetypeSpec &) -> void;
   template <IsArchetype A>
   auto Declare() -> void;

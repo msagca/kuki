@@ -81,8 +81,18 @@ auto ConfigureLogging() -> void {
 }
 } // namespace
 namespace kuki {
+namespace {
+  /// @brief The one scene, given every archetype the application will make entities of before any
+  /// is made. A scene learns of no archetype after this, so one left out is one it cannot hold.
+  auto MakeScene(const std::vector<ArchetypeSpec> &archetypes) -> std::unique_ptr<Scene> {
+    auto scene = std::make_unique<Scene>();
+    for (const auto &spec : archetypes)
+      scene->Entities().Declare(spec);
+    return scene;
+  }
+} // namespace
 Application::Application(ApplicationDescription desc)
-  : desc(std::move(desc)), assetManager(*this), inputManager(*this), sceneManager(*this), settingsMenu(*this), archetypes(MakeArchetypeSpecs(EngineArchetypes{})) {
+  : desc(std::move(desc)), assetManager(*this), inputManager(*this), settingsMenu(*this), archetypes(MakeArchetypeSpecs(EngineArchetypes{})), scene(MakeScene(archetypes)) {
   // First, so that nothing this constructor goes on to do can log before the level is settled.
   ConfigureLogging();
   this->desc.path = GetExePath();
@@ -262,43 +272,28 @@ auto Application::CreateWindow() -> bool {
   return true;
 }
 auto Application::AddChildEntity(const EntityID parent, const EntityID child) -> bool {
-  if (auto scene = sceneManager.Get(); scene)
-    return scene->Entities().AddChild(parent, child);
-  return false;
+  return scene->Entities().AddChild(parent, child);
 }
 auto Application::CreateEntity(const ComponentMask &mask, std::string name) -> EntityID {
-  if (auto scene = sceneManager.Get(); scene)
-    return scene->Entities().Create(mask, std::move(name));
-  return EntityID::Invalid;
+  return scene->Entities().Create(mask, std::move(name));
 }
 auto Application::CreateEntity(const ComponentMask &mask, const PoolKey &pool, std::string name) -> EntityID {
-  auto scene = sceneManager.Get();
-  if (!scene)
-    return EntityID::Invalid;
   if (pool && !scene->Entities().HasPool(mask, pool))
     CreatePool(mask, pool);
   return scene->Entities().Create(mask, pool, std::move(name));
 }
 auto Application::CreatePool(const ComponentMask &mask, const PoolKey &pool, PoolSettings settings) -> bool {
-  auto scene = sceneManager.Get();
-  if (!scene)
-    return false;
   if (!settings.bounds)
     settings.bounds = GetMeshBounds(pool);
   return scene->Entities().CreatePool(mask, pool, settings);
 }
 auto Application::MoveEntityToPool(const EntityID id, const PoolKey &pool) -> bool {
-  auto scene = sceneManager.Get();
-  if (!scene)
-    return false;
   if (const auto mask = scene->Entities().GetSignature(id); pool && !scene->Entities().HasPool(mask, pool))
     CreatePool(mask, pool);
   return scene->Entities().MoveToPool(id, pool);
 }
 auto Application::GetEntityPool(const EntityID id) const -> PoolKey {
-  if (auto scene = sceneManager.Get(); scene)
-    return scene->Entities().GetPool(id);
-  return {};
+  return scene->Entities().GetPool(id);
 }
 auto Application::GetMeshBounds(const PoolKey &pool) -> BoundingBox {
   if (pool.meshIndex == PoolKey::NONE) {
@@ -312,26 +307,22 @@ auto Application::GetMeshBounds(const PoolKey &pool) -> BoundingBox {
 }
 auto Application::SetArchetypes(std::vector<ArchetypeSpec> value) -> void {
   archetypes = std::move(value);
+  scene = MakeScene(archetypes);
 }
 auto Application::GetCamera() -> Camera * {
-  auto scene = sceneManager.Get();
-  return scene ? scene->GetActiveCamera() : nullptr;
+  return scene->GetActiveCamera();
 }
 auto Application::GetCamera() const -> const Camera * {
-  const auto scene = sceneManager.Get();
-  return scene ? scene->GetActiveCamera() : nullptr;
+  return scene->GetActiveCamera();
 }
 auto Application::GetCameraEntity() const -> EntityID {
-  const auto scene = sceneManager.Get();
-  return scene ? scene->GetActiveCameraEntity() : EntityID::Invalid;
+  return scene->GetActiveCameraEntity();
 }
-auto Application::ActiveEntities() -> EntityManager * {
-  auto scene = sceneManager.Get();
-  return scene ? &scene->Entities() : nullptr;
+auto Application::Entities() -> EntityManager * {
+  return &scene->Entities();
 }
-auto Application::ActiveEntities() const -> const EntityManager * {
-  const auto scene = sceneManager.Get();
-  return scene ? &scene->Entities() : nullptr;
+auto Application::Entities() const -> const EntityManager * {
+  return &scene->Entities();
 }
 auto Application::SetWindowTitle(const std::string &title) -> void {
   if (window)
@@ -357,8 +348,7 @@ auto Application::SetOverlayFont(const std::filesystem::path &path, const int pi
   return true;
 }
 auto Application::DeleteEntity(const EntityID id) -> void {
-  if (auto scene = sceneManager.Get(); scene)
-    scene->Entities().Delete(id);
+  scene->Entities().Delete(id);
 }
 auto Application::DeltaTime() const -> float {
   return deltaTime;
@@ -394,9 +384,7 @@ auto Application::SavedBinding(const std::string &name) const -> std::optional<I
   return ParseTrigger(preferences.GetString(key));
 }
 auto Application::GetEntityParent(const EntityID id) const -> EntityID {
-  if (auto scene = sceneManager.Get(); scene)
-    return scene->Entities().GetParent(id);
-  return EntityID::Invalid;
+  return scene->Entities().GetParent(id);
 }
 auto Application::IsMouseHeld(const MouseButton button) const -> bool {
   return inputManager.GetState(std::to_underlying(button));
@@ -423,19 +411,13 @@ auto Application::GetScrollOffset() const -> glm::vec2 {
   return inputManager.GetScrollOffset();
 }
 auto Application::InstantiateAsset(const AssetID id, const ComponentMask &root) -> EntityID {
-  if (auto scene = sceneManager.Get(); scene)
-    return assetManager.Instantiate(id, *scene, root);
-  return EntityID::Invalid;
+  return assetManager.Instantiate(id, *scene, root);
 }
 auto Application::InstantiateAsset(const std::string &name, const ComponentMask &root) -> EntityID {
-  if (auto scene = sceneManager.Get(); scene)
-    return assetManager.Instantiate(name, *scene, root);
-  return EntityID::Invalid;
+  return assetManager.Instantiate(name, *scene, root);
 }
 auto Application::IsEntity(const EntityID id) const -> bool {
-  if (auto scene = sceneManager.Get(); scene)
-    return scene->Entities().IsEntity(id);
-  return false;
+  return scene->Entities().IsEntity(id);
 }
 auto Application::LoadPrimitive(const std::string &name) -> void {
   if (assetManager.Get(name))
@@ -509,12 +491,10 @@ auto Application::PickOverlay(const glm::vec2 &position) -> int {
   return overlay.HitTest({position.x / windowWidth * targetWidth, position.y / windowHeight * targetHeight});
 }
 auto Application::MarkTransformDirty(const EntityID id) -> void {
-  if (auto scene = sceneManager.Get(); scene)
-    scene->Entities().MarkTransformDirty(id);
+  scene->Entities().MarkTransformDirty(id);
 }
 auto Application::GetRig(const EntityID id) -> Rig * {
-  auto scene = sceneManager.Get();
-  return scene ? scene->GetRig(id) : nullptr;
+  return scene->GetRig(id);
 }
 auto ApplicationInternal::SetTickScale(const double scale) -> void {
   app.tickScale = std::clamp(scale, .1, 1.);
@@ -527,13 +507,8 @@ auto ApplicationInternal::SetCursorLocked(const bool locked) -> void {
     app.inputManager.CursorPosCallback(app.window, x, y);
   }
 }
-auto ApplicationInternal::CreateScene(std::string name) -> SceneID {
-  return app.sceneManager.Create(std::move(name));
-}
 auto ApplicationInternal::ResolveModelInstance(const EntityID root, const AssetID modelAssetId) -> void {
-  auto scene = app.sceneManager.Get();
-  if (!scene)
-    return;
+  auto *scene = app.scene.get();
   if (auto modelAsset = app.GetAsset<ModelAsset>(modelAssetId); modelAsset)
     app.assetManager.ResolveModelInstance(*scene, root, *modelAsset, modelAssetId);
 }

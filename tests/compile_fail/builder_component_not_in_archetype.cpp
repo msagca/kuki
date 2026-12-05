@@ -4,5 +4,5 @@
 #include <game_builder.hpp>
 #include <light.hpp>
 auto Build(kuki::Application &app) -> void {
-  kuki::Game(app).Scene("Main").Entity<kuki::LightObject>("Sun").With<kuki::Camera>([](kuki::Camera &) {});
+  kuki::Game(app).Entity<kuki::LightObject>("Sun").With<kuki::Camera>([](kuki::Camera &) {});
 }

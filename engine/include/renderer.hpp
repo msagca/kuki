@@ -15,7 +15,6 @@
 #include <render_pass.hpp>
 #include <render_target.hpp>
 #include <renderer_capabilities.hpp>
-#include <scene_manager.hpp>
 #include <shader.hpp>
 #include <shader_asset.hpp>
 #include <string>
@@ -23,6 +22,7 @@
 #include <tone_mapper.hpp>
 #include <vector>
 namespace kuki {
+class Application;
 class Scene;
 class KUKI_ENGINE_API Renderer {
 public:

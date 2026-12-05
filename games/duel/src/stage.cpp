@@ -173,7 +173,6 @@ namespace {
   /// `reach` units.
   auto PointLight(Application &app, StageScene &stage, const char *name, const glm::vec3 &position, const glm::vec3 &colour, const float intensity, const float reach, const StageLight::Kind kind = StageLight::Kind::Steady) -> EntityID {
     const auto id = DuelWorld::Game(app)
-                      .Scene("Main")
                       .Entity<LightObject>(name)
                       .At(position)
                       .With<Light>([&](Light &light) {
@@ -192,7 +191,6 @@ namespace {
   }
   auto SpotLight(Application &app, StageScene &stage, const char *name, const glm::vec3 &position, const glm::vec3 &direction, const glm::vec3 &colour, const float intensity, const float reach, const float inner, const float outer) -> EntityID {
     const auto id = DuelWorld::Game(app)
-                      .Scene("Main")
                       .Entity<LightObject>(name)
                       .At(position)
                       .Facing(direction)
@@ -214,7 +212,7 @@ namespace {
   }
   /// @brief An emitter, set up by `configure`, at a place and turned by a rotation.
   auto Emitter(Application &app, StageScene &stage, const char *name, const glm::vec3 &position, const glm::quat &rotation, auto &&configure) -> EntityID {
-    const auto id = DuelWorld::Game(app).Scene("Main").Entity<ParticleObject>(name).With<ParticleEmitter>(configure).At(position).Rotate(rotation).Id();
+    const auto id = DuelWorld::Game(app).Entity<ParticleObject>(name).With<ParticleEmitter>(configure).At(position).Rotate(rotation).Id();
     stage.entities.push_back(id);
     return id;
   }
@@ -670,7 +668,7 @@ auto BuildStage(Application &app, const StageId id) -> StageScene {
       continue;
     // Where it was built: the parts were modelled in place round the origin, so they stand where
     // they belong with no transform of their own.
-    stage.entities.push_back(DuelWorld::Game(app).Scene("Main").Entity<MeshObject>(std::string(name)).Mesh(std::string(name)).Material(SurfaceName(name)).Id());
+    stage.entities.push_back(DuelWorld::Game(app).Entity<MeshObject>(std::string(name)).Mesh(std::string(name)).Material(SurfaceName(name)).Id());
   }
   switch (id) {
   case StageId::Alley:

@@ -99,18 +99,11 @@ inline auto MakeBuiltInAssetID(const std::string_view name) -> AssetID {
 inline constexpr uint32_t ENTITY_ID_ENCODED_INVALID = 0xFFFFFFu;
 using GenCount = ID<class Generation>;
 using PassID = ID<class Pass>;
-using SceneID = ID<class Scene>;
 } // namespace kuki
 namespace std {
 template <>
 struct hash<kuki::EntityID> {
   auto operator()(const kuki::EntityID &id) const noexcept -> size_t {
-    return hash<long long>{}(id);
-  }
-};
-template <>
-struct hash<kuki::SceneID> {
-  auto operator()(const kuki::SceneID &id) const noexcept -> size_t {
     return hash<long long>{}(id);
   }
 };

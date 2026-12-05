@@ -75,7 +75,6 @@ auto SetupChess(Application &app) -> void {
   // discards the entity frame the previous one left open -- which is what lets these run on after
   // one another without a closing call between them. See `kuki::Game`.
   ChessWorld::Game(app, "Chess")
-    .Scene("Main")
     .Entity<CameraObject>("Camera")
     .At({.0f, 9.5f, 8.5f})
     .Facing(-glm::vec3(.0f, 9.5f, 8.5f))

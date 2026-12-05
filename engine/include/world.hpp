@@ -35,8 +35,8 @@ namespace detail {
 /// - `ForEach<Q...>` refuses a query no archetype of the world matches, which at run time would
 ///   have visited nothing, and visits only the archetypes the compiler found to match.
 ///
-/// Each scene of the application is given the world's archetypes when it is made
-/// (`SceneManager::Create`), and none after: a scene holds the archetypes its world lists and no
+/// The application's one scene is given the world's archetypes when it is made
+/// (`Application::SetArchetypes`), and none after: it holds the archetypes its world lists and no
 /// others.
 template <IsArchetype... As>
 struct World {
@@ -54,11 +54,11 @@ struct World {
   /// @brief Whether any archetype of the world has the component.
   template <typename C>
   static constexpr bool Uses = Contains<Components, C>;
-  /// @brief The archetypes to give each scene, for `SystemApplication`.
+  /// @brief The archetypes to give the scene, for `SystemApplication`.
   static auto Specs() -> std::vector<ArchetypeSpec> {
     return MakeArchetypeSpecs(Archetypes{});
   }
-  /// @brief Makes an entity of one of the world's archetypes in the active scene.
+  /// @brief Makes an entity of one of the world's archetypes.
   template <IsArchetype A>
   static auto Create(Application &app, std::string name = "") -> EntityID {
     static_assert(Has<A>, "World::Create: this world does not declare that archetype, so no scene of it can hold one");
@@ -85,7 +85,7 @@ struct World {
     static_assert(Has<Root>, "World::Instantiate: this world does not declare that archetype for a model's root");
     return app.InstantiateAsset(asset, Root::Mask());
   }
-  /// @brief Calls `func(id, components...)` for every entity of the active scene the query matches.
+  /// @brief Calls `func(id, components...)` for every entity the query matches.
   ///
   /// As `EntityManager::ForEach`, but the archetypes it visits are chosen by the compiler: the loop
   /// runs once for each archetype of the world that matches, and the rest are never looked at. A
@@ -95,7 +95,7 @@ struct World {
   static auto ForEach(Application &app, auto &&func) -> void {
     static_assert(IsQuery<Q...>, "World::ForEach: every parameter must be a component, Optional<component> or Without<component>; at least one must be required; and none may be both required and excluded");
     static_assert(Matches<Q...>, "World::ForEach: no archetype of this world has every component this query requires and none it excludes, so it could never visit anything");
-    auto *entities = app.ActiveEntities();
+    auto *entities = app.Entities();
     if (!entities)
       return;
     ForEachType(Archetypes{}, [&]<typename A>() {
@@ -103,7 +103,7 @@ struct World {
         entities->template ForEachOf<A, Q...>(func);
     });
   }
-  /// @brief One component of an entity of the active scene, or null if the entity has none.
+  /// @brief One component of an entity, or null if the entity has none.
   template <IsComponent C>
   static auto Get(Application &app, const EntityID id) -> C * {
     static_assert(Uses<C>, "World::Get: no archetype of this world has that component");

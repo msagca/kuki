@@ -18,9 +18,9 @@ inline constexpr Flag STRESS_FLAG{"--stress", FlagKind::Value, "<load>", "ramp u
 inline constexpr Flag STRESS_SCALE_FLAG{"--stress-scale", FlagKind::Value, "<factor>", "how many times the --stress load to ramp up to (1)"};
 inline constexpr Flag STRESS_BUDGET_FLAG{"--stress-budget", FlagKind::Value, "<ms>", "the frame time 95 frames in 100 of the full --stress load must keep within (16.7)"};
 inline constexpr Flag STRESS_REPORT_FLAG{"--stress-report", FlagKind::Value, "<file.json>", "also write the --stress steps to this file"};
-/// @brief What a stress test puts into the active scene, all of it under one entity of its own.
+/// @brief What a stress test puts into the scene, all of it under one entity of its own.
 ///
-/// Every kind is made of what a game makes its scenes of, so that what it costs is what a game's
+/// Every kind is made of what a game makes its scene of, so that what it costs is what a game's
 /// scene of that size would: `instances` are mesh objects spread over `pools` pools (the stress
 /// test's meshes times its materials), `rigs` are skinned figures playing a clip, `lights` are
 /// point and spot lights, half each, and `emitters` are particle emitters of the default kind.
@@ -82,7 +82,7 @@ enum class StressPhase : uint8_t {
   Settling,
   Measuring
 };
-/// @brief A stress test: a load put into the active scene, and frame times measured under it.
+/// @brief A stress test: a load put into the scene, and frame times measured under it.
 ///
 /// Run from the command line with `--stress`, which ramps the named load up in `STRESS_STEPS` steps
 /// once the scene is built, logs each step, writes `--stress-report` if given and quits; or through
@@ -112,7 +112,7 @@ public:
   auto PostStart() -> void override;
   auto Update(const float) -> void override;
   auto Shutdown() -> void override;
-  /// @brief Replaces whatever load stands in the active scene with this one, placed in front of the
+  /// @brief Replaces whatever load stands in the scene with this one, placed in front of the
   /// camera. A load of nothing takes it away. Allocates: it makes and deletes entities.
   auto SetLoad(const StressLoad &) -> void;
   auto GetLoad() const -> const StressLoad &;

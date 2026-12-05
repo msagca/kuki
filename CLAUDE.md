@@ -166,6 +166,11 @@ commit. Where the repo falls short of one, the shortfall is a GitHub issue, not 
   diff, variety is a seed, and LFS holds only what a script wrote.
 - **No heap allocation on the hot path** (`Tick`, `Update`, `LateUpdate`) once a scene runs: buffers
   are sized at start and reused.
+- **One world, which may be larger than memory.** A game has one scene, built by its setup and
+  systems and never switched, loaded or unloaded. What grows is the world, up to a large open map
+  streamed in chunks around the camera: anything whose size follows the map's -- its meshes,
+  generation, culling, the probe volume -- is split so that only what is near is made, drawn and
+  lit, and a chunk can be made again from the seed and its coordinates.
 
 ## Architecture
 
@@ -215,7 +220,7 @@ on Escape. While it is open the game hears no input, held input is released, and
 is `Paused` -- a clock in `Update` checks `GetPlayState`. `--settings <page>` opens it for a capture.
 Mouse buttons are read directly and cannot be rebound.
 
-### Games and scenes
+### Games and the scene
 
 A game is a library plus the launcher every game shares, `cmake/game_main.cpp`, both made by
 `kuki_add_game(<Target> SOURCES ... [ASSETS <dir>...] [FONTS])`, which also stages the engine's DLLs
@@ -224,20 +229,21 @@ Its sources define `Setup<Game>(Application &)`, `KUKI_GAME_MODULE(name, setup)`
 `KUKI_GAME_MAIN(App)` (the `add-game` skill); a shared build makes `<Target>Game.dll` and `KukiEngine.dll`. A game is
 `Playing` but while the settings menu has paused it (`PlayState`).
 
-Scenes are built with the builder in `game_builder.hpp`, which checks each call against the
+The scene is built with the builder in `game_builder.hpp`, which checks each call against the
 entity's archetype at compile time
-(`ChessWorld::Game(app, "Chess").Scene("Main").Entity<MeshObject>("Pawn").Mesh("Cube")`) and, through
+(`ChessWorld::Game(app, "Chess").Entity<MeshObject>("Pawn").Mesh("Cube")`) and, through
 `World::Game`, refuses an archetype the world does not declare; entities made at run time come from
 `World::Create<A>`, which refuses one too. `Application` offers no unchecked creation.
 
 `Application`'s public surface is what a game calls, and only that: time, bindings and the mouse,
-assets, the active scene's entities, and the settings menu, overlay, preferences and network. What
+assets, the scene's entities, and the settings menu, overlay, preferences and network. What
 the engine's own code needs besides -- the managers, the window, the graphics context, unchecked
 creation from a mask -- is `ApplicationInternal` (`internal/application_internal.hpp`), used as
 `Internal(app).Assets()`. Something a game needs goes on `Application`; something only the engine
 needs goes there.
 
-A game never holds a `Scene` (`internal/scene.hpp`): it reads the camera with `GetCamera()` and a
+`Application` owns the one `Scene` (`internal/scene.hpp`), made with the world's archetypes before
+anything is built. A game never holds it: it reads the camera with `GetCamera()` and a
 scene singleton with `GetSceneSingleton<T>()`, which refuses a component that is not one. `Scene`
 is only what it adds to its `EntityManager` -- the active camera and the rigs -- and every entity
 operation is the manager's, through `scene->Entities()`, under the manager's names.
@@ -250,7 +256,7 @@ brings a `WorldMatrix`. An entity keeps its archetype -- **nothing adds or remov
 component needs `ComponentTraits`: the engine's are in `component_traits.hpp`, a game's come from
 `KUKI_COMPONENT(Type, index)` (ids from `FIRST_GAME_COMPONENT`). A game's `World<As...>`
 (`world.hpp`) is `EngineArchetypes` plus its own, refuses repeated archetypes and ids, and gives
-every scene its archetypes. Removing an entity swaps its table's last row into the gap.
+the scene its archetypes. Removing an entity swaps its table's last row into the gap.
 
 `ForEach<Q...>` visits archetypes with every required component; `Optional<T>` gives a
 possibly-null pointer, `Without<T>` excludes. `World::ForEach<Q...>(app, f)` also refuses a query
@@ -297,7 +303,7 @@ Windowless and deterministic, so a map can be shared by its seed: `Random` (neve
 `noise.hpp`, `IrregularGrid`, `WaveFunctionCollapse`, `NavMesh`, `Flock` and `MeshBuilder`, each
 described in `engine/CLAUDE.md`.
 
-### Assets and scenes
+### Assets and the scene
 
 Assets are keyed by `AssetID` (a 128-bit UUID). One with no file goes in through
 `Application::AddAsset` with a `MakeBuiltInAssetID`, a name hashed into an id. A scene is not

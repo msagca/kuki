@@ -1,12 +1,11 @@
 #pragma once
-#include <scene_manager.hpp>
 #include <system.hpp>
 namespace kuki {
 class KUKI_ENGINE_API PhysicsSystem final : public System {
 public:
   PhysicsSystem(Application &);
   auto Start() -> void override;
-  /// @brief Flushes transform changes to the active scene.
+  /// @brief Flushes transform changes to the scene.
   auto Update(const float) -> void override;
   /// @brief Where the simulation will be stepped. There is none yet.
   ///
