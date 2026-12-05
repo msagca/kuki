@@ -1,14 +1,31 @@
 name: Build and test
-# Every branch but main: work is pushed on a branch, built and tested here, and reaches main only by
-# a pull request, which main's protection lets through once this job has passed on the branch's head.
-# Not on main itself, because nothing arrives there that has not already run.
+# Work is pushed on a branch, built and tested here, and reaches main only by a pull request, which
+# main's protection lets through once `cmake` has passed on the branch's head and the branch is up
+# to date with main. So what lands on main is what was tested, and main is not built or tested
+# again: it only fills the caches every branch starts from (`caches`).
 on:
   push:
-    branches-ignore: ["main"]
+    branches: ["**"]
+env:
+  # The Blender the games' .blend files are saved with and exported by. A .blend saved by a newer
+  # Blender may not open in an older one, so this moves when they are saved by a newer one.
+  BLENDER_VERSION: "5.3.0"
 jobs:
+  # A run restores only its own branch's caches and the default branch's, and main ran nothing, so
+  # every new branch fetched Blender and the submodules again and kept a copy of its own. Filled
+  # here, on main, they are there for every branch from its first push.
+  caches:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/tools
+        with:
+          blender-version: ${{ env.BLENDER_VERSION }}
   # The job keeps its id: main's protection requires the check by the name GitHub makes from it and
   # the matrix, `cmake (windows-latest)`, and a renamed job would leave that check waiting forever.
   cmake:
+    if: github.ref != 'refs/heads/main'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -27,8 +44,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          submodules: recursive
           lfs: true
+      # The submodules and Blender, from the caches main fills. See `.github/actions/tools`.
+      - uses: ./.github/actions/tools
+        with:
+          blender-version: ${{ env.BLENDER_VERSION }}
       - name: Install prerequisites
         if: runner.os == 'Linux'
         run: |
@@ -50,8 +70,38 @@ jobs:
         run: cmake --preset Test
       - name: Build
         run: cmake --build --preset Test
+      # Every test, but those run by Blender only when the push changed something they read: they
+      # rerun a model's script, tens of seconds each, and change with a model and not with the code.
+      # What each reads is the configure's `blender_test_inputs.txt`; this workflow, where the
+      # Blender version is pinned, counts as read by all. Compared with main's tree rather than
+      # the branch's start, which this shallow checkout has not got: a change on main since then
+      # runs a test needlessly, never skips one. Anything not known for sure runs them all.
       - name: Test
-        run: ctest --preset Test
+        shell: pwsh
+        run: |
+          $skip = @()
+          $inputs = "build/blender_test_inputs.txt"
+          git fetch --quiet --depth=1 origin main
+          if ($LASTEXITCODE -eq 0 -and (Test-Path $inputs)) {
+            $changed = git diff --name-only FETCH_HEAD HEAD | ForEach-Object { (Join-Path $env:GITHUB_WORKSPACE $_).Replace('\', '/') }
+            $workflow = (Join-Path $env:GITHUB_WORKSPACE ".github/workflows/build-and-test.yml").Replace('\', '/')
+            $reads = @{}
+            foreach ($line in Get-Content $inputs) {
+              $test, $path = $line -split "`t", 2
+              if (-not $reads.ContainsKey($test)) { $reads[$test] = @() }
+              $reads[$test] += $path.Replace('\', '/')
+            }
+            foreach ($test in $reads.Keys) {
+              $touched = $changed | Where-Object { $file = $_; $file -eq $workflow -or ($reads[$test] | Where-Object { $file -eq $_ -or $file.StartsWith("$_/", [StringComparison]::OrdinalIgnoreCase) }) }
+              if (-not $touched) { $skip += [regex]::Escape($test) }
+            }
+          }
+          if ($skip) {
+            Write-Output "Not run, nothing they read has changed: $($skip -join ', ')"
+            ctest --preset Test -E "^($($skip -join '|'))$"
+          } else {
+            ctest --preset Test
+          }
       # A release build, tested again and packaged: the only place the installer is made.
       - name: Package
         if: startsWith(github.ref, 'refs/tags/')

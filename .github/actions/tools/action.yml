@@ -1,0 +1,67 @@
+name: Tools
+description: >
+  Checks out the submodules and puts Blender on the PATH, each from a cache shared by every branch.
+# Used by both jobs of `build-and-test.yml`: `cmake`, on a branch, and `caches`, on main. A branch
+# restores what main saved -- a run can restore its own branch's caches and the default branch's,
+# and no other -- so one copy of each serves every branch, and a branch saves its own only when it
+# changes what goes in one (a submodule pin, the Blender version). Kept in one place because a key
+# spelled differently in the two jobs would leave every branch to fetch everything again.
+#
+# Saved the moment they are filled rather than when the job ends, so a later step that fails does
+# not lose them.
+inputs:
+  blender-version:
+    description: The Blender the games' .blend files are saved with and exported by.
+    required: true
+runs:
+  using: composite
+  steps:
+    # Keyed on the commits the submodules are pinned to, which are what decides what is fetched.
+    - name: Read the submodule pins
+      id: pins
+      shell: bash
+      run: echo "hash=$(git ls-tree HEAD external/ | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache/restore@v6
+      id: submodules
+      with:
+        path: .git/modules
+        key: ${{ runner.os }}-submodules-${{ steps.pins.outputs.hash }}
+        restore-keys: ${{ runner.os }}-submodules-
+    # Recursive, the submodules are some 350 MB, nearly all of it the same from one run to the next.
+    # This takes up a submodule's restored objects where they are and fetches only a pin it lacks.
+    - name: Check out the submodules
+      shell: bash
+      run: git submodule update --init --recursive --depth 1
+    - uses: actions/cache/save@v6
+      if: steps.submodules.outputs.cache-hit != 'true'
+      with:
+        path: .git/modules
+        key: ${{ runner.os }}-submodules-${{ steps.pins.outputs.hash }}
+    # Blender exports the .blend models while the games build, refusing a rig the engine could not
+    # skin, and runs the checks a game registers with `kuki_add_blender_check`. A portable build is
+    # fetched once per version, some 425 MB.
+    - uses: actions/cache/restore@v6
+      id: blender
+      with:
+        path: ${{ runner.tool_cache }}/blender-${{ inputs.blender-version }}
+        key: ${{ runner.os }}-blender-${{ inputs.blender-version }}
+    - name: Fetch Blender
+      if: steps.blender.outputs.cache-hit != 'true'
+      shell: pwsh
+      run: |
+        $version = "${{ inputs.blender-version }}"
+        $series = $version.Substring(0, $version.LastIndexOf('.'))
+        $zip = Join-Path $env:RUNNER_TEMP "blender.zip"
+        Invoke-WebRequest "https://download.blender.org/release/Blender$series/blender-$version-windows-x64.zip" -OutFile $zip
+        tar -xf $zip -C $env:RUNNER_TEMP
+        Move-Item (Join-Path $env:RUNNER_TEMP "blender-$version-windows-x64") "${{ runner.tool_cache }}/blender-$version"
+    - uses: actions/cache/save@v6
+      if: steps.blender.outputs.cache-hit != 'true'
+      with:
+        path: ${{ runner.tool_cache }}/blender-${{ inputs.blender-version }}
+        key: ${{ runner.os }}-blender-${{ inputs.blender-version }}
+    # On the PATH, where `find_program` looks first, so every preset finds it -- the release's too.
+    # A `build/` restored from a run without it cached NOTFOUND, which CMake looks past.
+    - name: Put Blender on the PATH
+      shell: pwsh
+      run: Add-Content $env:GITHUB_PATH "${{ runner.tool_cache }}/blender-${{ inputs.blender-version }}"

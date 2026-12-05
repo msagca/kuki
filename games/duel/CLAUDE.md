@@ -13,6 +13,9 @@ any two can fight, and an armature in a .blend's `Export` collection exported wi
 The four stages (alley, temple, rooftop, shrine) come from `tools/make_stages.py` into `stages.blend`
 and are dressed in `stage.cpp`; `StageSystem` builds the one `--stage` names, switches on Tab or the
 game page, and animates the lights and lightning. Both scripts are run by hand and their .blend files
-committed.
+committed, and a test fails when a .blend is not what its script writes: rerun the script and commit
+the result with the change to it.
 
 The rules (`duel_sim.cpp`) are windowless and compiled into the game's tests, `tests/duel_sim_test.cpp`.
+`tests/check_fighter.py` holds `fighter.blend` to the roster, bones, clips and recoloured parts the
+code names (`DuelModels.Fighter`, run with Blender).

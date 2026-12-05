@@ -5,7 +5,7 @@
 - [CMake](https://cmake.org) 3.31 or newer
 - [Git](https://git-scm.com) with [Git LFS](https://git-lfs.com) (binary assets such as models, textures and fonts are stored in LFS)
 - A C++23 compiler: Visual Studio 2022, Clang 18+ or GCC 14+
-- [Blender](https://www.blender.org) (optional), which exports the games' `.blend` models during the build; without it the games build, with a warning, but have no models
+- [Blender](https://www.blender.org) (optional), which exports the games' `.blend` models during the build and, with the tests on, checks them; without it the games build, with a warning, but have no models
 
 ### Windows
 
