@@ -39,7 +39,7 @@ namespace {
 constexpr float LINEUP_SPACING = 1.45f;
 constexpr float LINEUP_STEP = 1.1f;
 constexpr float LINEUP_EASE = 7.f;
-/// How far each figure's head and chest turn to keep the other's head in view, at most, and how
+/// How far each figure's head, neck and chest turn to keep the other's head in view, at most, and how
 /// quickly that comes and goes -- a share of the way each second.
 constexpr float WATCH_LIMIT = 60.f;
 constexpr float WATCH_EASE = 8.f;
@@ -178,7 +178,7 @@ auto DuelSystem::ApplyWatching() -> void {
       continue;
     const auto has = FindGoal(*animator, "watch") != nullptr;
     if (watching && !has)
-      animator->ik.push_back({.name = "watch", .kind = IKKind::Aim, .bone = "Head", .target = FindBone(1 - index, "Head"), .chain = 2, .limit = WATCH_LIMIT});
+      animator->ik.push_back({.name = "watch", .kind = IKKind::Aim, .bone = "Head", .target = FindBone(1 - index, "Head"), .chain = 3, .limit = WATCH_LIMIT});
     else if (!watching && has)
       animator->ik.erase_if([](const IKGoal &goal) { return goal.name == "watch"; });
   }
