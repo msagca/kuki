@@ -315,6 +315,7 @@ the executable in the build tree, and in `%LOCALAPPDATA%\Kuki` once installed (t
   `Docs.NamesExist` test, fails on one a rename left behind. A rename brings the text along.
 - CI (`build-and-test.yml`) builds the `Test` preset and runs `ctest` (Windows/cl) on a push to any
   branch but `main`, with Blender at a pinned `BLENDER_VERSION` (so the models are exported and
-  checked) and it and the submodules cached between runs. `main` is protected, kept in step with the remote and never worked on: work
+  checked) and it and the submodules cached between runs. A test run by Blender (labelled `blender`)
+  runs only when the push changed something it reads, as recorded in `blender_test_inputs.txt`. `main` is protected, kept in step with the remote and never worked on: work
   reaches it by pull request once `cmake (windows-latest)` passes on the head. A fix gets a GitHub
   issue and a branch whose pull request closes it; other work needs no issue.
