@@ -81,6 +81,29 @@ executable compiles HLSL.
 - `external/` -- submodules, never patched; their quirks are worked around, and explained, in the
   root `CMakeLists.txt`.
 
+## The games it is for
+
+The engine is built for one kind of game, and a feature serves that kind or is not added. When a
+choice is open, the simpler design that runs faster wins over the general one.
+
+- **Played in sessions, replayed without end.** A match or a run, as in Counter-Strike or Dota: open
+  the game, play for an hour or two, close it, and come back any time to the same footing. No story,
+  no campaign, no unlocks, no progress kept between sessions, no account or save a session needs
+  first. What persists is the player's settings and bindings (`Preferences`, `EngineConfig`) and
+  nothing else, so a feature that would keep progress is not built.
+- **Multiplayer first.** Players against each other, on one machine or online, with rollback, so the
+  rules stay deterministic (below) and a session needs no server of its own.
+- **Controls with depth, answered at once.** Characters are driven by many inputs combined, timed
+  and held, as in a fighting or sports game: the input bindings, gestures and buttons have to carry
+  that, and a press has to show on screen as soon as the frame allows. Responsiveness outranks
+  looks: nothing that adds latency between a press and the picture (frames queued ahead, input
+  smoothed) is done by default.
+- **No UI is the best UI.** A game whose design is clear needs nothing on the screen to explain it.
+  The settings menu is the one screen every game has; what else a game shows is held to the rule
+  below.
+- **Low-poly, in an anime or cozy style.** Flat-shaded and coloured by vertex, cel-shaded and inked
+  or soft and warm; never realism.
+
 ## Design principles
 
 They settle a choice before the architecture below does. A change that breaks one says why in its
