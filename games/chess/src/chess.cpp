@@ -42,8 +42,10 @@ constexpr const char *MATERIALS[]{"piece_white", "piece_black", "piece_check", "
 /// renderer's fallback cube. They are `clock_case_<theme>` and so on now; see `ClockMaterial`.
 constexpr const char *MODELS[]{"pawn", "knight", "bishop", "rook", "queen", "king", "board", "clock_body", "clock_screen", "clock_rocker"};
 } // namespace
+// Lowest latency, because a frame of chess is cheap enough on the CPU and GPU together to fit one
+// refresh: on the reference machine a click reached the screen in one refresh instead of two.
 Chess::Chess()
-  : SystemApplication(ApplicationDescription{.name = "Kuki Chess"}) {}
+  : SystemApplication(ApplicationDescription{.name = "Kuki Chess", .lowestLatency = true}) {}
 auto Chess::Start() -> void {
   SetupChess(*this);
 }

@@ -33,5 +33,15 @@ struct ApplicationDescription {
   /// On by default, which is the right answer for anything shipping: a scene this small otherwise
   /// runs the GPU flat out to draw frames nobody sees. Turn it off to measure frame cost.
   bool vsync{true};
+  /// @brief Whether the frame begins only once the last has left the display's queue, until the
+  /// player says otherwise on the graphics page (`SettingsMenu`, which keeps their choice in this
+  /// game's `Preferences`).
+  ///
+  /// The game's, unlike the other graphics settings, because which is better depends on the game as
+  /// much as on the machine. Off, the CPU may record a frame while the GPU draws the last, so a frame
+  /// costs the slower of the two. On, a press reaches the screen a refresh sooner, but the CPU and
+  /// GPU take turns, so a frame costs both together: a game whose CPU and GPU time add up to less
+  /// than a refresh loses nothing by it, and one that does not drops frames.
+  bool lowestLatency{};
 };
 } // namespace kuki
