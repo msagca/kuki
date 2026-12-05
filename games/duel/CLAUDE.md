@@ -16,3 +16,5 @@ game page, and animates the lights and lightning. Both scripts are run by hand a
 committed.
 
 The rules (`duel_sim.cpp`) are windowless and compiled into the game's tests, `tests/duel_sim_test.cpp`.
+`tests/check_fighter.py` holds `fighter.blend` to the roster, bones, clips and recoloured parts the
+code names (`DuelModels.Fighter`, run with Blender).

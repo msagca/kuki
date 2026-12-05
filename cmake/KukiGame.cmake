@@ -372,3 +372,26 @@ function(kuki_add_blender_models target blend destination)
     COMPONENT ${target}
   )
 endfunction()
+# Declares a test that opens a .blend in Blender, headless, and runs a script over it.
+#
+#   kuki_add_blender_check(<name> <blend> <script>
+#     [ARGS <arg>...])          handed to the script after `--`
+#
+# For what a game asks of its models by name -- the bones it looks up, the clips it plays, the
+# materials it recolours -- which the export cannot know and which would otherwise be found missing
+# only when the game runs. The script fails the test by exiting with an error (`SystemExit`).
+#
+# Nothing when KUKI_BUILD_TESTS is off or Blender was not found; `kuki_add_blender_models` has
+# warned of the second already.
+function(kuki_add_blender_check name blend script)
+  if(NOT KUKI_BUILD_TESTS OR NOT KUKI_BLENDER_EXECUTABLE)
+    return()
+  endif()
+  cmake_parse_arguments(PARSE_ARGV 3 CHECK "" "" "ARGS")
+  add_test(
+    NAME ${name}
+    COMMAND
+      "${KUKI_BLENDER_EXECUTABLE}" --background --factory-startup "${blend}"
+      --python-exit-code 1 --python "${script}" -- ${CHECK_ARGS}
+  )
+endfunction()

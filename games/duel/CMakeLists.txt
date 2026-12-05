@@ -31,3 +31,11 @@ kuki_add_game_tests(
   ${PROJECT_NAME}
   SOURCES ${TEST_SOURCES} "${CMAKE_CURRENT_SOURCE_DIR}/src/duel_sim.cpp"
 )
+# The fighters against what the game asks of them by name: the roster, the bones, the clips and the
+# parts it recolours. See `kuki_add_blender_check`.
+kuki_add_blender_check(
+  DuelModels.Fighter
+  "${CMAKE_CURRENT_SOURCE_DIR}/src/model/fighter.blend"
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fighter.py"
+  ARGS "${CMAKE_CURRENT_SOURCE_DIR}"
+)
