@@ -11,9 +11,9 @@ namespace duel {
 struct Character {
   /// @brief The file `make_fighter.py`'s export wrote, without the extension: `aoi` is `aoi.glb`.
   const char *file;
-  /// @brief What the select screen calls them, and the line under it.
+  /// @brief What the log calls them. Nothing on the screen names a fighter: each is told by how
+  /// they look.
   const char *name;
-  const char *title;
   /// @brief What a second player who picks the same fighter wears instead, so the two can be told
   /// apart: the jacket, the trousers, the band and the gloves, linear.
   glm::vec3 jacket;
@@ -22,10 +22,10 @@ struct Character {
   glm::vec3 gloves;
 };
 inline constexpr std::array<Character, 4> ROSTER{{
-  {"aoi", "AOI", "The steady hand", {.82f, .8f, .74f}, {.1f, .1f, .12f}, {.6f, .04f, .04f}, {.6f, .04f, .04f}},
-  {"kaede", "KAEDE", "Faster than her shadow", {.05f, .3f, .32f}, {.03f, .04f, .05f}, {.95f, .9f, .85f}, {.7f, .7f, .72f}},
-  {"goro", "GORO", "The mountain that walks", {.45f, .08f, .05f}, {.05f, .05f, .06f}, {.2f, .3f, .55f}, {.6f, .45f, .12f}},
-  {"rin", "RIN", "Says nothing, misses nothing", {.82f, .8f, .74f}, {.25f, .2f, .14f}, {.08f, .18f, .4f}, {.75f, .74f, .7f}},
+  {"aoi", "AOI", {.82f, .8f, .74f}, {.1f, .1f, .12f}, {.6f, .04f, .04f}, {.6f, .04f, .04f}},
+  {"kaede", "KAEDE", {.05f, .3f, .32f}, {.03f, .04f, .05f}, {.95f, .9f, .85f}, {.7f, .7f, .72f}},
+  {"goro", "GORO", {.45f, .08f, .05f}, {.05f, .05f, .06f}, {.2f, .3f, .55f}, {.6f, .45f, .12f}},
+  {"rin", "RIN", {.82f, .8f, .74f}, {.25f, .2f, .14f}, {.08f, .18f, .4f}, {.75f, .74f, .7f}},
 }};
 /// @brief The name a fighter's model is registered under, and that of the recoloured copy a second
 /// player who picks the same fighter is dressed in.

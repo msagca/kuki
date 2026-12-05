@@ -126,8 +126,6 @@ private:
   auto StartFight() -> void;
   /// @brief The row: the one chosen steps forward under the light and the camera leans towards it.
   auto UpdateSelect(const float) -> void;
-  /// @brief The title and the names under the row.
-  auto DrawSelect() -> void;
   /// @brief Calls `func(player, id, animator, transform)` for each figure in the scene.
   auto ForEachFigure(auto &&) -> void;
   auto GetAnimator(const int) -> kuki::Animator *;
@@ -148,7 +146,7 @@ private:
   auto MoveCamera(const float) -> void;
   /// @brief What a blow does to the whole picture for the moments after it lands.
   auto ShowImpact(const float) -> void;
-  /// @brief The bars along the top and the names under them.
+  /// @brief The health bars along the top, the one thing drawn over the fight.
   auto DrawHud() -> void;
   /// @brief Gives each figure in a match the goal that turns its head to the other, or takes it away,
   /// as `watching` says. So the setting takes in the middle of a match and not only at the next.
