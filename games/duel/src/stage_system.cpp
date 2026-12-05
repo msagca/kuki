@@ -33,12 +33,6 @@ constexpr float FLICKER_STRENGTH[]{1.f, .55f, .8f};
 } // namespace
 StageSystem::StageSystem(Application &app)
   : System(std::in_place_type<StageSystem>, app) {}
-auto StageSystem::Random() -> float {
-  seed ^= seed << 13;
-  seed ^= seed >> 17;
-  seed ^= seed << 5;
-  return static_cast<float>(seed >> 8) / 16777216.f;
-}
 auto StageSystem::PostStart() -> void {
   auto chosen = StageId::Alley;
   if (const auto name = GetFlagValue(GetCommandLineArguments(), STAGE_FLAG); name) {
@@ -134,7 +128,7 @@ auto StageSystem::Storm(const float deltaTime) -> void {
     nextStrike -= deltaTime;
     if (nextStrike <= .0f) {
       strike = .0f;
-      nextStrike = STRIKE_GAP_MIN + (STRIKE_GAP_MAX - STRIKE_GAP_MIN) * Random();
+      nextStrike = stormRandom.Range(STRIKE_GAP_MIN, STRIKE_GAP_MAX);
     }
   }
   auto brightness = .0f;

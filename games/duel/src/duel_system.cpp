@@ -244,10 +244,7 @@ auto DuelSystem::EnterSelect() -> void {
 auto DuelSystem::StartFight() -> void {
   const auto count = ROSTER.size();
   // Anyone but the one chosen, from a generator of the screen's own.
-  seed ^= seed << 13;
-  seed ^= seed >> 17;
-  seed ^= seed << 5;
-  picks[1] = (picks[0] + 1 + seed % (count - 1)) % count;
+  picks[1] = (picks[0] + 1 + opponentRandom.Below(static_cast<uint32_t>(count - 1))) % count;
   ClearFigures();
   screen = Screen::Fight;
   Spawn(0, picks[0]);

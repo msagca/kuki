@@ -264,15 +264,14 @@ auto RenderingSystem::Update(float deltaTime) -> void {
     app.GetOverlay().Clear();
     return;
   }
-  // Transforms here, and not only because it is convenient. `UpdateTransforms`
-  // used to be reached from `PhysicsSystem::Update` alone, which made drawing the right picture
-  // depend on a system a game has every reason to leave out: `SystemApplication` takes its systems
-  // as template parameters, and an application without physics got no transform resolution at all
-  // -- every entity drawn from an identity `world` matrix, the whole scene stacked at the origin.
+  // Transforms here, because this is the one system every application has: `SystemApplication`
+  // takes its systems as template parameters, and a flush done in a system a game may leave out
+  // would leave that game with no transform resolution at all -- every entity drawn from an
+  // identity `world` matrix, the whole scene stacked at the origin.
   //
   // It belongs here regardless of that. The world matrices are an input to drawing in the same way
   // the camera's view matrix is, they have to be current at this exact point in the frame, and the
-  // dirty tracking in `EntityManager` makes a second flush after physics almost free.
+  // dirty tracking in `EntityManager` makes a flush after another system's almost free.
   //
   // After the sky's light is adopted, which aims that light by its entity's transform.
   UpdateSkyboxLight(*scene);

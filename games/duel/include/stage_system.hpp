@@ -3,6 +3,7 @@
 #include <command_line.hpp>
 #include <cstdint>
 #include <input_manager.hpp>
+#include <random.hpp>
 #include <stage.hpp>
 #include <system.hpp>
 namespace kuki {
@@ -45,10 +46,9 @@ private:
   /// when none is.
   float nextStrike{};
   float strike{-1.f};
-  /// The state of a small generator of its own, so the flicker and the lightning need nothing from
-  /// the rules' random numbers -- which they must not touch, since a rollback replays them.
-  uint32_t seed{0x9e3779b9u};
-  auto Random() -> float;
+  /// A small generator of its own, so the flicker and the lightning need nothing from the rules'
+  /// random numbers -- which they must not touch, since a rollback replays them.
+  kuki::Random stormRandom{0x9e3779b9u};
   auto Build(const StageId) -> void;
   auto AnimateLights() -> void;
   auto Storm(const float) -> void;
