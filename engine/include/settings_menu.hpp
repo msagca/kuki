@@ -150,6 +150,12 @@ private:
     int mods{};
     float scroll{};
   };
+  /// @brief The graphics page's "Lowest latency": the player's choice, kept in this game's
+  /// `Preferences`, or else the game's `ApplicationDescription::lowestLatency`.
+  ///
+  /// The one graphics setting not in `EngineConfig`, which every game shares, because the better
+  /// answer differs between games on the same machine.
+  auto LowestLatency() const -> bool;
   Application &app;
   std::vector<Entry> entries;
   std::vector<Event> events;

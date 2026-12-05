@@ -28,6 +28,8 @@ namespace {
   ///
   /// A row's id is its place on the page times four plus which part of it was hit, so one number says
   /// both: the row as a whole, or the arrow either side of its value.
+  /// @brief Where `SettingsMenu::LowestLatency` keeps the player's choice in the game's preferences.
+  constexpr std::string_view LOWEST_LATENCY_PREFERENCE = "graphics.lowestLatency";
   constexpr int MENU_ID = 1 << 24;
   constexpr int BACKDROP_ID = MENU_ID;
   constexpr int TAB_ID = MENU_ID + 1;
@@ -249,8 +251,13 @@ auto SettingsMenu::ApplyGraphics() -> void {
     if (rendering->GetCapabilities().depthOfField)
       rendering->SetPassEnabled(RenderPass::DepthOfField, graphics.depthOfField);
   }
-  if (app.graphicsContext)
+  if (app.graphicsContext) {
     app.graphicsContext->SetVSync(graphics.vsync);
+    app.graphicsContext->SetLowestLatency(LowestLatency());
+  }
+}
+auto SettingsMenu::LowestLatency() const -> bool {
+  return app.GetPreferences().GetBool(LOWEST_LATENCY_PREFERENCE, app.desc.lowestLatency);
 }
 auto SettingsMenu::SaveGraphics() const -> void {
   // Read again and only these fields written, so that the backend and the tone mapper -- set by
@@ -285,6 +292,13 @@ auto SettingsMenu::AddGraphicsEntries() -> void {
     app.SetFullscreen(graphics.fullscreen);
     SaveGraphics(); });
   Flag("Vertical sync", &EngineConfig::vsync);
+  // Written only once the player chooses, so a game that changes its own default reaches everyone
+  // who never did.
+  AddToggle(SettingsPage::Graphics, "Lowest latency", [this] { return LowestLatency(); }, [this](const bool value) {
+    auto &preferences = app.GetPreferences();
+    preferences.Set(std::string(LOWEST_LATENCY_PREFERENCE), value);
+    preferences.Save();
+    ApplyGraphics(); });
   static constexpr AntiAliasingMode MODES[]{AntiAliasingMode::None, AntiAliasingMode::MSAA2x, AntiAliasingMode::MSAA4x, AntiAliasingMode::MSAA8x};
   AddChoice(SettingsPage::Graphics, "Anti-aliasing", {{"Off"}, {"2x MSAA"}, {"4x MSAA"}, {"8x MSAA"}}, [this] { return static_cast<size_t>(std::ranges::find(MODES, graphics.antiAliasing) - std::begin(MODES)); }, [this](const size_t index) {
     graphics.antiAliasing = MODES[std::min(index, std::size(MODES) - 1)];
