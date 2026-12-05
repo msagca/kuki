@@ -10,6 +10,7 @@
 #include <id.hpp>
 #include <input_manager.hpp>
 #include <memory>
+#include <random.hpp>
 #include <roster.hpp>
 #include <string>
 #include <system.hpp>
@@ -113,7 +114,7 @@ private:
   std::array<float, DuelSim::PLAYERS> trailHealth{1.f, 1.f};
   /// A small generator of its own for choosing the opponent, which is presentation and must not
   /// touch anything the rules draw on.
-  uint32_t seed{0x2545f491u};
+  kuki::Random opponentRandom{0x2545f491u};
   int frames{};
   /// @brief Places a fighter of the roster: for a player, in a seat of nought or one, or for the row
   /// on the select screen, in a seat below nought.
