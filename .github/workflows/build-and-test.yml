@@ -1,14 +1,31 @@
 name: Build and test
-# Every branch but main: work is pushed on a branch, built and tested here, and reaches main only by
-# a pull request, which main's protection lets through once this job has passed on the branch's head.
-# Not on main itself, because nothing arrives there that has not already run.
+# Work is pushed on a branch, built and tested here, and reaches main only by a pull request, which
+# main's protection lets through once `cmake` has passed on the branch's head and the branch is up
+# to date with main. So what lands on main is what was tested, and main is not built or tested
+# again: it only fills the caches every branch starts from (`caches`).
 on:
   push:
-    branches-ignore: ["main"]
+    branches: ["**"]
+env:
+  # The Blender the games' .blend files are saved with and exported by. A .blend saved by a newer
+  # Blender may not open in an older one, so this moves when they are saved by a newer one.
+  BLENDER_VERSION: "5.3.0"
 jobs:
+  # A run restores only its own branch's caches and the default branch's, and main ran nothing, so
+  # every new branch fetched Blender and the submodules again and kept a copy of its own. Filled
+  # here, on main, they are there for every branch from its first push.
+  caches:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/tools
+        with:
+          blender-version: ${{ env.BLENDER_VERSION }}
   # The job keeps its id: main's protection requires the check by the name GitHub makes from it and
   # the matrix, `cmake (windows-latest)`, and a renamed job would leave that check waiting forever.
   cmake:
+    if: github.ref != 'refs/heads/main'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -24,51 +41,14 @@ jobs:
     env:
       CC: ${{ matrix.cc }}
       CXX: ${{ matrix.cxx }}
-      # The Blender the games' .blend files are saved with and exported by. A .blend saved by a
-      # newer Blender may not open in an older one, so this moves when they are saved by a newer one.
-      BLENDER_VERSION: "5.3.0"
     steps:
-      # The submodules are not checked out here but below, from a cache of their objects: recursive,
-      # they are some 350 MB, nearly all of it the same from one run to the next.
       - uses: actions/checkout@v7
         with:
           lfs: true
-      # Keyed on the commits the submodules are pinned to, which are what decides what is fetched.
-      - name: Read the submodule pins
-        id: pins
-        shell: bash
-        run: echo "hash=$(git ls-tree HEAD external/ | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@v6
+      # The submodules and Blender, from the caches main fills. See `.github/actions/tools`.
+      - uses: ./.github/actions/tools
         with:
-          path: .git/modules
-          key: ${{ runner.os }}-submodules-${{ steps.pins.outputs.hash }}
-          restore-keys: ${{ runner.os }}-submodules-
-      # Takes up a submodule's restored objects where they are, and fetches only a pin it lacks.
-      - name: Check out the submodules
-        run: git submodule update --init --recursive --depth 1
-      # Blender exports the .blend models while the games build, refusing a rig the engine could not
-      # skin, and runs the checks a game registers with `kuki_add_blender_check`. A portable build
-      # is fetched once per version, some 425 MB, and kept in a cache thereafter.
-      - uses: actions/cache@v6
-        id: blender
-        with:
-          path: ${{ runner.tool_cache }}/blender-${{ env.BLENDER_VERSION }}
-          key: ${{ runner.os }}-blender-${{ env.BLENDER_VERSION }}
-      - name: Fetch Blender
-        if: steps.blender.outputs.cache-hit != 'true'
-        shell: pwsh
-        run: |
-          $version = $env:BLENDER_VERSION
-          $series = $version.Substring(0, $version.LastIndexOf('.'))
-          $zip = Join-Path $env:RUNNER_TEMP "blender.zip"
-          Invoke-WebRequest "https://download.blender.org/release/Blender$series/blender-$version-windows-x64.zip" -OutFile $zip
-          tar -xf $zip -C $env:RUNNER_TEMP
-          Move-Item (Join-Path $env:RUNNER_TEMP "blender-$version-windows-x64") "${{ runner.tool_cache }}/blender-$version"
-      # On the PATH, where `find_program` looks first, so every preset finds it -- the release's too.
-      # A `build/` restored from a run without it cached NOTFOUND, which CMake looks past.
-      - name: Put Blender on the PATH
-        shell: pwsh
-        run: Add-Content $env:GITHUB_PATH "${{ runner.tool_cache }}/blender-${{ env.BLENDER_VERSION }}"
+          blender-version: ${{ env.BLENDER_VERSION }}
       - name: Install prerequisites
         if: runner.os == 'Linux'
         run: |
