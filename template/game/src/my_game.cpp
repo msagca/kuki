@@ -58,7 +58,6 @@ auto SetupMyGame(Application &app) -> void {
   ground.SetColor(glm::vec3{.45f, .6f, .35f}).Box({-6.f, -.1f, -6.f}, {6.f, .0f, 6.f});
   AddMesh(app, "Ground", ground);
   MyGameWorld::Game(app, "My Game")
-    .Scene("Main")
     .Entity<CameraObject>("Camera")
     .At({.0f, 2.5f, 5.f})
     .Facing({.0f, -.4f, -1.f})

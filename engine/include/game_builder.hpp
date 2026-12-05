@@ -17,9 +17,8 @@
 #include <utility>
 #include <vector>
 namespace kuki {
-/// @brief Which of the three nesting levels a builder call belongs to.
+/// @brief Which of the two nesting levels a builder call belongs to.
 enum class BuilderScope : uint8_t { Game,
-  Scene,
   Entity };
 /// @brief The nesting the fluent builders share, so that a call can find the level it belongs to.
 ///
@@ -28,7 +27,7 @@ enum class BuilderScope : uint8_t { Game,
 ///
 /// The stack is the whole trick. A call names the level it needs rather than the level it is at,
 /// and `PopTo` unwinds until it gets there -- so `.With<Light>(...).Entity<MeshObject>("Pawn")`
-/// works without a matching `End()`, because `Entity` asks for scene scope and the entity frame
+/// works without a matching `End()`, because `Entity` asks for game scope and the entity frame
 /// above it is discarded on the way. Descending is explicit (`Child`) and so is coming back up
 /// (`Parent`), because those are the two cases the level of a call cannot disambiguate: at entity
 /// scope a second `Child` is a grandchild, never a sibling. That is the limitation of doing without
@@ -82,7 +81,6 @@ namespace builder {
   /// @brief Resolves an asset name, complaining once rather than leaving a silent empty handle.
   KUKI_ENGINE_API auto ResolveAsset(Application &, const std::string &) -> AssetID;
   KUKI_ENGINE_API auto BeginGame(Application &, const std::string &) -> void;
-  KUKI_ENGINE_API auto BeginScene(BuilderStack &, std::string) -> void;
   /// @brief Makes a root entity of an archetype and makes it the one calls apply to.
   KUKI_ENGINE_API auto BeginEntity(BuilderStack &, const ComponentMask &, std::string) -> void;
   /// @brief Makes an existing entity the one calls apply to, if it has every component of `mask`.
@@ -95,11 +93,11 @@ namespace builder {
   KUKI_ENGINE_API auto SetMesh(BuilderStack &, const AssetID) -> void;
   /// @brief Moves the current entity to the pool of the mesh it has and this material.
   KUKI_ENGINE_API auto SetMaterial(BuilderStack &, const AssetID) -> void;
-  /// @brief Makes the current entity's camera the one the active scene is drawn from.
+  /// @brief Makes the current entity's camera the one the scene is drawn from.
   KUKI_ENGINE_API auto MakeActiveCamera(BuilderStack &) -> void;
 } // namespace builder
 template <typename W>
-class SceneBuilder;
+class GameBuilder;
 /// @brief Fluent builder for one entity of archetype `A`, and the level every component call lands on.
 ///
 /// Returned by value throughout. It holds a `shared_ptr` and nothing else, so a chain of these
@@ -110,8 +108,8 @@ class SceneBuilder;
 /// components are its archetype's, chosen where `Entity<A>` or `Child<A>` made it. `Up` is the
 /// builder `Parent` returns to.
 ///
-/// Naming pitfall worth knowing: `Mesh` and `Scene` are member names here and shadow the engine
-/// types of those names inside this class.
+/// Naming pitfall worth knowing: `Mesh` is a member name here and shadows the engine type of that
+/// name inside this class.
 template <typename W, IsArchetype A, typename Up>
 class EntityBuilder {
 public:
@@ -208,27 +206,22 @@ public:
   }
   /// @brief Comes back up one level, so a sibling child can follow.
   ///
-  /// At the top of a scene this leaves scope where it was; the builder returned is then only
-  /// useful for `Entity` or `Scene`, both of which pop on their own account anyway.
+  /// At the top this leaves scope where it was; the builder returned is then only useful for
+  /// `Entity`, which pops on its own account anyway.
   auto Parent() -> Up {
     stack->Pop();
     return Up(stack);
   }
-  /// @brief Starts a new root entity of archetype `B` in the current scene, abandoning whatever
-  /// entity was open.
+  /// @brief Starts a new root entity of archetype `B`, abandoning whatever entity was open.
   template <IsArchetype B>
-  auto Entity(std::string name = "") -> EntityBuilder<W, B, SceneBuilder<W>> {
-    return SceneBuilder<W>(stack).template Entity<B>(std::move(name));
+  auto Entity(std::string name = "") -> EntityBuilder<W, B, GameBuilder<W>> {
+    return GameBuilder<W>(stack).template Entity<B>(std::move(name));
   }
   /// @brief Re-opens an entity that already exists, so the calls after it edit that one. See
-  /// `SceneBuilder::Entity`.
+  /// `GameBuilder::Entity`.
   template <IsArchetype B>
-  auto Entity(const EntityID id) -> EntityBuilder<W, B, SceneBuilder<W>> {
-    return SceneBuilder<W>(stack).template Entity<B>(id);
-  }
-  /// @brief Starts a new scene, abandoning whatever entity and scene were open.
-  auto Scene(std::string name) -> SceneBuilder<W> {
-    return SceneBuilder<W>(stack).Scene(std::move(name));
+  auto Entity(const EntityID id) -> EntityBuilder<W, B, GameBuilder<W>> {
+    return GameBuilder<W>(stack).template Entity<B>(id);
   }
 private:
   std::shared_ptr<BuilderStack> stack;
@@ -247,18 +240,24 @@ private:
     return *this;
   }
 };
-/// @brief Fluent builder for one scene: somewhere for entities to be created.
+/// @brief Root of the fluent builders, where entities are made. Obtained from `Game`, or from a
+/// world's `World::Game`.
 template <typename W>
-class SceneBuilder {
+class GameBuilder {
 public:
-  explicit SceneBuilder(std::shared_ptr<BuilderStack> stack)
+  GameBuilder(Application &app, const std::string &name)
+    : stack(std::make_shared<BuilderStack>(app)) {
+    builder::BeginGame(app, name);
+  }
+  /// @brief For the entity builders, to come back up to the game.
+  explicit GameBuilder(std::shared_ptr<BuilderStack> stack)
     : stack(std::move(stack)) {}
   /// @brief Makes a root entity of archetype `A`, which the game's world must declare.
   template <IsArchetype A>
-  auto Entity(std::string name = "") -> EntityBuilder<W, A, SceneBuilder> {
-    static_assert(W::template Has<A>, "Entity: this world does not declare that archetype, so no scene of it can hold one");
+  auto Entity(std::string name = "") -> EntityBuilder<W, A, GameBuilder> {
+    static_assert(W::template Has<A>, "Entity: this world does not declare that archetype, so the scene cannot hold one");
     builder::BeginEntity(*stack, A::Mask(), std::move(name));
-    return EntityBuilder<W, A, SceneBuilder>(stack);
+    return EntityBuilder<W, A, GameBuilder>(stack);
   }
   /// @brief Re-opens an entity that already exists, so the calls after it edit that one.
   ///
@@ -271,38 +270,20 @@ public:
   /// destroyed and made again is a new id, and picking reads the id buffer the last frame left
   /// behind -- so a scene that rebuilds itself answers a click with an id that no longer resolves.
   template <IsArchetype A>
-  auto Entity(const EntityID id) -> EntityBuilder<W, A, SceneBuilder> {
+  auto Entity(const EntityID id) -> EntityBuilder<W, A, GameBuilder> {
     builder::ReopenEntity(*stack, A::Mask(), id);
-    return EntityBuilder<W, A, SceneBuilder>(stack);
-  }
-  auto Scene(std::string name) -> SceneBuilder {
-    builder::BeginScene(*stack, std::move(name));
-    return SceneBuilder(stack);
+    return EntityBuilder<W, A, GameBuilder>(stack);
   }
 private:
   std::shared_ptr<BuilderStack> stack;
 };
-/// @brief Root of the fluent builders. Obtained from `Game`, or from a world's `World::Game`.
-template <typename W>
-class GameBuilder {
-public:
-  GameBuilder(Application &app, const std::string &name)
-    : stack(std::make_shared<BuilderStack>(app)) {
-    builder::BeginGame(app, name);
-  }
-  auto Scene(std::string name) -> SceneBuilder<W> {
-    return SceneBuilder<W>(stack).Scene(std::move(name));
-  }
-private:
-  std::shared_ptr<BuilderStack> stack;
-};
-/// @brief Starts a fluent description of a game: its scenes, and their entities and components.
+/// @brief Starts a fluent description of a game: its entities and their components.
 ///
-/// The ergonomic path, in place of `CreateScene` / `CreateEntity` / `GetEntityComponent` written
-/// out by hand. One expression describes a whole scene, and the builders track their own nesting
+/// The ergonomic path, in place of `CreateEntity` / `GetEntityComponent` written out by hand. One
+/// expression describes a whole scene, and the builders track their own nesting
 /// so no call has to be paired with a closing one:
 ///
-///     Game(app, "Chess").Scene("Main").Entity<CameraObject>("Camera").ActiveCamera().Entity<MeshObject>("Pawn").Mesh("Cube");
+///     Game(app, "Chess").Entity<CameraObject>("Camera").ActiveCamera().Entity<MeshObject>("Pawn").Mesh("Cube");
 ///
 /// The name is the window's title, which is the only effect it can honestly have.
 ///

@@ -87,7 +87,6 @@ auto DuelSystem::PostStart() -> void {
     network->SetBot(ScriptedButtons);
   }
   sparks = DuelWorld::Game(app)
-             .Scene("Main")
              .Entity<ParticleObject>("Sparks")
              .With<ParticleEmitter>([](ParticleEmitter &emitter) {
                // Streaks rather than dots, the way a cel draws sparks: each is smeared along the
@@ -110,7 +109,6 @@ auto DuelSystem::PostStart() -> void {
              })
              .Id();
   shockwave = DuelWorld::Game(app)
-                .Scene("Main")
                 .Entity<ParticleObject>("Shockwave")
                 .With<ParticleEmitter>([](ParticleEmitter &ring) {
                   ring.capacity = 8;
@@ -130,7 +128,6 @@ auto DuelSystem::PostStart() -> void {
                 })
                 .Id();
   dust = DuelWorld::Game(app)
-           .Scene("Main")
            .Entity<ParticleObject>("Dust")
            .With<ParticleEmitter>([](ParticleEmitter &puff) {
              puff.capacity = 256;
@@ -235,7 +232,6 @@ auto DuelSystem::EnterSelect() -> void {
   // From above and in front of the row, aimed at the one chosen; moved along with the choice in
   // `UpdateSelect`.
   spotlight = DuelWorld::Game(app)
-                .Scene("Main")
                 .Entity<LightObject>("Pick")
                 .With<Light>([](Light &light) {
                   light.type = LightType::Spot;
@@ -503,17 +499,17 @@ auto DuelSystem::Update(const float) -> void {
     // landed, and a block that showed them too would read as one.
     if (impact.blocked)
       if (auto *ring = shockwave ? DuelWorld::Get<ParticleEmitter>(app, shockwave) : nullptr; ring) {
-        DuelWorld::Game(app).Scene("Main").Entity<ParticleObject>(shockwave).At({impact.x, impact.height, .0f});
+        DuelWorld::Game(app).Entity<ParticleObject>(shockwave).At({impact.x, impact.height, .0f});
         ++ring->fired;
       }
     if (!impact.hit)
       continue;
     if (auto *emitter = sparks ? DuelWorld::Get<ParticleEmitter>(app, sparks) : nullptr; emitter) {
-      DuelWorld::Game(app).Scene("Main").Entity<ParticleObject>(sparks).At({impact.x, impact.height, .0f});
+      DuelWorld::Game(app).Entity<ParticleObject>(sparks).At({impact.x, impact.height, .0f});
       ++emitter->fired;
     }
     if (auto *ring = shockwave ? DuelWorld::Get<ParticleEmitter>(app, shockwave) : nullptr; ring) {
-      DuelWorld::Game(app).Scene("Main").Entity<ParticleObject>(shockwave).At({impact.x, impact.height, .0f});
+      DuelWorld::Game(app).Entity<ParticleObject>(shockwave).At({impact.x, impact.height, .0f});
       ++ring->fired;
     }
     hitAge = .0f;
@@ -526,7 +522,7 @@ auto DuelSystem::Update(const float) -> void {
     const auto state = sim->GetAnimator(index).state;
     if (state != shownState[index] && (state == Lunge || state == Hit || state == Blocking))
       if (auto *puff = dust ? DuelWorld::Get<ParticleEmitter>(app, dust) : nullptr; puff) {
-        DuelWorld::Game(app).Scene("Main").Entity<ParticleObject>(dust).At({sim->GetFighter(index).position, .05f, .0f});
+        DuelWorld::Game(app).Entity<ParticleObject>(dust).At({sim->GetFighter(index).position, .05f, .0f});
         ++puff->fired;
       }
     shownState[index] = state;

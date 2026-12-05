@@ -18,23 +18,14 @@ auto BeginGame(Application &app, const std::string &name) -> void {
   if (!name.empty())
     app.SetWindowTitle(name);
 }
-auto BeginScene(BuilderStack &stack, std::string name) -> void {
-  stack.PopTo(BuilderScope::Game);
-  Internal(stack.app).CreateScene(name);
-  // Created and then switched to, because `SceneManager::Create` only adopts a scene as the
-  // active one when there is not already one -- so the second `Scene(...)` in a chain would
-  // otherwise create a scene and go on filling the first.
-  Internal(stack.app).SwitchScene(name);
-  stack.Push(BuilderScope::Scene);
-}
 auto BeginEntity(BuilderStack &stack, const ComponentMask &mask, std::string name) -> void {
-  stack.PopTo(BuilderScope::Scene);
-  // An archetype the scene was never told about makes no entity, and says so; the frame is pushed
+  stack.PopTo(BuilderScope::Game);
+  // An archetype the world does not declare makes no entity, and says so; the frame is pushed
   // anyway with the invalid id, and every call checks the frame before touching anything.
   stack.Push(BuilderScope::Entity, Internal(stack.app).CreateEntity(mask, std::move(name)));
 }
 auto ReopenEntity(BuilderStack &stack, const ComponentMask &mask, const EntityID id) -> void {
-  stack.PopTo(BuilderScope::Scene);
+  stack.PopTo(BuilderScope::Game);
   auto valid = id && stack.app.IsEntity(id);
   if (valid && (Internal(stack.app).GetEntitySignature(id) & mask) != mask) {
     spdlog::error("[GameBuilder] {} is not of the archetype it was reopened as, so the calls after it edit nothing", Internal(stack.app).GetEntityName(id));

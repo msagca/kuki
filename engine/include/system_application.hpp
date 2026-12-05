@@ -15,7 +15,7 @@
 namespace kuki {
 /// @brief An application made of a world and a list of systems, both fixed at compile time.
 ///
-/// `W` is the game's `World`: the archetypes every scene is given, and so everything its entities
+/// `W` is the game's `World`: the archetypes the scene is given, and so everything its entities
 /// can be made of. `EngineWorld` for an application that adds none.
 ///
 /// The systems run in the order listed, in each phase: every `Start`, then the application's own

@@ -1778,16 +1778,6 @@ auto DXRenderer::DrawParticles(std::span<std::string> inputs, std::span<std::str
     if (DXFailed(device->CreateCommittedResource(&properties, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&particleNoSamples)), "CreateCommittedResource for the empty particle samples"))
       return;
   }
-  // A different scene is a different set of entities under the same ids, so nothing held for the
-  // last one means anything now.
-  if (particleScene != scene) {
-    for (auto &[id, pool] : particlePools) {
-      RetireUploadBuffer(std::move(pool.buffer));
-      RetireUploadBuffer(std::move(pool.samples));
-    }
-    particlePools.clear();
-    particleScene = scene;
-  }
   ++particleFrame;
   particleDraws.clear();
   const auto deltaTime = std::clamp(app.DeltaTime(), .0f, PARTICLE_MAX_STEP);
@@ -2861,10 +2851,6 @@ auto DXRenderer::ResolvePools(Scene &scene) -> void {
   KUKI_PROFILE_SCOPE("ResolvePools");
   poolDraws.clear();
   poolsUploaded = false;
-  if (&scene != poolCacheScene) {
-    poolCache.clear();
-    poolCacheScene = &scene;
-  }
   const auto *camera = scene.GetActiveCamera();
   scene.Entities().ForEachPool([&](const ArchetypeTable &table) {
     const auto &pool = table.pool;
@@ -4131,7 +4117,6 @@ auto DXRenderer::Clear() -> void {
   // that the next line empties anyway.
   particlePools.clear();
   particleDraws.clear();
-  particleScene = nullptr;
   particleNoSamples.Reset();
   retiredUploadBuffers.clear();
   // Drained rather than dropped. The material tables above went through `ReleaseMaterialTable`,

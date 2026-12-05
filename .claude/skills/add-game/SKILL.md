@@ -40,7 +40,7 @@ building. The steps below are the same there, with `game/` in place of `games/<n
    (`SystemApplication(ApplicationDescription{.name = "Kuki <Name>"})`), `Start` calling
    `Setup<Name>(*this)` and nothing else, and `Setup<Name>`: register the controls first (the
    `add-binding` skill), load or build the assets, then the scene with
-   `<Name>World::Game(app, "<Name>").Scene("Main")`, a `CameraObject` included or nothing is drawn.
+   `<Name>World::Game(app, "<Name>")`, a `CameraObject` included or nothing is drawn.
    At the end of this one file, once, after the game's namespace is closed:
    `KUKI_GAME_MODULE("<Name>", <name>::Setup<Name>)` and `KUKI_GAME_MAIN(<name>::<Name>)`.
 5. The game's behaviour is its systems, one class each (`kuki::System`, constructed as

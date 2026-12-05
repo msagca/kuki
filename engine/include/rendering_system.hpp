@@ -18,7 +18,6 @@
 #include <render_graph_builder.hpp>
 #include <renderer.hpp>
 #include <rendering_api.hpp>
-#include <scene_manager.hpp>
 #include <shader_asset.hpp>
 #include <system.hpp>
 #include <target_description.hpp>

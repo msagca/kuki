@@ -19,8 +19,6 @@ namespace kuki {
 /// `Application::GetSceneSingleton`.
 class KUKI_ENGINE_API Scene {
 public:
-  Scene(const SceneID);
-  const SceneID id;
   auto Entities(this auto &self) -> decltype(auto) {
     return (self.entityManager);
   }

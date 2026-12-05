@@ -34,7 +34,6 @@ auto SetupFrontier(Application &app) -> void {
   if (!app.SetOverlayFont(ResolvePath(FRONTIER_FONT)))
     spdlog::warn("[Frontier] No font, so nothing will be written on screen");
   FrontierWorld::Game(app, "Kuki Frontier")
-    .Scene("Main")
     .Entity<CameraObject>("Camera")
     .With<Camera>([](Camera &camera) {
       camera.fov = 38.f;

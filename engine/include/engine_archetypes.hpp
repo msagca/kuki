@@ -40,7 +40,7 @@ using ModelMeshObject = MeshObject;
 /// It stands for the model's top node: it takes that node's transform and bounds, and the nodes
 /// below come in as its children. A top node that carries a mesh brings it as a child of its own.
 using ModelRoot = Archetype<Transform, BoundingBox, Animated>;
-/// @brief The archetypes every scene has, whatever its game declares besides.
+/// @brief The archetypes the scene has, whatever its game declares besides.
 ///
 /// What the engine itself makes: the prefabs of models and meshes it places, the entities the
 /// builder's conveniences make, and the settings. A game's `World` adds its own to these.

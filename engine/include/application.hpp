@@ -17,7 +17,6 @@
 #include <preferences.hpp>
 #include <primitive.hpp>
 #include <rig.hpp>
-#include <scene_manager.hpp>
 #include <settings_menu.hpp>
 #include <shader_asset.hpp>
 #include <string_view>
@@ -26,6 +25,7 @@
 #include <utility>
 #include <vector>
 namespace kuki {
+class Scene;
 class ApplicationInternal;
 class NetworkSystem;
 class RenderingSystem;
@@ -128,7 +128,7 @@ public:
   auto GetAsset(this auto &self, const std::string &) -> ConstCorrectPointer<decltype(self), Asset>;
   template <IsAsset T>
   auto GetAsset(const AssetID) -> decltype(auto);
-  /// @brief The camera the active scene is drawn from: the one the builder made active, or else the
+  /// @brief The camera the scene is drawn from: the one the builder made active, or else the
   /// first there is. Null when there is none.
   ///
   /// What it sees is read from it (`Camera::transform`); where it is, is its entity's: move it by
@@ -137,7 +137,7 @@ public:
   auto GetCamera() const -> const Camera *;
   /// @brief The entity of the camera `GetCamera` returns, which places it. Invalid when there is none.
   auto GetCameraEntity() const -> EntityID;
-  /// @brief One of the active scene's singletons -- `Wind`, `ScreenEffects`, `AtmosphereSky` and
+  /// @brief One of the scene's singletons -- `Wind`, `ScreenEffects`, `AtmosphereSky` and
   /// the rest of what `Component::IsSceneSingleton` names -- or null when the scene has none.
   ///
   /// The whole of what a game wanted a scene for, besides its camera. A component that is not a
@@ -161,7 +161,7 @@ public:
   /// pool. See `EntityManager::MoveToPool`.
   auto MoveEntityToPool(const EntityID, const PoolKey &) -> bool;
   auto GetEntityPool(const EntityID) const -> PoolKey;
-  /// @brief The rig of a model's root in the active scene. See `Scene::GetRig`.
+  /// @brief The rig of a model's root. See `Scene::GetRig`.
   auto GetRig(const EntityID) -> Rig *;
   /// @brief The entity under a point given in window coordinates, or an invalid id for empty space.
   ///
@@ -235,7 +235,8 @@ protected:
   /// because befriending it would mean naming its constraint, `IsWorld`, which `world.hpp` declares
   /// after including this header.
   auto UpdateSettingsMenu(const float) -> void;
-  /// @brief Replaces the archetypes scenes are made with. For `SystemApplication`, before any scene is.
+  /// @brief Replaces the archetypes the scene is made with, and makes it again with them. For
+  /// `SystemApplication`, before any entity is made.
   auto SetArchetypes(std::vector<ArchetypeSpec>) -> void;
 private:
   /// @brief The engine's own code, through the one door. See `ApplicationInternal`.
@@ -254,9 +255,12 @@ private:
   Overlay overlay;
   Preferences preferences;
   InputManager inputManager;
-  SceneManager sceneManager;
   SettingsMenu settingsMenu;
   std::vector<ArchetypeSpec> archetypes;
+  /// @brief The one scene. A game has one world, never switched, loaded or unloaded; it is made
+  /// again only when `SetArchetypes` names the game's archetypes, before any entity is. After
+  /// `archetypes`, which it is made from.
+  std::unique_ptr<Scene> scene;
   float deltaTime{};
   TickClock tickClock;
   double tickScale{1.};
@@ -274,7 +278,7 @@ private:
   virtual auto UpdateSystems(const float) -> void {}
   virtual auto TickSystems() -> void {}
   virtual auto ShutdownSystems() -> void {}
-  /// @brief Makes an entity of an archetype, given as its mask, in the active scene, in the pool of
+  /// @brief Makes an entity of an archetype, given as its mask, in the scene, in the pool of
   /// a mesh and a material when one is given, making the pool if it is the first. A pool made this
   /// way is given the mesh's bounds; one made with `CreatePool` first keeps what it was given.
   ///
@@ -282,18 +286,18 @@ private:
   /// scene loader, which have only a mask, reach these through `ApplicationInternal`.
   auto CreateEntity(const ComponentMask &, std::string = "") -> EntityID;
   auto CreateEntity(const ComponentMask &, const PoolKey &, std::string = "") -> EntityID;
-  /// @brief Makes a pool of a drawn archetype in the active scene ahead of its entities. Bounds left
+  /// @brief Makes a pool of a drawn archetype in the scene ahead of its entities. Bounds left
   /// unset are the mesh's. See `PoolSettings`.
   auto CreatePool(const ComponentMask &, const PoolKey &, PoolSettings = {}) -> bool;
-  /// @brief Places an asset in the active scene: a model, as an entity of the root's archetype with
+  /// @brief Places an asset in the scene: a model, as an entity of the root's archetype with
   /// the model's nodes below it, or a mesh as a `MeshObject`. See `AssetManager::Instantiate`.
   auto InstantiateAsset(const AssetID, const ComponentMask &) -> EntityID;
   auto InstantiateAsset(const std::string &, const ComponentMask &) -> EntityID;
-  /// @brief The active scene's entities, or null when no scene is active. Out of line, so that this
-  /// header need not include `scene.hpp`, which is internal; what a game reaches of the entities is
-  /// what the templates above and `World` take from here.
-  auto ActiveEntities() -> EntityManager *;
-  auto ActiveEntities() const -> const EntityManager *;
+  /// @brief The scene's entities. Out of line, so that this header need not include `scene.hpp`,
+  /// which is internal; what a game reaches of the entities is what the templates above and
+  /// `World` take from here.
+  auto Entities() -> EntityManager *;
+  auto Entities() const -> const EntityManager *;
   /// @brief The bounds of what a pool key draws: its mesh's, or empty if the mesh is not loaded.
   auto GetMeshBounds(const PoolKey &) -> BoundingBox;
   auto CreateWindow() -> bool;
@@ -340,8 +344,7 @@ auto Application::GetAsset(this auto &self, const std::string &name) -> ConstCor
 template <IsComponent T>
 auto Application::GetSceneSingleton(this auto &self) -> ConstCorrectPointer<decltype(self), T> {
   static_assert(Component::IsSceneSingleton(static_cast<ComponentType>(ComponentIdOf<T>)), "GetSceneSingleton: that component is not a scene singleton, so a scene may hold many -- read an entity's with GetEntityComponent, or visit them all with World::ForEach");
-  auto entities = self.ActiveEntities();
-  return entities ? entities->template GetAny<T>() : nullptr;
+  return self.Entities()->template GetAny<T>();
 }
 template <IsAsset T>
 auto Application::GetAsset(const AssetID id) -> decltype(auto) {
@@ -349,18 +352,7 @@ auto Application::GetAsset(const AssetID id) -> decltype(auto) {
 }
 template <typename... T>
 auto Application::GetEntityComponent(this auto &self, const EntityID id) -> decltype(auto) {
-  if constexpr (sizeof...(T) == 1) {
-    using C = std::tuple_element_t<0, std::tuple<T...>>;
-    if (auto entities = self.ActiveEntities(); entities)
-      return entities->template GetComponent<T...>(id);
-    else
-      return static_cast<ConstCorrectPointer<decltype(self), C>>(nullptr);
-  } else {
-    if (auto entities = self.ActiveEntities(); entities)
-      return entities->template GetComponent<T...>(id);
-    else
-      return std::tuple(self.template GetEntityComponent<T>(id)...);
-  }
+  return self.Entities()->template GetComponent<T...>(id);
 }
 template <IsAsset T>
 auto Application::LoadAsset(const std::filesystem::path &path, std::string name, const AssetID forcedId) -> AssetID {
