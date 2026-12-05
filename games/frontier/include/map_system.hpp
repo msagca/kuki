@@ -36,8 +36,8 @@ inline constexpr std::array LAYER_NAMES{"None", "Cells", "Resources", "Movement"
 /// mesh finds between them is drawn on the ground -- the movement layer at work, with nobody yet to
 /// walk it.
 ///
-/// The cell under the cursor is found here, for every system that needs it, and what it is shown in
-/// a panel in the corner.
+/// The cell under the cursor is found here, for every system that needs it. Nothing is written over
+/// the picture: what the player needs to know about the map, the map shows.
 class MapSystem final : public kuki::System {
 public:
   static constexpr kuki::Flag SEED_FLAG{"--seed", kuki::FlagKind::Value, "<number>", "the seed the first map is made from; the same seed makes the same map"};
@@ -81,7 +81,6 @@ private:
   bool pathEnabled{true};
   std::optional<glm::vec2> pathStart;
   std::vector<glm::vec2> path;
-  float pathLength{};
   /// @brief Makes a map from `seed` and puts it in the scene in place of the last.
   auto Generate() -> void;
   auto Clear() -> void;
@@ -94,15 +93,9 @@ private:
   auto Place(const std::string &mesh, const std::string &material, const glm::vec3 &, const float yaw = .0f, const float scale = 1.f) -> kuki::EntityID;
   /// @brief A point inside a cell, picked at random but not too near its edge.
   auto Scatter(const kuki::CellIndex, kuki::Random &, const float reach = .6f) const -> glm::vec2;
-  auto DrawPanel() -> void;
-  /// @brief Whether the map's panels are drawn: its seed and collapse, and the cell under the cursor.
-  /// A setting, kept between runs, for a picture with nothing written on it.
-  bool details{true};
-  /// @brief Key the panels' setting is kept under. See `kuki::Preferences`.
-  static constexpr const char *PREF_DETAILS = "frontier.details";
   /// @brief Makes a map from the next seed. What the new-map key and the settings' entry both do.
   auto NextMap() -> void;
-  /// @brief Lists a new map, the layer and the panels among the game's settings.
+  /// @brief Lists a new map and the layer among the game's settings.
   auto AddSettings() -> void;
   /// @brief A path between the two walkable cells furthest apart of a few picked at random.
   auto DemoPath() -> void;

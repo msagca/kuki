@@ -5,7 +5,7 @@ file(
   "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp"
 )
 # Everything in the game is made in code -- the map, the props, the buildings, the birds -- so the
-# font is all it stages.
+# font, which only the settings menu writes with, is all it stages.
 kuki_add_game(${PROJECT_NAME} SOURCES ${CPP_SOURCES} FONTS)
 # The map, which needs no window to generate: what it promises -- the rules kept everywhere, the
 # layers agreeing with the ground, one seed giving one map -- is tested here. See

@@ -50,9 +50,6 @@ auto CliffOf(const Terrain terrain) -> std::string {
     return "cliff/stone";
   }
 }
-auto Display(const glm::vec3 &linear, const float alpha = 1.f) -> glm::vec4 {
-  return {glm::pow(linear, glm::vec3(1.f / 2.2f)), alpha};
-}
 } // namespace
 MapSystem::MapSystem(Application &app)
   : System(std::in_place_type<MapSystem>, app) {}
@@ -132,9 +129,6 @@ auto MapSystem::DemoPath() -> void {
     pathStart = a;
     path = std::move(found);
   }
-  pathLength = .0f;
-  for (size_t i = 1; i < path.size(); ++i)
-    pathLength += glm::distance(path[i - 1], path[i]);
   BuildPath();
 }
 auto MapSystem::Clear() -> void {
@@ -724,16 +718,12 @@ auto MapSystem::NextMap() -> void {
 }
 auto MapSystem::AddSettings() -> void {
   auto &menu = app.GetSettingsMenu();
-  details = app.GetPreferences().GetBool(PREF_DETAILS, true);
   std::vector<SettingsOption> layers;
   for (const auto *name : LAYER_NAMES)
     layers.push_back({name});
   menu.AddChoice(SettingsPage::Game, "Layer", std::move(layers), [this] { return static_cast<size_t>(layer); }, [this](const size_t index) {
     layer = static_cast<Layer>(index);
     layersDirty = true; });
-  menu.AddToggle(SettingsPage::Game, "Map details", [this] { return details; }, [this](const bool value) {
-    details = value;
-    app.GetPreferences().Set(PREF_DETAILS, value); });
   menu.AddAction(SettingsPage::Game, "New map", [this] { NextMap(); });
 }
 auto MapSystem::Update(const float) -> void {
@@ -756,12 +746,8 @@ auto MapSystem::Update(const float) -> void {
     if (!pathStart || !path.empty()) {
       pathStart = point;
       path.clear();
-      pathLength = .0f;
     } else {
       path = map.nav.FindPath(*pathStart, point, .12f);
-      pathLength = .0f;
-      for (size_t i = 1; i < path.size(); ++i)
-        pathLength += glm::distance(path[i - 1], path[i]);
       if (path.empty())
         pathStart.reset();
     }
@@ -769,42 +755,5 @@ auto MapSystem::Update(const float) -> void {
   }
   if (layersDirty)
     BuildLayer();
-  DrawPanel();
-}
-auto MapSystem::DrawPanel() -> void {
-  const auto [width, height] = app.GetSurfaceSize();
-  if (width <= 0 || height <= 0)
-    return;
-  const auto unit = static_cast<float>(height) / 1080.f;
-  auto &overlay = app.GetOverlay();
-  const auto text = Display({1.f, .97f, .9f});
-  const auto dim = Display({.75f, .78f, .8f}, .9f);
-  // Nothing at all unless asked for. The keys that used to be listed along the bottom are in the
-  // settings' controls, which is where they can be changed as well as read.
-  if (!details)
-    return;
-  const auto [low, high] = map.grid.NeighbourRange();
-  overlay.DrawRect({18.f * unit, 18.f * unit}, {430.f * unit, 150.f * unit}, {.02f, .03f, .05f, .55f});
-  overlay.DrawText("FRONTIER", {32.f * unit, 26.f * unit}, 34.f * unit, text);
-  overlay.DrawText(std::format("Seed {}   {} cells, {}-{} neighbours", map.seed, map.CellCount(), low, high), {32.f * unit, 70.f * unit}, 19.f * unit, dim);
-  overlay.DrawText(std::format("Collapse: {} repairs, {} attempt{}, {:.0f} ms", map.repairs, map.attempts, map.attempts == 1 ? "" : "s", map.elapsed * 1000.f), {32.f * unit, 96.f * unit}, 19.f * unit, dim);
-  overlay.DrawText(std::format("Layer: {}", LAYER_NAMES[static_cast<size_t>(layer)]), {32.f * unit, 122.f * unit}, 19.f * unit, dim);
-  if (hovered != INVALID_CELL) {
-    const auto &cell = map.grid.GetCell(hovered);
-    std::string resource = "none";
-    if (const auto site = map.resource[hovered]; site >= 0) {
-      const auto &s = map.sites[static_cast<size_t>(site)];
-      resource = std::format("{} ({}, {} cell{})", RESOURCE_NAMES[static_cast<size_t>(s.kind)], s.amount, s.cells.size(), s.cells.size() == 1 ? "" : "s");
-    }
-    const auto cost = map.MoveCost(hovered);
-    overlay.DrawRect({18.f * unit, 180.f * unit}, {430.f * unit, 150.f * unit}, {.02f, .03f, .05f, .55f});
-    overlay.DrawText(std::format("Cell {}: {}", hovered, Info(map.terrain[hovered]).name), {32.f * unit, 190.f * unit}, 22.f * unit, text);
-    overlay.DrawText(std::format("{} neighbours, {:.2f} high", cell.neighbours.size(), map.height[hovered] + map.peak[hovered]), {32.f * unit, 222.f * unit}, 19.f * unit, dim);
-    overlay.DrawText(std::format("Resource: {}", resource), {32.f * unit, 248.f * unit}, 19.f * unit, dim);
-    overlay.DrawText(cost > .0f ? std::format("Movement: {:.1f}x", cost) : std::string("Movement: blocked"), {32.f * unit, 274.f * unit}, 19.f * unit, dim);
-    overlay.DrawText(map.occupant[hovered] >= 0 ? std::string("Building: occupied") : (map.IsFree(hovered) ? "Building: free" : "Building: not here"), {32.f * unit, 300.f * unit}, 19.f * unit, dim);
-  }
-  if (!path.empty())
-    overlay.DrawText(std::format("Path: {} turns, {:.1f} long", path.size() - 2, pathLength), {0.f, 24.f * unit}, 22.f * unit, text, TextAnchor::Top);
 }
 } // namespace frontier
