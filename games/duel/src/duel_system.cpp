@@ -59,11 +59,6 @@ constexpr float HIT_SHAKE = .07f;
 /// Blows a bar lasts before it fills again. The rules keep no health and end no match, so the bars
 /// are a way of reading the count of blows and nothing the game decides by.
 constexpr int BAR_HITS = 10;
-/// What a linear colour in the picture's light becomes as an overlay colour, which is written onto
-/// the finished picture as it stands.
-auto Display(const glm::vec3 &linear, const float alpha) -> glm::vec4 {
-  return {glm::pow(linear, glm::vec3(1.f / 2.2f)), alpha};
-}
 } // namespace
 DuelSystem::DuelSystem(Application &app)
   : System(std::in_place_type<DuelSystem>, app) {}
@@ -601,7 +596,7 @@ auto DuelSystem::DrawHud() -> void {
     // the middle, where both players are looking.
     Fill(trailHealth[index], {1.f, .92f, .8f, .9f});
     const auto health = shownHealth[index];
-    Fill(health, health > .3f ? Display({1.f, .62f, .08f}, 1.f) : Display({1.f, .12f, .05f}, 1.f));
+    Fill(health, health > .3f ? DisplayColor({1.f, .62f, .08f}) : DisplayColor({1.f, .12f, .05f}));
   }
 }
 } // namespace duel
