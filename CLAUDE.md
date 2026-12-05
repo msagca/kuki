@@ -91,8 +91,9 @@ choice is open, the simpler design that runs faster wins over the general one.
   no campaign, no unlocks, no progress kept between sessions, no account or save a session needs
   first. What persists is the player's settings and bindings (`Preferences`, `EngineConfig`) and
   nothing else, so a feature that would keep progress is not built.
-- **Multiplayer first.** Players against each other, on one machine or online, with rollback, so the
-  rules stay deterministic (below) and a session needs no server of its own.
+- **Multiplayer preferred.** Players against each other, on one machine or online, with rollback, so
+  the rules stay deterministic (below) and a session needs no server of its own. A game may be
+  played alone and gain multiplayer later; its rules are written so that it can.
 - **Controls with depth, answered at once.** Characters are driven by many inputs combined, timed
   and held, as in a fighting or sports game: the input bindings, gestures and buttons have to carry
   that, and a press has to show on screen as soon as the frame allows. Responsiveness outranks
@@ -153,8 +154,12 @@ commit. Where the repo falls short of one, the shortfall is a GitHub issue, not 
   gestures). How a game is put together -- its modes, screens and flow, its rules, what it shows
   -- is the game's, in its own folder and namespace; the settings menu is the one screen the engine
   owns. Code moves into `engine/` and `namespace kuki` once more than one game uses it, as a
-  mechanism and not as the policy one game wrapped around it: moved, not copied, and never
-  written ahead for a game that might want it.
+  mechanism and not as the policy one game wrapped around it: moved, not copied.
+- **A standard library of well-known parts.** What genres share and players know -- a strategy or
+  orbit camera, flocking, path finding, a fighting game's camera -- is the engine's, as a language's
+  standard library is its own, even while one game uses it. It is parameterized, so a game sets it
+  up to fit rather than copying and editing it, and it stays a part a game may leave out or replace:
+  it decides nothing about the game around it. It is added when a game needs it, not ahead.
 - **Next to no UI over the game.** Only what a player would decide wrongly without, and the settings
   menu cannot hold, is shown: in the world where it can be (a building's outline on its cells), over
   the picture only where not (the state of a fight). Options, legends, debug views, merely
