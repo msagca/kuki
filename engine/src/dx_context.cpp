@@ -10,6 +10,21 @@ namespace {
 constexpr uint32_t SRV_HEAP_CAPACITY = 4096;
 constexpr uint32_t RTV_HEAP_CAPACITY = 256;
 constexpr uint32_t DSV_HEAP_CAPACITY = 128;
+/// How many presents may still be in the queue when a frame begins. Two, so the CPU records a frame
+/// while the GPU draws the last, and a frame costs the slower of the two rather than both: with
+/// one, the duel and the frontier, whose GPU takes about 18 ms, fell from about 55 frames a second
+/// to 37 on the reference machine's 75 Hz display. DXGI's default of three, with the input read
+/// before the wait, put a press five refreshes (66.5 ms) from the screen; two puts it three
+/// (35-40 ms).
+constexpr UINT FRAME_LATENCY = 2;
+/// `FRAME_LATENCY` under `SetLowestLatency`: a frame begins once the last has left the queue, which
+/// takes a refresh off a press (26.5 ms in the duel) for a game whose CPU and GPU time add up to
+/// less than a refresh. Chess, which does, went from 26.5 ms to 13.
+constexpr UINT LOWEST_FRAME_LATENCY = 1;
+/// How long `WaitForFrame` waits before going on without the display. It returns long before this
+/// whenever presents are being shown, minimised included (the worst wait measured there was 28
+/// ms); the bound is for a display that shows none, so the loop still ticks.
+constexpr DWORD FRAME_LATENCY_TIMEOUT_MS = 100;
 auto DescribeAdapter(IDXGIAdapter1 *adapter) -> std::string {
   DXGI_ADAPTER_DESC1 desc{};
   if (!adapter || FAILED(adapter->GetDesc1(&desc)))
@@ -105,15 +120,27 @@ auto DXContext::CreateSwapChain() -> bool {
   desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
   desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
   desc.SampleDesc.Count = 1;
-  desc.Flags = tearingSupported ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0u;
+  desc.Flags = SwapChainFlags();
   ComPtr<IDXGISwapChain1> swapChain1;
   if (DXFailed(factory->CreateSwapChainForHwnd(commandQueue.Get(), hwnd, &desc, nullptr, nullptr, &swapChain1), "CreateSwapChainForHwnd"))
     return false;
   factory->MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER);
   if (DXFailed(swapChain1.As(&swapChain), "IDXGISwapChain3 query"))
     return false;
+  // Before the waitable object is asked for, and never again on this swap chain: set on one whose
+  // presents are under way, the latency adds to the object's count rather than replacing it, so
+  // frames queue deeper than either value. Measured in the duel, setting two again after creating
+  // the swap chain with two put a press a median 53 ms from the screen instead of 40.
+  if (DXFailed(swapChain->SetMaximumFrameLatency(lowestLatency ? LOWEST_FRAME_LATENCY : FRAME_LATENCY), "SwapChain::SetMaximumFrameLatency"))
+    return false;
+  frameLatencyWaitable = swapChain->GetFrameLatencyWaitableObject();
   frameIndex = swapChain->GetCurrentBackBufferIndex();
   return true;
+}
+auto DXContext::SwapChainFlags() const -> UINT {
+  // The same flags at creation and at every resize: `ResizeBuffers` refuses to add or drop the
+  // waitable object's flag on a swap chain that was made without or with it.
+  return DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT | (tearingSupported ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0u);
 }
 auto DXContext::CreateFrameResources() -> bool {
   if (!rtvHeap.Initialize(device.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV, RTV_HEAP_CAPACITY))
@@ -155,6 +182,15 @@ auto DXContext::AcquireBackBuffers() -> bool {
 auto DXContext::ReleaseBackBuffers() -> void {
   for (auto &buffer : backBuffers)
     buffer.Reset();
+}
+auto DXContext::WaitForFrame() -> void {
+  if (latencyChanged) {
+    latencyChanged = false;
+    RecreateSwapChain();
+  }
+  if (!frameLatencyWaitable || frameLatencyHeld)
+    return;
+  frameLatencyHeld = WaitForSingleObjectEx(frameLatencyWaitable, FRAME_LATENCY_TIMEOUT_MS, TRUE) == WAIT_OBJECT_0;
 }
 auto DXContext::BeginFrame() -> void {
   if (!device || frameOpen || immediateOpen)
@@ -202,6 +238,8 @@ auto DXContext::Present() -> void {
       DXReportDeviceRemoved(device.Get(), "Present");
     return;
   }
+  // The count the frame's wait took comes back when this present leaves the queue.
+  frameLatencyHeld = false;
   MoveToNextFrame();
 }
 auto DXContext::MoveToNextFrame() -> void {
@@ -286,6 +324,31 @@ auto DXContext::SetVSync(const bool enabled) -> void {
   vsync = enabled;
   spdlog::info("[DX12] Vsync {} (sync interval {})", enabled ? "on" : "off", enabled ? 1 : 0);
 }
+auto DXContext::SetLowestLatency(const bool enabled) -> void {
+  if (enabled == lowestLatency)
+    return;
+  lowestLatency = enabled;
+  // Taken up by the next `WaitForFrame`, which is where no frame is open: this is called from the
+  // settings menu, in the middle of a frame whose list already names this swap chain's buffer.
+  latencyChanged = swapChain != nullptr;
+  spdlog::info("[DX12] Frame latency {}", enabled ? LOWEST_FRAME_LATENCY : FRAME_LATENCY);
+}
+auto DXContext::RecreateSwapChain() -> void {
+  // Made again rather than told the new latency, which a swap chain under way takes wrongly (see
+  // `CreateSwapChain`). Only when the player changes the setting, so the drain is not worth avoiding.
+  WaitForGPU();
+  ReleaseBackBuffers();
+  if (frameLatencyWaitable) {
+    CloseHandle(frameLatencyWaitable);
+    frameLatencyWaitable = nullptr;
+  }
+  frameLatencyHeld = false;
+  swapChain.Reset();
+  if (!CreateSwapChain())
+    return;
+  fenceValues.fill(0);
+  AcquireBackBuffers();
+}
 auto DXContext::OnResize(const int newWidth, const int newHeight) -> void {
   if (!swapChain || newWidth <= 0 || newHeight <= 0)
     return;
@@ -300,8 +363,7 @@ auto DXContext::OnResize(const int newWidth, const int newHeight) -> void {
   ReleaseBackBuffers();
   width = newWidth;
   height = newHeight;
-  const auto flags = tearingSupported ? DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING : 0u;
-  if (DXFailed(swapChain->ResizeBuffers(DX_FRAME_COUNT, static_cast<UINT>(width), static_cast<UINT>(height), BACK_BUFFER_FORMAT, flags), "SwapChain::ResizeBuffers"))
+  if (DXFailed(swapChain->ResizeBuffers(DX_FRAME_COUNT, static_cast<UINT>(width), static_cast<UINT>(height), BACK_BUFFER_FORMAT, SwapChainFlags()), "SwapChain::ResizeBuffers"))
     return;
   frameIndex = swapChain->GetCurrentBackBufferIndex();
   fenceValues.fill(0);
@@ -316,6 +378,11 @@ auto DXContext::Shutdown() -> void {
     CloseHandle(fenceEvent);
     fenceEvent = nullptr;
   }
+  if (frameLatencyWaitable) {
+    CloseHandle(frameLatencyWaitable);
+    frameLatencyWaitable = nullptr;
+  }
+  frameLatencyHeld = false;
   ReleaseBackBuffers();
   srvHeap.Shutdown();
   rtvHeap.Shutdown();

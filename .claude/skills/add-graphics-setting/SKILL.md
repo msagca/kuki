@@ -7,6 +7,9 @@ description: Checklist for adding a graphics setting to Kuki -- the EngineConfig
 
 A graphics setting says how this machine draws, not anything about a game, so it lives in
 `EngineConfig` (`kuki.config.json`, under `GetUserDataPath()`) and not in a game's `Preferences`.
+The exception is one whose better answer differs between games on one machine, as "Lowest latency"
+does: its default is the game's (`ApplicationDescription::lowestLatency`) and the player's choice
+is kept in that game's `Preferences` (`SettingsMenu::LowestLatency`).
 An effect that is not cheap becomes one (the root `CLAUDE.md`'s "Performance before looks"):
 measure it with `KUKI_PROFILE_SCOPE` and give the cost in the commit.
 
