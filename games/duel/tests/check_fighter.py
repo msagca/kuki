@@ -36,8 +36,8 @@ def main():
     if len(args) != 1:
         raise SystemExit("usage: ... -- <the duel's source directory>")
     source = args[0]
-    # `{"aoi", "AOI", ...}`: the file a fighter's rig is exported to, named after the rig.
-    roster = names(source, "include/roster.hpp", r'\{"(\w+)", "[^"]*", "[^"]*"')
+    # `{"aoi", "AOI", {...}, ...}`: the file a fighter's rig is exported to, named after the rig.
+    roster = names(source, "include/roster.hpp", r'\{"(\w+)", "[^"]*", \{')
     clips = names(source, "src/duel_sim.cpp", r'\.clip = "(\w+)"')
     bones = names(source, "include/duel_sim.hpp", r'ROOT_NODE = "(\w+)"') + names(source, "src/duel_system.cpp", r'FindBone\([^,]+,\s*"(\w+)"\)')
     # `{"Jacket", character.jacket}`: the parts of `<Fighter>_<Part>` the game recolours.
