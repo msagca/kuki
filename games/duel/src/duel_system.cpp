@@ -317,37 +317,6 @@ auto DuelSystem::UpdateSelect(const float deltaTime) -> void {
   // Nothing on the picture but what the stage lays over it.
   ShowImpact(deltaTime);
   AimCamera({chosenX * .35f, 1.05f, .0f}, 6.4f, deltaTime);
-  DrawSelect();
-}
-auto DuelSystem::DrawSelect() -> void {
-  const auto *camera = app.GetCamera();
-  if (!camera)
-    return;
-  const auto [surfaceWidth, surfaceHeight] = app.GetSurfaceSize();
-  if (surfaceWidth <= 0 || surfaceHeight <= 0)
-    return;
-  const auto width = static_cast<float>(surfaceWidth);
-  const auto height = static_cast<float>(surfaceHeight);
-  const auto unit = height / 1080.f;
-  auto &overlay = app.GetOverlay();
-  // A `Top` anchor is the middle of the window's top edge, and the offset is measured from there.
-  overlay.DrawText("CHOOSE YOUR FIGHTER", {.0f, 54.f * unit}, 54.f * unit, {1.f, 1.f, 1.f, .95f}, TextAnchor::Top);
-  // Each name under the feet of the one it names, as the picture has them.
-  const auto viewProjection = camera->transform.projection * camera->transform.view;
-  for (size_t index = 0; index < lineup.size(); ++index) {
-    const auto *transform = DuelWorld::Get<Transform>(app, lineup[index]);
-    if (!transform)
-      continue;
-    const auto clip = viewProjection * glm::vec4(transform->position, 1.f);
-    if (clip.w <= .0f)
-      continue;
-    const auto x = (clip.x / clip.w * .5f + .5f) * width - width * .5f;
-    const auto y = (.5f - clip.y / clip.w * .5f) * height + 14.f * unit;
-    const auto chosen = index == picks[0];
-    overlay.DrawText(ROSTER[index].name, {x, y}, (chosen ? 40.f : 26.f) * unit, {1.f, 1.f, 1.f, chosen ? 1.f : .55f}, TextAnchor::Top);
-    if (chosen)
-      overlay.DrawText(ROSTER[index].title, {x, y + 46.f * unit}, 22.f * unit, Display({1.f, .62f, .08f}, 1.f), TextAnchor::Top);
-  }
 }
 auto DuelSystem::ForEachFigure(auto &&func) -> void {
   DuelWorld::ForEach<Seat, Animator, Transform>(app, [&](const EntityID id, Seat *seat, Animator *animator, Transform *transform) {
@@ -633,7 +602,6 @@ auto DuelSystem::DrawHud() -> void {
     Fill(trailHealth[index], {1.f, .92f, .8f, .9f});
     const auto health = shownHealth[index];
     Fill(health, health > .3f ? Display({1.f, .62f, .08f}, 1.f) : Display({1.f, .12f, .05f}, 1.f));
-    overlay.DrawText(ROSTER[picks[index]].name, {right ? edge + barWidth - width : edge - barWidth, top + barHeight + 8.f * unit}, 26.f * unit, {1.f, 1.f, 1.f, .95f}, right ? TextAnchor::TopRight : TextAnchor::TopLeft);
   }
 }
 } // namespace duel

@@ -4,7 +4,9 @@ A one-on-one fight over the network (`NetworkSystem`: `--host`, `--join`; `--lag
 `--loss` stand one PC in for the internet), using the tick, gestures, the stepped animator and IK.
 
 It opens on a select screen (`DuelSystem`'s `Screen`: A/D choose, Enter fights), which is what an
-unattended `--capture` shows. The settings' game page leaves a match, picks the stage, and turns off
+unattended `--capture` shows. Over the picture it draws only the fight's health bars (`DrawHud`):
+no title, no names, no titles -- the chosen fighter steps forward into a spotlight, and a fighter is
+told by how they look. The settings' game page leaves a match, picks the stage, and turns off
 the fighters' watching (`--no-ik`) and the screen flashes (`--no-flash`); a flag wins over what was
 saved, for that run.
 
