@@ -24,11 +24,51 @@ jobs:
     env:
       CC: ${{ matrix.cc }}
       CXX: ${{ matrix.cxx }}
+      # The Blender the games' .blend files are saved with and exported by. A .blend saved by a
+      # newer Blender may not open in an older one, so this moves when they are saved by a newer one.
+      BLENDER_VERSION: "5.3.0"
     steps:
+      # The submodules are not checked out here but below, from a cache of their objects: recursive,
+      # they are some 350 MB, nearly all of it the same from one run to the next.
       - uses: actions/checkout@v7
         with:
-          submodules: recursive
           lfs: true
+      # Keyed on the commits the submodules are pinned to, which are what decides what is fetched.
+      - name: Read the submodule pins
+        id: pins
+        shell: bash
+        run: echo "hash=$(git ls-tree HEAD external/ | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v6
+        with:
+          path: .git/modules
+          key: ${{ runner.os }}-submodules-${{ steps.pins.outputs.hash }}
+          restore-keys: ${{ runner.os }}-submodules-
+      # Takes up a submodule's restored objects where they are, and fetches only a pin it lacks.
+      - name: Check out the submodules
+        run: git submodule update --init --recursive --depth 1
+      # Blender exports the .blend models while the games build, refusing a rig the engine could not
+      # skin, and runs the checks a game registers with `kuki_add_blender_check`. A portable build
+      # is fetched once per version, some 425 MB, and kept in a cache thereafter.
+      - uses: actions/cache@v6
+        id: blender
+        with:
+          path: ${{ runner.tool_cache }}/blender-${{ env.BLENDER_VERSION }}
+          key: ${{ runner.os }}-blender-${{ env.BLENDER_VERSION }}
+      - name: Fetch Blender
+        if: steps.blender.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $version = $env:BLENDER_VERSION
+          $series = $version.Substring(0, $version.LastIndexOf('.'))
+          $zip = Join-Path $env:RUNNER_TEMP "blender.zip"
+          Invoke-WebRequest "https://download.blender.org/release/Blender$series/blender-$version-windows-x64.zip" -OutFile $zip
+          tar -xf $zip -C $env:RUNNER_TEMP
+          Move-Item (Join-Path $env:RUNNER_TEMP "blender-$version-windows-x64") "${{ runner.tool_cache }}/blender-$version"
+      # On the PATH, where `find_program` looks first, so every preset finds it -- the release's too.
+      # A `build/` restored from a run without it cached NOTFOUND, which CMake looks past.
+      - name: Put Blender on the PATH
+        shell: pwsh
+        run: Add-Content $env:GITHUB_PATH "${{ runner.tool_cache }}/blender-${{ env.BLENDER_VERSION }}"
       - name: Install prerequisites
         if: runner.os == 'Linux'
         run: |
