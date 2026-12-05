@@ -3,14 +3,32 @@
 #include <cstdint>
 #include <filesystem>
 #include <font.hpp>
+#include <glm/common.hpp>
+#include <glm/exponential.hpp>
 #include <glm/ext/vector_float2.hpp>
+#include <glm/ext/vector_float3.hpp>
 #include <glm/ext/vector_float4.hpp>
 #include <id.hpp>
 #include <kuki_engine_export.h>
 #include <mesh.hpp>
+#include <post_process.hpp>
 #include <string>
 #include <vector>
 namespace kuki {
+/// @brief A linear colour from the scene as an overlay colour.
+///
+/// The overlay's colours are in display space: they are written onto the finished picture, after
+/// tone mapping has taken the scene's linear light to the display's curve. A colour meant to match
+/// something in the scene -- a material's albedo, a light's tint -- has to be taken along the same
+/// curve, or it reads as a darker cousin of the shade it was copied from.
+///
+/// Clipped and raised to `1 / GAMMA`, which is exactly what the tone mapping pass's `Encode` does to
+/// what the curve hands it. The two share `GAMMA` so that they cannot drift apart: a game that
+/// carried its own exponent would see its swatches stop matching the scene the day the engine's
+/// changed.
+inline auto DisplayColor(const glm::vec3 &linear, const float alpha = 1.f) -> glm::vec4 {
+  return {glm::pow(glm::clamp(linear, .0f, 1.f), glm::vec3(1.f / GAMMA)), alpha};
+}
 /// @brief Which point of the window a piece of overlay text is measured from.
 ///
 /// The same point on the text is placed there, so the text grows into the window rather than out
@@ -95,7 +113,8 @@ public:
   static constexpr int NoHit = 0;
   /// @brief Queues a run of text for this frame. Ignored when no font has been set.
   ///
-  /// Pass a non-zero `id` to make the text answer `HitTest`. Ids are the caller's to choose and
+  /// The colour is in display space, as every colour here is; one from the scene goes through
+  /// `DisplayColor` first. Pass a non-zero `id` to make the text answer `HitTest`. Ids are the caller's to choose and
   /// need only be unique among the text drawn in one frame.
   auto DrawText(std::string, const glm::vec2 &, const float, const glm::vec4 & = glm::vec4(1.f), const TextAnchor = TextAnchor::TopLeft, const int = NoHit) -> void;
   /// @brief Queues a solid rectangle for this frame, placed exactly as text of that size would be.

@@ -11,7 +11,6 @@
 #include <game_builder.hpp>
 #include <game_manager.hpp>
 #include <glm/common.hpp>
-#include <glm/exponential.hpp>
 #include <glm/ext/quaternion_float.hpp>
 #include <glm/ext/vector_float2.hpp>
 #include <glm/ext/vector_float3.hpp>
@@ -169,14 +168,6 @@ auto FrameMaterial(const BoardTheme &theme) -> std::string {
 /// near the same colour, and the rocker is the part that has to be seen to move.
 auto ClockMaterial(const BoardTheme &theme, const std::string_view part) -> std::string {
   return std::string("clock_") + std::string(part) + "_" + theme.key;
-}
-/// @brief A material's albedo as an overlay colour.
-///
-/// The overlay writes its colours straight onto the finished picture, while the board's albedo is
-/// linear and arrives lit and tone mapped. Taken to the display's curve, a swatch reads as the
-/// shade the board is drawn in rather than as a darker cousin of it.
-auto Swatch(const glm::vec3 &albedo) -> glm::vec4 {
-  return {glm::pow(albedo, glm::vec3(1.f / 2.2f)), 1.f};
 }
 /// @brief What the clock's figures are printed in, running and waiting.
 ///
@@ -362,7 +353,9 @@ auto GameManager::AddSettings(Application &application) -> void {
   auto &menu = application.GetSettingsMenu();
   std::vector<SettingsOption> themes;
   for (const auto &theme : THEMES)
-    themes.push_back({theme.name, {Swatch(theme.light), Swatch(theme.dark)}});
+    // The board's albedo is linear and arrives lit and tone mapped, so the swatches are taken to the
+    // display's curve to read as the shade the board is drawn in.
+    themes.push_back({theme.name, {DisplayColor(theme.light), DisplayColor(theme.dark)}});
   // A look is not a reason to throw the game away, so it is put on the board as it stands.
   menu.AddChoice(SettingsPage::Game, "Board", std::move(themes), [this] { return themeOption; }, [this](const size_t index) {
     if (index == themeOption)
