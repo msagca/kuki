@@ -395,3 +395,26 @@ function(kuki_add_blender_check name blend script)
       --python-exit-code 1 --python "${script}" -- ${CHECK_ARGS}
   )
 endfunction()
+# Declares a test that a .blend is what the script that writes it writes.
+#
+#   kuki_add_blend_script_check(<name> <blend> <script>)
+#
+# For a .blend made by a script run by hand and committed beside it, which drift apart without a
+# word when the script is changed and not run. The test runs the script again into the build tree
+# and compares what a game gets from the two; see `check_blend_script.py` beside this file.
+#
+# Nothing when KUKI_BUILD_TESTS is off or Blender was not found.
+function(kuki_add_blend_script_check name blend script)
+  if(NOT KUKI_BUILD_TESTS OR NOT KUKI_BLENDER_EXECUTABLE)
+    return()
+  endif()
+  string(MAKE_C_IDENTIFIER "${name}" scratch)
+  add_test(
+    NAME ${name}
+    COMMAND
+      "${KUKI_BLENDER_EXECUTABLE}" --background --factory-startup
+      --python-exit-code 1 --python
+      "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/check_blend_script.py" -- "${blend}"
+      "${script}" "${CMAKE_CURRENT_BINARY_DIR}/${scratch}"
+  )
+endfunction()

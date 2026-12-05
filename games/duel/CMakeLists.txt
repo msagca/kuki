@@ -39,3 +39,15 @@ kuki_add_blender_check(
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fighter.py"
   ARGS "${CMAKE_CURRENT_SOURCE_DIR}"
 )
+# Both .blend files against the scripts that write them, so a script changed and not run fails. See
+# `kuki_add_blend_script_check`.
+kuki_add_blend_script_check(
+  DuelModels.FighterMatchesScript
+  "${CMAKE_CURRENT_SOURCE_DIR}/src/model/fighter.blend"
+  "${CMAKE_CURRENT_SOURCE_DIR}/tools/make_fighter.py"
+)
+kuki_add_blend_script_check(
+  DuelModels.StagesMatchScript
+  "${CMAKE_CURRENT_SOURCE_DIR}/src/model/stages.blend"
+  "${CMAKE_CURRENT_SOURCE_DIR}/tools/make_stages.py"
+)

@@ -31,7 +31,8 @@ reconfigures in place -- to or from `Lint` rebuilds everything, since clang-tidy
 compile. Games are on everywhere; the tests (`KUKI_BUILD_TESTS`) cover what has no window -- the
 tick, gestures, the ECS, rollback, networking in `KukiTest`, and a game's rules in its own
 `<Target>Test` (the duel's fights and netplay, the frontier's map) and, with Blender found, a game's
-models against what it names in them (`kuki_add_blender_check`); `ctest` runs them all. A `tests/compile_fail/*.cpp` passes
+models against what it names in them (`kuki_add_blender_check`) and against the scripts that write
+them (`kuki_add_blend_script_check`); `ctest` runs them all. A `tests/compile_fail/*.cpp` passes
 only if the compiler prints its expected message on the first line.
 
 Executables land in `build/games/<name>/` (a game's tests beside it), `build/cli/`, `build/tests/`. A game's folder gets fresh
