@@ -10,6 +10,12 @@ panels (the settings' "Map details") and a debug path (two right clicks). `Place
 `AmbienceSystem` moves the wind, clouds, emitters, foam and the sun (the day passes on a binding or
 setting). Every key is a binding in `controls.hpp`, registered in order by `RegisterControls`.
 
+It is not a game of bookkeeping. It shows no stockpiles, counters or income, resource management
+is not strict, and armies move without the player stepping in cell by cell, so movement costs,
+blocked cells and path lengths are the game's own business and not shown. The player is guided by
+what the map looks like and does -- creative visuals in the world, never text over it -- so the game
+is enjoyed rather than read.
+
 The look is soft and painted, unlike the duel's inked cels: its `Stylization` draws no ink and one
 wide, soft band, the sun is wide enough to blur its shadows, and the palette in `props.cpp` is
 lifted and greyed a little, kept apart by hue. A new surface takes the same soft colours. Its

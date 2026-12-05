@@ -164,6 +164,12 @@ commit. Where the repo falls short of one, the shortfall is a GitHub issue, not 
   menu cannot hold, is shown: in the world where it can be (a building's outline on its cells), over
   the picture only where not (the state of a fight). Options, legends, debug views, merely
   interesting readouts and key hints are settings toggles or command-line flags.
+- **Show it rather than write it.** What a player has to be told is told first by the world: an
+  effect, an animation, a light, a colour, a sound, a change in how something moves or stands (the
+  chosen fighter steps into a spotlight; a blow flashes and shakes the camera). Text is for what no
+  picture says as exactly and a player needs exactly, a number or a name the game turns on: a chess
+  clock's time, the board's files and ranks. Even then it is printed on a thing in the world where
+  it can be (the clock's screen), not laid over the picture.
 - **Every game plays from the keyboard alone.** Every action is a named binding
   (`RegisterBinding`/`RegisterButton`); the mouse is a second way, never the only one.
 - **Rules are deterministic and windowless.** A game's rules are its `Tick`, in files compiled into
