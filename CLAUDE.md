@@ -172,9 +172,16 @@ commit. Where the repo falls short of one, the shortfall is a GitHub issue, not 
   distribution, unordered iteration or anything drawn reaches a rule.
 - **Refuse mistakes at compile time**, by a `static_assert` or constraint whose message says what to
   do instead, each with a check in `tests/compile_fail/`.
-- **Content is made by code**: `MeshBuilder`, the generators, or a script in the repo run by hand
-  (`games/duel/tools/make_fighter.py`, `games/duel/tools/make_stages.py`), not modelled by hand -- a change is a readable
-  diff, variety is a seed, and LFS holds only what a script wrote.
+- **Content is made by code, on the player's machine**: `MeshBuilder`, the generators, or a script
+  in the repo run by hand (`games/duel/tools/make_fighter.py`, `games/duel/tools/make_stages.py`),
+  not modelled by hand -- a change is a readable diff, and variety is a seed. Code the game runs is
+  preferred to a script run by hand: what it makes is made on the player's machine at the first
+  start and kept under `GetUserDataPath()`, made again when the code that makes it changes (as the
+  pipeline cache is keyed on `CompiledShadersDigest`), rather than committed or put in the
+  installer. CI may cache what it makes where that speeds up a test, never in place of the code.
+  Making it is loading like any other, held to the frame budget (above). Committed is only what
+  code cannot make, or what a script run by hand wrote, and LFS holds only that; colour in the
+  vertices rather than textures (above) leaves less to make at all.
 - **No heap allocation on the hot path** (`Tick`, `Update`, `LateUpdate`) once a scene runs: buffers
   are sized at start and reused.
 - **One world, which may be larger than memory.** A game has one scene, built by its setup and
