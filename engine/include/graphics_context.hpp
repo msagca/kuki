@@ -22,6 +22,13 @@ public:
   ///
   /// @return False when the backend is unusable on this machine, which aborts startup.
   virtual auto Initialize(GLFWwindow *) -> bool = 0;
+  /// @brief Blocks until the display can take another frame. The first thing a frame does.
+  ///
+  /// Before input is polled, so a frame acts on the newest input it can have: whatever arrives
+  /// while the frame waits is read by that frame, not left for the next. A backend that can bound
+  /// how many finished frames queue for the display waits for room here; one that cannot has
+  /// nothing to do.
+  virtual auto WaitForFrame() -> void {}
   /// @brief Opens the frame before any system renders into it.
   ///
   /// Immediate-mode backends have nothing to do here. Explicit ones reset the frame's command
@@ -46,6 +53,9 @@ public:
   }
   /// @brief Whether a present waits for the display's refresh. Backends that cannot, ignore it.
   virtual auto SetVSync(const bool) -> void {}
+  /// @brief Whether a frame waits in `WaitForFrame` until the last has left the display's queue,
+  /// rather than until at most one is in it. See `ApplicationDescription::lowestLatency`.
+  virtual auto SetLowestLatency(const bool) -> void {}
   /// @brief What `SetVSync` was last told, for whatever turns it off for a while to put back.
   virtual auto GetVSync() const -> bool {
     return false;

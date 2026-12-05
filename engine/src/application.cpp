@@ -141,6 +141,12 @@ auto Application::UpdateSettingsMenu(const float delta) -> void {
 }
 auto Application::PreUpdate() -> void {
   Profiler::Get().BeginFrame();
+  // First, before the clock and the input: what the frame waits for is the display's room for it,
+  // and input read before the wait would be as old as the wait by the time it was drawn.
+  if (graphicsContext) {
+    KUKI_PROFILE_SCOPE("WaitForFrame");
+    graphicsContext->WaitForFrame();
+  }
   const auto timeNow = std::chrono::high_resolution_clock::now();
   static auto timeLast = timeNow;
   deltaTime = std::chrono::duration<float>(timeNow - timeLast).count();
@@ -249,6 +255,8 @@ auto Application::CreateWindow() -> bool {
     glfwTerminate();
     return false;
   }
+  // Before the swap chain is made, which is the only time it takes its latency rightly.
+  graphicsContext->SetLowestLatency(settingsMenu.LowestLatency());
   if (!graphicsContext->Initialize(window)) {
     spdlog::error("[App] Failed to initialize graphics context");
     return false;
