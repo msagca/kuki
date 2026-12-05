@@ -146,9 +146,15 @@ commit. Where the repo falls short of one, the shortfall is a GitHub issue, not 
 - **Variety from instances, not variants.** Vary the transforms and per-instance parameters (a tint)
   of one mesh and material -- one pool, one instanced draw -- rather than adding meshes or materials,
   each a pool and a draw of its own.
-- **The engine keeps what more than one game could use**, in `engine/` and `namespace kuki`; a
-  game's folder holds that game alone, in a namespace of its own. Code found general in a game is
-  moved, not copied.
+- **Mechanism in the engine, policy in the game.** The engine does what is close to the hardware
+  (drawing, GPU memory, input with the least latency, threads) and what is hard to get right once
+  (the ECS's storage, determinism, rollback and netplay, assets and their lifetime, streaming), and
+  hands a game tools that impose no structure (the builder, `MeshBuilder`, the generators,
+  gestures). How a game is put together -- its modes, screens and flow, its rules, what it shows
+  -- is the game's, in its own folder and namespace; the settings menu is the one screen the engine
+  owns. Code moves into `engine/` and `namespace kuki` once more than one game uses it, as a
+  mechanism and not as the policy one game wrapped around it: moved, not copied, and never
+  written ahead for a game that might want it.
 - **Next to no UI over the game.** Only what a player would decide wrongly without, and the settings
   menu cannot hold, is shown: in the world where it can be (a building's outline on its cells), over
   the picture only where not (the state of a fight). Options, legends, debug views, merely
