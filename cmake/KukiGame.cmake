@@ -335,10 +335,14 @@ endfunction()
 # as an object file is. Blender runs headless and only when the .blend or the export script has
 # changed. See `export_blend_gltf.py` beside this file for what is exported and how files are named.
 #
-# The export goes to a directory of its own in the build tree and is copied next to the executable
-# by the same command, rather than by a POST_BUILD step: that step runs only when the executable
-# relinks, and a model edited on its own would never reach a binary that had not changed. The
-# install takes the exported directory as it stands.
+# The export goes to a directory of its own in the build tree, shared by every configuration, and
+# is copied next to the executable by a command of its own with a stamp for each configuration.
+# The copy is a separate command because the export's stamp is shared too: in a copy made by the
+# export's own command, a Release build after a Debug one found the stamp up to date and never
+# copied, and ran on the models it had last been given. It is not a POST_BUILD step either, which
+# runs only when the executable relinks, so a model edited on its own would never reach a binary
+# that had not changed. The destination is emptied first, so a model taken out of the .blend does
+# not stay beside the executable. The install takes the exported directory as it stands.
 #
 # A game with more than one .blend calls this once for each, with a different destination: each
 # export clears its own directory of models before writing, so two sharing one would leave only the
@@ -358,22 +362,30 @@ function(kuki_add_blender_models target blend destination)
   set(script "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/export_blend_gltf.py")
   set(exported "${CMAKE_CURRENT_BINARY_DIR}/${destination}.export")
   set(stamp "${CMAKE_CURRENT_BINARY_DIR}/${destination}.stamp")
+  set(staged "${CMAKE_CURRENT_BINARY_DIR}/${destination}.$<CONFIG>.stamp")
+  set(out "$<TARGET_FILE_DIR:${target}>/${destination}")
   add_custom_command(
     OUTPUT "${stamp}"
     COMMAND
       "${KUKI_BLENDER_EXECUTABLE}" --background --factory-startup "${blend}"
       --python-exit-code 1 --python "${script}" -- "${exported}" "${stamp}"
-    COMMAND
-      ${CMAKE_COMMAND} -E copy_directory "${exported}"
-      "$<TARGET_FILE_DIR:${target}>/${destination}"
     DEPENDS "${blend}" "${script}"
     COMMENT "Exporting ${blend} to glTF"
+    VERBATIM
+  )
+  add_custom_command(
+    OUTPUT "${staged}"
+    COMMAND ${CMAKE_COMMAND} -E rm -rf "${out}"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${exported}" "${out}"
+    COMMAND ${CMAKE_COMMAND} -E touch "${staged}"
+    DEPENDS "${stamp}"
+    COMMENT "Staging ${destination} beside ${target}"
     VERBATIM
   )
   # Named for the destination as well as the target, so a game can export more than one .blend --
   # each to a directory of its own -- without the second call redefining the first one's target.
   string(MAKE_C_IDENTIFIER "${destination}" suffix)
-  add_custom_target(${target}Models_${suffix} DEPENDS "${stamp}")
+  add_custom_target(${target}Models_${suffix} DEPENDS "${staged}")
   add_dependencies(${target} ${target}Models_${suffix})
   # Listed on the target so the .blend shows up beside the sources in an IDE.
   target_sources(${target} PRIVATE "${blend}")
