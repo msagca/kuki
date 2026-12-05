@@ -90,8 +90,38 @@ jobs:
         run: cmake --preset Test
       - name: Build
         run: cmake --build --preset Test
+      # Every test, but those run by Blender only when the push changed something they read: they
+      # rerun a model's script, tens of seconds each, and change with a model and not with the code.
+      # What each reads is the configure's `blender_test_inputs.txt`; this workflow, where the
+      # Blender version is pinned, counts as read by all. Compared with main's tree rather than
+      # the branch's start, which this shallow checkout has not got: a change on main since then
+      # runs a test needlessly, never skips one. Anything not known for sure runs them all.
       - name: Test
-        run: ctest --preset Test
+        shell: pwsh
+        run: |
+          $skip = @()
+          $inputs = "build/blender_test_inputs.txt"
+          git fetch --quiet --depth=1 origin main
+          if ($LASTEXITCODE -eq 0 -and (Test-Path $inputs)) {
+            $changed = git diff --name-only FETCH_HEAD HEAD | ForEach-Object { (Join-Path $env:GITHUB_WORKSPACE $_).Replace('\', '/') }
+            $workflow = (Join-Path $env:GITHUB_WORKSPACE ".github/workflows/build-and-test.yml").Replace('\', '/')
+            $reads = @{}
+            foreach ($line in Get-Content $inputs) {
+              $test, $path = $line -split "`t", 2
+              if (-not $reads.ContainsKey($test)) { $reads[$test] = @() }
+              $reads[$test] += $path.Replace('\', '/')
+            }
+            foreach ($test in $reads.Keys) {
+              $touched = $changed | Where-Object { $file = $_; $file -eq $workflow -or ($reads[$test] | Where-Object { $file -eq $_ -or $file.StartsWith("$_/", [StringComparison]::OrdinalIgnoreCase) }) }
+              if (-not $touched) { $skip += [regex]::Escape($test) }
+            }
+          }
+          if ($skip) {
+            Write-Output "Not run, nothing they read has changed: $($skip -join ', ')"
+            ctest --preset Test -E "^($($skip -join '|'))$"
+          } else {
+            ctest --preset Test
+          }
       # A release build, tested again and packaged: the only place the installer is made.
       - name: Package
         if: startsWith(github.ref, 'refs/tags/')

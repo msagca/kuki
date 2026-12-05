@@ -314,6 +314,21 @@ find_program(
   DOC "Blender, which exports the games' .blend models to glTF during the build"
 )
 unset(_kuki_blender_dirs)
+# What each test run by Blender reads, a line apiece: the test's name, a tab, and a path, a
+# directory standing for everything in it. CI runs such a test only when the push changed one of
+# its paths: they are slow beside the rest -- a model's script is run again -- and change with a
+# model, not with the code. Written afresh at every configure, by the functions that declare them.
+set(KUKI_BLENDER_TEST_INPUTS "${Kuki_BINARY_DIR}/blender_test_inputs.txt")
+file(WRITE "${KUKI_BLENDER_TEST_INPUTS}" "")
+# Labels a test run by Blender and records what it reads. See KUKI_BLENDER_TEST_INPUTS.
+function(_kuki_blender_test name)
+  set_tests_properties(${name} PROPERTIES LABELS blender)
+  foreach(path ${ARGN})
+    if(EXISTS "${path}")
+      file(APPEND "${KUKI_BLENDER_TEST_INPUTS}" "${name}\t${path}\n")
+    endif()
+  endforeach()
+endfunction()
 # Exports a .blend's `Export` collection to glTF beside a target's executable, one file a mesh.
 #
 # The .blend is the source and the only copy in the repository; the glTF files are build products,
@@ -393,5 +408,36 @@ function(kuki_add_blender_check name blend script)
     COMMAND
       "${KUKI_BLENDER_EXECUTABLE}" --background --factory-startup "${blend}"
       --python-exit-code 1 --python "${script}" -- ${CHECK_ARGS}
+  )
+  # An argument that is a path is taken to be read: a source directory stands for all of it.
+  _kuki_blender_test(${name} "${blend}" "${script}" ${CHECK_ARGS})
+endfunction()
+# Declares a test that a .blend is what the script that writes it writes.
+#
+#   kuki_add_blend_script_check(<name> <blend> <script>)
+#
+# For a .blend made by a script run by hand and committed beside it, which drift apart without a
+# word when the script is changed and not run. The test runs the script again into the build tree
+# and compares what a game gets from the two; see `check_blend_script.py` beside this file.
+#
+# Nothing when KUKI_BUILD_TESTS is off or Blender was not found.
+function(kuki_add_blend_script_check name blend script)
+  if(NOT KUKI_BUILD_TESTS OR NOT KUKI_BLENDER_EXECUTABLE)
+    return()
+  endif()
+  string(MAKE_C_IDENTIFIER "${name}" scratch)
+  add_test(
+    NAME ${name}
+    COMMAND
+      "${KUKI_BLENDER_EXECUTABLE}" --background --factory-startup
+      --python-exit-code 1 --python
+      "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/check_blend_script.py" -- "${blend}"
+      "${script}" "${CMAKE_CURRENT_BINARY_DIR}/${scratch}"
+  )
+  _kuki_blender_test(
+    ${name}
+    "${blend}"
+    "${script}"
+    "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/check_blend_script.py"
   )
 endfunction()

@@ -31,7 +31,8 @@ reconfigures in place -- to or from `Lint` rebuilds everything, since clang-tidy
 compile. Games are on everywhere; the tests (`KUKI_BUILD_TESTS`) cover what has no window -- the
 tick, gestures, the ECS, rollback, networking in `KukiTest`, and a game's rules in its own
 `<Target>Test` (the duel's fights and netplay, the frontier's map) and, with Blender found, a game's
-models against what it names in them (`kuki_add_blender_check`); `ctest` runs them all. A `tests/compile_fail/*.cpp` passes
+models against what it names in them (`kuki_add_blender_check`) and against the scripts that write
+them (`kuki_add_blend_script_check`); `ctest` runs them all. A `tests/compile_fail/*.cpp` passes
 only if the compiler prints its expected message on the first line.
 
 Executables land in `build/games/<name>/` (a game's tests beside it), `build/cli/`, `build/tests/`. A game's folder gets fresh
@@ -314,6 +315,7 @@ the executable in the build tree, and in `%LOCALAPPDATA%\Kuki` once installed (t
   `Docs.NamesExist` test, fails on one a rename left behind. A rename brings the text along.
 - CI (`build-and-test.yml`) builds the `Test` preset and runs `ctest` (Windows/cl) on a push to any
   branch but `main`, with Blender at a pinned `BLENDER_VERSION` (so the models are exported and
-  checked) and it and the submodules cached between runs. `main` is protected, kept in step with the remote and never worked on: work
+  checked) and it and the submodules cached between runs. A test run by Blender (labelled `blender`)
+  runs only when the push changed something it reads, as recorded in `blender_test_inputs.txt`. `main` is protected, kept in step with the remote and never worked on: work
   reaches it by pull request once `cmake (windows-latest)` passes on the head. A fix gets a GitHub
   issue and a branch whose pull request closes it; other work needs no issue.
