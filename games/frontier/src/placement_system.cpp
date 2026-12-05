@@ -4,7 +4,6 @@
 #include <cmath>
 #include <command_line.hpp>
 #include <controls.hpp>
-#include <format>
 #include <frontier.hpp>
 #include <frontier_world.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -28,9 +27,6 @@ constexpr glm::vec3 BAD{1.f, .25f, .2f};
 /// the world's Z, so a turn that is counter-clockwise on the plane is clockwise about the world's Y.
 auto Turn(const float angle) -> glm::quat {
   return glm::angleAxis(-angle, UP);
-}
-auto Display(const glm::vec3 &linear, const float alpha = 1.f) -> glm::vec4 {
-  return {glm::pow(linear, glm::vec3(1.f / 2.2f)), alpha};
 }
 auto Systems(Application &app) -> std::pair<MapSystem *, CameraSystem *> {
   auto *frontier = dynamic_cast<Frontier *>(&app);
@@ -229,7 +225,6 @@ auto PlacementSystem::Update(const float deltaTime) -> void {
       mapSystem->Highlight({}, glm::vec3(1.f));
   }
   Spin(deltaTime);
-  DrawPanel();
 }
 auto PlacementSystem::Demo() -> void {
   auto [mapSystem, camera] = Systems(app);
@@ -250,22 +245,5 @@ auto PlacementSystem::Demo() -> void {
       Build(static_cast<int>(type), cells, turn);
       ++copy;
     }
-}
-auto PlacementSystem::DrawPanel() -> void {
-  // Only while a building is in hand, and then only which one, and turned how far. The catalogue and
-  // the keys that pick from it are in the settings' controls; the line that said how to turn, build
-  // and cancel is gone with the rest of the hints.
-  if (selected < 0)
-    return;
-  const auto [width, height] = app.GetSurfaceSize();
-  if (width <= 0 || height <= 0)
-    return;
-  const auto unit = static_cast<float>(height) / 1080.f;
-  const auto &types = Buildings(app);
-  if (static_cast<size_t>(selected) >= types.size())
-    return;
-  const auto &type = types[static_cast<size_t>(selected)];
-  const auto degrees = std::fmod(std::fmod(angle * 57.2958f, 360.f) + 360.f, 360.f);
-  app.GetOverlay().DrawText(std::format("{}   {:.0f} degrees", type.name, degrees), {.0f, -48.f * unit}, 22.f * unit, Display(valid ? GOOD : BAD), TextAnchor::Bottom);
 }
 } // namespace frontier

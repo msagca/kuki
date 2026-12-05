@@ -54,7 +54,6 @@ private:
   /// @brief Where a building standing on cells goes: the middle of the cells, on the highest of them.
   auto Stand(const std::vector<kuki::CellIndex> &) const -> glm::vec3;
   auto Spin(const float) -> void;
-  auto DrawPanel() -> void;
   /// @brief Puts down two of every building, wherever they fit, for `--demo`.
   auto Demo() -> void;
 };

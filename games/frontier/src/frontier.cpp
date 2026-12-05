@@ -31,8 +31,9 @@ auto Frontier::Start() -> void {
 auto SetupFrontier(Application &app) -> void {
   LoadProps(app);
   RegisterControls(app);
+  // The settings menu is all that writes on the screen; nothing is drawn over the map.
   if (!app.SetOverlayFont(ResolvePath(FRONTIER_FONT)))
-    spdlog::warn("[Frontier] No font, so nothing will be written on screen");
+    spdlog::warn("[Frontier] No font, so the settings menu cannot be shown");
   FrontierWorld::Game(app, "Kuki Frontier")
     .Entity<CameraObject>("Camera")
     .With<Camera>([](Camera &camera) {
