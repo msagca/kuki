@@ -19,8 +19,10 @@ never saved into it; a goal's `target` is saved as an entity index and resolved 
 
 ## Rendering
 
-- `GraphicsContext` (`graphics_context.hpp`) owns the surface: device, `BeginFrame`, `Present`,
-  resize. `Create(RenderingAPI)` returns null, stopping the application, for a backend not built.
+- `GraphicsContext` (`graphics_context.hpp`) owns the surface: device, `WaitForFrame`,
+  `BeginFrame`, `Present`, resize. A frame begins with `WaitForFrame`, before input is polled, so
+  what the display has queued is waited out on input not yet read; on Direct3D 12 it is the swap
+  chain's frame latency (two, or one under `SetLowestLatency`), set only when the swap chain is made. `Create(RenderingAPI)` returns null, stopping the application, for a backend not built.
 - `Renderer` (`renderer.hpp`) has one method per pass plus target management; `DXRenderer`
   (`dx_*.cpp`) is the only one. `GetCapabilities()` (by default nothing) lets the settings
   menu hide entries that reach nothing.

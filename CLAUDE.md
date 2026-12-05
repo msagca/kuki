@@ -232,7 +232,9 @@ see a tick's events that tick. Rigs, crossfades and IK are in `engine/CLAUDE.md`
 Every game has a `SettingsMenu` (`settings_menu.hpp`), opened and closed by Escape, the `Settings` binding,
 registered first. Its pages are the game's (`GetSettingsMenu().AddChoice/AddToggle/AddNumber/
 AddAction(SettingsPage::Game, ...)`; `AddLightingEntries` lists the scene's `IndirectLighting` and the
-shading and probe views there, for a game that studies the lighting), graphics (saved in `EngineConfig`) and controls (every binding,
+shading and probe views there, for a game that studies the lighting), graphics (saved in `EngineConfig`, but for
+"Lowest latency", whose better answer differs between games: saved in `Preferences`, defaulting to
+`ApplicationDescription::lowestLatency`) and controls (every binding,
 rebindable, saved in `Preferences` as `input.<name>`). Quitting is the menu's; a game does not quit
 on Escape. While it is open the game hears no input, held input is released, and a game not online
 is `Paused` -- a clock in `Update` checks `GetPlayState`. `--settings <page>` opens it for a capture.

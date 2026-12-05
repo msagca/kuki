@@ -16,14 +16,21 @@ namespace kuki {
 /// Frame pacing is the classic N-deep pattern: one command allocator per frame in flight, a single
 /// fence, and a per-frame fence value. `BeginFrame` will not reset an allocator until the GPU has
 /// signalled past the value recorded the last time that allocator was used.
+///
+/// How far ahead of the display the CPU may run is the swap chain's frame latency, `WaitForFrame`
+/// waiting on its waitable object, not the number of back buffers: DXGI's default latency of three
+/// let three finished frames queue for the display, each a refresh between a press and the picture.
+/// It is two, or one under `SetLowestLatency`.
 class KUKI_ENGINE_API DXContext final : public GraphicsContext {
 public:
   ~DXContext() override;
   auto ApplyWindowHints() const -> void override;
   auto Initialize(GLFWwindow *) -> bool override;
+  auto WaitForFrame() -> void override;
   auto BeginFrame() -> void override;
   auto Present() -> void override;
   auto SetVSync(const bool) -> void override;
+  auto SetLowestLatency(const bool) -> void override;
   auto GetVSync() const -> bool override {
     return vsync;
   }
@@ -126,6 +133,8 @@ private:
   DXDescriptorHeap rtvHeap;
   DXDescriptorHeap dsvHeap;
   HANDLE fenceEvent{};
+  /// @brief Signalled by DXGI when a present leaves the queue, so another frame may be begun.
+  HANDLE frameLatencyWaitable{};
   HWND hwnd{};
   uint64_t nextFenceValue{1};
   uint32_t frameIndex{};
@@ -135,9 +144,22 @@ private:
   /// @brief Whether the list was opened by `BeginImmediate` rather than by `BeginFrame`.
   bool immediateOpen{};
   bool vsync{true};
+  bool lowestLatency{};
+  /// @brief Whether `SetLowestLatency` changed the latency since the swap chain was made.
+  bool latencyChanged{};
   bool tearingSupported{};
+  /// @brief Whether `WaitForFrame` has taken the waitable object's count for a frame not yet
+  /// presented.
+  ///
+  /// Each wait takes one from the count and each present gives one back once it leaves the queue,
+  /// so a wait not followed by a present -- a frame that never opened, a present that failed --
+  /// would leave the count one short, and every frame after would wait out the timeout. The count
+  /// taken is kept instead, and the next frame goes on without taking another.
+  bool frameLatencyHeld{};
+  auto SwapChainFlags() const -> UINT;
   auto CreateDeviceAndQueue() -> bool;
   auto CreateSwapChain() -> bool;
+  auto RecreateSwapChain() -> void;
   auto CreateFrameResources() -> bool;
   auto AcquireBackBuffers() -> bool;
   auto ReleaseBackBuffers() -> void;
