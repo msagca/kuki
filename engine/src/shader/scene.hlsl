@@ -70,6 +70,11 @@ static const int PROBE_DEPTH_RESOLUTION = 16;
 // Deepest the octree may subdivide. Mirrors PROBE_OCTREE_MAX_DEPTH in dx_probe_volume.hpp, and is
 // read here only to put a leaf's depth on a nought-to-one scale for the cell view.
 static const float PROBE_OCTREE_MAX_DEPTH = 5.0;
+// How closely the four normals of a pixel quad must agree for one of them to stand for all four in
+// the probe field's irradiance: within about four fifths of a degree, which a flat face's
+// interpolated normal always is and a curved surface's, a pixel apart, often is not. See
+// `SampleProbeVolume`.
+static const float PROBE_SHARED_NORMAL = 0.9999;
 // Which shading step is written out in place of the finished pixel. Mirrors LightingDebugView in
 // debug_view.hpp, whose declaration order these follow.
 static const uint DEBUG_VIEW_NONE = 0;
@@ -471,18 +476,25 @@ float ProbeVisibility(uint probe, float3 probePosition, float3 position) {
   // rather than being folded into the distance it is blind to.
   return pow(chebyshev, u_probeTuning.z) * (1.0 - moments.z);
 }
-bool FindProbeLeaf(float3 position, out OctreeNode node) {
+// Which leaf of the octree a point is in, and the leaf's index, which is `INVALID_LEAF` outside the
+// volume.
+static const uint INVALID_LEAF = 0xFFFFFFFF;
+bool FindProbeLeaf(float3 position, out OctreeNode node, out uint leafIndex) {
   node = (OctreeNode)0;
+  leafIndex = INVALID_LEAF;
   float3 local = (position - u_probeVolume.xyz) / u_probeVolume.w;
   if (any(local < 0.0) || any(local >= 1.0))
     return false;
   uint resolution = u_probeCounts.z;
   uint3 cell = min(uint3(local * float(resolution)), resolution - 1);
-  uint leafIndex = g_probeLookup[cell.x + resolution * (cell.y + resolution * cell.z)];
-  if (leafIndex >= u_probeCounts.y)
+  uint index = g_probeLookup[cell.x + resolution * (cell.y + resolution * cell.z)];
+  if (index >= u_probeCounts.y)
     return false;
-  node = g_probeNodes[leafIndex];
-  return node.leaf == 1;
+  node = g_probeNodes[index];
+  if (node.leaf != 1)
+    return false;
+  leafIndex = index;
+  return true;
 }
 // A colour standing for a leaf, which is all the cell view needs one to be.
 //
@@ -501,7 +513,8 @@ float3 LeafColour(OctreeNode node) {
 // would otherwise live for the length of one expression: how much of the field the point was allowed
 // to believe, what the corners summed to, whether the leak guard gave up, where in its cell the
 // point sits. A member nothing reads is dropped by the compiler along with the arithmetic feeding
-// it, so this costs nothing in the frames where no view is selected.
+// it, which is why the views are their own entry point, `PSDebug`: in `PSMain` nothing reads these,
+// so they cost nothing there. See `Shade`.
 struct ProbeSample {
   float3 irradiance;
   /// @brief Share-weighted mean of the visibility the corners granted, nought to one.
@@ -517,14 +530,44 @@ struct ProbeSample {
   /// @brief One where the point is inside the volume at all.
   float found;
 };
-ProbeSample SampleProbeVolume(float3 worldPosition, float3 N) {
+// The two answers a corner of the leaf gives a point that cost anything to get: its irradiance in
+// the direction of the normal, if `irradiance` asks for it, and in `w` how much of it the point may
+// believe. Nothing for a corner with no probe.
+float4 AnswerCorner(OctreeNode node, uint corner, float3 biased, float3 N, bool irradiance) {
+  uint index = node.probes[corner >> 2][corner & 3];
+  if (index >= u_probeCounts.x)
+    return 0.0;
+  float3 probePosition = g_probes[index].position.xyz;
+  return float4(irradiance ? EvaluateProbe(index, N) : 0.0, ProbeVisibility(index, probePosition, biased));
+}
+// The field at a point, for the pixel `pixel`.
+//
+// A pixel shades as one of a quad of four, and where all four have landed in the same leaf, they ask
+// the same eight probes. Each then answers for two corners of the eight and hands its answers to the
+// other three, rather than all four answering all eight. In the duel's alley at 2560x1440 on the
+// reference machine that took the lookup from about 1.5 ms of the scene pass to 1.2. What it saves is
+// the irradiance, nine loads and the second band's arithmetic a corner: sharing the visibility test
+// alone measured no faster, and neither did reading the coefficients from a half-precision copy in
+// four loads, whose unpacking cost what the loads had.
+//
+// The visibility is taken from a point up to a pixel away, which nothing could see -- it is filtered
+// across a texel of the probe's map, a cone some eleven degrees wide, and changes over the width of a
+// probe's spacing, not of a pixel. The irradiance is shared only where the four normals agree within
+// `PROBE_SHARED_NORMAL`, as a flat face's do, since it is the probe's light in that direction;
+// elsewhere each pixel evaluates it for itself. What weights each corner -- the trilinear share, the
+// facing, the crush -- is still the pixel's own, so the blend is what it was.
+//
+// A quad straddling two leaves, or the edge of the volume, answers pixel by pixel, as does a draw
+// whose alpha test may have discarded some of its four (`shareable`): a lane that is gone hands its
+// neighbours nothing to read. The decision is the same in all four, since each compares its leaf with
+// all three of the others, so the quad reads below are never reached by part of a quad.
+ProbeSample SampleProbeVolume(float3 worldPosition, float3 N, uint2 pixel, bool shareable) {
   ProbeSample result = (ProbeSample)0;
   if (u_probeCounts.w == 0)
     return result;
   OctreeNode node;
-  if (!FindProbeLeaf(worldPosition, node))
-    return result;
-  result.found = 1.0;
+  uint leaf;
+  bool found = FindProbeLeaf(worldPosition, node, leaf);
   // Sampled a step off the surface rather than on it. A point lying exactly on a wall is the same
   // distance from a probe as the wall is, so the visibility test cannot separate the two and reads
   // the surface as its own occluder. The normal is the direction that breaks that tie, and the step
@@ -540,10 +583,38 @@ ProbeSample SampleProbeVolume(float3 worldPosition, float3 N) {
   // has always biased along the normal and so disagreed with this about where a point is.
   float3 biased = worldPosition + N * (u_probeTuning.x * 2.0 * node.extent);
   OctreeNode biasedNode;
-  if (FindProbeLeaf(biased, biasedNode))
+  uint biasedLeaf;
+  if (found && FindProbeLeaf(biased, biasedNode, biasedLeaf)) {
     node = biasedNode;
-  else
+    leaf = biasedLeaf;
+  } else
     biased = worldPosition;
+  // Every lane of the quad reaches these, inside the volume or not, so that none of them reads a
+  // neighbour that took another path.
+  bool together = shareable && found && QuadReadAcrossX(leaf) == leaf && QuadReadAcrossY(leaf) == leaf && QuadReadAcrossDiagonal(leaf) == leaf;
+  // How closely the four normals agree, as the least of any two of them, gathered into all four so
+  // that they decide alike.
+  float agreement = min(min(dot(QuadReadAcrossX(N), N), dot(QuadReadAcrossY(N), N)), dot(QuadReadAcrossDiagonal(N), N));
+  agreement = min(agreement, QuadReadAcrossX(agreement));
+  agreement = min(agreement, QuadReadAcrossY(agreement));
+  bool sameNormal = agreement > PROBE_SHARED_NORMAL;
+  // Which of the quad's four this pixel is, and so which pair of corners it answers for: the
+  // neighbour across in x is this one with the low bit flipped, across in y the high one.
+  uint lane = (pixel.x & 1) | ((pixel.y & 1) << 1);
+  float4 answers[4][2];
+  if (together) {
+    answers[0][0] = AnswerCorner(node, lane << 1, biased, N, sameNormal);
+    answers[0][1] = AnswerCorner(node, (lane << 1) | 1, biased, N, sameNormal);
+    [unroll]
+    for (uint slot = 0; slot < 2; ++slot) {
+      answers[1][slot] = QuadReadAcrossX(answers[0][slot]);
+      answers[2][slot] = QuadReadAcrossY(answers[0][slot]);
+      answers[3][slot] = QuadReadAcrossDiagonal(answers[0][slot]);
+    }
+  }
+  if (!found)
+    return result;
+  result.found = 1.0;
   float3 t = saturate((biased - (node.center - node.extent)) / (2.0 * node.extent));
   // Taken straight. This used to be eased -- t*t*(3-2t) -- to make the slope meet itself where one
   // cell hands over to the next, on the reasoning that trilinear interpolation is continuous in
@@ -572,6 +643,7 @@ ProbeSample SampleProbeVolume(float3 worldPosition, float3 N) {
   float plainWeight = 0.0;
   float visibilityTotal = 0.0;
   float visibilityShare = 0.0;
+  [unroll]
   for (uint corner = 0; corner < 8; ++corner) {
     uint index = node.probes[corner >> 2][corner & 3];
     if (index >= u_probeCounts.x)
@@ -581,6 +653,17 @@ ProbeSample SampleProbeVolume(float3 worldPosition, float3 N) {
     if (share <= 0.0)
       continue;
     float3 probePosition = g_probes[index].position.xyz;
+    float4 answer;
+    if (together) {
+      // From the lane that answered for this corner: the one whose two corners these are, found by
+      // how far across the quad it is from this one.
+      uint across = (corner >> 1) ^ lane;
+      uint slot = corner & 1;
+      answer = across == 0 ? answers[0][slot] : across == 1 ? answers[1][slot] : across == 2 ? answers[2][slot] : answers[3][slot];
+      if (!sameNormal)
+        answer.rgb = EvaluateProbe(index, N);
+    } else
+      answer = float4(EvaluateProbe(index, N), ProbeVisibility(index, probePosition, biased));
     float3 offset = probePosition - biased;
     float length2 = dot(offset, offset);
     float weight = 1.0;
@@ -594,13 +677,13 @@ ProbeSample SampleProbeVolume(float3 worldPosition, float3 N) {
       float facing = dot(offset * rsqrt(length2), N) * 0.5 + 0.5;
       weight = facing * facing + 0.05;
     }
-    float3 irradiance = EvaluateProbe(index, N);
+    float3 irradiance = answer.rgb;
     plainTotal += irradiance * weight * share;
     plainWeight += weight * share;
     // Kept rather than folded straight in, so the visibility view can report the verdict itself. It
     // is the one step of the reconstruction with no trace in the finished pixel: a corner that is
     // rejected and a corner that was never bright look identical once the eight are summed.
-    float visibility = ProbeVisibility(index, probePosition, biased);
+    float visibility = answer.w;
     visibilityTotal += visibility * share;
     visibilityShare += share;
     weight *= visibility;
@@ -910,7 +993,15 @@ float3 ToonContribution(float3 L, float3 radiance, float3 specularRadiance, floa
   }
   return diffuse + specularRadiance * (highlight * cel * 0.35);
 }
-PSOutput PSMain(PSInput input) {
+// The whole of the shading, with the debug views in it or not.
+//
+// `views` is a literal at both entry points below, so each is compiled with the views' branch
+// folded away or kept. They were a branch on `u_debug` alone, uniform across a draw and so taken
+// for free, but a branch the compiler cannot see through keeps everything it reads alive: the
+// probe field's visibility and weight totals, its fallback and the leaf's colour were worked out
+// in every pixel of every frame to be thrown away, along with the registers holding them. In the
+// duel's alley at 2560x1440 that was about 0.3 ms of the pass on the reference machine.
+PSOutput Shade(PSInput input, bool views) {
   PSOutput output;
   bool useAlbedo = (u_textureMask & 0x1) != 0;
   bool useNormal = (u_textureMask & 0x2) != 0;
@@ -932,7 +1023,7 @@ PSOutput PSMain(PSInput input) {
   if (u_unlit != 0) {
     // Nothing here took part in the lighting at all. Under a debug view its albedo would be a colour
     // on the screen meaning something entirely different from every other colour on the screen.
-    output.color = u_debug.x != DEBUG_VIEW_NONE ? float4(0.0, 0.0, 0.0, alpha) : float4(A.rgb, alpha);
+    output.color = views && u_debug.x != DEBUG_VIEW_NONE ? float4(0.0, 0.0, 0.0, alpha) : float4(A.rgb, alpha);
     return output;
   }
   // Kept apart from N because the shadow lookup steps along the interpolated surface normal, not the
@@ -974,7 +1065,7 @@ PSOutput PSMain(PSInput input) {
   float transmissionWeight = saturate(u_volume.x) * (1.0 - M);
   float diffuseScale = 1.0 - transmissionWeight;
   float3 transmitted = transmissionWeight > 0.0 ? kD * transmissionWeight * SampleTransmission(input.worldPosition, N, V, A.rgb) : 0.0;
-  ProbeSample probes = SampleProbeVolume(input.worldPosition, N);
+  ProbeSample probes = SampleProbeVolume(input.worldPosition, N, uint2(input.position.xy), u_alphaMode != ALPHA_MODE_MASK);
   // Scaled here rather than inside the reconstruction, so the debug view above still reports what
   // the field actually holds. A view that moved with the slider could not answer the question it is
   // for -- whether the bounce is too dim because the field is dark or because it is being turned
@@ -1059,11 +1150,11 @@ PSOutput PSMain(PSInput input) {
   }
   // One step of the shading, promoted to the output.
   //
-  // Everything below was computed above for the finished pixel, so a view costs a branch and no
-  // arithmetic, and the branch is uniform across the draw. It runs after the entity id is written so
-  // that picking still works while a view is up: the views are for looking at a scene, not for
-  // leaving a game unable to pick anything in it.
-  if (u_debug.x != DEBUG_VIEW_NONE) {
+  // Everything below was computed above for the finished pixel, and the branch is uniform across the
+  // draw; only `PSDebug` has it at all. It runs after the entity id is written so that picking still
+  // works while a view is up: the views are for looking at a scene, not for leaving a game unable to
+  // pick anything in it.
+  if (views && u_debug.x != DEBUG_VIEW_NONE) {
     float3 shown = 0.0;
     switch (u_debug.x) {
     case DEBUG_VIEW_INDIRECT_DIFFUSE:
@@ -1121,4 +1212,11 @@ PSOutput PSMain(PSInput input) {
   }
   output.color = float4(shaded + transmitted + E.rgb, alpha);
   return output;
+}
+PSOutput PSMain(PSInput input) {
+  return Shade(input, false);
+}
+// The scene shaded with the debug views in, which the pipeline is made with while one is selected.
+PSOutput PSDebug(PSInput input) {
+  return Shade(input, true);
 }
