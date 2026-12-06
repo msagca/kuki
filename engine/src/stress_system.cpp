@@ -409,6 +409,7 @@ auto StressSystem::EndStep() -> void {
     const auto frames = static_cast<size_t>(std::min<uint64_t>(gpu->GetRecorded() - gpuRecorded, GPU_TIMING_WINDOW));
     step.gpuAverageMillis = gpu->GetFrameMean(frames);
     step.gpuMaxMillis = gpu->GetFrameWorst(frames);
+    step.gpuSerialized = gpu->IsSerialized(frames);
     const auto names = EnumTraits<RenderPass>::GetNames();
     for (size_t pass = 0; pass < RENDER_PASS_COUNT; ++pass)
       if (const auto millis = gpu->GetPassMean(static_cast<RenderPass>(pass), frames); millis >= SCOPE_THRESHOLD_MILLIS)
@@ -429,7 +430,7 @@ auto StressSystem::LogStep(const StressStep &step) const -> void {
     spdlog::info("[Stress]   {:7.3f} ms  {}", step.scopes[i].millis, step.scopes[i].path);
   if (step.passes.empty())
     return;
-  spdlog::info("[Stress]   GPU {:.2f} ms average, {:.2f} max", step.gpuAverageMillis, step.gpuMaxMillis);
+  spdlog::info("[Stress]   GPU {:.2f} ms average, {:.2f} max, passes {}", step.gpuAverageMillis, step.gpuMaxMillis, step.gpuSerialized ? "serialized" : "overlapped");
   for (size_t i = 0; i < step.passes.size() && i < 6; ++i)
     spdlog::info("[Stress]   {:7.3f} ms  {}", step.passes[i].millis, step.passes[i].path);
 }
@@ -507,6 +508,7 @@ auto StressSystem::WriteReport(const std::filesystem::path &path) const -> bool 
     if (!step.passes.empty()) {
       entry["gpuAverageMillis"] = step.gpuAverageMillis;
       entry["gpuMaxMillis"] = step.gpuMaxMillis;
+      entry["gpuPassesSerialized"] = step.gpuSerialized;
       auto &passes = entry["passes"] = nlohmann::json::array();
       for (const auto &pass : step.passes)
         passes.push_back({{"pass", pass.path}, {"millis", pass.millis}});

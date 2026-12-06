@@ -48,7 +48,9 @@ pass times, and exits 1 if the full load's p95 is over budget -- how to measure 
 so its numbers are read from the report. The graphics page's Performance choice puts the frame rate
 or the timings -- the frame time's mean, p95 and worst and the costliest profiler scopes by their
 own time on the CPU, and the GPU's frame and costliest passes (`GpuTimings`, timestamps read back a
-few frames late) -- in the corner while it runs (`EngineConfig::showTimings`). Assets are staged beside the binary and found through
+few frames late) -- in the corner while it runs (`EngineConfig::showTimings`), with the passes run
+one at a time so each one's time is its own; `--serial-passes` does that for a capture's profile or
+a stress run. Assets are staged beside the binary and found through
 `ResolvePath` against the executable's directory, never the working directory.
 
 Direct3D 12 is the only backend; without it the application stops at startup. HLSL is compiled to

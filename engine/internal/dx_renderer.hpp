@@ -283,6 +283,8 @@ public:
   auto BeginPassTiming(const RenderPass) -> void override;
   auto EndPassTiming(const RenderPass) -> void override;
 private:
+  /// @brief Waits for all the work before it, when the passes are timed one at a time.
+  auto SerializeForTiming(ID3D12GraphicsCommandList *) const -> void;
   /// @brief Two timestamps a pass, by the pass's index, and two more for the frame around them all.
   static constexpr uint32_t FRAME_TIMESTAMP = static_cast<uint32_t>(RENDER_PASS_COUNT) * 2;
   static constexpr uint32_t TIMESTAMP_SLOTS = FRAME_TIMESTAMP + 2;
@@ -298,6 +300,9 @@ private:
   /// @brief Which passes each frame in flight timed, so a pass the graph does not hold is not read
   /// as one that cost nothing.
   std::array<GpuTimings::PassMask, DX_FRAME_COUNT> timedPasses{};
+  /// @brief Whether each frame in flight ran its passes one at a time, as it was when the frame was
+  /// recorded rather than when it is read: the setting can change in between.
+  std::array<bool, DX_FRAME_COUNT> serializedFrames{};
   /// @brief Whether a frame's timestamps were resolved and are waiting to be read.
   std::array<bool, DX_FRAME_COUNT> timestampsResolved{};
   /// @brief The frame index the open frame's timestamps go to, while `timingOpen`.

@@ -34,6 +34,11 @@ never saved into it; a goal's `target` is saved as an entity index and resolved 
   Direct3D 12 writes a timestamp pair for each into one query heap, resolves them into a readback
   buffer per frame in flight, and reads a frame's once its fence has passed into the renderer's
   `GpuTimings`, which `RenderingSystem::GetGpuTimings` hands to the readout and `StressSystem`.
+  The GPU runs passes that do not depend on each other at once, and a pass's timestamps then hold
+  its neighbours' work too; only the frame's span is sure. While the Timings readout shows, or with
+  `--serial-passes`, `SetSerializedPassTiming` puts a global barrier on either side of each pass, so
+  each is timed alone at the cost of the overlap, and every reader says which kind it shows
+  (`GpuTimings::IsSerialized`).
 
 A disabled pass runs a bypass instead of leaving the graph, so nothing reads a stale image. Before
 the scene pass, `AmbientOcclusion` finds the creases in the depth prepass, and the scene pass

@@ -47,6 +47,7 @@ auto RenderingSystem::Start() -> void {
   SetRenderer(Internal(app).GetDescription().api);
   {
     const auto arguments = GetCommandLineArguments();
+    serialPassesFlag = HasFlag(arguments, SERIAL_PASSES_FLAG);
     if (const auto path = GetFlagValue(arguments, CAPTURE_FLAG))
       capturePath = *path;
     if (const auto frame = GetFlagValue(arguments, CAPTURE_FRAME_FLAG)) {
@@ -306,6 +307,7 @@ auto RenderingSystem::Update(float deltaTime) -> void {
     activeRenderer->SetLightingQuality(lightingQuality);
     activeRenderer->SetFogQuality(fogQuality);
     activeRenderer->SetFogLamps(fogLamps);
+    activeRenderer->SetSerializedPassTiming(serialPassesFlag || timingsShown);
     // From the active camera, so that switching cameras switches the view. The renderer keeps
     // reading its own member, which is now a copy of whichever camera is currently looking.
     if (const auto *camera = scene->GetActiveCamera()) {
@@ -373,7 +375,9 @@ auto RenderingSystem::Update(float deltaTime) -> void {
       // And what each pass cost the GPU over the last frames read back, in the order the graph runs
       // them: the side of the frame the scopes above cannot see.
       if (const auto *gpu = GetGpuTimings()) {
-        spdlog::info("[Profile] GPU {:.3f} ms avg, {:.3f} max", gpu->GetFrameMean(), gpu->GetFrameWorst());
+        // Overlapped unless `--serial-passes` was given, and then a pass's time is right only where
+        // the passes around it wait on it; the frame's is right either way.
+        spdlog::info("[Profile] GPU {:.3f} ms avg, {:.3f} max, passes {}", gpu->GetFrameMean(), gpu->GetFrameWorst(), gpu->IsSerialized() ? "serialized" : "overlapped (--serial-passes to time each alone)");
         const auto names = EnumTraits<RenderPass>::GetNames();
         renderGraph->ForEachPass([&](const PassID, const RenderPass pass) {
           spdlog::info("[Profile]   {} {:.3f} ms avg, {:.3f} max", names[static_cast<size_t>(pass)], gpu->GetPassMean(pass), gpu->GetPassWorst(pass));
@@ -545,6 +549,9 @@ auto RenderingSystem::GetCapabilities() const -> RendererCapabilities {
 }
 auto RenderingSystem::GetGpuTimings() const -> const GpuTimings * {
   return activeRenderer && activeRenderer->GetCapabilities().gpuTimings ? &activeRenderer->GetGpuTimings() : nullptr;
+}
+auto RenderingSystem::SetTimingsShown(const bool shown) -> void {
+  timingsShown = shown;
 }
 auto RenderingSystem::GetToneMapper() const -> ToneMapper {
   return activeRenderer ? activeRenderer->GetToneMapper() : DEFAULT_TONE_MAPPER;

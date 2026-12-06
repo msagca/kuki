@@ -5,7 +5,7 @@ using kuki::GPU_TIMING_WINDOW;
 using kuki::GpuTimings;
 using kuki::RenderPass;
 namespace {
-auto Frame(GpuTimings &timings, const float scene, const float frame, const bool inkTimed = false, const float ink = 0.f) -> void {
+auto Frame(GpuTimings &timings, const float scene, const float frame, const bool inkTimed = false, const float ink = 0.f, const bool serialized = false) -> void {
   GpuTimings::PassMillis passes{};
   GpuTimings::PassMask timed;
   passes[static_cast<size_t>(RenderPass::Scene)] = scene;
@@ -14,7 +14,7 @@ auto Frame(GpuTimings &timings, const float scene, const float frame, const bool
     passes[static_cast<size_t>(RenderPass::Ink)] = ink;
     timed.set(static_cast<size_t>(RenderPass::Ink));
   }
-  timings.Record(passes, timed, frame);
+  timings.Record(passes, timed, frame, serialized);
 }
 } // namespace
 TEST(GpuTimings, SaysNothingBeforeAFrameIsRecorded) {
@@ -56,4 +56,18 @@ TEST(GpuTimings, ForgetsFramesOlderThanTheWindow) {
   EXPECT_EQ(timings.GetRecorded(), GPU_TIMING_WINDOW + 1);
   EXPECT_FLOAT_EQ(timings.GetPassWorst(RenderPass::Scene), 1.f);
   EXPECT_FLOAT_EQ(timings.GetFrameMean(GPU_TIMING_WINDOW * 2), 2.f);
+}
+// A readout that says "serialized" over a window holding even one overlapped frame would vouch for a
+// pass time that may hold its neighbours' work: the frames just after the readout came up, read
+// back from before it did.
+TEST(GpuTimings, IsSerializedOnlyWhenEveryFrameInTheWindowWas) {
+  GpuTimings timings;
+  EXPECT_FALSE(timings.IsSerialized());
+  Frame(timings, 1.f, 1.f);
+  Frame(timings, 1.f, 1.f, false, 0.f, true);
+  Frame(timings, 1.f, 1.f, false, 0.f, true);
+  EXPECT_FALSE(timings.IsSerialized());
+  EXPECT_FALSE(timings.IsSerialized(3));
+  EXPECT_TRUE(timings.IsSerialized(2));
+  EXPECT_TRUE(timings.IsSerialized(1));
 }
