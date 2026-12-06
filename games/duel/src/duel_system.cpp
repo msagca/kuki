@@ -575,10 +575,13 @@ auto DuelSystem::DrawHud() -> void {
   // Sized against a picture a thousand and eighty high, so the bars keep their place on any window.
   const auto unit = static_cast<float>(surfaceHeight) / 1080.f;
   auto &overlay = app.GetOverlay();
-  const auto barWidth = width * .36f;
+  // A quarter of the width each, so the two take half of it between them, and held into the top
+  // corners -- as far in from the side as from the top -- with the middle left clear, where the
+  // fight is.
+  const auto barWidth = width * .25f;
   const auto barHeight = 22.f * unit;
   const auto top = 36.f * unit;
-  const auto gap = 70.f * unit;
+  const auto margin = top;
   const auto deltaTime = app.DeltaTime();
   for (auto index = 0; index < DuelSim::PLAYERS; ++index) {
     // A player's bar is what the other has landed on them, a bar's worth at a time.
@@ -588,12 +591,12 @@ auto DuelSystem::DrawHud() -> void {
     // The trail waits and then catches up slowly, which is what lets a blow's damage be read.
     trailHealth[index] = wanted > trailHealth[index] ? wanted : trailHealth[index] + (shownHealth[index] - trailHealth[index]) * std::min(1.f, 1.8f * deltaTime);
     const auto right = index == 1;
-    const auto edge = right ? width * .5f + gap * .5f : width * .5f - gap * .5f;
+    // The bar's inner end, the one towards the middle.
+    const auto edge = right ? width - margin - barWidth : margin + barWidth;
     // An anchor is a corner of the window and the offset is measured from it, so what is held by its
     // right edge is placed by how far that edge is from the window's.
     const auto frameLeft = right ? edge - 3.f * unit : edge - barWidth - 3.f * unit;
     overlay.DrawRect({frameLeft, top - 3.f * unit}, {barWidth + 6.f * unit, barHeight + 6.f * unit}, {.02f, .02f, .04f, .85f}, TextAnchor::TopLeft);
-    // Drawn from the middle outwards, as a fighting game's bars are, so they drain towards the edges.
     const auto Fill = [&](const float share, const glm::vec4 &colour) {
       const auto length = barWidth * std::clamp(share, .0f, 1.f);
       const auto start = right ? edge + barWidth - length : edge - barWidth;
