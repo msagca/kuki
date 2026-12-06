@@ -42,12 +42,13 @@ what a build draws (the `capture` skill). `--record <file.mp4>` pipes `--record-
 frames to an `ffmpeg` on the `PATH`, each frame one tick, and quits -- how to see what moves; never
 linked or shipped, and without it the run exits 1. `<Game> --stress <load>` (`draws`, `rigs`, `lights`,
 `particles`, `all`; `--stress-scale`, `--stress-budget`, `--stress-report <file.json>`) ramps a load
-up in front of the camera with vsync off, logs each step's frame times and costliest scopes, and
-exits 1 if the full load's p95 is over budget -- how to measure what a change costs
-(`StressSystem`, which every game lists before `RenderingSystem`). The
-graphics page's Performance choice puts the frame rate or the timings -- the frame time's mean, p95
-and worst, and the costliest profiler scopes by their own time, all CPU -- in the corner while it
-runs (`EngineConfig::showTimings`). Assets are staged beside the binary and found through
+up in front of the camera with vsync off, logs each step's frame times, costliest scopes and GPU
+pass times, and exits 1 if the full load's p95 is over budget -- how to measure what a change costs
+(`StressSystem`, which every game lists before `RenderingSystem`); a Release game has no console,
+so its numbers are read from the report. The graphics page's Performance choice puts the frame rate
+or the timings -- the frame time's mean, p95 and worst and the costliest profiler scopes by their
+own time on the CPU, and the GPU's frame and costliest passes (`GpuTimings`, timestamps read back a
+few frames late) -- in the corner while it runs (`EngineConfig::showTimings`). Assets are staged beside the binary and found through
 `ResolvePath` against the executable's directory, never the working directory.
 
 Direct3D 12 is the only backend; without it the application stops at startup. HLSL is compiled to

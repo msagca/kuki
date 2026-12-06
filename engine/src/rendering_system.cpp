@@ -13,6 +13,7 @@
 #include <dx_renderer.hpp>
 #endif
 #include <engine_config.hpp>
+#include <enum_traits.hpp>
 #include <id.hpp>
 #include <light.hpp>
 #include <light_limits.hpp>
@@ -35,8 +36,8 @@
 #include <texture_asset.hpp>
 #include <transform.hpp>
 #include <utility>
-#include <video_recorder.hpp>
 #include <vector>
+#include <video_recorder.hpp>
 namespace kuki {
 RenderingSystem::RenderingSystem(Application &app)
   : System(std::in_place_type<RenderingSystem>, app) {}
@@ -370,6 +371,15 @@ auto RenderingSystem::Update(float deltaTime) -> void {
       };
       for (const auto root : profiler.GetRoots())
         Report(root, Report);
+      // And what each pass cost the GPU over the last frames read back, in the order the graph runs
+      // them: the side of the frame the scopes above cannot see.
+      if (const auto *gpu = GetGpuTimings()) {
+        spdlog::info("[Profile] GPU {:.3f} ms avg, {:.3f} max", gpu->GetFrameMean(), gpu->GetFrameWorst());
+        const auto names = EnumTraits<RenderPass>::GetNames();
+        renderGraph->ForEachPass([&](const PassID, const RenderPass pass) {
+          spdlog::info("[Profile]   {} {:.3f} ms avg, {:.3f} max", names[static_cast<size_t>(pass)], gpu->GetPassMean(pass), gpu->GetPassWorst(pass));
+        });
+      }
       Internal(app).Quit();
     }
   }
@@ -523,6 +533,9 @@ auto RenderingSystem::SetIndirectLighting(const IndirectLighting &settings) -> v
 }
 auto RenderingSystem::GetCapabilities() const -> RendererCapabilities {
   return activeRenderer ? activeRenderer->GetCapabilities() : RendererCapabilities{};
+}
+auto RenderingSystem::GetGpuTimings() const -> const GpuTimings * {
+  return activeRenderer && activeRenderer->GetCapabilities().gpuTimings ? &activeRenderer->GetGpuTimings() : nullptr;
 }
 auto RenderingSystem::GetToneMapper() const -> ToneMapper {
   return activeRenderer ? activeRenderer->GetToneMapper() : DEFAULT_TONE_MAPPER;

@@ -3,9 +3,11 @@
 #include <application_internal.hpp>
 #include <cmath>
 #include <engine_archetypes.hpp>
+#include <enum_traits.hpp>
 #include <fstream>
 #include <glm/ext/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
+#include <gpu_timings.hpp>
 #include <graphics_context.hpp>
 #include <light.hpp>
 #include <light_type.hpp>
@@ -20,6 +22,8 @@
 #include <pool.hpp>
 #include <profiler.hpp>
 #include <random.hpp>
+#include <render_pass.hpp>
+#include <rendering_system.hpp>
 #include <scene.hpp>
 #include <spdlog/spdlog.h>
 #include <stress_system.hpp>
@@ -47,6 +51,11 @@ namespace {
   /// @brief The share of a step's frame a scope must take to be reported, and how many are.
   constexpr auto SCOPE_THRESHOLD_MILLIS = .05;
   constexpr auto REPORTED_SCOPES = 12u;
+  /// @brief The GPU's pass times, or null where nothing times them.
+  auto GpuTimingsOf(Application &app) -> const GpuTimings * {
+    const auto *rendering = Internal(app).GetRenderingSystem();
+    return rendering ? rendering->GetGpuTimings() : nullptr;
+  }
   /// @brief A colour of the rainbow, `hue` from 0 to 1, for telling apart what is otherwise the same.
   auto Hue(const float hue) -> glm::vec3 {
     const auto Channel = [&](const float offset) {
@@ -224,6 +233,8 @@ auto StressSystem::Update(const float deltaTime) -> void {
       scopeTotals.resize(nodes.size());
       for (size_t i = 0; i < nodes.size(); ++i)
         scopeTotals[i] = nodes[i].totalMillis;
+      if (const auto *gpu = GpuTimingsOf(app))
+        gpuRecorded = gpu->GetRecorded();
       phase = StressPhase::Measuring;
       phaseFrames = 0;
     }
@@ -392,6 +403,18 @@ auto StressSystem::EndStep() -> void {
   std::ranges::sort(step.scopes, std::greater{}, &StressScope::millis);
   if (step.scopes.size() > REPORTED_SCOPES)
     step.scopes.resize(REPORTED_SCOPES);
+  // The GPU's, over the frames read back since measuring began: as many as the step's, a few frames
+  // later, which fall in the settling of the next step or after the run and are of the same load.
+  if (const auto *gpu = GpuTimingsOf(app); gpu && gpu->GetRecorded() > gpuRecorded) {
+    const auto frames = static_cast<size_t>(std::min<uint64_t>(gpu->GetRecorded() - gpuRecorded, GPU_TIMING_WINDOW));
+    step.gpuAverageMillis = gpu->GetFrameMean(frames);
+    step.gpuMaxMillis = gpu->GetFrameWorst(frames);
+    const auto names = EnumTraits<RenderPass>::GetNames();
+    for (size_t pass = 0; pass < RENDER_PASS_COUNT; ++pass)
+      if (const auto millis = gpu->GetPassMean(static_cast<RenderPass>(pass), frames); millis >= SCOPE_THRESHOLD_MILLIS)
+        step.passes.push_back({names[pass], millis});
+    std::ranges::sort(step.passes, std::greater{}, &StressScope::millis);
+  }
   LogStep(step);
   steps.push_back(std::move(step));
   if (++stepIndex < STRESS_STEPS)
@@ -404,6 +427,11 @@ auto StressSystem::LogStep(const StressStep &step) const -> void {
   spdlog::info("[Stress] Step {}/{}: {} instances in {} pools, {} rigs, {} lights, {} emitters -- {:.2f} ms average, {:.2f} p95, {:.2f} max: {}", steps.size() + 1, STRESS_STEPS, l.instances, l.pools, l.rigs, l.lights, l.emitters, step.averageMillis, step.p95Millis, step.maxMillis, step.withinBudget ? "within budget" : "OVER BUDGET");
   for (size_t i = 0; i < step.scopes.size() && i < 6; ++i)
     spdlog::info("[Stress]   {:7.3f} ms  {}", step.scopes[i].millis, step.scopes[i].path);
+  if (step.passes.empty())
+    return;
+  spdlog::info("[Stress]   GPU {:.2f} ms average, {:.2f} max", step.gpuAverageMillis, step.gpuMaxMillis);
+  for (size_t i = 0; i < step.passes.size() && i < 6; ++i)
+    spdlog::info("[Stress]   {:7.3f} ms  {}", step.passes[i].millis, step.passes[i].path);
 }
 auto StressSystem::EndRun() -> void {
   passed = steps.size() == STRESS_STEPS && steps.back().withinBudget;
@@ -476,6 +504,13 @@ auto StressSystem::WriteReport(const std::filesystem::path &path) const -> bool 
     auto &scopes = entry["scopes"] = nlohmann::json::array();
     for (const auto &scope : step.scopes)
       scopes.push_back({{"path", scope.path}, {"millis", scope.millis}});
+    if (!step.passes.empty()) {
+      entry["gpuAverageMillis"] = step.gpuAverageMillis;
+      entry["gpuMaxMillis"] = step.gpuMaxMillis;
+      auto &passes = entry["passes"] = nlohmann::json::array();
+      for (const auto &pass : step.passes)
+        passes.push_back({{"pass", pass.path}, {"millis", pass.millis}});
+    }
   }
   std::ofstream file(path);
   if (!file)

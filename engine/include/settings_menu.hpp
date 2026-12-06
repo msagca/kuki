@@ -237,6 +237,15 @@ private:
   /// @brief The lines as last worked out: the frame's, then a name and a time for each scope.
   std::string frameLine;
   std::array<std::pair<std::string, std::string>, TIMING_SCOPES> scopeLines;
+  /// @brief The passes the GPU block lists, costliest first.
+  static constexpr size_t TIMING_PASSES = 6;
+  /// @brief How many frames of GPU times had been read back when the lines were last worked out, so
+  /// the next lines speak of the frames since, as the CPU's do.
+  uint64_t gpuRecorded{};
+  /// @brief The GPU's lines, empty where the backend cannot time its passes: the frame's, then a
+  /// name and a time for each pass.
+  std::string gpuLine;
+  std::array<std::pair<std::string, std::string>, TIMING_PASSES> passLines;
   /// @brief Adds the last frame to the sums, works the lines out again when due, and draws them.
   auto DrawTimings(const float, const float) -> void;
 };

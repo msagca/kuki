@@ -5,15 +5,18 @@
 #include <cmath>
 #include <command_line.hpp>
 #include <engine_config.hpp>
+#include <enum_traits.hpp>
 #include <format>
-#include <profiler.hpp>
+#include <functional>
 #include <glm/common.hpp>
 #include <glm/exponential.hpp>
+#include <gpu_timings.hpp>
 #include <graphics_context.hpp>
 #include <input_manager.hpp>
 #include <netplay.hpp>
 #include <network_system.hpp>
 #include <overlay.hpp>
+#include <profiler.hpp>
 #include <render_pass.hpp>
 #include <rendering_system.hpp>
 #include <settings_menu.hpp>
@@ -380,6 +383,23 @@ auto SettingsMenu::DrawTimings(const float deltaTime, const float unit) -> void 
       scopeLines[line] = line < found ? std::pair{nodes[best[line]].name, std::format("{:.2f} ms", scopeOwnMillis[best[line]] / frames)} : std::pair{std::string{}, std::string{}};
     std::ranges::fill(scopeOwnMillis, .0);
     timingFrames = 0;
+    // The GPU's, over the frames read back since the last time: those are some frames behind the
+    // CPU's, by as many as the backend keeps in flight, which at two refreshes a second nobody sees.
+    gpuLine.clear();
+    std::ranges::fill(passLines, std::pair{std::string{}, std::string{}});
+    const auto *rendering = app.GetRenderingSystem();
+    if (const auto *gpu = rendering ? rendering->GetGpuTimings() : nullptr; gpu && gpu->GetRecorded() > gpuRecorded) {
+      const auto frames = static_cast<size_t>(std::min<uint64_t>(gpu->GetRecorded() - gpuRecorded, GPU_TIMING_WINDOW));
+      gpuRecorded = gpu->GetRecorded();
+      gpuLine = std::format("GPU   {:.2f} ms   worst {:.2f}", gpu->GetFrameMean(frames), gpu->GetFrameWorst(frames));
+      std::array<std::pair<float, size_t>, RENDER_PASS_COUNT> passes{};
+      for (size_t pass = 0; pass < RENDER_PASS_COUNT; ++pass)
+        passes[pass] = {gpu->GetPassMean(static_cast<RenderPass>(pass), frames), pass};
+      std::ranges::sort(passes, std::greater{});
+      const auto names = EnumTraits<RenderPass>::GetNames();
+      for (size_t line = 0; line < TIMING_PASSES && line < passes.size() && passes[line].first > .0f; ++line)
+        passLines[line] = {std::string(names[passes[line].second]), std::format("{:.2f} ms", passes[line].first)};
+    }
   }
   // Top right, where the frame rate is, in two columns: the times right-aligned to the edge and the
   // names right-aligned against them. Faint, since they are read when looked for and not otherwise.
@@ -391,6 +411,18 @@ auto SettingsMenu::DrawTimings(const float deltaTime, const float unit) -> void 
   overlay.DrawText(frameLine, {right, y}, 20.f * unit, {1.f, 1.f, 1.f, .7f}, TextAnchor::TopRight);
   y += 30.f * unit;
   for (const auto &[name, time] : scopeLines) {
+    if (name.empty())
+      break;
+    overlay.DrawText(time, {right, y}, size, {1.f, 1.f, 1.f, .7f}, TextAnchor::TopRight);
+    overlay.DrawText(name, {names, y}, size, {1.f, 1.f, 1.f, .5f}, TextAnchor::TopRight);
+    y += 24.f * unit;
+  }
+  if (gpuLine.empty())
+    return;
+  y += 12.f * unit;
+  overlay.DrawText(gpuLine, {right, y}, 20.f * unit, {1.f, 1.f, 1.f, .7f}, TextAnchor::TopRight);
+  y += 30.f * unit;
+  for (const auto &[name, time] : passLines) {
     if (name.empty())
       break;
     overlay.DrawText(time, {right, y}, size, {1.f, 1.f, 1.f, .7f}, TextAnchor::TopRight);

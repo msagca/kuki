@@ -6,16 +6,17 @@
 #include <debug_view.hpp>
 #include <desktop_size.hpp>
 #include <filesystem>
+#include <gpu_timings.hpp>
+#include <indirect_lighting.hpp>
 #include <kuki_engine_export.h>
 #include <lighting_quality.hpp>
-#include <indirect_lighting.hpp>
 #include <material_type.hpp>
 #include <memory>
 #include <optional>
 #include <pool_policy.hpp>
 #include <render_graph.hpp>
-#include <render_pass.hpp>
 #include <render_graph_builder.hpp>
+#include <render_pass.hpp>
 #include <renderer.hpp>
 #include <rendering_api.hpp>
 #include <shader_asset.hpp>
@@ -108,6 +109,9 @@ public:
   auto SetUploadBudget(const size_t) -> void;
   /// @brief What the active backend can do, or none of it when there is no renderer yet.
   auto GetCapabilities() const -> RendererCapabilities;
+  /// @brief What each render pass cost the GPU, or null where there is no renderer or it cannot
+  /// time its passes (`RendererCapabilities::gpuTimings`).
+  auto GetGpuTimings() const -> const GpuTimings *;
   auto SetRenderer(const RenderingAPI = RenderingAPI::DirectX) -> void;
   /// @brief Requests a render resolution, reallocating only once the request stops moving.
   ///

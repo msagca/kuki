@@ -92,12 +92,16 @@ auto RenderGraph::Execute(Renderer &renderer) -> void {
   ForEachTarget([&](const std::string &name, const TargetDescription &desc) {
     renderer.CreateTarget(desc, name);
   });
+  renderer.BeginFrameTiming();
   ForEachPass([&](const PassID id, const RenderPass pass) {
     KUKI_PROFILE_SCOPE(EnumTraits<RenderPass>::GetNames()[static_cast<size_t>(pass)]);
     auto inputs = GetInputs(id);
     auto outputs = GetOutputs(id);
+    renderer.BeginPassTiming(pass);
     renderer.ExecutePass(pass, inputs, outputs);
+    renderer.EndPassTiming(pass);
   });
+  renderer.EndFrameTiming();
 }
 auto RenderGraph::GetFinalOutputName() -> std::string {
   if (graphFlat.empty())

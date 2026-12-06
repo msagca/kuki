@@ -7,6 +7,7 @@
 #include <bounding_box.hpp>
 #include <camera.hpp>
 #include <cctype>
+#include <cstring>
 #include <depth_of_field.hpp>
 #include <dx_context.hpp>
 #include <dx_format.hpp>
@@ -3421,7 +3422,117 @@ auto DXRenderer::GetCapabilities() const -> RendererCapabilities {
   // The debug views are not conditional on the same thing. They are branches in `scene.hlsl`, which
   // compiles and runs whatever the hardware can trace, and a field that never filled is worth
   // looking at through them more than a full one is.
-  return {.probeVolume = traces, .lightingDebugViews = true, .proceduralSky = true, .volumetrics = true, .particles = true, .stylization = true, .wind = true, .ambientOcclusion = true, .depthOfField = true};
+  return {.probeVolume = traces, .lightingDebugViews = true, .proceduralSky = true, .volumetrics = true, .particles = true, .stylization = true, .wind = true, .ambientOcclusion = true, .depthOfField = true, .gpuTimings = context != nullptr};
+}
+auto DXRenderer::EnsureTimestamps() -> bool {
+  if (timestampHeap && timestampReadback)
+    return true;
+  if (timestampsFailed)
+    return false;
+  auto *context = GetContext();
+  auto *device = context ? context->GetDevice() : nullptr;
+  if (!device)
+    return false;
+  timestampsFailed = true;
+  if (DXFailed(context->GetCommandQueue()->GetTimestampFrequency(&timestampFrequency), "GetTimestampFrequency") || timestampFrequency == 0)
+    return false;
+  D3D12_QUERY_HEAP_DESC heapDesc{};
+  heapDesc.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
+  heapDesc.Count = TIMESTAMP_SLOTS;
+  if (DXFailed(device->CreateQueryHeap(&heapDesc, IID_PPV_ARGS(&timestampHeap)), "CreateQueryHeap for the pass timestamps"))
+    return false;
+  const auto readbackHeap = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_READBACK);
+  const auto bufferDesc = CD3DX12_RESOURCE_DESC::Buffer(sizeof(uint64_t) * TIMESTAMP_SLOTS * DX_FRAME_COUNT);
+  if (DXFailed(device->CreateCommittedResource(&readbackHeap, D3D12_HEAP_FLAG_NONE, &bufferDesc, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&timestampReadback)), "CreateCommittedResource for the pass timestamps")) {
+    timestampHeap.Reset();
+    return false;
+  }
+  timestampReadback->SetName(L"Pass timestamps");
+  timestampsResolved.fill(false);
+  timestampsFailed = false;
+  return true;
+}
+auto DXRenderer::ReadTimestamps(const uint32_t frame) -> void {
+  std::array<uint64_t, TIMESTAMP_SLOTS> ticks{};
+  const auto offset = sizeof(uint64_t) * TIMESTAMP_SLOTS * frame;
+  const D3D12_RANGE readRange{offset, offset + sizeof(ticks)};
+  void *mapped = nullptr;
+  if (DXFailed(timestampReadback->Map(0, &readRange, &mapped), "Map the pass timestamps"))
+    return;
+  std::memcpy(ticks.data(), static_cast<const uint8_t *>(mapped) + offset, sizeof(ticks));
+  const D3D12_RANGE noWrite{0, 0};
+  timestampReadback->Unmap(0, &noWrite);
+  const auto toMillis = 1000. / static_cast<double>(timestampFrequency);
+  // A pair the counter ran backwards across -- the GPU's clock can be reset by a power state change
+  // between two timestamps -- is read as nought rather than as a wrapped-around eternity.
+  const auto Span = [&](const uint32_t begin) {
+    return ticks[begin + 1] >= ticks[begin] ? static_cast<float>(static_cast<double>(ticks[begin + 1] - ticks[begin]) * toMillis) : .0f;
+  };
+  GpuTimings::PassMillis passes{};
+  const auto &timed = timedPasses[frame];
+  for (size_t pass = 0; pass < RENDER_PASS_COUNT; ++pass)
+    if (timed[pass])
+      passes[pass] = Span(static_cast<uint32_t>(pass) * 2);
+  gpuTimings.Record(passes, timed, Span(FRAME_TIMESTAMP));
+}
+auto DXRenderer::BeginFrameTiming() -> void {
+  timingOpen = false;
+  auto *context = GetContext();
+  auto *commandList = context ? context->GetCommandList() : nullptr;
+  if (!commandList || !EnsureTimestamps())
+    return;
+  const auto frame = context->GetFrameIndex() % DX_FRAME_COUNT;
+  if (timestampsResolved[frame]) {
+    timestampsResolved[frame] = false;
+    ReadTimestamps(frame);
+  }
+  timedPasses[frame].reset();
+  timingFrame = frame;
+  timingOpen = true;
+  commandList->EndQuery(timestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, FRAME_TIMESTAMP);
+}
+auto DXRenderer::BeginPassTiming(const RenderPass pass) -> void {
+  if (!timingOpen)
+    return;
+  if (auto *commandList = GetContext()->GetCommandList())
+    commandList->EndQuery(timestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, static_cast<uint32_t>(pass) * 2);
+}
+auto DXRenderer::EndPassTiming(const RenderPass pass) -> void {
+  if (!timingOpen)
+    return;
+  if (auto *commandList = GetContext()->GetCommandList()) {
+    commandList->EndQuery(timestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, static_cast<uint32_t>(pass) * 2 + 1);
+    timedPasses[timingFrame].set(static_cast<size_t>(pass));
+  }
+}
+auto DXRenderer::EndFrameTiming() -> void {
+  if (!timingOpen)
+    return;
+  timingOpen = false;
+  auto *commandList = GetContext()->GetCommandList();
+  if (!commandList)
+    return;
+  commandList->EndQuery(timestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, FRAME_TIMESTAMP + 1);
+  // Only what was written: resolving a timestamp no `EndQuery` wrote is undefined, so the passes go
+  // in runs of neighbours that were timed, and a pass the graph does not hold is skipped.
+  const auto base = sizeof(uint64_t) * TIMESTAMP_SLOTS * timingFrame;
+  const auto Resolve = [&](const uint32_t first, const uint32_t count) {
+    commandList->ResolveQueryData(timestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, first, count, timestampReadback.Get(), base + sizeof(uint64_t) * first);
+  };
+  const auto &timed = timedPasses[timingFrame];
+  for (size_t pass = 0; pass < RENDER_PASS_COUNT;) {
+    if (!timed[pass]) {
+      ++pass;
+      continue;
+    }
+    auto end = pass;
+    while (end < RENDER_PASS_COUNT && timed[end])
+      ++end;
+    Resolve(static_cast<uint32_t>(pass) * 2, static_cast<uint32_t>(end - pass) * 2);
+    pass = end;
+  }
+  Resolve(FRAME_TIMESTAMP, 2);
+  timestampsResolved[timingFrame] = true;
 }
 auto DXRenderer::TraceProbes(std::span<std::string>, std::span<std::string>) -> void {
   auto context = GetContext();
@@ -4030,6 +4141,11 @@ auto DXRenderer::Clear() -> void {
   pickReadbackBuffer.Reset();
   targetReadbackBuffer.Reset();
   targetReadbackSize = 0;
+  timestampHeap.Reset();
+  timestampReadback.Reset();
+  timestampsResolved.fill(false);
+  timestampsFailed = false;
+  timingOpen = false;
   // Everything from here down runs with the GPU idle: `ReleaseAllTargets` above flushes the command
   // list and waits. That is what lets these descriptors go straight back to the heap instead of on
   // to the retirement queue, which is drained by `Reset` -- a call a backend being torn down is
