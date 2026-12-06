@@ -29,15 +29,34 @@ class GpuTimings {
 public:
   using PassMillis = std::array<float, RENDER_PASS_COUNT>;
   using PassMask = std::bitset<RENDER_PASS_COUNT>;
-  /// @brief Adds a frame: each pass's milliseconds, which passes were timed at all, and the span from
-  /// the first pass's start to the last one's end.
+  /// @brief Adds a frame: each pass's milliseconds, which passes were timed at all, the span from the
+  /// first pass's start to the last one's end, and whether the passes were serialized for it.
   ///
   /// A pass the graph does not hold, or that was not timed, is left out of its mean rather than
   /// counted as free. A pass that ran its bypass was timed, as what it ran.
-  auto Record(const PassMillis &passes, const PassMask &timed, const float frame) -> void {
-    window[next] = {passes, timed, frame};
+  auto Record(const PassMillis &passes, const PassMask &timed, const float frame, const bool serialized = false) -> void {
+    window[next] = {passes, timed, frame, serialized};
     next = (next + 1) % GPU_TIMING_WINDOW;
     ++recorded;
+  }
+  /// @brief Whether every one of the last `frames` frames ran its passes one at a time
+  /// (`Renderer::SetSerializedPassTiming`), so that each pass's time is its own work.
+  ///
+  /// Otherwise a pass's reading is right only where the passes around it wait on it. The GPU is free
+  /// to run two passes at once where no barrier lies between them, and the work it overlaps lands in
+  /// whichever pass's timestamps happen to bracket it: in the duel's alley, while its meshes were
+  /// still read across PCIe, emptying the sun's shadow pass took its reading to nought and raised the
+  /// spot shadow pass's from 1.5 to 3.2 ms with no more work done. The frame's span is right either
+  /// way. A reader says which kind it shows.
+  /// False before any frame is recorded, and for a window that mixes the two.
+  auto IsSerialized(const size_t frames = GPU_TIMING_WINDOW) const -> bool {
+    auto all = true;
+    auto any = false;
+    Visit(frames, [&](const Entry &entry) {
+      all = all && entry.serialized;
+      any = true;
+    });
+    return any && all;
   }
   /// @brief How many frames have been recorded, ever: a reader that notes it and asks again later
   /// knows how many frames came in between.
@@ -83,6 +102,7 @@ private:
     PassMillis passes{};
     PassMask timed;
     float frame{};
+    bool serialized{};
   };
   std::array<Entry, GPU_TIMING_WINDOW> window{};
   size_t next{};

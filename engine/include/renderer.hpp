@@ -153,6 +153,19 @@ public:
   /// stands in for it.
   virtual auto BeginPassTiming(const RenderPass) -> void {}
   virtual auto EndPassTiming(const RenderPass) -> void {}
+  /// @brief Whether the passes run one at a time while they are timed, a barrier on either side of
+  /// each, so that a pass's timestamps bracket its own work and no one else's.
+  ///
+  /// Off for a frame nobody is reading pass by pass: the barriers take away whatever overlap the GPU
+  /// found between passes that do not depend on each other, and that costs the frame. On for the
+  /// Timings readout and `--serial-passes`, where a pass's own cost is the question; the frame then
+  /// takes longer than it would, and says so (`GpuTimings::IsSerialized`).
+  auto SetSerializedPassTiming(const bool serialized) -> void {
+    serializedPassTiming = serialized;
+  }
+  auto IsSerializedPassTiming() const -> bool {
+    return serializedPassTiming;
+  }
   /// @brief What each pass cost the GPU over the frames read back so far. Empty where the backend
   /// cannot time passes.
   auto GetGpuTimings() const -> const GpuTimings & {
@@ -264,6 +277,7 @@ protected:
   ProbeDebugView probeDebugView{};
   IndirectLighting indirect{};
   GpuTimings gpuTimings;
+  bool serializedPassTiming{};
   std::array<bool, RENDER_PASS_COUNT> passEnabled{[] {
     std::array<bool, RENDER_PASS_COUNT> all{};
     all.fill(true);

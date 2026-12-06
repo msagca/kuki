@@ -246,6 +246,7 @@ auto SettingsMenu::ApplyGraphics() -> void {
     rendering->SetPassEnabled(RenderPass::BlurEffect, graphics.bloom);
     rendering->SetPassEnabled(RenderPass::PlanarReflection, graphics.reflections);
     rendering->SetLightingQuality(graphics.lighting);
+    rendering->SetTimingsShown(graphics.showTimings);
     if (rendering->GetCapabilities().volumetrics) {
       rendering->SetPassEnabled(RenderPass::VolumetricFog, graphics.volumetrics);
       rendering->SetPassEnabled(RenderPass::VolumetricScatter, graphics.volumetrics);
@@ -338,6 +339,8 @@ auto SettingsMenu::AddGraphicsEntries() -> void {
                                                                                                                                          : size_t{0}; }, [this](const size_t index) {
     graphics.showFrameRate = index == 1;
     graphics.showTimings = index == 2;
+    if (auto *rendering = app.GetRenderingSystem(); rendering)
+      rendering->SetTimingsShown(graphics.showTimings);
     SaveGraphics(); });
 }
 auto SettingsMenu::DrawTimings(const float deltaTime, const float unit) -> void {
@@ -403,7 +406,10 @@ auto SettingsMenu::DrawTimings(const float deltaTime, const float unit) -> void 
     if (const auto *gpu = rendering ? rendering->GetGpuTimings() : nullptr; gpu && gpu->GetRecorded() > gpuRecorded) {
       const auto frames = static_cast<size_t>(std::min<uint64_t>(gpu->GetRecorded() - gpuRecorded, GPU_TIMING_WINDOW));
       gpuRecorded = gpu->GetRecorded();
-      gpuLine = std::format("GPU   {:.2f} ms   worst {:.2f}", gpu->GetFrameMean(frames), gpu->GetFrameWorst(frames));
+      // Says which kind of time the passes below are: one at a time, each its own work, as they are
+      // once this readout has been up for a few frames; or overlapped, in the frames read back from
+      // before it was, where a pass's time can hold its neighbours' work.
+      gpuLine = std::format("GPU   {:.2f} ms   worst {:.2f}   {}", gpu->GetFrameMean(frames), gpu->GetFrameWorst(frames), gpu->IsSerialized(frames) ? "serialized" : "overlapped");
       std::array<std::pair<float, size_t>, RENDER_PASS_COUNT> passes{};
       for (size_t pass = 0; pass < RENDER_PASS_COUNT; ++pass)
         passes[pass] = {gpu->GetPassMean(static_cast<RenderPass>(pass), frames), pass};

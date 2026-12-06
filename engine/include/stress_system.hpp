@@ -81,6 +81,10 @@ struct StressStep {
   float gpuAverageMillis{};
   float gpuMaxMillis{};
   std::vector<StressScope> passes;
+  /// @brief Whether the passes ran one at a time (`--serial-passes`), so each pass's time is its own
+  /// work; otherwise a pass's time can hold its neighbours', and only the frame's is sure. See
+  /// `GpuTimings::IsSerialized`.
+  bool gpuSerialized{};
 };
 /// @brief Where a ramp has got to.
 enum class StressPhase : uint8_t {

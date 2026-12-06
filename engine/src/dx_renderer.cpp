@@ -3617,7 +3617,7 @@ auto DXRenderer::ReadTimestamps(const uint32_t frame) -> void {
   for (size_t pass = 0; pass < RENDER_PASS_COUNT; ++pass)
     if (timed[pass])
       passes[pass] = Span(static_cast<uint32_t>(pass) * 2);
-  gpuTimings.Record(passes, timed, Span(FRAME_TIMESTAMP));
+  gpuTimings.Record(passes, timed, Span(FRAME_TIMESTAMP), serializedFrames[frame]);
 }
 auto DXRenderer::BeginFrameTiming() -> void {
   timingOpen = false;
@@ -3631,20 +3631,36 @@ auto DXRenderer::BeginFrameTiming() -> void {
     ReadTimestamps(frame);
   }
   timedPasses[frame].reset();
+  serializedFrames[frame] = IsSerializedPassTiming();
   timingFrame = frame;
   timingOpen = true;
   commandList->EndQuery(timestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, FRAME_TIMESTAMP);
 }
+auto DXRenderer::SerializeForTiming(ID3D12GraphicsCommandList *commandList) const -> void {
+  // A global UAV barrier, which the drivers carry out by waiting for everything before it to finish.
+  // On the far side of the end timestamp it would be too late: that timestamp is written when the
+  // GPU reaches it, which can be before the pass's last draws have finished. On the near side of the
+  // begin timestamp it keeps the pass before, or what was recorded before the graph (the upload of
+  // the scene), out of this pass's span. Back to back between two passes, the second finds the queue
+  // empty and costs next to nothing.
+  if (!IsSerializedPassTiming())
+    return;
+  const auto barrier = CD3DX12_RESOURCE_BARRIER::UAV(nullptr);
+  commandList->ResourceBarrier(1, &barrier);
+}
 auto DXRenderer::BeginPassTiming(const RenderPass pass) -> void {
   if (!timingOpen)
     return;
-  if (auto *commandList = GetContext()->GetCommandList())
+  if (auto *commandList = GetContext()->GetCommandList()) {
+    SerializeForTiming(commandList);
     commandList->EndQuery(timestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, static_cast<uint32_t>(pass) * 2);
+  }
 }
 auto DXRenderer::EndPassTiming(const RenderPass pass) -> void {
   if (!timingOpen)
     return;
   if (auto *commandList = GetContext()->GetCommandList()) {
+    SerializeForTiming(commandList);
     commandList->EndQuery(timestampHeap.Get(), D3D12_QUERY_TYPE_TIMESTAMP, static_cast<uint32_t>(pass) * 2 + 1);
     timedPasses[timingFrame].set(static_cast<size_t>(pass));
   }

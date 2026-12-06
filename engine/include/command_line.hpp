@@ -82,7 +82,12 @@ inline constexpr Flag RECORD_FRAMES_FLAG{"--record-frames", FlagKind::Value, "<c
 /// @brief Starts with the settings menu open on a page, which is how a capture shows it: nobody is
 /// there to press Escape.
 inline constexpr Flag SETTINGS_FLAG{"--settings", FlagKind::Value, "<page>", "start with the settings open on a page: game, graphics or controls"};
-inline constexpr std::array ENGINE_FLAGS{HELP_FLAG, CAPTURE_FLAG, CAPTURE_FRAME_FLAG, RECORD_FLAG, RECORD_FRAMES_FLAG, SETTINGS_FLAG};
+/// @brief Runs the render passes one at a time, so that each pass's GPU time -- in the profile a
+/// capture or a recording logs, and in a `--stress` report -- is its own work and not the overlapping
+/// work of its neighbours. The frame takes longer for it, so a stress run's budget is judged on a
+/// slower frame than a player gets.
+inline constexpr Flag SERIAL_PASSES_FLAG{"--serial-passes", FlagKind::Switch, "", "run the render passes one at a time, so each pass's GPU time is its own (slower)"};
+inline constexpr std::array ENGINE_FLAGS{HELP_FLAG, CAPTURE_FLAG, CAPTURE_FRAME_FLAG, RECORD_FLAG, RECORD_FRAMES_FLAG, SETTINGS_FLAG, SERIAL_PASSES_FLAG};
 /// @brief Whether a flag was given.
 KUKI_ENGINE_API auto HasFlag(const std::span<const std::string>, const Flag &) -> bool;
 /// @brief What follows a flag, if it was given with something after it.

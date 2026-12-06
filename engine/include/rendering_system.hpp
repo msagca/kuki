@@ -117,6 +117,10 @@ public:
   /// @brief What each render pass cost the GPU, or null where there is no renderer or it cannot
   /// time its passes (`RendererCapabilities::gpuTimings`).
   auto GetGpuTimings() const -> const GpuTimings *;
+  /// @brief Whether a reader is looking at the GPU's time pass by pass -- the Timings readout -- so
+  /// the passes run one at a time and each pass's time is its own (`Renderer::SetSerializedPassTiming`).
+  /// `--serial-passes` does the same for a run with nobody at the screen.
+  auto SetTimingsShown(const bool) -> void;
   auto SetRenderer(const RenderingAPI = RenderingAPI::DirectX) -> void;
   /// @brief Requests a render resolution, reallocating only once the request stops moving.
   ///
@@ -144,6 +148,10 @@ private:
   LightingQuality lightingQuality{LightingQuality::High};
   FogQuality fogQuality{FogQuality::Medium};
   bool fogLamps{true};
+  /// @brief Whether the passes run one at a time, for `--serial-passes` or while the Timings readout
+  /// shows. See `Renderer::SetSerializedPassTiming`.
+  bool serialPassesFlag{};
+  bool timingsShown{};
   size_t fps{};
   size_t frameCounter{};
   size_t pendingSinceFrame{};
