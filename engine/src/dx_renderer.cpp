@@ -944,6 +944,10 @@ auto DXRenderer::BlitOrResolve(std::span<std::string> inputs, std::span<std::str
     ClearOutputs(outputs);
     return;
   }
+  // A pass that draws over its input in place (`RenderGraph::AddInPlace`) has the picture where it
+  // wants it already, so its copy, and the copy of its bypass, is nothing.
+  if (inputs[0] == outputs[0])
+    return;
   auto *commandList = context->GetCommandList();
   auto sourceIt = nameToTarget.find(inputs[0]);
   auto destinationIt = nameToTarget.find(outputs[0]);
@@ -1738,9 +1742,9 @@ auto DXRenderer::ApplyVolumetricFog(std::span<std::string> inputs, std::span<std
   RetireDescriptorRange(block, VOLUMETRIC_SRV_SLOTS);
 }
 auto DXRenderer::DrawParticles(std::span<std::string> inputs, std::span<std::string> outputs) -> void {
-  // The picture through first, whatever follows. The graph gives this pass an output of its own,
-  // so everything below is drawn onto a copy -- and every early return below leaves that copy
-  // standing, which is exactly what a scene with no emitters in it should hand on.
+  // The picture through first, whatever follows -- which is nothing, since the graph has this pass
+  // draw over its input in place, and is here for a graph that does not. Every early return below
+  // leaves the picture standing, which is exactly what a scene with no emitters in it should hand on.
   BypassCopy(inputs, outputs);
   auto context = GetContext();
   auto scene = Internal(app).GetScene();
@@ -3990,8 +3994,9 @@ auto DXRenderer::ApplyBrightPassFilter(std::span<std::string> inputs, std::span<
   ApplyFullscreenEffect(inputs, outputs, "PSBrightPass", BRIGHT_PASS_THRESHOLD);
 }
 auto DXRenderer::ApplyOverlay(std::span<std::string> inputs, std::span<std::string> outputs) -> void {
-  // The picture reaches the output first and whatever happens next. Every early return below is a
-  // frame with no text on it rather than a frame with nothing on it.
+  // The picture reaches the output first and whatever happens next -- nothing, drawn in place as the
+  // graph has it. Every early return below is a frame with no text on it rather than a frame with
+  // nothing on it.
   BlitOrResolve(inputs, outputs);
   auto &overlay = app.GetOverlay();
   auto context = GetContext();

@@ -7,6 +7,7 @@
 #include <render_pass.hpp>
 #include <renderer.hpp>
 #include <span>
+#include <spdlog/spdlog.h>
 #include <stack>
 #include <string>
 #include <target_description.hpp>
@@ -46,6 +47,14 @@ auto RenderGraph::AddResource(std::string name) -> RenderGraph & {
   }
   return *this;
 }
+auto RenderGraph::AddInPlace(std::string input, std::string output) -> RenderGraph & {
+  if (passId) {
+    AddInput(input);
+    AddResource(output);
+    idToInPlace[passId].emplace_back(std::move(input), std::move(output));
+  }
+  return *this;
+}
 auto RenderGraph::BeginPass(const RenderPass pass) -> void {
   passId = nextId++;
   idToFunc[passId] = pass;
@@ -78,6 +87,36 @@ auto RenderGraph::Compile() -> void {
         for (const auto &dst : dstIDs)
           CreateEdge(src, dst);
     }
+  // A pass drawing over a name goes after every other pass that reads it, which reads the picture
+  // as it was. And each name it leaves is the name it drew over, followed back through as many
+  // passes as drew over it in turn, to the target that holds it.
+  std::unordered_map<std::string, std::string> drawnOver;
+  std::unordered_map<std::string, PassID> drawnBy;
+  for (const auto &[id, pairs] : idToInPlace)
+    for (const auto &[input, output] : pairs) {
+      if (const auto [it, added] = drawnBy.try_emplace(input, id); !added) {
+        spdlog::error("[RenderGraph] {} and {} both draw over {}, and only one may", EnumTraits<RenderPass>::GetNames()[static_cast<size_t>(idToFunc[it->second])], EnumTraits<RenderPass>::GetNames()[static_cast<size_t>(idToFunc[id])], input);
+        continue;
+      }
+      drawnOver[output] = input;
+      if (auto it = inputToIDs.find(input); it != inputToIDs.end())
+        for (const auto reader : it->second)
+          if (reader != id)
+            CreateEdge(reader, id);
+    }
+  const auto Target = [&](std::string name) {
+    for (auto it = drawnOver.find(name); it != drawnOver.end(); it = drawnOver.find(name))
+      name = it->second;
+    return name;
+  };
+  idToTargetInputs.clear();
+  idToTargetOutputs.clear();
+  for (const auto &[id, inputs] : idToInputs)
+    for (const auto &name : inputs)
+      idToTargetInputs[id].push_back(Target(name));
+  for (const auto &[id, outputs] : idToOutputs)
+    for (const auto &name : outputs)
+      idToTargetOutputs[id].push_back(Target(name));
   Flatten();
   dirty = false;
 }
@@ -108,7 +147,7 @@ auto RenderGraph::GetFinalOutputName() -> std::string {
     return "";
   const auto index = graphFlat.size() - 1;
   const auto id = graphFlat[index];
-  if (auto it = idToOutputs.find(id); it != idToOutputs.end()) {
+  if (auto it = idToTargetOutputs.find(id); it != idToTargetOutputs.end()) {
     const auto &outputs = it->second;
     if (!outputs.empty())
       return outputs[0];
@@ -116,12 +155,12 @@ auto RenderGraph::GetFinalOutputName() -> std::string {
   return "";
 }
 auto RenderGraph::GetInputs(const PassID id) -> std::span<std::string> {
-  if (auto it = idToInputs.find(id); it != idToInputs.end())
+  if (auto it = idToTargetInputs.find(id); it != idToTargetInputs.end())
     return it->second;
   return {};
 }
 auto RenderGraph::GetOutputs(const PassID id) -> std::span<std::string> {
-  if (auto it = idToOutputs.find(id); it != idToOutputs.end())
+  if (auto it = idToTargetOutputs.find(id); it != idToTargetOutputs.end())
     return it->second;
   return {};
 }

@@ -7,6 +7,8 @@
 #include <string>
 #include <target_description.hpp>
 #include <unordered_map>
+#include <utility>
+#include <vector>
 namespace kuki {
 class Renderer;
 class KUKI_ENGINE_API RenderGraph {
@@ -25,14 +27,31 @@ public:
   /// the pass that fills it is thereby ordered ahead of every pass that reads it, rather than the
   /// two being held in step by the order somebody wrote the statements in.
   auto AddResource(std::string) -> RenderGraph &;
+  /// @brief Declares that the pass draws over its input `input` rather than into a target of its
+  /// own, and that what it leaves there is called `output`.
+  ///
+  /// For a pass that only blends on top of the picture it is handed -- the particles, the overlay --
+  /// and that would otherwise copy the picture into its own target every frame before drawing a
+  /// thing, which in a frame with nothing to draw is a full-screen round trip spent on nothing.
+  ///
+  /// The two names are one target, and the pass is handed the target's own name for both, so it
+  /// sees an input and an output that are the same and has nothing to copy. The graph keeps them
+  /// apart for ordering: a reader of `input` reads the picture as it was before the pass drew on it,
+  /// and is run first, and a reader of `output` reads it after. Two passes drawing over the same
+  /// name is refused, since which of them the other's readers would see is not something the graph
+  /// can decide.
+  auto AddInPlace(std::string input, std::string output) -> RenderGraph &;
   auto BeginPass(const RenderPass) -> void;
   /// @brief Resolves pass inputs against pass outputs, builds the dependency edges, and flattens the graph into execution order.
   ///
-  /// TODO: check if a pass has an input and an output with the same name
+  /// A name both read and written by one pass is not an edge: a pass that draws over its input says
+  /// so with `AddInPlace`, which orders it after every other reader of what it draws over.
   auto Compile() -> void;
   auto EndPass() -> RenderGraph &;
   auto Execute(Renderer &) -> void;
   auto GetFinalOutputName() -> std::string;
+  /// @brief A pass's inputs and outputs by the names of the targets that hold them: a name a pass
+  /// drew over in place (`AddInPlace`) is given as the target it was drawn on.
   auto GetInputs(const PassID) -> std::span<std::string>;
   auto GetOutputs(const PassID) -> std::span<std::string>;
   auto ResizeTargets(Renderer &, const int, const int) -> void;
@@ -61,6 +80,12 @@ private:
   std::unordered_map<PassID, std::vector<PassID>> idToSuccessors;
   std::unordered_map<PassID, std::vector<std::string>> idToInputs;
   std::unordered_map<PassID, std::vector<std::string>> idToOutputs;
+  /// @brief The names a pass drew over, by the names it left them as. See `AddInPlace`.
+  std::unordered_map<PassID, std::vector<std::pair<std::string, std::string>>> idToInPlace;
+  /// @brief `idToInputs` and `idToOutputs` with every name drawn over in place followed back to the
+  /// target it was drawn on, worked out by `Compile`. What a pass is handed.
+  std::unordered_map<PassID, std::vector<std::string>> idToTargetInputs;
+  std::unordered_map<PassID, std::vector<std::string>> idToTargetOutputs;
   std::unordered_map<std::string, TargetDescription> nameToDesc; // NOTE: assumes that each name maps to only one description
   std::unordered_map<std::string, TargetSizing> nameToSizing;
   std::vector<PassID> graphFlat;

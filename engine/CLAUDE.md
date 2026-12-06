@@ -28,7 +28,8 @@ never saved into it; a goal's `target` is saved as an entity index and resolved 
   menu hide entries that reach nothing.
 - `RenderGraph` (`render_graph.hpp`) orders passes by named inputs and outputs and allocates the
   targets; `RenderingSystem::Start` builds it with `RenderGraphBuilder`. `AddResource` declares
-  something ordered on but not allocated.
+  something ordered on but not allocated; `AddInPlace` lets a pass that only blends on top of its
+  input (`Particles`, `Overlay`) draw over it rather than copy it, after every other reader of it.
 - `RenderGraph::Execute` brackets every pass, bypass or not, with `BeginPassTiming`/`EndPassTiming`;
   Direct3D 12 writes a timestamp pair for each into one query heap, resolves them into a readback
   buffer per frame in flight, and reads a frame's once its fence has passed into the renderer's

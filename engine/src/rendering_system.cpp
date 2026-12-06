@@ -139,8 +139,8 @@ auto RenderingSystem::Start() -> void {
                   .AddOutput("Clouds", {.width = bloomWidth, .height = bloomHeight, .samples = 1}, TargetSizing::ViewportHalf)
                   .EndPass()
                   // The resolved picture and the depth it is tested against, in that order: the pass
-                  // copies the first colour input through and blends its quads on top, so a scene
-                  // with no emitter in it costs one blit and nothing else.
+                  // blends its quads onto the picture where it lies, so a scene with no emitter in
+                  // it costs nothing at all.
                   //
                   // Ahead of the fog rather than after it, so that a spark is dimmed by the air in
                   // front of it and reaches the bright pass along with everything else that glows.
@@ -172,9 +172,8 @@ auto RenderingSystem::Start() -> void {
                   .AddOutput("SceneReflected", {.width = screenWidth, .height = screenHeight, .samples = 1})
                   .EndPass()
                   .BeginPass(RenderPass::Particles)
-                  .AddInput("SceneReflected")
+                  .AddInPlace("SceneReflected", "SceneParticles")
                   .AddInput("SceneDepth")
-                  .AddOutput("SceneParticles", {.width = screenWidth, .height = screenHeight, .samples = 1})
                   .EndPass()
                   // Everything the air needs at once: the picture to put haze in front of, the depth
                   // that says how far away each pixel is, both shadow maps to decide what the lights
@@ -220,16 +219,10 @@ auto RenderingSystem::Start() -> void {
                   // Last, so the text is laid over a picture that is finished being a picture. A
                   // caption drawn before tone mapping would be exposed and mapped along with the
                   // scene, which is to say it would change brightness according to how bright the
-                  // room it is captioning happens to be.
-                  //
-                  // It costs a copy in every frame that draws no text, since the graph gives each
-                  // pass its own output and the one after this reads what this leaves. That is one
-                  // more full-screen blit in a chain that already has several, and the alternative
-                  // -- a pass writing over its own input -- is the one thing the graph cannot
-                  // order safely.
+                  // room it is captioning happens to be. Drawn over the composite where it lies, so
+                  // a frame with no text costs nothing.
                   .BeginPass(RenderPass::Overlay)
-                  .AddInput("SceneComposite")
-                  .AddOutput("SceneOverlay", {.width = screenWidth, .height = screenHeight, .samples = 1})
+                  .AddInPlace("SceneComposite", "SceneOverlay")
                   .EndPass()
                   .EndGraph();
   if (renderGraph)
