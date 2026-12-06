@@ -11,6 +11,7 @@ public:
   auto AddOutput(std::string) -> RenderGraphBuilder &;
   auto AddOutput(std::string, TargetDescription, const TargetSizing = TargetSizing::Viewport) -> RenderGraphBuilder &;
   auto AddResource(std::string) -> RenderGraphBuilder &;
+  auto AddInPlace(std::string, std::string) -> RenderGraphBuilder &;
   auto BeginGraph() -> RenderGraphBuilder &;
   auto EndGraph() -> std::unique_ptr<RenderGraph>;
   auto EndPass() -> RenderGraphBuilder &;

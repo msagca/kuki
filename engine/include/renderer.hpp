@@ -28,11 +28,11 @@ class Scene;
 class KUKI_ENGINE_API Renderer {
 public:
   virtual ~Renderer() = default;
-  virtual auto ApplyAntiAliasing(std::span<std::string>, std::span<std::string>) -> void = 0;
-  virtual auto ApplyBloomEffect(std::span<std::string>, std::span<std::string>) -> void = 0;
   virtual auto ApplyBlurEffect(std::span<std::string>, std::span<std::string>) -> void = 0;
   virtual auto ApplyBrightPassFilter(std::span<std::string>, std::span<std::string>) -> void = 0;
-  virtual auto ApplyToneMapping(std::span<std::string>, std::span<std::string>) -> void = 0;
+  /// @brief Adds the bloom, exposes and tone maps, then grades and lays the scene's `ScreenEffects`
+  /// over the picture, in one pass. See `RenderPass::Composite`.
+  virtual auto ApplyComposite(std::span<std::string>, std::span<std::string>) -> void = 0;
   virtual auto Clear() -> void = 0;
   virtual auto CreateDepthPrepass(std::span<std::string>, std::span<std::string>) -> void = 0;
   virtual auto CreateShadowMap(std::span<std::string>, std::span<std::string>) -> void = 0;
@@ -83,11 +83,12 @@ public:
   /// the fog pass above. A scene with no emitters therefore costs a copy, as does a backend with no
   /// particles at all -- `RendererCapabilities::particles` is what says which.
   virtual auto DrawParticles(std::span<std::string>, std::span<std::string>) -> void = 0;
-  /// @brief Inks the outlines and folds of solid things over the resolved scene.
+  /// @brief Resolves the multisampled scene and inks the outlines and folds of solid things over it.
   ///
-  /// Handed the picture and the depth it was drawn with, and returns the picture with lines in it.
-  /// A scene with no `Stylization`, or one whose ink is nought thick, costs a copy, as does a
-  /// backend that draws no lines -- `RendererCapabilities::stylization` says which.
+  /// Handed the multisampled picture and the depth it was drawn with, and returns the picture
+  /// resolved with lines in it. A scene with no `Stylization`, or one whose ink is nought thick,
+  /// costs a resolve, as does a backend that draws no lines -- `RendererCapabilities::stylization`
+  /// says which.
   virtual auto ApplyInk(std::span<std::string>, std::span<std::string>) -> void = 0;
   /// @brief Estimates from the depth prepass how much each pixel's surroundings hide the sky from it.
   ///
@@ -102,8 +103,6 @@ public:
   /// `DepthOfField` or its blur is nought, and on a backend without the pass --
   /// `RendererCapabilities::depthOfField` says which.
   virtual auto ApplyDepthOfField(std::span<std::string>, std::span<std::string>) -> void = 0;
-  /// @brief Grades the finished picture and lays the scene's `ScreenEffects` over it.
-  virtual auto ApplyStylize(std::span<std::string>, std::span<std::string>) -> void = 0;
   /// @brief Mirrors the scene's level surface, where it has one, in the picture handed to it.
   ///
   /// A copy where there is no `PlanarReflection` or its strength is nought, and on a backend that
@@ -177,7 +176,7 @@ public:
   ///
   /// Defaults to none of it. See `RendererCapabilities` for why that is the safe direction.
   virtual auto GetCapabilities() const -> RendererCapabilities { return {}; }
-  /// @brief Curve the tone mapping pass fits the scene onto the display with.
+  /// @brief Curve the composite pass fits the scene onto the display with.
   auto GetToneMapper() const -> ToneMapper { return toneMapper; }
   auto SetToneMapper(const ToneMapper mapper) -> void { toneMapper = mapper; }
   /// @brief How much of the indirect lighting to draw. See `LightingQuality`.

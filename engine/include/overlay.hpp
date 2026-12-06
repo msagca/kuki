@@ -22,7 +22,7 @@ namespace kuki {
 /// something in the scene -- a material's albedo, a light's tint -- has to be taken along the same
 /// curve, or it reads as a darker cousin of the shade it was copied from.
 ///
-/// Clipped and raised to `1 / GAMMA`, which is exactly what the tone mapping pass's `Encode` does to
+/// Clipped and raised to `1 / GAMMA`, which is exactly what the composite pass's `Encode` does to
 /// what the curve hands it. The two share `GAMMA` so that they cannot drift apart: a game that
 /// carried its own exponent would see its swatches stop matching the scene the day the engine's
 /// changed.

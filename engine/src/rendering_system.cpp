@@ -129,10 +129,6 @@ auto RenderingSystem::Start() -> void {
                   .AddInput("AmbientOcclusion")
                   .AddOutput("SceneMulti", {.type = TargetType::Texture2DMulti, .width = screenWidth, .height = screenHeight, .samples = 4, .pickingBuffer = true})
                   .EndPass()
-                  .BeginPass(RenderPass::AntiAliasing)
-                  .AddInput("SceneMulti")
-                  .AddOutput("Scene", {.width = screenWidth, .height = screenHeight, .samples = 1})
-                  .EndPass()
                   // Half the viewport on each axis, which is the one place a resolution is chosen
                   // here rather than inherited. A cloud has no edges of its own -- it is a smooth
                   // thing seen across the whole sky -- so a quarter of the samples is a quarter of
@@ -143,8 +139,8 @@ auto RenderingSystem::Start() -> void {
                   .AddOutput("Clouds", {.width = bloomWidth, .height = bloomHeight, .samples = 1}, TargetSizing::ViewportHalf)
                   .EndPass()
                   // The resolved picture and the depth it is tested against, in that order: the pass
-                  // copies the first colour input through and blends its quads on top, so a scene
-                  // with no emitter in it costs one blit and nothing else.
+                  // blends its quads onto the picture where it lies, so a scene with no emitter in
+                  // it costs nothing at all.
                   //
                   // Ahead of the fog rather than after it, so that a spark is dimmed by the air in
                   // front of it and reaches the bright pass along with everything else that glows.
@@ -158,12 +154,13 @@ auto RenderingSystem::Start() -> void {
                   // carries, and a view of that cannot be bound beside a single-sampled colour
                   // target. The prepass draws what casts a shadow, so a particle is hidden by
                   // exactly that -- a skinned mesh does not occlude one yet.
-                  // The lines of a cel, found in the prepass's depth -- which since the figures were
-                  // added to it is the depth of everything solid -- and drawn over the resolved scene.
-                  // Here rather than at the end, so that rain in front of a figure is not crossed by
-                  // the figure's outline and the fog hazes a far line as it hazes the wall behind it.
+                  // The scene resolved, and the lines of a cel, found in the prepass's depth -- which
+                  // since the figures were added to it is the depth of everything solid -- drawn over
+                  // it in the same pass. Here rather than at the end, so that rain in front of a
+                  // figure is not crossed by the figure's outline and the fog hazes a far line as it
+                  // hazes the wall behind it.
                   .BeginPass(RenderPass::Ink)
-                  .AddInput("Scene")
+                  .AddInput("SceneMulti")
                   .AddInput("SceneDepth")
                   .AddOutput("SceneInked", {.width = screenWidth, .height = screenHeight, .samples = 1})
                   .EndPass()
@@ -175,9 +172,8 @@ auto RenderingSystem::Start() -> void {
                   .AddOutput("SceneReflected", {.width = screenWidth, .height = screenHeight, .samples = 1})
                   .EndPass()
                   .BeginPass(RenderPass::Particles)
-                  .AddInput("SceneReflected")
+                  .AddInPlace("SceneReflected", "SceneParticles")
                   .AddInput("SceneDepth")
-                  .AddOutput("SceneParticles", {.width = screenWidth, .height = screenHeight, .samples = 1})
                   .EndPass()
                   // Everything the air needs at once: the picture to put haze in front of, the depth
                   // that says how far away each pixel is, both shadow maps to decide what the lights
@@ -213,33 +209,20 @@ auto RenderingSystem::Start() -> void {
                   .AddOutput("SceneBlurredPing", {.width = bloomWidth, .height = bloomHeight, .samples = 1}, TargetSizing::ViewportHalf)
                   .AddOutput("SceneBlurredPong", {.width = bloomWidth, .height = bloomHeight, .samples = 1}, TargetSizing::ViewportHalf)
                   .EndPass()
-                  .BeginPass(RenderPass::BloomEffect)
+                  // The bloom, the curve, the grade and the game's screen effects, in one pass:
+                  // each reads only its own pixel of the one before. See `RenderPass::Composite`.
+                  .BeginPass(RenderPass::Composite)
                   .AddInput("SceneFocused")
                   .AddInput("SceneBlurred")
-                  .AddOutput("SceneBloom", {.width = screenWidth, .height = screenHeight, .samples = 1})
-                  .EndPass()
-                  .BeginPass(RenderPass::ToneMapping)
-                  .AddInput("SceneBloom")
-                  .AddOutput("SceneSRGB", {.width = screenWidth, .height = screenHeight, .samples = 1})
+                  .AddOutput("SceneComposite", {.width = screenWidth, .height = screenHeight, .samples = 1})
                   .EndPass()
                   // Last, so the text is laid over a picture that is finished being a picture. A
                   // caption drawn before tone mapping would be exposed and mapped along with the
                   // scene, which is to say it would change brightness according to how bright the
-                  // room it is captioning happens to be.
-                  //
-                  // It costs a copy in every frame that draws no text, since the graph gives each
-                  // pass its own output and the one after this reads what this leaves. That is one
-                  // more full-screen blit in a chain that already has several, and the alternative
-                  // -- a pass writing over its own input -- is the one thing the graph cannot
-                  // order safely.
-                  // The grade and the game's screen effects, on the picture as it will be seen.
-                  .BeginPass(RenderPass::Stylize)
-                  .AddInput("SceneSRGB")
-                  .AddOutput("SceneStylized", {.width = screenWidth, .height = screenHeight, .samples = 1})
-                  .EndPass()
+                  // room it is captioning happens to be. Drawn over the composite where it lies, so
+                  // a frame with no text costs nothing.
                   .BeginPass(RenderPass::Overlay)
-                  .AddInput("SceneStylized")
-                  .AddOutput("SceneOverlay", {.width = screenWidth, .height = screenHeight, .samples = 1})
+                  .AddInPlace("SceneComposite", "SceneOverlay")
                   .EndPass()
                   .EndGraph();
   if (renderGraph)

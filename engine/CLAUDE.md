@@ -28,7 +28,8 @@ never saved into it; a goal's `target` is saved as an entity index and resolved 
   menu hide entries that reach nothing.
 - `RenderGraph` (`render_graph.hpp`) orders passes by named inputs and outputs and allocates the
   targets; `RenderingSystem::Start` builds it with `RenderGraphBuilder`. `AddResource` declares
-  something ordered on but not allocated.
+  something ordered on but not allocated; `AddInPlace` lets a pass that only blends on top of its
+  input (`Particles`, `Overlay`) draw over it rather than copy it, after every other reader of it.
 - `RenderGraph::Execute` brackets every pass, bypass or not, with `BeginPassTiming`/`EndPassTiming`;
   Direct3D 12 writes a timestamp pair for each into one query heap, resolves them into a readback
   buffer per frame in flight, and reads a frame's once its fence has passed into the renderer's
@@ -36,11 +37,12 @@ never saved into it; a goal's `target` is saved as an entity index and resolved 
 
 A disabled pass runs a bypass instead of leaving the graph, so nothing reads a stale image. Before
 the scene pass, `AmbientOcclusion` finds the creases in the depth prepass, and the scene pass
-scales its indirect light by it. After the scene pass: resolve, `Ink`, `PlanarReflection`,
-`Particles`, volumetric fog, `DepthOfField`, bloom, tone mapping, `Stylize`,
-`Overlay`. The cel look is a material's `toon` (banded by the
-scene's `Stylization`), `Ink`'s outlines (from prepass depth, skinned meshes included) and
-`Stylize`, which grades the picture and applies `ScreenEffects`.
+scales its indirect light by it. After the scene pass: `Ink` (the resolve, then the lines),
+`PlanarReflection`, `Particles`, volumetric fog, `DepthOfField`, the bloom's bright pass and blur,
+`Composite` (the bloom added, exposure and tone mapping, the grade and `ScreenEffects`, in one pass
+because each reads only its own pixel of the one before), `Overlay`. The cel look is a material's `toon` (banded
+by the scene's `Stylization`), `Ink`'s outlines (from prepass depth, skinned meshes included) and
+the grade in `Composite`.
 
 Direct3D 12 draws a pool as one instanced draw from its `WorldMatrix` column and culls per pool;
 skinned meshes are not culled.

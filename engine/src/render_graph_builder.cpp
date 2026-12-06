@@ -26,6 +26,11 @@ auto RenderGraphBuilder::AddResource(std::string name) -> RenderGraphBuilder & {
     renderGraph->AddResource(std::move(name));
   return *this;
 }
+auto RenderGraphBuilder::AddInPlace(std::string input, std::string output) -> RenderGraphBuilder & {
+  if (renderGraph)
+    renderGraph->AddInPlace(std::move(input), std::move(output));
+  return *this;
+}
 auto RenderGraphBuilder::BeginGraph() -> RenderGraphBuilder & {
   renderGraph = std::make_unique<RenderGraph>();
   return *this;
