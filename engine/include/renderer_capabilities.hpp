@@ -90,5 +90,10 @@ struct RendererCapabilities {
   /// one is read by the scene pass and the other is a step of the post chain, and a backend could
   /// well have either without the other.
   bool depthOfField{};
+  /// @brief Whether the backend times each render pass on the GPU. See `GpuTimings`.
+  ///
+  /// Without it the Timings readout and the `--stress` report give the CPU's times alone, rather
+  /// than a column of noughts that reads as passes costing nothing.
+  bool gpuTimings{};
 };
 } // namespace kuki

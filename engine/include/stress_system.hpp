@@ -72,6 +72,15 @@ struct StressStep {
   bool withinBudget{};
   /// @brief The costliest scopes, most first. See `StressScope`.
   std::vector<StressScope> scopes;
+  /// @brief The GPU's time a frame from the first pass to the last, its mean and worst over the
+  /// step's frames, and the costliest passes, most first, each `path` a pass's name. Nought and
+  /// empty where the backend cannot time its passes (`RendererCapabilities::gpuTimings`).
+  ///
+  /// Beside the CPU's rather than in place of them: a load the CPU carries easily can still be one
+  /// the GPU cannot, and the frame time alone does not say which side it waited on.
+  float gpuAverageMillis{};
+  float gpuMaxMillis{};
+  std::vector<StressScope> passes;
 };
 /// @brief Where a ramp has got to.
 enum class StressPhase : uint8_t {
@@ -161,6 +170,8 @@ private:
   /// @brief Each profiler node's total when the step's measuring began, by node index: a node's
   /// share of the step is what it has gained since. Reserved at start; the profiler is never reset.
   std::vector<double> scopeTotals;
+  /// @brief How many frames of GPU times had been read back when the step's measuring began.
+  uint64_t gpuRecorded{};
   std::vector<StressStep> steps;
   float budget{1000.f / 60.f};
   bool passed{};

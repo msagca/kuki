@@ -5,9 +5,10 @@
 #include <debug_view.hpp>
 #include <exposure.hpp>
 #include <filesystem>
+#include <gpu_timings.hpp>
 #include <indirect_lighting.hpp>
-#include <lighting_quality.hpp>
 #include <kuki_engine_export.h>
+#include <lighting_quality.hpp>
 #include <material_type.hpp>
 #include <pool_policy.hpp>
 #include <post_process.hpp>
@@ -135,6 +136,27 @@ public:
   virtual auto SetResolution(const int = 1920, const int = 1080) -> void = 0;
   virtual auto UpdateTarget(const std::string &, const TargetDescription &) -> void = 0;
   auto ExecutePass(const RenderPass, std::span<std::string>, std::span<std::string>) -> void;
+  /// @brief Brackets a frame's passes with GPU timestamps, for `GetGpuTimings`. See `BeginPassTiming`.
+  ///
+  /// `BeginFrameTiming` is also where a backend takes in what an earlier frame's timestamps said:
+  /// they are read a few frames late, once the fence of the frame that wrote them has passed, so the
+  /// CPU never waits on the GPU to know what it spent. By default nothing, which a backend that
+  /// cannot time its passes leaves as it is, and says so with `RendererCapabilities::gpuTimings`.
+  virtual auto BeginFrameTiming() -> void {}
+  virtual auto EndFrameTiming() -> void {}
+  /// @brief Brackets one pass with GPU timestamps, called by `RenderGraph::Execute` around
+  /// `ExecutePass`.
+  ///
+  /// Around the dispatch rather than inside each pass, so a disabled pass is timed as what it ran --
+  /// its bypass -- and turning a setting off shows its cost falling to that of the copy or clear that
+  /// stands in for it.
+  virtual auto BeginPassTiming(const RenderPass) -> void {}
+  virtual auto EndPassTiming(const RenderPass) -> void {}
+  /// @brief What each pass cost the GPU over the frames read back so far. Empty where the backend
+  /// cannot time passes.
+  auto GetGpuTimings() const -> const GpuTimings & {
+    return gpuTimings;
+  }
   /// @brief Whether a pass runs this frame, or is stood down and its output made harmless.
   ///
   /// Off is not the same as absent. The graph still executes a disabled pass, and what it executes
@@ -221,6 +243,7 @@ protected:
   LightingDebugView lightingDebugView{};
   ProbeDebugView probeDebugView{};
   IndirectLighting indirect{};
+  GpuTimings gpuTimings;
   std::array<bool, RENDER_PASS_COUNT> passEnabled{[] {
     std::array<bool, RENDER_PASS_COUNT> all{};
     all.fill(true);

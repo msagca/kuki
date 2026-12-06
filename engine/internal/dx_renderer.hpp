@@ -1,7 +1,7 @@
 #pragma once
 #ifdef KUKI_HAS_DIRECTX
-#include <array>
 #include <archetype.hpp>
+#include <array>
 #include <atmosphere_sky.hpp>
 #include <bounding_box.hpp>
 #include <desktop_size.hpp>
@@ -16,6 +16,7 @@
 #include <dx_render_target.hpp>
 #include <dx_texture.hpp>
 #include <glm/ext/matrix_float4x4.hpp>
+#include <gpu_timings.hpp>
 #include <id.hpp>
 #include <kuki_engine_export.h>
 #include <material_asset.hpp>
@@ -273,7 +274,43 @@ public:
   auto ApplyAmbientOcclusion(std::span<std::string>, std::span<std::string>) -> void override;
   auto ApplyDepthOfField(std::span<std::string>, std::span<std::string>) -> void override;
   auto UpdateTarget(const std::string &, const TargetDescription &) -> void override;
+  /// @brief Writes a timestamp before the first pass, after reading back the timestamps the frame
+  /// that last used this frame's slot wrote, which `DXContext::BeginFrame` has already waited out.
+  ///
+  /// A readback, and late on purpose: the numbers are `DX_FRAME_COUNT` frames old when they arrive,
+  /// and in exchange nothing ever waits for them. Reading them in the frame that wrote them would
+  /// stall the CPU on the GPU every frame, which is the cost of the frame being measured.
+  auto BeginFrameTiming() -> void override;
+  /// @brief Writes the frame's last timestamp and resolves every one the frame wrote into its slot
+  /// of the readback buffer.
+  auto EndFrameTiming() -> void override;
+  auto BeginPassTiming(const RenderPass) -> void override;
+  auto EndPassTiming(const RenderPass) -> void override;
 private:
+  /// @brief Two timestamps a pass, by the pass's index, and two more for the frame around them all.
+  static constexpr uint32_t FRAME_TIMESTAMP = static_cast<uint32_t>(RENDER_PASS_COUNT) * 2;
+  static constexpr uint32_t TIMESTAMP_SLOTS = FRAME_TIMESTAMP + 2;
+  /// @brief The timestamps of the frame being recorded. One set, not one per frame in flight: the
+  /// queue runs a frame's resolve before the next frame's first write, so a slot is never written
+  /// while the value it held is still to be copied out.
+  ComPtr<ID3D12QueryHeap> timestampHeap;
+  /// @brief Where each frame in flight's timestamps are resolved to, `TIMESTAMP_SLOTS` apiece by
+  /// frame index, and read from once that frame's fence has passed.
+  ComPtr<ID3D12Resource> timestampReadback;
+  /// @brief Ticks a second of the queue's timestamp counter.
+  uint64_t timestampFrequency{};
+  /// @brief Which passes each frame in flight timed, so a pass the graph does not hold is not read
+  /// as one that cost nothing.
+  std::array<GpuTimings::PassMask, DX_FRAME_COUNT> timedPasses{};
+  /// @brief Whether a frame's timestamps were resolved and are waiting to be read.
+  std::array<bool, DX_FRAME_COUNT> timestampsResolved{};
+  /// @brief The frame index the open frame's timestamps go to, while `timingOpen`.
+  uint32_t timingFrame{};
+  bool timingOpen{};
+  /// @brief Set when the heap or the buffer could not be made, so it is not tried every frame.
+  bool timestampsFailed{};
+  auto EnsureTimestamps() -> bool;
+  auto ReadTimestamps(const uint32_t) -> void;
   DXPipelineCache pipelines;
   /// @brief The same geometry the scene pass rasterises, arranged so a ray can be traced against it.
   ///
