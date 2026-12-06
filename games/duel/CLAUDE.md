@@ -5,7 +5,8 @@ A one-on-one fight over the network (`NetworkSystem`: `--host`, `--join`; `--lag
 
 It opens on a select screen (`DuelSystem`'s `Screen`: the Left/Right arrows choose, Enter fights),
 which is what an unattended `--capture` shows. A fight is on the keys the hands rest on: H/L step,
-D punches, F kicks, S guards; J/K are kept free for up and down. The arrows work in a fight too,
+D punches, F kicks, S guards, K jumps and J crouches -- a crouch ducks a punch and a jump
+clears a kick, each judged by where its clip has the figure (`Avoids`). The arrows work in a fight too,
 Left/Right swapping the player's fighter where they stand (`ChangeFighter`) and Up/Down the stage,
 at once and with nothing between: a fighter is the same rig under another mesh, so neither touches
 the rules. Over the picture it draws only the fight's health bars (`DrawHud`):

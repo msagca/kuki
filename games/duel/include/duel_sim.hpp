@@ -16,13 +16,15 @@ namespace duel {
 /// A number for this game and its version, given to the network system. Two machines that give
 /// different ones are not let play each other, so change it whenever a change to the rules would make
 /// an old build and a new one play different games.
-inline constexpr uint32_t PROTOCOL = 2;
+inline constexpr uint32_t PROTOCOL = 3;
 /// The bit each button has in the mask, in the order the game registers them.
 enum Button : int { Left,
   Right,
   Punch,
   Kick,
-  Guard };
+  Guard,
+  Jump,
+  Crouch };
 /// The states a figure can be in, which is also their order in `DuelStates`.
 enum State : int { Idle,
   Walk,
@@ -32,10 +34,14 @@ enum State : int { Idle,
   Kicking,
   Hit,
   Guarding,
-  Blocking };
+  Blocking,
+  Jumping,
+  Crouching };
 /// @brief Where a figure stands, as far as the rules are concerned.
 ///
-/// Along the floor, which is the X axis; nothing in the game moves on any other. The scene's copy of
+/// Along the floor, which is the X axis; nothing in the game moves on any other. A jump goes up and
+/// comes down in its clip, which lifts the hips, and the rules know when it is off the floor by how
+/// far into the clip it is, as they know when a punch is out (`Avoids`). The scene's copy of
 /// this is what is drawn, somewhere between `previous` and `position` depending on how far the frame
 /// is between two ticks, and a rule that read it would be reading a picture.
 struct Fighter {
@@ -130,12 +136,16 @@ private:
   kuki::GestureID punch{kuki::INVALID_GESTURE};
   kuki::GestureID kick{kuki::INVALID_GESTURE};
   kuki::GestureID lunge{kuki::INVALID_GESTURE};
+  kuki::GestureID jump{kuki::INVALID_GESTURE};
   int64_t tick{};
   bool replaying{};
   bool logging{true};
   /// @brief Moves a figure by what its animation travelled this tick and resolves what it started.
   auto Step(const int) -> void;
   auto Strike(const int, const float, const float) -> void;
+  /// @brief Whether a blow landing this high off the floor would pass the figure by: over a crouch,
+  /// or under a jump while its feet are up.
+  auto Avoids(const kuki::Animator &, const float height) const -> bool;
   /// @brief Whether a figure is doing nothing it has to finish, and so may start something. Standing
   /// on guard is one of those: the guard comes down for whatever is asked for next.
   auto IsFree(const kuki::Animator &) const -> bool;

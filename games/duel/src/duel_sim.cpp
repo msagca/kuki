@@ -21,6 +21,19 @@ constexpr float KICK_HEIGHT = 1.05f;
 /// and the game ticks at sixty, so these are twice the frame the pose is keyed on.
 constexpr int PUNCH_TICK = 18;
 constexpr int KICK_TICK = 24;
+/// What each way of getting out of the way lets past. A crouch keeps its head below `CROUCH_TOP`,
+/// so a punch, which lands at the chin, goes over it and a kick, at the waist, does not. A jump
+/// carries its feet above `JUMP_CLEARANCE` from `JUMP_CLEAR_FROM` until `JUMP_CLEAR_UNTIL`, ticks of
+/// its clip, so a kick thrown into that stretch goes under it and a punch still finds it: each
+/// escape is beaten by the other blow. The ticks are where the feet cross that height on the way
+/// up and down in `Jump` in `tools/make_fighter.py`, twice its frames, as `PUNCH_TICK` is: a tick
+/// is judged by the pose at its end, so the stretch is the whole ticks that end with the feet up.
+constexpr float CROUCH_TOP = 1.35f;
+constexpr float JUMP_CLEARANCE = 1.15f;
+constexpr int JUMP_CLEAR_FROM = 18;
+constexpr int JUMP_CLEAR_UNTIL = 33;
+static_assert(KICK_HEIGHT < CROUCH_TOP && CROUCH_TOP < PUNCH_HEIGHT, "a crouch has to duck the punch and not the kick");
+static_assert(KICK_HEIGHT < JUMP_CLEARANCE && JUMP_CLEARANCE < PUNCH_HEIGHT, "a jump has to clear the kick and not the punch");
 /// How far apart the unattended player wants to stand, and how often it throws a punch, in ticks.
 constexpr float CLOSE_ENOUGH = 2.4f;
 constexpr int PUNCH_EVERY = 150;
@@ -70,6 +83,10 @@ auto DuelStates() -> std::vector<AnimationState> {
     // Back to the guard and not to standing, since the button that put it up is very likely still
     // held; if it is not, the guard is free and the next tick drops it.
     {.name = "block", .clip = "Block", .fade = 2, .next = "guard"},
+    // Up and down in place: the clip lifts the hips and nothing travels, so where a figure stands
+    // along the floor is where it lands.
+    {.name = "jump", .clip = "Jump", .fade = 2, .next = "idle"},
+    {.name = "crouch", .clip = "Crouch", .loop = true, .fade = 3},
   };
 }
 auto DuelController(const AssetID id) -> AnimatorController {
@@ -106,12 +123,13 @@ auto RootSpace(const ModelAsset &model, const std::string_view rootNode) -> glm:
 }
 DuelSim::DuelSim(const ModelAsset &model, const int tickRate, const glm::mat3 &rootSpace)
   : model(model), tickRate(tickRate), rootSpace(rootSpace), controller(DuelController()) {
-  const std::vector<std::string> names{"left", "right", "punch", "kick", "guard"};
+  const std::vector<std::string> names{"left", "right", "punch", "kick", "guard", "jump", "crouch"};
   for (auto player = 0; player < PLAYERS; ++player) {
     auto &recognizer = gestures[player];
     punch = recognizer.Add("punch", "punch", names);
     kick = recognizer.Add("kick", "kick", names);
     lunge = recognizer.Add("lunge", "right right", names, 12);
+    jump = recognizer.Add("jump", "jump", names);
     Enter(animators[player], controller, Idle);
   }
   fighters[0] = {.position = -1.6f, .previous = -1.6f, .facing = 1.f};
@@ -136,7 +154,14 @@ auto DuelSim::SetLogging(const bool value) -> void {
   logging = value;
 }
 auto DuelSim::IsFree(const Animator &animator) const -> bool {
-  return animator.state == Idle || animator.state == Walk || animator.state == Back || animator.state == Guarding;
+  return animator.state == Idle || animator.state == Walk || animator.state == Back || animator.state == Guarding || animator.state == Crouching;
+}
+auto DuelSim::Avoids(const Animator &animator, const float height) const -> bool {
+  if (animator.state == Crouching)
+    return height > CROUCH_TOP;
+  if (animator.state == Jumping)
+    return height < JUMP_CLEARANCE && animator.stateTicks >= JUMP_CLEAR_FROM && animator.stateTicks < JUMP_CLEAR_UNTIL;
+  return false;
 }
 auto DuelSim::Think(const int player) const -> ButtonMask {
   const auto &self = fighters[player];
@@ -156,13 +181,14 @@ auto DuelSim::Advance(const int64_t, const std::span<const ButtonMask> buttons, 
     animator.rootDelta = rootSpace * animator.rootDelta;
   }
   std::array<ButtonMask, PLAYERS> held{};
-  std::array<bool, PLAYERS> wantsPunch{}, wantsKick{}, wantsLunge{};
+  std::array<bool, PLAYERS> wantsPunch{}, wantsKick{}, wantsLunge{}, wantsJump{};
   for (auto player = 0; player < PLAYERS; ++player) {
     held[player] = Relative(static_cast<size_t>(player) < buttons.size() ? buttons[player] : 0u, fighters[player].facing);
     for (const auto id : gestures[player].Advance(held[player])) {
       wantsPunch[player] |= id == punch;
       wantsKick[player] |= id == kick;
       wantsLunge[player] |= id == lunge;
+      wantsJump[player] |= id == jump;
     }
   }
   Step(0);
@@ -183,13 +209,20 @@ auto DuelSim::Advance(const int64_t, const std::span<const ButtonMask> buttons, 
     const auto direction = static_cast<int>(held[player] >> Right & 1u) - static_cast<int>(held[player] >> Left & 1u);
     // A blow asked for while the guard is held is thrown, and the guard goes back up after it if the
     // button is still down: holding guard and tapping a blow is how to strike from behind it. The
-    // guard itself wins over walking, so a figure on guard stands its ground.
+    // guard itself wins over walking, so a figure on guard stands its ground. A crouch is the same:
+    // a blow is thrown standing and the figure goes back down after it, and the crouch wins over
+    // the guard, since the guard is how a player waits and the crouch is a choice made against a
+    // blow seen coming. A jump is a press, as a blow is, and is seen through once begun.
     if (wantsLunge[player])
       Go(controller, animator, Lunge);
     else if (wantsKick[player])
       Go(controller, animator, Kicking);
     else if (wantsPunch[player])
       Go(controller, animator, Punching);
+    else if (wantsJump[player])
+      Go(controller, animator, Jumping);
+    else if (held[player] >> Crouch & 1u)
+      Go(controller, animator, Crouching);
     else if (held[player] >> Guard & 1u)
       Go(controller, animator, Guarding);
     else
@@ -220,12 +253,17 @@ auto DuelSim::Strike(const int player, const float reach, const float height) ->
   // A figure still reeling from a blow it guarded is still behind its guard, so a second blow in
   // quick succession is stopped too. Which way the guard faces is not asked: the figures cannot
   // pass each other (`MIN_GAP`), so every blow comes from in front.
-  const auto blocked = inReach && (defender.state == Guarding || defender.state == Blocking);
-  const auto landed = inReach && !blocked;
+  // A blow that goes over a crouch or under a jump touches nothing, and is a miss as one out of
+  // reach is.
+  const auto avoided = inReach && Avoids(defender, height);
+  const auto blocked = inReach && !avoided && (defender.state == Guarding || defender.state == Blocking);
+  const auto landed = inReach && !avoided && !blocked;
   if (logging && !replaying) {
     const auto *outcome = landed ? "hit" : "miss";
     if (blocked)
       outcome = "blocked";
+    else if (avoided)
+      outcome = "avoided";
     spdlog::info("[Duel] tick {}: fighter {} strikes at {:.2f} with reach {:.2f}: {}", tick, player, distance, reach, outcome);
   }
   const auto where = other.position - fighter.facing * .2f;
