@@ -696,7 +696,10 @@ public:
   ///
   /// The skinned variant differs only in its vertex stage and input layout; both share a root
   /// signature and a pixel shader, so a skinned mesh is shaded identically to a static one.
-  auto GetScenePipeline(ID3D12Device *, const DXGI_FORMAT, const uint32_t, const bool = false, const bool = false) -> const DXPipeline *;
+  ///
+  /// `views` takes the pixel shader with the lighting debug views in it, `PSDebug`, which is asked
+  /// for only while one is selected; `PSMain` has them compiled out. See `Shade` in scene.hlsl.
+  auto GetScenePipeline(ID3D12Device *, const DXGI_FORMAT, const uint32_t, const bool = false, const bool = false, const bool = false) -> const DXPipeline *;
   /// @brief Returns a fullscreen post-processing pipeline for a target format, building it once.
   ///
   /// Post passes take no vertex buffer: the vertex shader generates a single oversized triangle

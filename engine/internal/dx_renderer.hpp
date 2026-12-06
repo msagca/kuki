@@ -450,6 +450,9 @@ private:
   /// pass stood down, or a scene with nothing to shade, leaves it false, and the scene pass then
   /// does not open the target -- whatever an earlier frame left there belongs to another view.
   bool occlusionReady{};
+  /// @brief The scene pass's opaque pools, nearest first, with how far each is. A member so a frame
+  /// sorts into what the last one left rather than allocating; see `RenderScene`.
+  std::vector<std::pair<float, const DXPoolDraw *>> opaqueOrder;
   /// @brief Seconds the wind has blown for, which every sway and wave is a function of. Its own clock
   /// for the reason the stylize pass has one: the grass keeps moving while a game is paused.
   float windTime{};

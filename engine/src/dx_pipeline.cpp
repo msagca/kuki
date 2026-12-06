@@ -155,10 +155,10 @@ auto DXPipelineCache::GetSceneRootSignature(ID3D12Device *device) -> ID3D12RootS
     return nullptr;
   return sceneRootSignature.Get();
 }
-auto DXPipelineCache::GetScenePipeline(ID3D12Device *device, const DXGI_FORMAT format, const uint32_t samples, const bool skinned, const bool blended) -> const DXPipeline * {
+auto DXPipelineCache::GetScenePipeline(ID3D12Device *device, const DXGI_FORMAT format, const uint32_t samples, const bool skinned, const bool blended, const bool views) -> const DXPipeline * {
   if (!device)
     return nullptr;
-  const auto variant = std::string(skinned ? "sceneSkinned" : "scene") + (blended ? "Blended" : "");
+  const auto variant = std::string(skinned ? "sceneSkinned" : "scene") + (blended ? "Blended" : "") + (views ? "Views" : "");
   const auto key = MakeKey(format, samples) ^ std::hash<std::string>{}(variant);
   if (auto it = pipelines.find(key); it != pipelines.end())
     return Poll(key, it->second);
@@ -168,7 +168,7 @@ auto DXPipelineCache::GetScenePipeline(ID3D12Device *device, const DXGI_FORMAT f
     return nullptr;
   pipeline.rootSignature = sceneRootSignature;
   const auto vertexShader = FindShader("scene", skinned ? "VSSkinned" : "VSMain");
-  const auto pixelShader = FindShader("scene", "PSMain");
+  const auto pixelShader = FindShader("scene", views ? "PSDebug" : "PSMain");
   if (!vertexShader.BytecodeLength || !pixelShader.BytecodeLength)
     return nullptr;
   const D3D12_INPUT_ELEMENT_DESC inputLayout[]{
@@ -211,7 +211,7 @@ auto DXPipelineCache::GetScenePipeline(ID3D12Device *device, const DXGI_FORMAT f
   desc.RTVFormats[0] = format;
   desc.RTVFormats[1] = DXGI_FORMAT_R8G8B8A8_UNORM;
   desc.SampleDesc.Count = samples > 0 ? samples : 1;
-  return Submit(device, key, pipeline, desc, std::format("{} {} scene pipeline (format {}, {}x MSAA)", skinned ? "skinned" : "static", blended ? "blended" : "opaque", static_cast<int>(format), samples));
+  return Submit(device, key, pipeline, desc, std::format("{} {} scene pipeline{} (format {}, {}x MSAA)", skinned ? "skinned" : "static", blended ? "blended" : "opaque", views ? " with debug views" : "", static_cast<int>(format), samples));
 }
 auto DXPipelineCache::GetPostRootSignature(ID3D12Device *device) -> ID3D12RootSignature * {
   if (postRootSignature)
