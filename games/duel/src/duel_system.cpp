@@ -67,12 +67,14 @@ auto DuelSystem::PostStart() -> void {
   // order under the short names the gestures are written with.
   //
   // On the keys the hands rest on: the right hand's H and L step as they move in vim, and the left's
-  // D, F and S punch, kick and guard. J and K, between H and L, are kept for going up and down.
+  // D, F and S punch, kick and guard. J and K, between H and L, go down and up as they do in vim.
   app.RegisterButton("Duel.Left", Key::H, "Step left");
   app.RegisterButton("Duel.Right", Key::L, "Step right");
   app.RegisterButton("Duel.Punch", Key::D, "Punch");
   app.RegisterButton("Duel.Kick", Key::F, "Kick");
   app.RegisterButton("Duel.Guard", Key::S, "Hold up the guard");
+  app.RegisterButton("Duel.Jump", Key::K, "Jump");
+  app.RegisterButton("Duel.Crouch", Key::J, "Crouch");
   app.RegisterBinding(START_BINDING, Key::Enter, "Fight");
   // On the arrows, away from the fight's keys, as the stage is. See `ChangeFighter`.
   app.RegisterBinding(PREVIOUS_FIGHTER_BINDING, Key::Left, "Previous fighter");
@@ -487,11 +489,11 @@ auto DuelSystem::Update(const float) -> void {
     hitStrength = sim->GetAnimator(impact.attacker).state == Kicking ? 1.f : .7f;
     hitPoint = {impact.x, impact.height, .0f};
   }
-  // Dust where a figure lunges off or is knocked back, struck or on guard: the moment its state
-  // becomes one of those.
+  // Dust where a figure lunges or jumps off or is knocked back, struck or on guard: the moment its
+  // state becomes one of those.
   for (auto index = 0; index < DuelSim::PLAYERS; ++index) {
     const auto state = sim->GetAnimator(index).state;
-    if (state != shownState[index] && (state == Lunge || state == Hit || state == Blocking))
+    if (state != shownState[index] && (state == Lunge || state == Jumping || state == Hit || state == Blocking))
       if (auto *puff = dust ? DuelWorld::Get<ParticleEmitter>(app, dust) : nullptr; puff) {
         DuelWorld::Game(app).Entity<ParticleObject>(dust).At({sim->GetFighter(index).position, .05f, .0f});
         ++puff->fired;

@@ -139,6 +139,32 @@ CLIPS = {
         (2, covered(UpperArm_L=42, ForeArm_L=114, UpperArm_R=42, ForeArm_R=114, Spine=-6, Head=-8), 0, -0.1, 0.06),
         (6, covered(), 0, -0.14, 0.05),
     ],
+    # Straight up and down where the figure stands: a gather, a spring off long legs, the knees
+    # tucked to the chest at the top, held, and the same back down into a landing crouch. A thigh
+    # and a shin are 0.44 long, so tucked at the top, with the hips lifted 0.8, the feet are 1.35 off
+    # the floor, and they pass 1.15 -- clear of a kick, still in reach of a punch -- at about frame
+    # 8.7 going up and 16.3 coming down. `JUMP_CLEAR_FROM` and `JUMP_CLEAR_UNTIL` in `duel_sim.cpp`
+    # are those, in ticks.
+    "Jump": [
+        (0, pose(), 0, 0, 0),
+        (3, pose(Thigh_L=40, Shin_L=-75, Thigh_R=40, Shin_R=-75, Spine=8), 0, 0, 0.18),
+        (6, pose(Thigh_L=10, Shin_L=-10, Thigh_R=10, Shin_R=-10, UpperArm_L=55, UpperArm_R=55), 0, 0, -0.3),
+        (9, pose(Thigh_L=75, Shin_L=-120, Thigh_R=75, Shin_R=-120, Spine=10), 0, 0, -0.8),
+        (16, pose(Thigh_L=75, Shin_L=-120, Thigh_R=75, Shin_R=-120, Spine=10), 0, 0, -0.8),
+        (19, pose(Thigh_L=10, Shin_L=-10, Thigh_R=10, Shin_R=-10, UpperArm_L=55, UpperArm_R=55), 0, 0, -0.3),
+        (22, pose(Thigh_L=40, Shin_L=-75, Thigh_R=40, Shin_R=-75, Spine=8), 0, 0, 0.18),
+        (28, pose(), 0, 0, 0),
+    ],
+    # Down on the heels with the fists still up: thighs forward 80 and shins back 132 bring the hips
+    # down 0.53 with the feet flat under them, and the chest leans over the knees with the head
+    # raised to keep looking ahead. The chin is then at 1.1 and the top of the skull at 1.33, under
+    # a punch, which lands at 1.45, and a kick, at 1.05, still finds the shoulders: `CROUCH_TOP` in
+    # `duel_sim.cpp`.
+    "Crouch": [
+        (0, pose(Thigh_L=80, Shin_L=-132, Thigh_R=80, Shin_R=-132, Spine=30, Neck=-12, Head=-14), 0, 0, 0.53),
+        (30, pose(Thigh_L=82, Shin_L=-135, Thigh_R=82, Shin_R=-135, Spine=32, Neck=-12, Head=-14), 0, 0, 0.55),
+        (60, pose(Thigh_L=80, Shin_L=-132, Thigh_R=80, Shin_R=-132, Spine=30, Neck=-12, Head=-14), 0, 0, 0.53),
+    ],
 }
 
 

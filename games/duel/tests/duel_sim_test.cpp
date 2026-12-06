@@ -33,7 +33,7 @@ auto MakeModel() -> ModelAsset {
   walk.channels.push_back({.nodeIndex = 1, .nodeName = "Root", .positions = {{.0f, {.0f, .0f, .0f}}, {30.f, {.0f, .0f, 2.f}}}});
   auto block = Clip("Block", 6.f / 30.f);
   block.channels.push_back({.nodeIndex = 1, .nodeName = "Root", .positions = {{.0f, {.0f, .0f, .0f}}, {6.f, {.0f, .0f, -.14f}}}});
-  model.animations = {Clip("Idle", 1.f), walk, Clip("Punch", 1.f), Clip("Kick", 1.f), Clip("Hit", .5f), Clip("Guard", 2.f), block};
+  model.animations = {Clip("Idle", 1.f), walk, Clip("Punch", 1.f), Clip("Kick", 1.f), Clip("Hit", .5f), Clip("Guard", 2.f), block, Clip("Jump", 28.f / 30.f), Clip("Crouch", 2.f)};
   return model;
 }
 /// @brief `MakeModel` with the blows and the stagger as long as `tools/make_fighter.py` makes them,
@@ -54,6 +54,8 @@ constexpr ButtonMask RIGHT = 1u << Button::Right;
 constexpr ButtonMask PUNCH = 1u << Button::Punch;
 constexpr ButtonMask KICK = 1u << Button::Kick;
 constexpr ButtonMask GUARD = 1u << Button::Guard;
+constexpr ButtonMask JUMP = 1u << Button::Jump;
+constexpr ButtonMask CROUCH = 1u << Button::Crouch;
 auto Distance(const DuelSim &sim) -> float {
   return sim.GetFighter(1).position - sim.GetFighter(0).position;
 }
@@ -87,6 +89,17 @@ auto AnswerABlockedBlow(const ModelAsset &model, const ButtonMask blow) -> int {
   EXPECT_TRUE(blocked) << "the blow was never blocked, so there was nothing to answer";
   EXPECT_EQ(sim.GetFighter(0).hits, 0);
   return sim.GetFighter(1).hits;
+}
+/// @brief The first figure throws a blow at the second, which jumps `lead` ticks before the blow is
+/// thrown (or after it, if `lead` is negative). Answers how many landed.
+auto BlowAtAJump(const ModelAsset &model, const ButtonMask blow, const int lead) -> int {
+  DuelSim sim(model, RATE);
+  sim.SetLogging(false);
+  Close(sim);
+  for (auto tick = -std::max(lead, 0); tick < 120; ++tick)
+    Step(sim, tick == 0 ? blow : 0u, tick == -lead ? JUMP : 0u);
+  EXPECT_EQ(sim.GetImpacts().size(), 1u);
+  return sim.GetFighter(0).hits;
 }
 auto Snapshot(const DuelSim &sim) -> std::vector<std::byte> {
   std::vector<std::byte> bytes;
@@ -218,6 +231,67 @@ TEST(DuelSim, AKickOnGuardCanBePunishedAndAPunchCannot) {
   const auto model = MakeTimedModel();
   EXPECT_EQ(AnswerABlockedBlow(model, PUNCH), 0);
   EXPECT_EQ(AnswerABlockedBlow(model, KICK), 1);
+}
+TEST(DuelSim, ACrouchDucksAPunchAndNotAKick) {
+  const auto model = MakeModel();
+  DuelSim sim(model, RATE);
+  sim.SetLogging(false);
+  ASSERT_NO_FATAL_FAILURE(Close(sim));
+  Step(sim, PUNCH, CROUCH);
+  Step(sim, 0, CROUCH, 60);
+  EXPECT_EQ(sim.GetAnimator(1).state, Crouching);
+  EXPECT_EQ(sim.GetFighter(0).hits, 0);
+  ASSERT_EQ(sim.GetImpacts().size(), 1u);
+  EXPECT_FALSE(sim.GetImpacts()[0].hit);
+  EXPECT_FALSE(sim.GetImpacts()[0].blocked);
+  Step(sim, KICK, CROUCH);
+  Step(sim, 0, CROUCH, 60);
+  EXPECT_EQ(sim.GetFighter(0).hits, 1);
+}
+TEST(DuelSim, ACrouchStandsItsGroundWinsOverTheGuardAndThrowsStanding) {
+  const auto model = MakeModel();
+  DuelSim sim(model, RATE);
+  sim.SetLogging(false);
+  const auto before = Distance(sim);
+  Step(sim, RIGHT | CROUCH | GUARD, LEFT | CROUCH, 30);
+  EXPECT_EQ(sim.GetAnimator(0).state, Crouching);
+  EXPECT_EQ(sim.GetAnimator(1).state, Crouching);
+  EXPECT_EQ(Distance(sim), before);
+  // A blow asked for from a crouch is thrown, and the figure goes back down after it while the
+  // button is held, as it does behind a guard.
+  Step(sim, CROUCH | PUNCH, 0);
+  EXPECT_EQ(sim.GetAnimator(0).state, Punching);
+  Step(sim, CROUCH, 0, 80);
+  EXPECT_EQ(sim.GetAnimator(0).state, Crouching);
+  Step(sim, 0, 0);
+  EXPECT_EQ(sim.GetAnimator(0).state, Idle);
+}
+TEST(DuelSim, AJumpGoesStraightUpAndComesDownWhereItLeft) {
+  const auto model = MakeTimedModel();
+  DuelSim sim(model, RATE);
+  sim.SetLogging(false);
+  const auto before = sim.GetFighter(0).position;
+  // Held, it is one jump and not one after another: it is a press, as a blow is.
+  Step(sim, JUMP, 0);
+  EXPECT_EQ(sim.GetAnimator(0).state, Jumping);
+  Step(sim, JUMP, 0, 40);
+  EXPECT_EQ(sim.GetAnimator(0).state, Jumping) << "a jump is seen through once it leaves";
+  Step(sim, JUMP, 0, 40);
+  EXPECT_EQ(sim.GetAnimator(0).state, Idle);
+  EXPECT_EQ(sim.GetFighter(0).position, before);
+}
+TEST(DuelSim, AJumpClearsAKickAndNotAPunch) {
+  const auto model = MakeTimedModel();
+  // Jumping as the blow is thrown carries the feet over a kick at the waist and into a punch at the
+  // chin.
+  EXPECT_EQ(BlowAtAJump(model, KICK, 0), 0);
+  EXPECT_EQ(BlowAtAJump(model, PUNCH, 0), 1);
+  EXPECT_EQ(BlowAtAJump(model, PUNCH, 6), 1);
+  // A jump read early enough to come down before the kick does, or too late to be up when it lands,
+  // is kicked.
+  EXPECT_EQ(BlowAtAJump(model, KICK, 30), 1);
+  EXPECT_EQ(BlowAtAJump(model, KICK, -10), 1);
+  EXPECT_EQ(BlowAtAJump(model, KICK, 6), 0);
 }
 TEST(DuelSim, ALungeIsTwoTapsForwardsForEitherFigure) {
   const auto model = MakeModel();
