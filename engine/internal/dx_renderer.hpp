@@ -200,7 +200,6 @@ public:
   /// blit from a multisampled buffer to a single-sampled one does -- so there is no post-process
   /// filter missing here.
   auto ApplyAntiAliasing(std::span<std::string>, std::span<std::string>) -> void override;
-  auto ApplyBloomEffect(std::span<std::string>, std::span<std::string>) -> void override;
   /// @brief Blurs the first input into the first output through a chain of single-axis passes.
   ///
   /// A two-dimensional Gaussian separates into a horizontal and a vertical pass, so the passes
@@ -208,7 +207,7 @@ public:
   /// pair repeatedly widens the blur far more cheaply than widening the kernel would.
   auto ApplyBlurEffect(std::span<std::string>, std::span<std::string>) -> void override;
   auto ApplyBrightPassFilter(std::span<std::string>, std::span<std::string>) -> void override;
-  auto ApplyToneMapping(std::span<std::string>, std::span<std::string>) -> void override;
+  auto ApplyComposite(std::span<std::string>, std::span<std::string>) -> void override;
   auto ApplyOverlay(std::span<std::string>, std::span<std::string>) -> void override;
   auto Clear() -> void override;
   auto CreateDepthPrepass(std::span<std::string>, std::span<std::string>) -> void override;
@@ -269,7 +268,6 @@ public:
   auto ApplyVolumetricFog(std::span<std::string>, std::span<std::string>) -> void override;
   auto DrawParticles(std::span<std::string>, std::span<std::string>) -> void override;
   auto ApplyInk(std::span<std::string>, std::span<std::string>) -> void override;
-  auto ApplyStylize(std::span<std::string>, std::span<std::string>) -> void override;
   auto ApplyPlanarReflection(std::span<std::string>, std::span<std::string>) -> void override;
   auto ApplyAmbientOcclusion(std::span<std::string>, std::span<std::string>) -> void override;
   auto ApplyDepthOfField(std::span<std::string>, std::span<std::string>) -> void override;
@@ -790,10 +788,11 @@ private:
   auto CollectSkinnedDraws(Scene &, const Camera * = nullptr) -> std::vector<DXSkinnedDraw>;
   /// @brief Draws one of `stylize.hlsl`'s passes from the first resolved colour input to the output.
   ///
-  /// The depth input is the full-sized depth buffer among the inputs, where the pass has one, and the
-  /// dummy texture where it does not -- the grade reads none. False when nothing was drawn, so the
-  /// caller can copy the picture through instead.
-  auto DrawStylizePass(std::span<std::string>, std::span<std::string>, const char *entryPoint, DXStylizeConstants &) -> bool;
+  /// The second slot holds `second` where one is given -- the composite's half-size bloom -- or else
+  /// the full-sized depth buffer among the inputs, where the pass has one, and the dummy texture
+  /// where it does not. False when nothing was drawn, so the caller can copy the picture through
+  /// instead.
+  auto DrawStylizePass(std::span<std::string>, std::span<std::string>, const char *entryPoint, DXStylizeConstants &, DXRenderTarget *second = nullptr) -> bool;
   /// @brief Finds a pass's colour and depth inputs and binds them, with its output, for a fullscreen
   /// draw. The colour is the first resolved input; the depth the full-sized one.
   auto BindFullscreenInputs(std::span<std::string>, std::span<std::string>, DXRenderTarget *&, DXRenderTarget *&, DXRenderTarget *&) -> bool;

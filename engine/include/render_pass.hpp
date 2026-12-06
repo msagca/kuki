@@ -12,9 +12,24 @@ enum class RenderPass : uint8_t {
   /// never laid one over the other.
   AmbientOcclusion,
   AntiAliasing,
-  BloomEffect,
   BlurEffect,
   BrightPassFilter,
+  /// @brief The end of the chain in one pass: the bloom added, the picture exposed and tone mapped,
+  /// then graded, with whatever the game is doing to the whole picture laid over it -- a flash, an
+  /// impact frame, speed lines, a smear from the centre.
+  ///
+  /// One pass rather than three because each step reads only its own pixel of the step before (and
+  /// the half-size bloom), so a target written by one only to be read back by the next, pixel for
+  /// pixel, was two full-screen round trips spent on nothing. The grade comes after the curve, in
+  /// display space, because each of its effects is a statement about the picture rather than about
+  /// the light in the scene: a grade that pushes the darks towards blue means the darks as they are
+  /// seen, and a white flash is white on the screen whatever the exposure was.
+  ///
+  /// Each part keeps its off switch. The bloom is added only while `BrightPassFilter` and
+  /// `BlurEffect` run, which is what the bloom setting stands down; the grade and the effects are
+  /// the identity in a scene with no `Stylization` or `ScreenEffects`; and under a lighting debug
+  /// view the picture is handed on as the scene pass wrote it, unexposed and uncurved.
+  Composite,
   /// @brief A shallow focus: what is nearer or further than the band in focus blurred by how far it
   /// is from it. See `DepthOfField`.
   ///
@@ -56,15 +71,6 @@ enum class RenderPass : uint8_t {
   Scene,
   ShadowMap,
   SpotShadowMap,
-  /// @brief The grade and whatever the game is doing to the whole picture: a flash, an impact frame,
-  /// speed lines, a smear from the centre.
-  ///
-  /// After tone mapping, in display space, because every one of these is a statement about the
-  /// picture rather than about the light in the scene. A grade that pushes the darks towards blue
-  /// means the darks as they are seen, and a white flash is white on the screen whatever the
-  /// exposure was.
-  Stylize,
-  ToneMapping,
   /// @brief A cloud layer marched through the atmosphere, where a scene has one of each.
   ///
   /// Gathered at its own resolution rather than the viewport's, which is why it is a pass of its

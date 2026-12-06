@@ -12,6 +12,7 @@
 #include <memory>
 #include <mutex>
 #include <particle_emitter.hpp>
+#include <post_process.hpp>
 #include <stop_token>
 #include <string>
 #include <thread>
@@ -131,20 +132,19 @@ struct DXSceneConstants {
 };
 /// @brief Root constants for the fullscreen post-processing pipelines.
 ///
-/// One layout for every post pass. `parameter` is whatever that pass's shader reads it as: a gamma,
-/// a luminance threshold, a bloom intensity. `horizontal` picks the axis for the separable blur,
-/// which is the one pass that runs more than once with different constants.
+/// One layout for every post pass. `parameter` is whatever that pass's shader reads it as: a
+/// luminance threshold for the bright pass, nothing for the blur. `horizontal` picks the axis for
+/// the separable blur, which is the one pass that runs more than once with different constants.
 ///
-/// `exposure` and `toneMapper` are filled for every pass rather than only for the one that maps the
-/// image, because the bright pass thresholds on the exposed luminance and so needs the first of
-/// them. Both are laid out to stay clear of a sixteen byte boundary, which is what decides how the
-/// matching `cbuffer` in `post.hlsl` packs them.
+/// `exposure` is filled for every pass rather than only for the bright pass, which thresholds on the
+/// exposed luminance, because a root constant nothing looks at costs a dword. It is laid out to stay
+/// clear of a sixteen byte boundary, which is what decides how the matching `cbuffer` in `post.hlsl`
+/// packs it.
 struct DXPostConstants {
   float parameter{};
   float texelSize[2]{};
   uint32_t horizontal{};
   float exposure{};
-  uint32_t toneMapper{};
   /// @brief Hands the image to the display untouched: no exposure, no curve, no transfer function.
   ///
   /// Set while a lighting debug view is up. Those views write a quantity rather than a radiance --
@@ -164,8 +164,9 @@ struct DXOverlayConstants {
   float projection[16]{};
   float color[4]{};
 };
-/// @brief Root constants for the ink and stylize passes, read by `stylize.hlsl`. Nine float4 rows, with
-/// every three-float colour at the start of one so HLSL inserts no padding this side does not have.
+/// @brief Root constants for the ink and composite passes, read by `stylize.hlsl`. Ten float4 rows,
+/// with every three-float colour at the start of one so HLSL inserts no padding this side does not
+/// have.
 struct DXStylizeConstants {
   float texelSize[2]{};
   float projectionZ{};
@@ -190,9 +191,17 @@ struct DXStylizeConstants {
   float radialBlur{};
   float aberration{};
   float aspect{1.f};
-  float padding[3]{};
+  /// @brief How much of the blurred bright pass the composite adds, nought while bloom is off.
+  float bloom{};
+  float exposure{};
+  float gamma{GAMMA};
+  uint32_t toneMapper{};
+  /// @brief Hands the scene pass's picture on as it is: no bloom, exposure, curve or grade. Set
+  /// while a lighting debug view is up, for the reason `DXPostConstants::raw` gives.
+  uint32_t raw{};
+  float compositePadding[2]{};
 };
-static_assert(sizeof(DXStylizeConstants) == 144, "DXStylizeConstants must stay nine float4 rows to match the HLSL cbuffer");
+static_assert(sizeof(DXStylizeConstants) == 160, "DXStylizeConstants must stay ten float4 rows to match the HLSL cbuffer");
 /// @brief Root constants for the planar reflection pass, read by `reflect.hlsl`. Twelve float4 rows.
 struct DXReflectionConstants {
   float viewProjection[16]{};
@@ -678,7 +687,7 @@ public:
   /// @brief Returns the ink or stylize pipeline for a target format, building it once.
   ///
   /// Apart from the generic post pipeline because its constants are larger and it binds a depth
-  /// buffer beside the picture. `entryPoint` is `PSInk` or `PSStylize`.
+  /// buffer beside the picture. `entryPoint` is `PSInk` or `PSComposite`.
   auto GetStylizePipeline(ID3D12Device *, const DXGI_FORMAT, const char *entryPoint) -> const DXPipeline *;
   /// @brief Returns the planar reflection pipeline for a target format, building it once. The stylize
   /// passes' bindings -- a picture and a depth -- with a larger block of constants, which is the

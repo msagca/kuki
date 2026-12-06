@@ -83,7 +83,7 @@ struct CameraFraming {
 KUKI_ENGINE_API auto Frame(const Camera &, const BoundingBox &, glm::vec3 center = {0.f, 0.f, 0.f}, glm::vec3 angle = {-.26f, .52f, 0.f}, float distanceFactor = 1.1f) -> CameraFraming;
 /// @brief The view, projection, place and frustum of a camera placed by a world matrix.
 KUKI_ENGINE_API auto ComputeCameraTransform(const Camera &, const glm::mat4 &world) -> CameraTransform;
-/// @brief Stops of scale the tone mapping pass should apply, whichever mode is in use.
+/// @brief Stops of scale the composite pass should apply, whichever mode is in use.
 ///
 /// The single number both backends read, so that neither has to know a physical camera exists.
 KUKI_ENGINE_API auto GetExposureStops(const Camera &) -> float;

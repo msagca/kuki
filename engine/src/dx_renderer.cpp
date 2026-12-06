@@ -499,9 +499,10 @@ auto DXRenderer::BypassPass(const RenderPass pass, std::span<std::string> inputs
 }
 auto DXRenderer::BypassCopy(std::span<std::string> inputs, std::span<std::string> outputs) -> void {
   // The first resolved colour input, falling back to a multisampled one only if that is all there
-  // is. Order matters twice over: bloom is handed the scene and then the blur of its bright parts,
-  // and the scene is the one to pass through; the outline pass is handed the raw multisampled scene
-  // and then the composited image, and the composited one is what the passes after it expect.
+  // is. Order matters twice over: the composite is handed the scene and then the blur of its bright
+  // parts, and the scene is the one to pass through; the outline pass is handed the raw
+  // multisampled scene and then the composited image, and the composited one is what the passes
+  // after it expect.
   const std::string *source{};
   for (const auto &name : inputs) {
     auto it = nameToTarget.find(name);
@@ -1008,12 +1009,9 @@ auto DXRenderer::ApplyFullscreenEffect(std::span<std::string> inputs, std::span<
   constants.texelSize[0] = destination.desc.width > 0 ? 1.f / destination.desc.width : 0.f;
   constants.texelSize[1] = destination.desc.height > 0 ? 1.f / destination.desc.height : 0.f;
   constants.horizontal = horizontal ? 1u : 0u;
-  // Filled for every effect rather than only for the one that maps the image, because the bright
-  // pass reads the exposure too, and a root constant nothing looks at costs a dword.
+  // Read by the bright pass alone, and filled for every effect because a root constant nothing
+  // looks at costs a dword.
   constants.exposure = exposure;
-  constants.toneMapper = static_cast<uint32_t>(toneMapper);
-  // Read by the tone mapping and bright pass shaders alone, and filled here with the rest for the
-  // same reason they are: a root constant nothing looks at costs a dword.
   constants.raw = lightingDebugView != LightingDebugView::None ? 1u : 0u;
   auto secondGPU = source.srvGPU;
   if (inputs.size() > 1)
@@ -2053,7 +2051,7 @@ auto DXRenderer::BindFullscreenInputs(std::span<std::string> inputs, std::span<s
   commandList->RSSetScissorRects(1, &scissor);
   return true;
 }
-auto DXRenderer::DrawStylizePass(std::span<std::string> inputs, std::span<std::string> outputs, const char *entryPoint, DXStylizeConstants &constants) -> bool {
+auto DXRenderer::DrawStylizePass(std::span<std::string> inputs, std::span<std::string> outputs, const char *entryPoint, DXStylizeConstants &constants, DXRenderTarget *second) -> bool {
   auto context = GetContext();
   auto *commandList = context ? context->GetCommandList() : nullptr;
   if (!commandList || outputs.empty())
@@ -2070,6 +2068,8 @@ auto DXRenderer::DrawStylizePass(std::span<std::string> inputs, std::span<std::s
   DXRenderTarget *destination{};
   if (!BindFullscreenInputs(inputs, outputs, source, depth, destination))
     return false;
+  if (second)
+    Transition(*second, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
   constants.texelSize[0] = destination->desc.width > 0 ? 1.f / static_cast<float>(destination->desc.width) : .0f;
   constants.texelSize[1] = destination->desc.height > 0 ? 1.f / static_cast<float>(destination->desc.height) : .0f;
   constants.aspect = destination->desc.height > 0 ? static_cast<float>(destination->desc.width) / static_cast<float>(destination->desc.height) : 1.f;
@@ -2077,7 +2077,8 @@ auto DXRenderer::DrawStylizePass(std::span<std::string> inputs, std::span<std::s
   commandList->SetPipelineState(pipeline->pipelineState.Get());
   commandList->SetGraphicsRoot32BitConstants(0, sizeof(DXStylizeConstants) / sizeof(uint32_t), &constants, 0);
   commandList->SetGraphicsRootDescriptorTable(1, source->srvGPU);
-  commandList->SetGraphicsRootDescriptorTable(2, depth ? depth->srvGPU : fallback->srvGPU);
+  commandList->SetGraphicsRootDescriptorTable(2, second ? second->srvGPU : depth ? depth->srvGPU
+                                                                                 : fallback->srvGPU);
   commandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
   commandList->IASetVertexBuffers(0, 0, nullptr);
   commandList->DrawInstanced(3, 1, 0, 0);
@@ -2158,19 +2159,19 @@ auto DXRenderer::ApplyInk(std::span<std::string> inputs, std::span<std::string> 
   if (!DrawStylizePass(inputs, outputs, "PSInk", constants))
     BypassCopy(inputs, outputs);
 }
-auto DXRenderer::ApplyStylize(std::span<std::string> inputs, std::span<std::string> outputs) -> void {
+auto DXRenderer::ApplyComposite(std::span<std::string> inputs, std::span<std::string> outputs) -> void {
   auto scene = Internal(app).GetScene();
   const auto *style = scene ? scene->Entities().GetAny<Stylization>() : nullptr;
   const auto *effects = scene ? scene->Entities().GetAny<ScreenEffects>() : nullptr;
   stylizeTime += std::clamp(app.DeltaTime(), .0f, .25f);
-  if ((!style && !effects) || lightingDebugView != LightingDebugView::None) {
-    BypassCopy(inputs, outputs);
-    return;
-  }
   // A scene with effects and no look is graded by nothing: the defaults of the constants are the
-  // identity, not the defaults of the component.
+  // identity, not the defaults of the component. So is one with neither, and the grade then costs a
+  // few multiplies a pixel in a pass that runs anyway for the curve.
   DXStylizeConstants constants{};
   constants.time = stylizeTime;
+  constants.exposure = exposure;
+  constants.toneMapper = static_cast<uint32_t>(toneMapper);
+  constants.raw = lightingDebugView != LightingDebugView::None ? 1u : 0u;
   if (style) {
     constants.saturation = std::max(style->saturation, .0f);
     constants.contrast = std::max(style->contrast, .0f);
@@ -2188,7 +2189,15 @@ auto DXRenderer::ApplyStylize(std::span<std::string> inputs, std::span<std::stri
     constants.focus[0] = effects->focus.x;
     constants.focus[1] = effects->focus.y;
   }
-  if (!DrawStylizePass(inputs, outputs, "PSStylize", constants))
+  // The bloom only while both of its passes ran this frame: stood down, they leave whatever they
+  // last held in the target, which is a glow from some earlier frame.
+  DXRenderTarget *bloom{};
+  if (inputs.size() > 1 && IsPassEnabled(RenderPass::BrightPassFilter) && IsPassEnabled(RenderPass::BlurEffect))
+    if (auto it = nameToTarget.find(inputs[1]); it != nameToTarget.end() && it->second.resource && it->second.desc.samples <= 1 && it->second.srvIndex != DXDescriptorHeap::InvalidIndex)
+      bloom = &it->second;
+  constants.bloom = bloom ? BLOOM_INTENSITY : .0f;
+  // The first input alone, so the bloom is not mistaken for the picture.
+  if (inputs.empty() || !DrawStylizePass(inputs.first(1), outputs, "PSComposite", constants, bloom))
     BypassCopy(inputs, outputs);
 }
 auto DXRenderer::ApplyAmbientOcclusion(std::span<std::string> inputs, std::span<std::string> outputs) -> void {
@@ -3951,9 +3960,6 @@ auto DXRenderer::CreateDepthPrepass(std::span<std::string>, std::span<std::strin
 auto DXRenderer::ApplyAntiAliasing(std::span<std::string> inputs, std::span<std::string> outputs) -> void {
   BlitOrResolve(inputs, outputs);
 }
-auto DXRenderer::ApplyBloomEffect(std::span<std::string> inputs, std::span<std::string> outputs) -> void {
-  ApplyFullscreenEffect(inputs, outputs, "PSBloom", BLOOM_INTENSITY);
-}
 auto DXRenderer::ApplyBlurEffect(std::span<std::string> inputs, std::span<std::string> outputs) -> void {
   if (inputs.size() != 1 || outputs.empty()) {
     BlitOrResolve(inputs, outputs);
@@ -3976,9 +3982,6 @@ auto DXRenderer::ApplyBlurEffect(std::span<std::string> inputs, std::span<std::s
 }
 auto DXRenderer::ApplyBrightPassFilter(std::span<std::string> inputs, std::span<std::string> outputs) -> void {
   ApplyFullscreenEffect(inputs, outputs, "PSBrightPass", BRIGHT_PASS_THRESHOLD);
-}
-auto DXRenderer::ApplyToneMapping(std::span<std::string> inputs, std::span<std::string> outputs) -> void {
-  ApplyFullscreenEffect(inputs, outputs, "PSToneMapping", GAMMA);
 }
 auto DXRenderer::ApplyOverlay(std::span<std::string> inputs, std::span<std::string> outputs) -> void {
   // The picture reaches the output first and whatever happens next. Every early return below is a
@@ -4452,7 +4455,7 @@ auto DXRenderer::PresentTarget(const std::string &name) -> void {
     return;
   auto &source = it->second;
   // Multisampled or unreadable sources are not resolved here on purpose. The graph's final output
-  // is single-sampled and has an SRV -- the tone mapping pass wrote it -- so anything else means
+  // is single-sampled and has an SRV -- the last pass wrote it -- so anything else means
   // the caller asked for an intermediate, and drawing a wrong picture would read as a broken frame
   // rather than as a request that could not be served.
   if (!source.resource || source.desc.samples > 1 || source.srvIndex == DXDescriptorHeap::InvalidIndex)

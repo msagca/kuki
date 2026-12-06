@@ -11,12 +11,10 @@ auto Renderer::ExecutePass(const RenderPass pass, std::span<std::string> inputs,
     return ApplyAntiAliasing(inputs, outputs);
   case RenderPass::BrightPassFilter:
     return ApplyBrightPassFilter(inputs, outputs);
-  case RenderPass::BloomEffect:
-    return ApplyBloomEffect(inputs, outputs);
   case RenderPass::BlurEffect:
     return ApplyBlurEffect(inputs, outputs);
-  case RenderPass::ToneMapping:
-    return ApplyToneMapping(inputs, outputs);
+  case RenderPass::Composite:
+    return ApplyComposite(inputs, outputs);
   case RenderPass::Overlay:
     return ApplyOverlay(inputs, outputs);
   case RenderPass::DepthPrepass:
@@ -35,8 +33,6 @@ auto Renderer::ExecutePass(const RenderPass pass, std::span<std::string> inputs,
     return DrawParticles(inputs, outputs);
   case RenderPass::Ink:
     return ApplyInk(inputs, outputs);
-  case RenderPass::Stylize:
-    return ApplyStylize(inputs, outputs);
   case RenderPass::PlanarReflection:
     return ApplyPlanarReflection(inputs, outputs);
   case RenderPass::AmbientOcclusion:
@@ -54,9 +50,10 @@ auto Renderer::BypassPass(const RenderPass pass, std::span<std::string> inputs, 
   // the light stops following the scene, and what it had already gathered stays to be looked at.
   case RenderPass::ProbeTrace:
     return;
-  // Also nothing, and for a related reason: these two are read by nobody except the bloom pass, so
-  // whatever they hold while it is bypassed is never sampled. Clearing them would be work done to
-  // produce a value no one reads. Bloom itself is where turning bloom off is felt.
+  // Also nothing, and for a related reason: these two are read by nobody but the composite, which
+  // adds the bloom only while both run, so whatever they hold while they are stood down is never
+  // sampled. Clearing them would be work done to produce a value no one reads. They are what the
+  // bloom setting stands down, so turning bloom off saves their cost and not only their glow.
   case RenderPass::BrightPassFilter:
   case RenderPass::BlurEffect:
     return;

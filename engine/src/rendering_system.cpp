@@ -213,14 +213,12 @@ auto RenderingSystem::Start() -> void {
                   .AddOutput("SceneBlurredPing", {.width = bloomWidth, .height = bloomHeight, .samples = 1}, TargetSizing::ViewportHalf)
                   .AddOutput("SceneBlurredPong", {.width = bloomWidth, .height = bloomHeight, .samples = 1}, TargetSizing::ViewportHalf)
                   .EndPass()
-                  .BeginPass(RenderPass::BloomEffect)
+                  // The bloom, the curve, the grade and the game's screen effects, in one pass:
+                  // each reads only its own pixel of the one before. See `RenderPass::Composite`.
+                  .BeginPass(RenderPass::Composite)
                   .AddInput("SceneFocused")
                   .AddInput("SceneBlurred")
-                  .AddOutput("SceneBloom", {.width = screenWidth, .height = screenHeight, .samples = 1})
-                  .EndPass()
-                  .BeginPass(RenderPass::ToneMapping)
-                  .AddInput("SceneBloom")
-                  .AddOutput("SceneSRGB", {.width = screenWidth, .height = screenHeight, .samples = 1})
+                  .AddOutput("SceneComposite", {.width = screenWidth, .height = screenHeight, .samples = 1})
                   .EndPass()
                   // Last, so the text is laid over a picture that is finished being a picture. A
                   // caption drawn before tone mapping would be exposed and mapped along with the
@@ -232,13 +230,8 @@ auto RenderingSystem::Start() -> void {
                   // more full-screen blit in a chain that already has several, and the alternative
                   // -- a pass writing over its own input -- is the one thing the graph cannot
                   // order safely.
-                  // The grade and the game's screen effects, on the picture as it will be seen.
-                  .BeginPass(RenderPass::Stylize)
-                  .AddInput("SceneSRGB")
-                  .AddOutput("SceneStylized", {.width = screenWidth, .height = screenHeight, .samples = 1})
-                  .EndPass()
                   .BeginPass(RenderPass::Overlay)
-                  .AddInput("SceneStylized")
+                  .AddInput("SceneComposite")
                   .AddOutput("SceneOverlay", {.width = screenWidth, .height = screenHeight, .samples = 1})
                   .EndPass()
                   .EndGraph();

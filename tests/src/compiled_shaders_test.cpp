@@ -16,7 +16,7 @@ auto IsSignedContainer(const std::span<const unsigned char> bytecode) -> bool {
 }
 } // namespace
 TEST(CompiledShaders, HoldsSignedDXILForEveryStage) {
-  for (const auto &[file, entryPoint] : {std::pair{"scene", "VSMain"}, {"scene", "VSSkinned"}, {"scene", "PSMain"}, {"post", "PSToneMapping"}, {"ibl", "CSBRDF"}}) {
+  for (const auto &[file, entryPoint] : {std::pair{"scene", "VSMain"}, {"scene", "VSSkinned"}, {"scene", "PSMain"}, {"stylize", "PSComposite"}, {"ibl", "CSBRDF"}}) {
     const auto bytecode = FindCompiledShader(file, entryPoint);
     EXPECT_TRUE(IsSignedContainer(bytecode)) << file << ".hlsl " << entryPoint;
   }

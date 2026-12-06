@@ -79,7 +79,7 @@ public:
   auto SetPassEnabled(const RenderPass, const bool) -> void;
   /// @brief What the active backend's resource pools are holding. Empty where it has none.
   auto GetPoolUsage() const -> PoolUsage;
-  /// @brief Curve the tone mapping pass fits the scene's radiance onto the display with.
+  /// @brief Curve the composite pass fits the scene's radiance onto the display with.
   ///
   /// The exposure feeding that curve is not here: it belongs to the active camera, which the
   /// renderer reads every frame. See `Camera::exposureMode`.

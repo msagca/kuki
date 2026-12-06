@@ -242,7 +242,8 @@ auto SettingsMenu::ApplyGraphics() -> void {
     rendering->SetAntiAliasingOverride(graphics.antiAliasing);
     rendering->SetPassEnabled(RenderPass::ShadowMap, graphics.shadows);
     rendering->SetPassEnabled(RenderPass::SpotShadowMap, graphics.shadows);
-    rendering->SetPassEnabled(RenderPass::BloomEffect, graphics.bloom);
+    rendering->SetPassEnabled(RenderPass::BrightPassFilter, graphics.bloom);
+    rendering->SetPassEnabled(RenderPass::BlurEffect, graphics.bloom);
     rendering->SetPassEnabled(RenderPass::PlanarReflection, graphics.reflections);
     rendering->SetLightingQuality(graphics.lighting);
     if (rendering->GetCapabilities().volumetrics) {

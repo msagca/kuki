@@ -1,7 +1,7 @@
 #pragma once
 #include <cstdint>
 namespace kuki {
-/// @brief Curve the tone mapping pass fits the scene's unbounded radiance onto a display with.
+/// @brief Curve the composite pass fits the scene's unbounded radiance onto a display with.
 ///
 /// A renderer producing physically meaningful light has no upper bound on what a pixel can carry,
 /// and a display does. Something has to decide what becomes of everything above white, and that

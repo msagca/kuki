@@ -1,9 +1,10 @@
 // The two fullscreen passes that make the picture read as drawn: `PSInk`, which finds the lines in
-// the depth buffer and inks them over the lit scene, and `PSStylize`, which grades the finished
-// picture and lays the game's screen effects over it. One file because they share one block of
-// constants and one root signature, and are tuned from one component.
+// the depth buffer and inks them over the lit scene, and `PSComposite`, which ends the chain -- it
+// adds the bloom, exposes and tone maps, grades the picture and lays the game's screen effects over
+// it. One file because they share one block of constants and one root signature, and are tuned from
+// one component.
 //
-// Mirrors DXStylizeConstants in dx_pipeline.hpp, nine float4 rows. Every float3 starts a row.
+// Mirrors DXStylizeConstants in dx_pipeline.hpp, ten float4 rows. Every float3 starts a row.
 cbuffer StylizeConstants : register(b0) {
   float2 u_texelSize;
   // The two terms of the projection that turn a depth back into a distance: `distance = w / (d + z)`.
@@ -29,10 +30,21 @@ cbuffer StylizeConstants : register(b0) {
   float u_radialBlur;
   float u_aberration;
   float u_aspect;
-  float3 u_stylizePadding;
+  float u_bloom;
+  float u_exposure;
+  float u_gamma;
+  uint u_toneMapper;
+  uint u_raw;
+  float2 u_compositePadding;
 };
+static const uint TONE_MAPPER_NONE = 0;
+static const uint TONE_MAPPER_REINHARD = 1;
+static const uint TONE_MAPPER_ACES = 2;
+static const uint TONE_MAPPER_AGX = 3;
 Texture2D g_source : register(t0);
-Texture2D<float> g_depth : register(t1);
+// The depth for `PSInk`, read through its first channel, and the half-size bloom for `PSComposite`:
+// one slot, since no pass reads both.
+Texture2D g_second : register(t1);
 SamplerState g_sampler : register(s0);
 struct PSInput {
   float4 position : SV_POSITION;
@@ -49,13 +61,13 @@ PSInput VSMain(uint id : SV_VertexID) {
 // plane on the screen, so its second difference is nought on any flat surface whatever the angle --
 // which is what lets a fold be told from a floor seen at a glancing angle.
 float InverseDistance(int2 pixel) {
-  float d = g_depth.Load(int3(pixel, 0));
+  float d = g_second.Load(int3(pixel, 0)).r;
   return (d + u_projectionZ) / u_projectionW;
 }
 float4 PSInk(PSInput input) : SV_TARGET {
   int2 pixel = int2(input.position.xy);
   float4 base = g_source.Load(int3(pixel, 0));
-  float centreDepth = g_depth.Load(int3(pixel, 0));
+  float centreDepth = g_second.Load(int3(pixel, 0)).r;
   // The sky has nothing to outline, and its outline against the scene is drawn on the scene's side.
   if (centreDepth >= 1.0)
     return base;
@@ -102,25 +114,104 @@ float Hash(float2 p) {
 float Luminance(float3 c) {
   return dot(c, float3(0.2126, 0.7152, 0.0722));
 }
-float4 PSStylize(PSInput input) : SV_TARGET {
+// Radiance to display, which is the clip and the transfer curve every operator but AgX still needs.
+float3 Encode(float3 radiance) {
+  return pow(saturate(radiance), 1.0 / u_gamma);
+}
+float3 ACESNarkowicz(float3 x) {
+  return (x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14);
+}
+// Sixth-order fit to AgX's contrast sigmoid, to a mean squared error around 3.7e-06, which is far
+// below a display's smallest step and so is exact as far as the image is concerned.
+float3 AgXContrast(float3 x) {
+  float3 x2 = x * x;
+  float3 x4 = x2 * x2;
+  return 15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x - 0.00232;
+}
+// AgX works in log space rather than on the radiance directly: the scene is rotated into a slightly
+// desaturated working set of primaries, mapped onto a fixed window of log2 stops, run through the
+// sigmoid, and rotated back. Compressing in log means a colour approaches white by losing saturation
+// rather than by having its largest channel clipped, and that is what holds the hue steady.
+//
+// No look transform is layered on top, so this is the neutral AgX rather than the punchier curve
+// Blender shows by default. Middle grey leaves it at about 0.50.
+//
+// The result leaves display encoded, because the sigmoid maps onto the display's range directly.
+// Reference implementations then raise it to 2.2 to undo that, since they hand the result to an sRGB
+// render target that applies the curve again. This pipeline writes to a linear target and encodes by
+// hand, so both of those steps are dropped rather than performed and immediately undone.
+//
+// The two rotations are written with the same coefficients in the same order as the GLSL they were
+// ported from (the OpenGL backend's), and so must be multiplied with the vector on the left. A
+// `float3x3` initialiser fills rows where GLSL's `mat3` fills columns, which makes these each
+// other's transpose; `mul(v, m)` cancels that out, and
+// `mul(m, v)` would silently apply the wrong rotation rather than fail to compile.
+float3 AgX(float3 radiance) {
+  const float3x3 toAgX = float3x3(
+    0.842479062253094, 0.0423282422610123, 0.0423756549057051,
+    0.0784335999999992, 0.878468636469772, 0.0784336,
+    0.0792237451477643, 0.0791661274605434, 0.879142973793104);
+  const float3x3 fromAgX = float3x3(
+    1.19687900512017, -0.0528968517574562, -0.0529716355144438,
+    -0.0980208811401368, 1.15190312990417, -0.0980434501171241,
+    -0.0990297440797205, -0.0989611768448433, 1.15107367264116);
+  const float minEV = -12.47393;
+  const float maxEV = 4.026069;
+  // The rotation carries negative off-diagonal terms, so a saturated primary can leave it just below
+  // zero. `log2` of a negative is a NaN, and a NaN survives the clamp that follows and spreads back
+  // through the second rotation, so it is cut off here rather than tested for afterwards.
+  float3 working = max(mul(radiance, toAgX), 0.0);
+  working = (clamp(log2(working), minEV, maxEV) - minEV) / (maxEV - minEV);
+  return saturate(mul(AgXContrast(working), fromAgX));
+}
+// The picture as it will be seen at `uv`: the bloom added, then exposed and put through the curve.
+// Exposure is a plain scale in stops, so a step of one doubles the light handed to the curve. It
+// belongs here rather than in the lighting because it describes the camera rather than the scene,
+// and applying it once at the end leaves every earlier pass working in the radiance the lights
+// actually emit.
+float3 Display(float2 uv) {
+  float3 radiance = g_source.SampleLevel(g_sampler, uv, 0).rgb;
+  // The bloom stays in radiance until here: added before the curve, so a glow is compressed with
+  // the light it comes from rather than laid over a picture already mapped.
+  if (u_bloom > 0.0)
+    radiance += g_second.SampleLevel(g_sampler, uv, 0).rgb * u_bloom;
+  radiance *= exp2(u_exposure);
+  if (u_toneMapper == TONE_MAPPER_REINHARD)
+    return Encode(radiance / (radiance + 1.0));
+  if (u_toneMapper == TONE_MAPPER_ACES)
+    return Encode(ACESNarkowicz(radiance));
+  if (u_toneMapper == TONE_MAPPER_AGX)
+    // Deliberately not through `Encode`: AgX ends in display space already. See `AgX`.
+    return AgX(radiance);
+  return Encode(radiance);
+}
+float4 PSComposite(PSInput input) : SV_TARGET {
   float2 uv = input.texture0;
+  // Straight through while a debug view is up, with no bloom, curve or grade. What the scene pass
+  // wrote in that case is a quantity rather than a radiance, and exposing and curving a quantity
+  // gives a picture of the number rather than the number -- which defeats the half of a debug view
+  // that consists of reading a value off the screen and judging whether it is the one it should be.
+  if (u_raw != 0)
+    return float4(g_source.SampleLevel(g_sampler, uv, 0).rgb, 1.0);
   float2 offset = uv - u_focus;
-  float3 colour = g_source.SampleLevel(g_sampler, uv, 0).rgb;
+  float3 colour = Display(uv);
   // The smear: the picture averaged along the line out of the focus, further the further from it.
+  // Each tap is the displayed picture worked out where it lands, since the curve has no picture of
+  // its own to read from: in the frames that smear, twelve taps of it rather than one.
   if (u_radialBlur > 0.0) {
     float3 sum = colour;
     const int TAPS = 12;
     [unroll] for (int i = 1; i < TAPS; ++i) {
       float scale = 1.0 - u_radialBlur * 0.15 * float(i) / float(TAPS);
-      sum += g_source.SampleLevel(g_sampler, u_focus + offset * scale, 0).rgb;
+      sum += Display(u_focus + offset * scale);
     }
     colour = sum / float(TAPS);
   }
   // The channels pulled apart along the same line, by nothing at the focus and the most at the edge.
   if (u_aberration > 0.0) {
     float2 shift = offset * (u_aberration * u_texelSize.y * 2.0);
-    colour.r = g_source.SampleLevel(g_sampler, uv + shift, 0).r;
-    colour.b = g_source.SampleLevel(g_sampler, uv - shift, 0).b;
+    colour.r = Display(uv + shift).r;
+    colour.b = Display(uv - shift).b;
   }
   // The grade. Saturation about the pixel's own grey, contrast about the middle of the range, then
   // the darks and the lights each pushed towards their own colour by as much as they are dark or light.

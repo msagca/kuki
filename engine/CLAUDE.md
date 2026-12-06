@@ -37,10 +37,11 @@ never saved into it; a goal's `target` is saved as an entity index and resolved 
 A disabled pass runs a bypass instead of leaving the graph, so nothing reads a stale image. Before
 the scene pass, `AmbientOcclusion` finds the creases in the depth prepass, and the scene pass
 scales its indirect light by it. After the scene pass: resolve, `Ink`, `PlanarReflection`,
-`Particles`, volumetric fog, `DepthOfField`, bloom, tone mapping, `Stylize`,
-`Overlay`. The cel look is a material's `toon` (banded by the
-scene's `Stylization`), `Ink`'s outlines (from prepass depth, skinned meshes included) and
-`Stylize`, which grades the picture and applies `ScreenEffects`.
+`Particles`, volumetric fog, `DepthOfField`, the bloom's bright pass and blur, `Composite` (the
+bloom added, exposure and tone mapping, the grade and `ScreenEffects`, in one pass because each
+reads only its own pixel of the one before), `Overlay`. The cel look is a material's `toon` (banded
+by the scene's `Stylization`), `Ink`'s outlines (from prepass depth, skinned meshes included) and
+the grade in `Composite`.
 
 Direct3D 12 draws a pool as one instanced draw from its `WorldMatrix` column and culls per pool;
 skinned meshes are not culled.
