@@ -22,8 +22,9 @@ struct Animator;
 namespace duel {
 /// @brief The scene's half of the game: the screen a fighter is picked on, and the match after it.
 ///
-/// The game opens on the roster standing in a row. A and D move along it and Enter starts a match
-/// with the one chosen against another. Escape is the settings menu's, as in every game: leaving a
+/// The game opens on the roster standing in a row. The Left and Right arrows move along it and Enter
+/// starts a match with the one chosen against another; in the match the same arrows change the
+/// player's fighter where they stand. Escape is the settings menu's, as in every game: leaving a
 /// match for the row is one of the entries on its game page, and quitting is the menu's own.
 ///
 /// In a match it feeds the rules the buttons and draws what they decide. The rules are in
@@ -51,6 +52,10 @@ public:
   static constexpr std::array FLAGS{NO_IK_FLAG, NO_FLASH_FLAG};
   /// @brief The binding that starts a match from the select screen, Enter unless rebound.
   static constexpr const char *START_BINDING = "Duel.Start";
+  /// @brief The bindings that move the player along the roster, Left and Right unless rebound. See
+  /// `ChangeFighter`.
+  static constexpr const char *PREVIOUS_FIGHTER_BINDING = "Duel.PreviousFighter";
+  static constexpr const char *NEXT_FIGHTER_BINDING = "Duel.NextFighter";
   /// @brief Keys the two presentation settings are kept under. See `kuki::Preferences`.
   static constexpr const char *PREF_WATCH = "duel.watch";
   static constexpr const char *PREF_FLASH = "duel.flash";
@@ -81,8 +86,6 @@ private:
   std::array<float, ROSTER.size()> stepped{};
   /// The light that picks out the one chosen.
   kuki::EntityID spotlight{};
-  /// The buttons as they stood on the last tick, to see one go down.
-  kuki::ButtonMask previousButtons{};
   /// Asked for by the settings menu and carried out in `Update`, at the top of the next frame rather
   /// than between the systems' updates and the drawing of this one.
   bool backPending{};
@@ -125,6 +128,9 @@ private:
   auto EnterSelect() -> void;
   /// @brief Sets the one chosen against another and hands the rules to the network system.
   auto StartFight() -> void;
+  /// @brief Moves the player's pick along the roster by a step, wrapping at its ends: on the select
+  /// screen to the next in the row, and in a match by swapping the figure where it stands.
+  auto ChangeFighter(const int) -> void;
   /// @brief The row: the one chosen steps forward under the light and the camera leans towards it.
   auto UpdateSelect(const float) -> void;
   /// @brief Calls `func(player, id, animator, transform)` for each figure in the scene.

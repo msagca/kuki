@@ -65,12 +65,18 @@ DuelSystem::DuelSystem(Application &app)
 auto DuelSystem::PostStart() -> void {
   // The order is the order of the bits, and the names below it are the same buttons in the same
   // order under the short names the gestures are written with.
-  app.RegisterButton("Duel.Left", Key::A, "Step left");
-  app.RegisterButton("Duel.Right", Key::D, "Step right");
-  app.RegisterButton("Duel.Punch", Key::J, "Punch");
-  app.RegisterButton("Duel.Kick", Key::K, "Kick");
-  app.RegisterButton("Duel.Guard", Key::L, "Hold up the guard");
+  //
+  // On the keys the hands rest on: the right hand's H and L step as they move in vim, and the left's
+  // D, F and S punch, kick and guard. J and K, between H and L, are kept for going up and down.
+  app.RegisterButton("Duel.Left", Key::H, "Step left");
+  app.RegisterButton("Duel.Right", Key::L, "Step right");
+  app.RegisterButton("Duel.Punch", Key::D, "Punch");
+  app.RegisterButton("Duel.Kick", Key::F, "Kick");
+  app.RegisterButton("Duel.Guard", Key::S, "Hold up the guard");
   app.RegisterBinding(START_BINDING, Key::Enter, "Fight");
+  // On the arrows, away from the fight's keys, as the stage is. See `ChangeFighter`.
+  app.RegisterBinding(PREVIOUS_FIGHTER_BINDING, Key::Left, "Previous fighter");
+  app.RegisterBinding(NEXT_FIGHTER_BINDING, Key::Right, "Next fighter");
   // Presentation only, so carried into every match. See `StartFight`. The flags are for a run, and
   // win over what was saved without overwriting it.
   const auto &preferences = app.GetPreferences();
@@ -146,7 +152,7 @@ auto DuelSystem::PostStart() -> void {
            })
            .Id();
   AddSettings();
-  spdlog::info("[Duel] A and D choose, Enter fights; in a match A and D step, J punches, K kicks, L held guards, D twice lunges; Escape opens the settings");
+  spdlog::info("[Duel] Left and Right choose, Enter fights; in a match H and L step, D punches, F kicks, S held guards, L twice lunges, and Left and Right change the fighter; Escape opens the settings");
   EnterSelect();
 }
 auto DuelSystem::AddSettings() -> void {
@@ -337,31 +343,31 @@ auto DuelSystem::FindBone(const int player, const std::string &name) -> EntityID
   });
   return bone;
 }
-auto DuelSystem::Tick() -> void {
-  // On the select screen the buttons choose: a press of left or right, seen as it goes down so that
-  // holding one moves a single place. The rules are not running, so nothing else reads them.
+auto DuelSystem::ChangeFighter(const int step) -> void {
+  const auto count = static_cast<int>(ROSTER.size());
+  picks[0] = static_cast<size_t>(((static_cast<int>(picks[0]) + step) % count + count) % count);
   if (screen == Screen::Select) {
-    const auto buttons = app.GetButtons();
-    const auto pressed = buttons & ~previousButtons;
-    previousButtons = buttons;
-    const auto count = ROSTER.size();
-    auto moved = false;
-    if (pressed & (1u << Left)) {
-      picks[0] = (picks[0] + count - 1) % count;
-      moved = true;
-    }
-    if (pressed & (1u << Right)) {
-      picks[0] = (picks[0] + 1) % count;
-      moved = true;
-    }
     // The one chosen throws a punch as it steps forward, which is how a fighter says it is ready.
-    if (auto *animator = moved && picks[0] < lineup.size() ? DuelWorld::Get<Animator>(app, lineup[picks[0]]) : nullptr)
+    if (auto *animator = picks[0] < lineup.size() ? DuelWorld::Get<Animator>(app, lineup[picks[0]]) : nullptr)
       if (const auto *controller = app.GetAsset<AnimatorController>(animator->controller); controller)
         Enter(*animator, *controller, Punching);
     return;
   }
-  previousButtons = app.GetButtons();
-  if (!sim)
+  // In a match the figure is swapped where it stands, with nothing between, and the fight goes on:
+  // every fighter is the same rig with the same clips, so the rules, which were made from the first
+  // one's model, play the same whoever is drawn. Both figures are made again, not the one alone, so
+  // the other is in its own colours or the second ones as the two now differ or match, and each
+  // watches the other's new head rather than one that was taken away.
+  ClearFigures();
+  Spawn(0, picks[0]);
+  Spawn(1, picks[1], picks[1] == picks[0]);
+  ApplyWatching();
+  if (sim)
+    SyncAnimators();
+  spdlog::info("[Duel] Fighting as {}", ROSTER[picks[0]].name);
+}
+auto DuelSystem::Tick() -> void {
+  if (screen == Screen::Select || !sim)
     return;
   // With a network system the rules have already been played by the time this runs, however many
   // times that took -- a tick, none while waiting for the other player, or several to put right a
@@ -418,6 +424,10 @@ auto DuelSystem::CheckRootSpace() -> void {
   });
 }
 auto DuelSystem::Update(const float) -> void {
+  if (app.IsBindingPressed(PREVIOUS_FIGHTER_BINDING))
+    ChangeFighter(-1);
+  if (app.IsBindingPressed(NEXT_FIGHTER_BINDING))
+    ChangeFighter(1);
   if (screen == Screen::Select && app.IsBindingPressed(START_BINDING))
     StartFight();
   if (backPending) {
@@ -565,10 +575,13 @@ auto DuelSystem::DrawHud() -> void {
   // Sized against a picture a thousand and eighty high, so the bars keep their place on any window.
   const auto unit = static_cast<float>(surfaceHeight) / 1080.f;
   auto &overlay = app.GetOverlay();
-  const auto barWidth = width * .36f;
+  // A quarter of the width each, so the two take half of it between them, and held into the top
+  // corners -- as far in from the side as from the top -- with the middle left clear, where the
+  // fight is.
+  const auto barWidth = width * .25f;
   const auto barHeight = 22.f * unit;
   const auto top = 36.f * unit;
-  const auto gap = 70.f * unit;
+  const auto margin = top;
   const auto deltaTime = app.DeltaTime();
   for (auto index = 0; index < DuelSim::PLAYERS; ++index) {
     // A player's bar is what the other has landed on them, a bar's worth at a time.
@@ -578,12 +591,12 @@ auto DuelSystem::DrawHud() -> void {
     // The trail waits and then catches up slowly, which is what lets a blow's damage be read.
     trailHealth[index] = wanted > trailHealth[index] ? wanted : trailHealth[index] + (shownHealth[index] - trailHealth[index]) * std::min(1.f, 1.8f * deltaTime);
     const auto right = index == 1;
-    const auto edge = right ? width * .5f + gap * .5f : width * .5f - gap * .5f;
+    // The bar's inner end, the one towards the middle.
+    const auto edge = right ? width - margin - barWidth : margin + barWidth;
     // An anchor is a corner of the window and the offset is measured from it, so what is held by its
     // right edge is placed by how far that edge is from the window's.
     const auto frameLeft = right ? edge - 3.f * unit : edge - barWidth - 3.f * unit;
     overlay.DrawRect({frameLeft, top - 3.f * unit}, {barWidth + 6.f * unit, barHeight + 6.f * unit}, {.02f, .02f, .04f, .85f}, TextAnchor::TopLeft);
-    // Drawn from the middle outwards, as a fighting game's bars are, so they drain towards the edges.
     const auto Fill = [&](const float share, const glm::vec4 &colour) {
       const auto length = barWidth * std::clamp(share, .0f, 1.f);
       const auto start = right ? edge + barWidth - length : edge - barWidth;

@@ -43,7 +43,8 @@ auto StageSystem::PostStart() -> void {
       spdlog::warn("[Duel] There is no stage called {}, so the fight is in the alley", *name);
   }
   Build(chosen);
-  app.RegisterBinding(NEXT_BINDING, Key::Tab, "Next stage");
+  for (const auto &stageKey : STAGE_KEYS)
+    app.RegisterBinding(stageKey.binding, stageKey.key, stageKey.description);
   std::vector<SettingsOption> stages;
   for (const auto *name : STAGE_NAMES) {
     std::string label(name);
@@ -53,7 +54,7 @@ auto StageSystem::PostStart() -> void {
   // Built at the top of the next frame rather than in the menu's own update, which runs between the
   // systems' updates and the drawing: the stage is taken down entity by entity.
   app.GetSettingsMenu().AddChoice(SettingsPage::Game, "Stage", std::move(stages), [this] { return pendingStage >= 0 ? static_cast<size_t>(pendingStage) : static_cast<size_t>(stage.id); }, [this](const size_t index) { pendingStage = static_cast<int>(index); });
-  spdlog::info("[Duel] Tab moves the fight to the next stage");
+  spdlog::info("[Duel] Down moves the fight to the next stage, Up to the one before");
 }
 auto StageSystem::Shutdown() -> void {}
 auto StageSystem::Build(const StageId id) -> void {
@@ -64,8 +65,13 @@ auto StageSystem::Build(const StageId id) -> void {
   nextStrike = STRIKE_GAP_MIN * .5f;
 }
 auto StageSystem::Update(const float deltaTime) -> void {
-  if (app.IsBindingPressed(NEXT_BINDING))
-    pendingStage = static_cast<int>((static_cast<size_t>(stage.id) + 1) % STAGE_COUNT);
+  // From the stage asked for, if one is waiting, so two presses in a frame move two stages.
+  for (const auto &stageKey : STAGE_KEYS)
+    if (app.IsBindingPressed(stageKey.binding)) {
+      const auto from = pendingStage >= 0 ? pendingStage : static_cast<int>(stage.id);
+      const auto count = static_cast<int>(STAGE_COUNT);
+      pendingStage = ((from + stageKey.step) % count + count) % count;
+    }
   if (pendingStage >= 0) {
     if (pendingStage != static_cast<int>(stage.id))
       Build(static_cast<StageId>(pendingStage));

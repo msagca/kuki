@@ -3,6 +3,7 @@
 #include <command_line.hpp>
 #include <cstdint>
 #include <input_manager.hpp>
+#include <key.hpp>
 #include <random.hpp>
 #include <stage.hpp>
 #include <system.hpp>
@@ -13,8 +14,9 @@ namespace duel {
 /// @brief The place the match is fought in, and everything in it that moves without being told to.
 ///
 /// Builds the stage the command line names, or the first one, once the game has built its scene;
-/// builds the next one when Tab is pressed; and keeps the stage alive in between -- fires that
-/// flicker, a beacon that blinks, a sign that stutters, lightning over the alley.
+/// builds the next or the one before on the keys in `STAGE_KEYS`; and keeps the stage alive in
+/// between -- fires that flicker, a beacon that blinks, a sign that stutters, lightning over the
+/// alley.
 ///
 /// Presentation only, like the scene it dresses. Nothing here is read by the rules, so two machines
 /// playing each other on different stages are playing the same game.
@@ -31,8 +33,22 @@ public:
   auto Update(const float) -> void override;
   auto Shutdown() -> void override;
 private:
-  /// @brief The binding that moves the fight to the next stage, Tab unless rebound.
-  static constexpr const char *NEXT_BINDING = "Duel.NextStage";
+  /// @brief A binding that moves the fight along the stages, and which way.
+  struct StageKey {
+    const char *binding;
+    kuki::Key key;
+    const char *description;
+    int step;
+  };
+  /// @brief Down moves the fight to the next stage and Up to the one before, as down and up a list,
+  /// on the select screen and in a match alike. The arrows, away from the letters the hands rest on
+  /// to fight, so a change of place is never pressed by a hand that meant a blow. The stage is
+  /// swapped at once, with nothing between: it is only the place, and the fight goes on in the new
+  /// one.
+  static constexpr std::array STAGE_KEYS{
+    StageKey{"Duel.NextStage", kuki::Key::Down, "Next stage", 1},
+    StageKey{"Duel.PreviousStage", kuki::Key::Up, "Previous stage", -1},
+  };
   StageScene stage;
   /// @brief The stage asked for by the settings menu, built at the top of the next frame. Below
   /// nought when none is waiting.
