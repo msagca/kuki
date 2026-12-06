@@ -6,6 +6,7 @@
 #include <debug_view.hpp>
 #include <desktop_size.hpp>
 #include <filesystem>
+#include <fog_quality.hpp>
 #include <gpu_timings.hpp>
 #include <indirect_lighting.hpp>
 #include <kuki_engine_export.h>
@@ -96,6 +97,10 @@ public:
   /// stands the probe trace down at `Low`.
   auto GetLightingQuality() const -> LightingQuality;
   auto SetLightingQuality(const LightingQuality) -> void;
+  /// @brief How finely the fog is marched and whether lamps light it, kept here for the reason the
+  /// lighting quality is. See `FogQuality`.
+  auto SetFogQuality(const FogQuality) -> void;
+  auto SetFogLamps(const bool) -> void;
   auto SetAntiAliasingOverride(const std::optional<AntiAliasingMode>) -> void;
   auto SetToneMapper(const ToneMapper) -> void;
   /// @brief Bytes of texture staging the active backend keeps in flight before it waits.
@@ -137,6 +142,8 @@ private:
   std::array<std::unique_ptr<Renderer>, static_cast<uint8_t>(RenderingAPI::Vulkan) + 1> renderers;
   std::optional<AntiAliasingMode> antiAliasingOverride;
   LightingQuality lightingQuality{LightingQuality::High};
+  FogQuality fogQuality{FogQuality::Medium};
+  bool fogLamps{true};
   size_t fps{};
   size_t frameCounter{};
   size_t pendingSinceFrame{};

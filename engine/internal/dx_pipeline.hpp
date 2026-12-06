@@ -316,7 +316,16 @@ inline constexpr uint32_t CLOUD_SRV_SLOTS = 5;
 /// @brief What they write: a noise volume while it is being built, and the sun transmittance texel.
 inline constexpr uint32_t CLOUD_UAV_SLOTS = 2;
 /// @brief Views the fog pass binds. See `volumetric.hlsl` for what each of the seven is.
-inline constexpr uint32_t VOLUMETRIC_SRV_SLOTS = 7;
+inline constexpr uint32_t VOLUMETRIC_SRV_SLOTS = 8;
+/// @brief Where each of the fog's inputs sits in its table, as `volumetric.hlsl` declares them.
+inline constexpr uint32_t VOLUMETRIC_SCENE_SLOT = 0;
+inline constexpr uint32_t VOLUMETRIC_DEPTH_SLOT = 1;
+inline constexpr uint32_t VOLUMETRIC_SHADOW_SLOT = 2;
+inline constexpr uint32_t VOLUMETRIC_SPOT_SHADOW_SLOT = 3;
+inline constexpr uint32_t VOLUMETRIC_CLOUD_SLOT = 4;
+inline constexpr uint32_t VOLUMETRIC_SUN_SLOT = 5;
+inline constexpr uint32_t VOLUMETRIC_CLOUD_SUN_SLOT = 6;
+inline constexpr uint32_t VOLUMETRIC_FOG_SLOT = 7;
 /// @brief Root constants describing a cloud layer, for the march and for the two noise builds.
 ///
 /// A mirror of `CloudConstants` in `clouds.hlsl`, and the field order is load-bearing in exactly the
@@ -404,9 +413,21 @@ struct DXVolumetricConstants {
   uint32_t hasClouds{};
   float kilometresPerUnit{};
   float sunIntensity{};
-  float padding[2]{};
+  /// @brief Where a lamp's reach into the air ends, as a fraction of its brightness at the lamp.
+  /// Set by `FogQuality`; zero lets a lamp reach as far as its falloff does.
+  float lampCutoff{};
+  float padding{};
+  /// @brief The terms of the inverse projection that turn a depth-buffer value into a view depth.
+  float depthUnproject[4]{};
+  uint32_t lamps{};
+  /// @brief Whether the march filled the scatter buffer this frame, for the composite.
+  uint32_t hasFog{};
+  /// @brief The part of the scatter buffer the march covers, in texels.
+  uint32_t marchSize[2]{};
 };
-static_assert(sizeof(DXVolumetricConstants) == 192, "DXVolumetricConstants must stay twelve float4 rows to match the HLSL cbuffer");
+// Fifty-six dwords, which with the frame constants' root descriptor and the table beside them is
+// fifty-nine of the sixty-four a root signature may hold.
+static_assert(sizeof(DXVolumetricConstants) == 224, "DXVolumetricConstants must stay fourteen float4 rows to match the HLSL cbuffer");
 /// @brief Root constants for the compute pass that steps one particle emitter.
 ///
 /// A mirror of `UpdateConstants` in `particles.hlsl`, laid out on the terms `DXAtmosphereConstants`
@@ -784,7 +805,7 @@ public:
   /// @brief Returns the pipeline that marches the cloud layer, one per output format.
   auto GetCloudPipeline(ID3D12Device *, const DXGI_FORMAT) -> const DXPipeline *;
   /// @brief Returns the pipeline that scatters the lights out of the air, one per output format.
-  auto GetVolumetricPipeline(ID3D12Device *, const DXGI_FORMAT) -> const DXPipeline *;
+  auto GetVolumetricPipeline(ID3D12Device *, const DXGI_FORMAT, const char *entryPoint) -> const DXPipeline *;
   /// @brief Returns the compute pipeline that steps a particle pool, building it once.
   ///
   /// Plain Shader Model 6.0: it reads and writes one structured buffer, reads a second for the

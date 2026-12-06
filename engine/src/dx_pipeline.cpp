@@ -836,10 +836,10 @@ auto DXPipelineCache::GetCloudPipeline(ID3D12Device *device, const DXGI_FORMAT f
   desc.SampleDesc.Count = 1;
   return Submit(device, key, pipeline, desc, "cloud pipeline");
 }
-auto DXPipelineCache::GetVolumetricPipeline(ID3D12Device *device, const DXGI_FORMAT format) -> const DXPipeline * {
-  if (!device)
+auto DXPipelineCache::GetVolumetricPipeline(ID3D12Device *device, const DXGI_FORMAT format, const char *entryPoint) -> const DXPipeline * {
+  if (!device || !entryPoint)
     return nullptr;
-  const auto key = MakeKey(format, 0) ^ std::hash<std::string>{}("volumetric");
+  const auto key = MakeKey(format, 0) ^ std::hash<std::string>{}(std::string("volumetric:") + entryPoint);
   if (auto it = pipelines.find(key); it != pipelines.end())
     return Poll(key, it->second);
   auto &pipeline = pipelines[key];
@@ -848,7 +848,7 @@ auto DXPipelineCache::GetVolumetricPipeline(ID3D12Device *device, const DXGI_FOR
     return nullptr;
   pipeline.rootSignature = volumetricRootSignature;
   const auto vertexShader = FindShader("volumetric", "VSMain");
-  const auto pixelShader = FindShader("volumetric", "PSMain");
+  const auto pixelShader = FindShader("volumetric", entryPoint);
   if (!vertexShader.BytecodeLength || !pixelShader.BytecodeLength)
     return nullptr;
   D3D12_GRAPHICS_PIPELINE_STATE_DESC desc{};

@@ -93,13 +93,14 @@ struct VolumetricFog {
   /// raise it for a scene meant to read as a landscape, where a hillside at the far plane should be
   /// kilometres off and hazed accordingly.
   float kilometresPerUnit{.0035f};
-  /// @brief Steps the view march takes between the camera and the scene.
+  /// @brief Steps the view march takes between the camera and the scene, at the highest
+  /// `FogQuality`; the lower levels take a share of them.
   ///
-  /// Per pixel per frame, and each one samples a shadow map, so this is the cost of the pass almost
-  /// entirely. Marched at the viewport's own resolution rather than at half it, unlike the clouds:
-  /// the samples are coherent between neighbouring pixels -- they walk the same shadow map through
-  /// nearly the same texels -- so they are far cheaper than the count suggests, and a shaft cutting
-  /// across a silhouette is exactly where a half resolution gather shows its seams.
+  /// Per marched pixel per frame, and each one samples a shadow map and asks the lamps the ray
+  /// passes near, so this and the resolution are the cost of the march almost entirely. Marched at
+  /// half the viewport or less, as the clouds are, and scaled back up against the depth, so a shaft
+  /// cutting across a silhouette keeps to its own side of it: at the viewport's own resolution the
+  /// duel's alley spent 5.2 ms of a 16 ms frame on the march alone.
   ///
   /// The starting offset is dithered per pixel, so what too few steps costs is a fine grain rather
   /// than visible bands. Thirty-two is where that grain stops being noticeable on a shaft seen from

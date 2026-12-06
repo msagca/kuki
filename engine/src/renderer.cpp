@@ -27,6 +27,8 @@ auto Renderer::ExecutePass(const RenderPass pass, std::span<std::string> inputs,
     return MarchClouds(inputs, outputs);
   case RenderPass::VolumetricFog:
     return ApplyVolumetricFog(inputs, outputs);
+  case RenderPass::VolumetricScatter:
+    return MarchFog(inputs, outputs);
   case RenderPass::Particles:
     return DrawParticles(inputs, outputs);
   case RenderPass::Ink:
@@ -60,6 +62,10 @@ auto Renderer::BypassPass(const RenderPass pass, std::span<std::string> inputs, 
   // it was filled in is a buffer nobody opens. Clearing it would be the tidier-looking answer and a
   // full-screen write per frame to produce zeroes that go unread.
   case RenderPass::VolumetricClouds:
+    return;
+  // Nothing, for the same reason: the fog pass lays the scatter over the picture only when the
+  // scatter filled its buffer this frame, and asks before it samples it.
+  case RenderPass::VolumetricScatter:
     return;
   // Nothing, for the clouds' reason: the scene pass asks whether the occlusion ran this frame before
   // it reads the target, so whatever a stood-down pass leaves in it is never opened. A clear would

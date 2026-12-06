@@ -82,15 +82,25 @@ enum class RenderPass : uint8_t {
   /// own rather than a step inside the one below: a cloud is a smooth thing seen across the whole
   /// sky, and marching it per pixel would cost several times what the rest of the frame does.
   VolumetricClouds,
-  /// @brief The air between the camera and the scene, and what the lights scatter out of it.
+  /// @brief The air between the camera and the scene laid over the picture: the clouds behind it,
+  /// the distance haze, and what `VolumetricScatter` gathered, brought up to the viewport.
   ///
-  /// Last of the three that build the picture's light, and after the clouds deliberately: a shaft
-  /// is broken by the cloud that stands in front of the sun, so the cloud has to be known first.
-  VolumetricFog
+  /// After the clouds and the scatter deliberately: a shaft is broken by the cloud that stands in
+  /// front of the sun, so the cloud has to be known first, and the air is applied in one place and
+  /// one order -- cloud behind, then haze in front.
+  VolumetricFog,
+  /// @brief The light the scene's own air scatters towards the camera, and how much of what is
+  /// behind it the air hides, marched at a fraction of the viewport.
+  ///
+  /// A pass of its own rather than a step inside `VolumetricFog` for the clouds' reason: the march is
+  /// the costly half of the fog, and a haze has no edges of its own, so it is marched at half the
+  /// viewport or less and `VolumetricFog` scales it back up against the depth. How much less, how
+  /// many steps, and which lamps it counts are `FogQuality`'s and `Renderer::SetFogLamps`'s.
+  VolumetricScatter
 };
 /// @brief How many passes the enum names, for anything that keeps one entry per pass.
 ///
 /// Derived from the last enumerator rather than added to the enum as a sentinel, so that a `Count`
 /// can never be mistaken for a pass, switched on, or run.
-inline constexpr size_t RENDER_PASS_COUNT = static_cast<size_t>(RenderPass::VolumetricFog) + 1;
+inline constexpr size_t RENDER_PASS_COUNT = static_cast<size_t>(RenderPass::VolumetricScatter) + 1;
 }

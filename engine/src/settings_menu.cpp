@@ -248,6 +248,9 @@ auto SettingsMenu::ApplyGraphics() -> void {
     rendering->SetLightingQuality(graphics.lighting);
     if (rendering->GetCapabilities().volumetrics) {
       rendering->SetPassEnabled(RenderPass::VolumetricFog, graphics.volumetrics);
+      rendering->SetPassEnabled(RenderPass::VolumetricScatter, graphics.volumetrics);
+      rendering->SetFogQuality(graphics.fog);
+      rendering->SetFogLamps(graphics.fogLamps);
       rendering->SetPassEnabled(RenderPass::VolumetricClouds, graphics.volumetrics);
     }
     if (rendering->GetCapabilities().ambientOcclusion)
@@ -273,6 +276,8 @@ auto SettingsMenu::SaveGraphics() const -> void {
   config.shadows = graphics.shadows;
   config.bloom = graphics.bloom;
   config.volumetrics = graphics.volumetrics;
+  config.fog = graphics.fog;
+  config.fogLamps = graphics.fogLamps;
   config.reflections = graphics.reflections;
   config.ambientOcclusion = graphics.ambientOcclusion;
   config.depthOfField = graphics.depthOfField;
@@ -316,8 +321,14 @@ auto SettingsMenu::AddGraphicsEntries() -> void {
       SaveGraphics(); });
   Flag("Shadows", &EngineConfig::shadows);
   Flag("Bloom", &EngineConfig::bloom);
-  if (capabilities.volumetrics)
+  if (capabilities.volumetrics) {
     Flag("Fog and clouds", &EngineConfig::volumetrics);
+    AddChoice(SettingsPage::Graphics, "Fog quality", {{"Low"}, {"Medium"}, {"High"}}, [this] { return static_cast<size_t>(graphics.fog); }, [this](const size_t index) {
+      graphics.fog = static_cast<FogQuality>(std::min<size_t>(index, 2));
+      ApplyGraphics();
+      SaveGraphics(); });
+    Flag("Lamps in the fog", &EngineConfig::fogLamps);
+  }
   Flag("Reflections", &EngineConfig::reflections);
   if (capabilities.ambientOcclusion)
     Flag("Ambient occlusion", &EngineConfig::ambientOcclusion);

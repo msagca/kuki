@@ -5,6 +5,7 @@
 #include <debug_view.hpp>
 #include <exposure.hpp>
 #include <filesystem>
+#include <fog_quality.hpp>
 #include <gpu_timings.hpp>
 #include <indirect_lighting.hpp>
 #include <kuki_engine_export.h>
@@ -73,6 +74,7 @@ public:
   /// the finished scene colour and returns it with the haze and the shafts already in it. The
   /// alternative would be a fourth full-screen target to hold a term that has exactly one consumer.
   virtual auto ApplyVolumetricFog(std::span<std::string>, std::span<std::string>) -> void = 0;
+  virtual auto MarchFog(std::span<std::string>, std::span<std::string>) -> void = 0;
   /// @brief Steps every particle emitter in the scene and draws the result over the picture.
   ///
   /// Simulation and drawing in one pass rather than two, because nothing else reads the particles:
@@ -186,6 +188,23 @@ public:
   /// `Low` is `RenderingSystem::SetLightingQuality`'s, since passes are switched there.
   auto GetLightingQuality() const -> LightingQuality { return lightingQuality; }
   auto SetLightingQuality(const LightingQuality quality) -> void { lightingQuality = quality; }
+  /// @brief How finely the fog is marched. See `FogQuality`.
+  auto GetFogQuality() const -> FogQuality {
+    return fogQuality;
+  }
+  auto SetFogQuality(const FogQuality quality) -> void {
+    fogQuality = quality;
+  }
+  /// @brief Whether point and spot lights scatter into the fog, or only the sun does.
+  ///
+  /// Apart from `FogQuality` because it is the one part of the fog's cost that a scene, not the
+  /// screen, decides: a street of lamps costs the march most of its time, a sunlit field nothing.
+  auto GetFogLamps() const -> bool {
+    return fogLamps;
+  }
+  auto SetFogLamps(const bool lamps) -> void {
+    fogLamps = lamps;
+  }
   /// @brief Which step of the shading the scene pass writes out instead of the finished pixel.
   ///
   /// Not a pass and not a target: every one of these is an intermediate inside the pixel shader, and
@@ -233,6 +252,8 @@ protected:
   float exposure{DEFAULT_EXPOSURE};
   ToneMapper toneMapper{DEFAULT_TONE_MAPPER};
   LightingQuality lightingQuality{LightingQuality::High};
+  FogQuality fogQuality{FogQuality::Medium};
+  bool fogLamps{true};
   /// @brief Held here for the same reason as the two above, and deliberately not saved with them.
   ///
   /// A tone mapping curve is a preference and belongs in the config; a debug view is a thing you are
