@@ -554,18 +554,54 @@ auto DXRenderer::UploadMeshData(const Mesh &source, const std::string &name) -> 
   if (!context || source.vertices.empty())
     return mesh;
   auto *device = context->GetDevice();
+  auto *commandList = context->GetCommandList();
+  // Written into an upload buffer, then copied once into a default heap, where the GPU keeps it.
+  //
+  // An upload heap is the CPU's memory, which the GPU reads across PCIe. Meshes used to stay there,
+  // and every pass that draws the scene -- the prepass, the scene pass, the sun's map, each spot
+  // light's layer, the planar reflection -- fetched every vertex over the bus again, every frame.
+  // On the duel's stages, 45k triangles, that was about 1.3 ms of GPU each time the scene was drawn,
+  // whatever the target's size: a 1024 square spot layer cost what the 4096 square sun map did.
+  // Copied into GPU memory, the alley's GPU frame went from 14.7 to 9.4 ms and the rooftop's from
+  // 13.4 to 9.3, at 2560x1440 on the reference machine.
+  //
+  // Left in the upload heap where no command list is open to copy it with, which draws as meshes
+  // always did, only slower. A mesh rebuilt since its upload (`MeshAsset::revision`) pays the copy
+  // again, which is still one copy against a read across the bus per pass per frame.
+  const auto Upload = [&](const void *data, const UINT bytes, const char *what) -> ComPtr<ID3D12Resource> {
+    const auto uploadHeap = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_UPLOAD);
+    const auto desc = CD3DX12_RESOURCE_DESC::Buffer(bytes);
+    ComPtr<ID3D12Resource> staging;
+    if (DXFailed(device->CreateCommittedResource(&uploadHeap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&staging)), what))
+      return nullptr;
+    void *mapped{};
+    const CD3DX12_RANGE readRange(0, 0);
+    if (DXFailed(staging->Map(0, &readRange, &mapped), what))
+      return nullptr;
+    memcpy(mapped, data, bytes);
+    staging->Unmap(0, nullptr);
+    if (!commandList)
+      return staging;
+    const auto defaultHeap = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_DEFAULT);
+    ComPtr<ID3D12Resource> resident;
+    if (DXFailed(device->CreateCommittedResource(&defaultHeap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&resident)), what))
+      return staging;
+    commandList->CopyBufferRegion(resident.Get(), 0, staging.Get(), 0, bytes);
+    // Every state a mesh is read in, at once, so nothing has to move it between passes: the input
+    // assembler's, and the shaders' for the probe trace, which reads the vertices through a view of
+    // its own and builds its ray-tracing structures from them -- a build reads its geometry in
+    // `NON_PIXEL_SHADER_RESOURCE`.
+    constexpr auto READ = D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER | D3D12_RESOURCE_STATE_INDEX_BUFFER | D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE;
+    const auto toRead = CD3DX12_RESOURCE_BARRIER::Transition(resident.Get(), D3D12_RESOURCE_STATE_COPY_DEST, READ);
+    commandList->ResourceBarrier(1, &toRead);
+    RetireStaging(std::move(staging), bytes);
+    return resident;
+  };
   const auto &vertices = source.vertices;
   const auto vertexBytes = static_cast<UINT>(vertices.size() * sizeof(Vertex));
-  const auto heapProperties = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_UPLOAD);
-  auto bufferDesc = CD3DX12_RESOURCE_DESC::Buffer(vertexBytes);
-  void *mapped{};
-  const CD3DX12_RANGE readRange(0, 0);
-  if (DXFailed(device->CreateCommittedResource(&heapProperties, D3D12_HEAP_FLAG_NONE, &bufferDesc, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&mesh.vertexBuffer)), "CreateCommittedResource for vertex buffer"))
+  mesh.vertexBuffer = Upload(vertices.data(), vertexBytes, "CreateCommittedResource for vertex buffer");
+  if (!mesh.vertexBuffer)
     return mesh;
-  if (DXFailed(mesh.vertexBuffer->Map(0, &readRange, &mapped), "Map vertex buffer"))
-    return mesh;
-  memcpy(mapped, vertices.data(), vertexBytes);
-  mesh.vertexBuffer->Unmap(0, nullptr);
   mesh.vertexCount = static_cast<uint32_t>(vertices.size());
   mesh.vertexBufferView.BufferLocation = mesh.vertexBuffer->GetGPUVirtualAddress();
   mesh.vertexBufferView.SizeInBytes = vertexBytes;
@@ -573,16 +609,13 @@ auto DXRenderer::UploadMeshData(const Mesh &source, const std::string &name) -> 
   const auto &indices = source.indices;
   if (!indices.empty()) {
     const auto indexBytes = static_cast<UINT>(indices.size() * sizeof(unsigned int));
-    auto indexDesc = CD3DX12_RESOURCE_DESC::Buffer(indexBytes);
-    if (!DXFailed(device->CreateCommittedResource(&heapProperties, D3D12_HEAP_FLAG_NONE, &indexDesc, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&mesh.indexBuffer)), "CreateCommittedResource for index buffer"))
-      if (!DXFailed(mesh.indexBuffer->Map(0, &readRange, &mapped), "Map index buffer")) {
-        memcpy(mapped, indices.data(), indexBytes);
-        mesh.indexBuffer->Unmap(0, nullptr);
-        mesh.indexCount = static_cast<uint32_t>(indices.size());
-        mesh.indexBufferView.BufferLocation = mesh.indexBuffer->GetGPUVirtualAddress();
-        mesh.indexBufferView.SizeInBytes = indexBytes;
-        mesh.indexBufferView.Format = DXGI_FORMAT_R32_UINT;
-      }
+    mesh.indexBuffer = Upload(indices.data(), indexBytes, "CreateCommittedResource for index buffer");
+    if (mesh.indexBuffer) {
+      mesh.indexCount = static_cast<uint32_t>(indices.size());
+      mesh.indexBufferView.BufferLocation = mesh.indexBuffer->GetGPUVirtualAddress();
+      mesh.indexBufferView.SizeInBytes = indexBytes;
+      mesh.indexBufferView.Format = DXGI_FORMAT_R32_UINT;
+    }
   }
   spdlog::info("[DXRenderer] Uploaded mesh: {} ({} vertices)", name, mesh.vertexCount);
   return mesh;
@@ -832,7 +865,7 @@ auto DXRenderer::FlushPendingUploads() -> void {
   if (!context)
     return;
   context->FlushCommandList();
-  spdlog::info("[DXRenderer] Uploaded a batch of {} textures ({} MB of staging)", pendingStaging.size(), pendingStagingBytes / (1024 * 1024));
+  spdlog::info("[DXRenderer] Uploaded a batch of {} textures and meshes ({} MB of staging)", pendingStaging.size(), pendingStagingBytes / (1024 * 1024));
   pendingStaging.clear();
   pendingStagingBytes = 0;
   context->ReleaseRetiredResources();
