@@ -97,6 +97,7 @@ auto EngineConfig::Load() -> EngineConfig {
     Flag("shadows", config.shadows);
     Flag("bloom", config.bloom);
     Flag("volumetrics", config.volumetrics);
+    Flag("fogLamps", config.fogLamps);
     Flag("reflections", config.reflections);
     Flag("ambientOcclusion", config.ambientOcclusion);
     Flag("depthOfField", config.depthOfField);
@@ -107,6 +108,11 @@ auto EngineConfig::Load() -> EngineConfig {
       const auto name = it->get<std::string>();
       config.lighting = name == "low" ? LightingQuality::Low : name == "medium" ? LightingQuality::Medium
                                                                               : LightingQuality::High;
+    }
+    if (const auto it = json.find("fog"); it != json.end() && it->is_string()) {
+      const auto name = it->get<std::string>();
+      config.fog = name == "low" ? FogQuality::Low : name == "medium" ? FogQuality::Medium
+                                                                      : FogQuality::High;
     }
     // By the sample count, which is what the setting means to anyone reading the file; a count the
     // enum has no mode for keeps the default.
@@ -143,6 +149,9 @@ auto EngineConfig::Save() const -> bool {
   json["depthOfField"] = depthOfField;
   json["lighting"] = lighting == LightingQuality::Low ? "low" : lighting == LightingQuality::Medium ? "medium"
                                                                                                    : "high";
+  json["fog"] = fog == FogQuality::Low ? "low" : fog == FogQuality::Medium ? "medium"
+                                                                           : "high";
+  json["fogLamps"] = fogLamps;
   json["showFrameRate"] = showFrameRate;
   json["showTimings"] = showTimings;
   // The user's data folder does not exist until something is first kept in it.

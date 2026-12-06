@@ -175,10 +175,25 @@ auto RenderingSystem::Start() -> void {
                   .AddInPlace("SceneReflected", "SceneParticles")
                   .AddInput("SceneDepth")
                   .EndPass()
-                  // Everything the air needs at once: the picture to put haze in front of, the depth
-                  // that says how far away each pixel is, both shadow maps to decide what the lights
-                  // reach, and the clouds so that a shaft is broken by the one standing in front of
-                  // the sun. The graph orders all five ahead of this without being told to.
+                  // The scene's own air, marched at half the viewport for the clouds' reason: a haze
+                  // has no edges of its own, and the march is most of what the fog costs. The depth
+                  // says how far each ray runs, and both shadow maps what the lights reach. Low fog
+                  // quality marches a quarter of this target and leaves the rest unread.
+                  //
+                  // The scene's picture is not read, but is named so that this runs after the scene
+                  // pass: the lights are read out of that pass's frame constants, which it leaves
+                  // behind, and the depth alone would let this run ahead of it.
+                  .BeginPass(RenderPass::VolumetricScatter)
+                  .AddInput("SceneMulti")
+                  .AddInput("SceneDepth")
+                  .AddInput("ShadowMap")
+                  .AddInput("SpotShadowMap")
+                  .AddOutput("Fog", {.width = bloomWidth, .height = bloomHeight, .samples = 1}, TargetSizing::ViewportHalf)
+                  .EndPass()
+                  // Everything the air needs laid over the picture at once, in this order: the
+                  // picture to put haze in front of, the depth that says how far away each pixel is
+                  // and which of the two half-sized buffers' texels belong to it, the clouds behind
+                  // it, and the scatter in front.
                   //
                   // Before the bright pass rather than after it, which is what makes a shaft bloom.
                   // A god ray is a bright thing in a dark frame and is exactly what the bloom chain
@@ -186,9 +201,8 @@ auto RenderingSystem::Start() -> void {
                   .BeginPass(RenderPass::VolumetricFog)
                   .AddInput("SceneParticles")
                   .AddInput("SceneDepth")
-                  .AddInput("ShadowMap")
-                  .AddInput("SpotShadowMap")
                   .AddInput("Clouds")
+                  .AddInput("Fog")
                   .AddOutput("SceneVolumetric", {.width = screenWidth, .height = screenHeight, .samples = 1})
                   .EndPass()
                   // The shallow focus, on the picture with its air in it, so the haze over a far
@@ -290,6 +304,8 @@ auto RenderingSystem::Update(float deltaTime) -> void {
     if (const auto *settings = scene->Entities().GetAny<IndirectLighting>())
       activeRenderer->SetIndirectLighting(*settings);
     activeRenderer->SetLightingQuality(lightingQuality);
+    activeRenderer->SetFogQuality(fogQuality);
+    activeRenderer->SetFogLamps(fogLamps);
     // From the active camera, so that switching cameras switches the view. The renderer keeps
     // reading its own member, which is now a copy of whichever camera is currently looking.
     if (const auto *camera = scene->GetActiveCamera()) {
@@ -381,6 +397,16 @@ auto RenderingSystem::SetLightingQuality(const LightingQuality quality) -> void 
     activeRenderer->SetLightingQuality(quality);
     activeRenderer->SetPassEnabled(RenderPass::ProbeTrace, quality != LightingQuality::Low);
   }
+}
+auto RenderingSystem::SetFogQuality(const FogQuality quality) -> void {
+  fogQuality = quality;
+  if (activeRenderer)
+    activeRenderer->SetFogQuality(quality);
+}
+auto RenderingSystem::SetFogLamps(const bool lamps) -> void {
+  fogLamps = lamps;
+  if (activeRenderer)
+    activeRenderer->SetFogLamps(lamps);
 }
 auto RenderingSystem::GetAntiAliasingOverride() const -> std::optional<AntiAliasingMode> {
   return antiAliasingOverride;

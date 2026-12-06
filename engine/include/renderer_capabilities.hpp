@@ -48,8 +48,8 @@ struct RendererCapabilities {
   bool proceduralSky{};
   /// @brief Whether the backend marches the air: the cloud layer, the shafts and the distance haze.
   ///
-  /// One flag for both passes rather than two, because they are one piece of work seen from either
-  /// end -- the fog pass reads the cloud pass's buffer so that a shaft is broken by the cloud in
+  /// One flag for the cloud pass and the fog's two rather than one each, because they are one piece of
+  /// work seen from either end -- the fog pass reads the cloud pass's buffer so that a shaft is broken by the cloud in
   /// front of it, and a backend with one and not the other would draw a beam straight through an
   /// overcast sky. Nothing would be gained by letting a backend claim half of that.
   ///

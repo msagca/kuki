@@ -4,6 +4,8 @@
 #include <array>
 #include <atmosphere_sky.hpp>
 #include <bounding_box.hpp>
+#include <camera.hpp>
+#include <cstdint>
 #include <desktop_size.hpp>
 #include <dx_acceleration_structure.hpp>
 #include <dx_common.hpp>
@@ -16,6 +18,7 @@
 #include <dx_render_target.hpp>
 #include <dx_texture.hpp>
 #include <glm/ext/matrix_float4x4.hpp>
+#include <glm/ext/vector_uint2.hpp>
 #include <gpu_timings.hpp>
 #include <id.hpp>
 #include <kuki_engine_export.h>
@@ -260,6 +263,7 @@ public:
   auto TraceProbes(std::span<std::string>, std::span<std::string>) -> void override;
   auto MarchClouds(std::span<std::string>, std::span<std::string>) -> void override;
   auto ApplyVolumetricFog(std::span<std::string>, std::span<std::string>) -> void override;
+  auto MarchFog(std::span<std::string>, std::span<std::string>) -> void override;
   auto DrawParticles(std::span<std::string>, std::span<std::string>) -> void override;
   auto ApplyInk(std::span<std::string>, std::span<std::string>) -> void override;
   auto ApplyPlanarReflection(std::span<std::string>, std::span<std::string>) -> void override;
@@ -400,6 +404,13 @@ private:
   /// cloud pass may be stood down, or may have failed to build its pipeline, and in either case the
   /// scene still holds the component that says there are clouds.
   bool cloudsReady{};
+  /// @brief Whether the fog's march filled its buffer this frame, and over how much of it.
+  ///
+  /// Consumed by the fog pass, for the reason `cloudsReady` is: the march is stood down with the
+  /// rest of the fog, skipped in a scene with no air of its own, and may be waiting on its pipeline,
+  /// and in none of those should the composite lay an old buffer over the picture.
+  bool fogScattered{};
+  glm::uvec2 fogMarchSize{1, 1};
   /// @brief How far the cloud layer has drifted, in kilometres, since the renderer came up.
   ///
   /// Accumulated rather than multiplied out of a running clock, so that changing the wind changes
@@ -965,6 +976,12 @@ private:
   /// scene and the march says what the cloud that took it looks like, and a disagreement shows as
   /// shafts that are not broken by the cloud standing in front of them.
   auto FillCloudConstants(const VolumetricClouds &, const AtmosphereSky &, const glm::vec3 &, DXCloudConstants &) const -> void;
+  /// @brief What the march and the composite share of the fog's constants: the camera, the medium,
+  /// and the atmosphere's haze. Each pass sets what is its own afterwards.
+  auto FillVolumetricConstants(const VolumetricFog &, const Camera &, const AtmosphereSky *, const bool hasAtmosphere, const bool hasClouds, DXVolumetricConstants &) const -> void;
+  /// @brief One of the fog's two full-screen draws over `width` by `height` of `destination`, its
+  /// inputs by `VOLUMETRIC_*_SLOT`; a slot left null is filled with the stand-in texture.
+  auto DrawVolumetric(const DXPipeline &, const DXVolumetricConstants &, const D3D12_GPU_VIRTUAL_ADDRESS frameConstantAddress, DXRenderTarget &destination, const std::array<DXRenderTarget *, VOLUMETRIC_SRV_SLOTS> &sources, const uint32_t width, const uint32_t height) -> bool;
   /// @brief Marches the sun ray through the cloud layer into `cloudSunTransmittanceLUT`.
   auto DispatchCloudSunTransmittance(const DXCloudConstants &) -> bool;
   /// @brief Creates the one-texel cube and the coefficient buffer the compute tables always bind.

@@ -1,6 +1,7 @@
 #pragma once
 #include <anti_aliasing.hpp>
 #include <filesystem>
+#include <fog_quality.hpp>
 #include <kuki_engine_export.h>
 #include <lighting_quality.hpp>
 #include <post_process.hpp>
@@ -64,6 +65,12 @@ struct KUKI_ENGINE_API EngineConfig {
   bool ambientOcclusion{true};
   bool depthOfField{true};
   LightingQuality lighting{LightingQuality::High};
+  /// @brief How finely the fog is marched, and whether lamps light it. See `FogQuality`.
+  ///
+  /// `Medium` by default rather than `High`: a haze marched at half the steps is hard to tell from
+  /// one at all of them, and the difference is a millisecond or more of the GPU's frame.
+  FogQuality fog{FogQuality::Medium};
+  bool fogLamps{true};
   bool showFrameRate{};
   /// @brief The frame's timings in the corner instead of the frame rate alone: the frame time's
   /// mean, 95th percentile and worst, and the profiler's costliest scopes by their own time. What a

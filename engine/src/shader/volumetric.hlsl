@@ -4,15 +4,18 @@
 // window is not the light but the dust it is passing through, and every renderer that draws one is
 // drawing the dust. This marches the camera ray through a height fog, asks each light's shadow map
 // at every step whether that light reaches this point, and adds what would scatter towards the
-// camera if it does -- which is the whole of the effect and why it costs so little: the expensive
-// question was answered by the shadow pass before the frame started shading anything.
+// camera if it does. The shadow map answers whether the sun reaches a point at the cost of one
+// fetch; what costs is how often it is asked, and asking every lamp as well. In a street with seven
+// point lights and every pixel marched at 32 steps, the lamps were more than half of a 5 ms pass.
 //
-// It also composites, and that is deliberate rather than convenient. The pass is handed the
-// finished scene colour, the cloud buffer, and the depth that says which is which, and everything
-// between the camera and whatever each pixel is looking at has to be applied in one place and in
-// one order -- cloud behind, then haze in front. Writing the scattering to a fourth full-screen
-// target for somebody else to combine would be a target for a term with exactly one consumer, and
-// would put the ordering somewhere other than where the reasoning for it is.
+// So it is two entry points. `PSScatter` marches at a fraction of the viewport (`FogQuality`) and
+// writes what the air scatters towards the camera and how much of what is behind it the air hides.
+// A haze has no edges of its own, so a quarter of the pixels is very nearly the same picture; and
+// each lamp is asked only where the ray passes within its reach, past which its falloff is brought
+// to nothing. `PSMain` lays the air over the picture at the viewport's size, in one place and in one
+// order -- cloud behind, then the atmosphere's haze, then the scene's own air in front -- and
+// scales the scatter up against the depth, so a haze in front of a figure does not bleed onto the
+// wall behind it.
 //
 // Two media, and they do not overlap. `u_density` and the three fields with it describe a scene's
 // own air: a room with dust in it, measured in the scene's units, which is what a sealed box has
@@ -72,8 +75,18 @@ cbuffer VolumetricConstants : register(b0) {
   uint u_hasClouds;
   float u_kilometresPerUnit;
   float u_sunIntensity;
+  /// Where a lamp's reach ends, as a fraction of its brightness at the lamp; zero for no end.
+  float u_lampCutoff;
   float u_padding0;
-  float u_padding1;
+  /// Turns a depth-buffer value into a distance from the camera along its view axis: the third and
+  /// fourth rows of the inverse projection, reduced to the two terms each that depth reaches.
+  float4 u_depthUnproject;
+  /// Whether point and spot lights are counted in the march at all.
+  uint u_lamps;
+  /// Whether the march filled its buffer this frame, read by the composite.
+  uint u_hasFog;
+  /// The part of the scatter buffer the march covers, in texels.
+  uint2 u_marchSize;
 };
 // The shading pass's own frame constants, redeclared rather than reduced to what is read here --
 // the same arrangement `probe_trace.hlsl` uses, and for the same reason. A cbuffer packs by
@@ -108,6 +121,8 @@ Texture2D g_clouds : register(t4);
 Texture2D g_sunTransmittance : register(t5);
 /// @brief What it has left after the cloud layer as well, as one texel. See `clouds.hlsl`.
 Texture2D g_cloudSunTransmittance : register(t6);
+/// @brief What `PSScatter` wrote: the light the air scatters, and in alpha how much it hides.
+Texture2D g_fog : register(t7);
 SamplerState g_sampler : register(s0);
 SamplerState g_pointSampler : register(s1);
 float HenyeyGreenstein(float cosTheta, float g) {
@@ -188,6 +203,64 @@ float Dither(float2 pixel, uint frame) {
   float3 magic = float3(0.06711056, 0.00583715, 52.9829189);
   return frac(magic.z * frac(dot(pixel + (float)(frame & 63u) * 5.588238, magic.xy)));
 }
+/// @brief A depth-buffer value as a distance along the camera's view axis.
+///
+/// Linear, so the upsample below can compare two depths by their ratio: a tenth of the way to a wall
+/// is the same tolerance whether the wall is near or far, which a comparison of raw depth values
+/// (crowded towards the far plane) is not.
+float ViewDepth(float depth) {
+  return abs((u_depthUnproject.x * depth + u_depthUnproject.y) / (u_depthUnproject.z * depth + u_depthUnproject.w));
+}
+/// @brief The texel of the full-sized depth a texel of the scatter buffer marched from.
+///
+/// Worked out the same way by both entry points, from integers rather than from an interpolated
+/// coordinate, so the composite compares each scatter texel with exactly the depth it was marched
+/// to: a coordinate landing on a boundary between two depth texels could otherwise round one way in
+/// one pass and the other way in the other.
+uint2 DepthTexel(uint2 texel, uint2 fullSize) {
+  return min(uint2((float2(texel) + 0.5) * float2(fullSize) / float2(max(u_marchSize, uint2(1, 1)))), fullSize - 1);
+}
+/// @brief How far a lamp reaches into the air: where its falloff has dropped to `u_lampCutoff` of
+/// what it is beside the lamp.
+///
+/// The engine's falloff is `1 / (constant + linear d + quadratic d^2)`, which never reaches zero --
+/// a sign meant to light a doorway was still being asked about at the far end of the street. Past
+/// this distance `LampWindow` has brought it to nothing, which is what lets a ray that never comes
+/// this close skip the lamp outright. Measured against the brightness at the lamp, or at a unit's
+/// distance where the falloff has no constant term and is infinite at the lamp.
+float LampReach(float3 a) {
+  if (u_lampCutoff <= 0.0)
+    return 1.0e30;
+  float reference = a.x > EPSILON ? a.x : a.x + a.y + a.z;
+  float c = a.x - reference / u_lampCutoff;
+  if (a.z > EPSILON)
+    return (-a.y + sqrt(max(0.0, a.y * a.y - 4.0 * a.z * c))) / (2.0 * a.z);
+  if (a.y > EPSILON)
+    return -c / a.y;
+  return 1.0e30;
+}
+/// @brief One near the lamp, falling smoothly to nothing at its reach, from the squared distance.
+///
+/// The window physically based renderers put on an inverse square, so the end of a lamp's glow is a
+/// soft edge rather than the surface of a sphere standing in the air.
+float LampWindow(float distanceSquared, float reachSquared) {
+  if (u_lampCutoff <= 0.0)
+    return 1.0;
+  float x = distanceSquared / max(reachSquared, EPSILON);
+  float window = saturate(1.0 - x * x);
+  return window * window;
+}
+/// @brief Whether a ray from `origin` passes within `reach` of a lamp before `span`.
+bool RayNearLamp(float3 lamp, float reach, float3 origin, float3 direction, float span) {
+  float3 toLamp = lamp - origin;
+  float along = dot(toLamp, direction);
+  float across = dot(toLamp, toLamp) - along * along;
+  float reachSquared = reach * reach;
+  if (across > reachSquared)
+    return false;
+  float chord = sqrt(reachSquared - across);
+  return along + chord > 0.0 && along - chord < span;
+}
 struct PSInput {
   float4 position : SV_POSITION;
   float2 ndc : TEXCOORD0;
@@ -201,11 +274,168 @@ PSInput VSMain(uint id : SV_VertexID) {
   output.uv = corner;
   return output;
 }
+/// @brief The scene's own air along one pixel's ray, at a fraction of the viewport.
+///
+/// Writes what the air scatters towards the camera in colour and what it hides in alpha -- one less
+/// its transmittance, so that a buffer nobody wrote is clear air rather than a wall.
+float4 PSScatter(PSInput input) : SV_TARGET {
+  uint2 fullSize;
+  g_depth.GetDimensions(fullSize.x, fullSize.y);
+  uint2 source = DepthTexel(uint2(input.position.xy), fullSize);
+  float depth = g_depth.Load(int3(source, 0)).r;
+  float2 uv = (float2(source) + 0.5) / float2(fullSize);
+  float2 ndc = float2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+  // The far end of this pixel's view ray, and how far away it is. A depth of one is the clear value,
+  // so nothing was drawn and the ray runs to the sky.
+  float4 unprojectedFar = mul(u_inverseViewProjection, float4(ndc, 1.0, 1.0));
+  float3 farPoint = unprojectedFar.xyz / unprojectedFar.w;
+  float3 direction = normalize(farPoint - u_cameraPosition);
+  float distanceToSurface = u_maxDistance;
+  if (depth < 1.0) {
+    float4 unprojected = mul(u_inverseViewProjection, float4(ndc, depth, 1.0));
+    float3 surface = unprojected.xyz / unprojected.w;
+    distanceToSurface = length(surface - u_cameraPosition);
+  }
+  // The sun as the air sees it: through the atmosphere above the scene, and through whatever cloud
+  // is standing in front of it. Both are single texels written by earlier passes -- see the notes on
+  // `CSSunTransmittance` in `atmosphere.hlsl` and in `clouds.hlsl` -- so a cloud drifting across the
+  // sun takes every shaft in the frame with it, at the cost of one fetch.
+  float3 sunAttenuation = float3(1.0, 1.0, 1.0);
+  if (u_hasAtmosphere != 0)
+    sunAttenuation = g_sunTransmittance.SampleLevel(g_pointSampler, float2(0.5, 0.5), 0).rgb;
+  if (u_hasClouds != 0)
+    sunAttenuation *= g_cloudSunTransmittance.SampleLevel(g_pointSampler, float2(0.5, 0.5), 0).r;
+  float3 sunDirection = normalize(-u_directionalDirection.xyz);
+  float cosSun = dot(direction, sunDirection);
+  float span = min(distanceToSurface, u_maxDistance);
+  // Which lamps this ray comes within reach of, asked once rather than at every step. Unrolled, so
+  // the reaches stay in registers rather than in an array the hardware would have to index.
+  uint pointCount = u_lamps != 0 ? min(u_counts.x, MAX_POINT_LIGHTS) : 0;
+  uint spotCount = u_lamps != 0 ? min(u_counts.y, MAX_SPOT_LIGHTS) : 0;
+  float pointReach[MAX_POINT_LIGHTS];
+  float spotReach[MAX_SPOT_LIGHTS];
+  uint pointMask = 0;
+  uint spotMask = 0;
+  [unroll] for (uint p = 0; p < MAX_POINT_LIGHTS; ++p) {
+    pointReach[p] = LampReach(u_pointLights[p].attenuation.xyz);
+    if (p < pointCount && RayNearLamp(u_pointLights[p].position.xyz, pointReach[p], u_cameraPosition, direction, span))
+      pointMask |= 1u << p;
+    pointReach[p] *= pointReach[p];
+  }
+  [unroll] for (uint s = 0; s < MAX_SPOT_LIGHTS; ++s) {
+    spotReach[s] = LampReach(u_spotLights[s].attenuation.xyz);
+    if (s < spotCount && RayNearLamp(u_spotLights[s].position.xyz, spotReach[s], u_cameraPosition, direction, span))
+      spotMask |= 1u << s;
+    spotReach[s] *= spotReach[s];
+  }
+  float3 scattering = float3(0.0, 0.0, 0.0);
+  // Grey, because the scene's medium removes light without preferring a wavelength -- what colour
+  // it has is in what it scatters back, which is `u_albedo`. The atmosphere's extinction in the
+  // composite is a `float3` precisely because that one does prefer a wavelength, and is why the sky
+  // is blue.
+  float transmittance = 1.0;
+  uint steps = max(4u, u_steps);
+  float stepLength = span / (float)steps;
+  float offset = Dither(input.position.xy, u_frame);
+  float phase = HenyeyGreenstein(cosSun, u_anisotropy);
+  float3 albedo = saturate(u_albedo);
+  for (uint index = 0; index < steps; ++index) {
+    float3 position = u_cameraPosition + direction * (stepLength * ((float)index + offset));
+    float density = FogDensity(position.y);
+    if (density <= 0.0)
+      continue;
+    // Light arriving here from everywhere at once, which is what keeps the air outside a beam
+    // from being black -- a room with one lamp in it should be a bright cone standing in air
+    // rather than a bright cone standing in a void. Gathered with no phase term, which is what
+    // "from everywhere" means: the isotropic phase integrates to one over the sphere.
+    float3 gathered = u_ambient;
+    if (u_counts.z != 0) {
+      float visibility = DirectionalVisibility(position);
+      gathered += visibility * u_directionalDiffuse.rgb * u_directionalIntensity.x * sunAttenuation * phase * u_lightScale;
+    }
+    [unroll] for (uint p = 0; p < MAX_POINT_LIGHTS; ++p) {
+      if ((pointMask & (1u << p)) == 0)
+        continue;
+      float3 offsetToLight = u_pointLights[p].position.xyz - position;
+      float distanceSquared = dot(offsetToLight, offsetToLight);
+      if (distanceSquared >= pointReach[p])
+        continue;
+      float distanceToLight = sqrt(distanceSquared);
+      float3 a = u_pointLights[p].attenuation.xyz;
+      float attenuation = u_pointLights[p].attenuation.w * LampWindow(distanceSquared, pointReach[p]) / (a.x + a.y * distanceToLight + a.z * distanceSquared);
+      // No shadow map for a point light, so this is added unoccluded. A lamp in a room casts a
+      // glow whether or not anything stands in front of it, which is wrong and is a good deal
+      // less wrong than leaving the lamp out of the air entirely.
+      float pointPhase = HenyeyGreenstein(dot(direction, offsetToLight / max(distanceToLight, EPSILON)), u_anisotropy);
+      gathered += u_pointLights[p].diffuse.rgb * attenuation * pointPhase * u_lightScale;
+    }
+    [unroll] for (uint s = 0; s < MAX_SPOT_LIGHTS; ++s) {
+      if ((spotMask & (1u << s)) == 0)
+        continue;
+      float3 offsetToLight = u_spotLights[s].position.xyz - position;
+      float distanceSquared = dot(offsetToLight, offsetToLight);
+      if (distanceSquared >= spotReach[s])
+        continue;
+      float distanceToLight = sqrt(distanceSquared);
+      float3 L = offsetToLight / max(distanceToLight, EPSILON);
+      float3 a = u_spotLights[s].attenuation.xyz;
+      float theta = dot(L, normalize(-u_spotLights[s].direction.xyz));
+      float cone = saturate((theta - u_spotLights[s].cutoff.y) / max(u_spotLights[s].cutoff.x - u_spotLights[s].cutoff.y, EPSILON));
+      if (cone <= 0.0)
+        continue;
+      float attenuation = u_spotLights[s].attenuation.w * cone * LampWindow(distanceSquared, spotReach[s]) / (a.x + a.y * distanceToLight + a.z * distanceSquared);
+      float spotPhase = HenyeyGreenstein(dot(direction, L), u_anisotropy);
+      gathered += SpotVisibility(s, position) * u_spotLights[s].diffuse.rgb * attenuation * spotPhase * u_lightScale;
+    }
+    // Integrated across the step rather than sampled at its middle, so that a thick medium does
+    // not change brightness with the step count. The albedo is what separates this from the cloud
+    // march: a droplet scatters nearly everything it removes and a hazy room does not, so the
+    // ratio of scattering to extinction stays in the expression here where it cancelled there.
+    float stepTransmittance = exp(-density * stepLength);
+    scattering += transmittance * gathered * albedo * (1.0 - stepTransmittance);
+    transmittance *= stepTransmittance;
+  }
+  return float4(scattering, 1.0 - transmittance);
+}
+/// @brief How far apart two depths may be, as a fraction of the nearer, and still share their air.
+static const float FOG_DEPTH_TOLERANCE = 0.1;
+/// @brief The scatter buffer brought up to one pixel of the viewport.
+///
+/// A bilinear tap of the four scatter texels around the pixel, each weighted down by how far its own
+/// depth is from the pixel's, so that across a silhouette the haze is taken from the texels on the
+/// pixel's own side of it -- without that, a figure in front of a lit haze wears a fringe of the
+/// haze behind it. Where all four are on the far side of an edge, which a thin thing like a pole
+/// can manage, the nearest in depth is taken whole.
+float4 UpsampleFog(float2 uv, float depth) {
+  uint2 fullSize;
+  g_depth.GetDimensions(fullSize.x, fullSize.y);
+  float2 position = uv * float2(u_marchSize) - 0.5;
+  float2 base = floor(position);
+  float2 fraction = position - base;
+  float centre = ViewDepth(depth);
+  float4 sum = float4(0.0, 0.0, 0.0, 0.0);
+  float total = 0.0;
+  float4 nearest = float4(0.0, 0.0, 0.0, 0.0);
+  float nearestGap = 1.0e30;
+  [unroll] for (uint i = 0; i < 4; ++i) {
+    float2 corner = float2(i & 1u, i >> 1);
+    uint2 texel = (uint2)clamp(base + corner, float2(0.0, 0.0), float2(u_marchSize) - 1.0);
+    float gap = abs(ViewDepth(g_depth.Load(int3(DepthTexel(texel, fullSize), 0)).r) - centre);
+    float4 fog = g_fog.Load(int3(texel, 0));
+    float2 bilinear = lerp(1.0 - fraction, fraction, corner);
+    float weight = bilinear.x * bilinear.y * saturate(1.0 - gap / (FOG_DEPTH_TOLERANCE * centre + EPSILON));
+    sum += fog * weight;
+    total += weight;
+    if (gap < nearestGap) {
+      nearestGap = gap;
+      nearest = fog;
+    }
+  }
+  return total > 1.0e-4 ? sum / total : nearest;
+}
 float4 PSMain(PSInput input) : SV_TARGET {
   float3 sceneColor = g_scene.SampleLevel(g_pointSampler, input.uv, 0).rgb;
   float depth = g_depth.SampleLevel(g_pointSampler, input.uv, 0).r;
-  // The far end of this pixel's view ray, and how far away it is. A depth of one is the clear value,
-  // so nothing was drawn and the ray runs to the sky.
   float4 unprojectedFar = mul(u_inverseViewProjection, float4(input.ndc, 1.0, 1.0));
   float3 farPoint = unprojectedFar.xyz / unprojectedFar.w;
   float3 direction = normalize(farPoint - u_cameraPosition);
@@ -227,87 +457,16 @@ float4 PSMain(PSInput input) : SV_TARGET {
     float4 cloud = g_clouds.SampleLevel(g_sampler, input.uv, 0);
     background = cloud.rgb + (1.0 - cloud.a) * sceneColor;
   }
-  // The sun as the air sees it: through the atmosphere above the scene, and through whatever cloud
-  // is standing in front of it. Both are single texels written by earlier passes -- see the notes on
-  // `CSSunTransmittance` in `atmosphere.hlsl` and in `clouds.hlsl` -- so a cloud drifting across the
-  // sun takes every shaft in the frame with it, at the cost of one fetch.
-  float3 sunAttenuation = float3(1.0, 1.0, 1.0);
-  if (u_hasAtmosphere != 0)
-    sunAttenuation = g_sunTransmittance.SampleLevel(g_pointSampler, float2(0.5, 0.5), 0).rgb;
-  if (u_hasClouds != 0)
-    sunAttenuation *= g_cloudSunTransmittance.SampleLevel(g_pointSampler, float2(0.5, 0.5), 0).r;
   float3 sunDirection = normalize(-u_directionalDirection.xyz);
   float cosSun = dot(direction, sunDirection);
-  float3 scattering = float3(0.0, 0.0, 0.0);
-  // Grey, because the scene's medium removes light without preferring a wavelength -- what colour
-  // it has is in what it scatters back, which is `u_albedo`. The atmosphere's extinction below is a
-  // `float3` precisely because that one does prefer a wavelength, and is why the sky is blue.
-  float transmittance = 1.0;
-  // The scene's own medium. Skipped entirely where a scene has said it has none, which is the common
-  // case outdoors -- there the atmosphere below is the air, and a second medium on top of it would
-  // be haze counted twice.
-  if (u_density > 0.0) {
-    float span = min(distanceToSurface, u_maxDistance);
-    uint steps = max(4u, u_steps);
-    float stepLength = span / (float)steps;
-    float offset = Dither(input.position.xy, u_frame);
-    float phase = HenyeyGreenstein(cosSun, u_anisotropy);
-    float3 albedo = saturate(u_albedo);
-    for (uint index = 0; index < steps; ++index) {
-      float3 position = u_cameraPosition + direction * (stepLength * ((float)index + offset));
-      float density = FogDensity(position.y);
-      if (density <= 0.0)
-        continue;
-      // Light arriving here from everywhere at once, which is what keeps the air outside a beam
-      // from being black -- a room with one lamp in it should be a bright cone standing in air
-      // rather than a bright cone standing in a void. Gathered with no phase term, which is what
-      // "from everywhere" means: the isotropic phase integrates to one over the sphere.
-      float3 gathered = u_ambient;
-      if (u_counts.z != 0) {
-        float visibility = DirectionalVisibility(position);
-        gathered += visibility * u_directionalDiffuse.rgb * u_directionalIntensity.x * sunAttenuation * phase * u_lightScale;
-      }
-      for (uint p = 0; p < min(u_counts.x, MAX_POINT_LIGHTS); ++p) {
-        float3 offsetToLight = u_pointLights[p].position.xyz - position;
-        float distanceToLight = length(offsetToLight);
-        float3 a = u_pointLights[p].attenuation.xyz;
-        float attenuation = u_pointLights[p].attenuation.w / (a.x + a.y * distanceToLight + a.z * distanceToLight * distanceToLight);
-        // No shadow map for a point light, so this is added unoccluded. A lamp in a room casts a
-        // glow whether or not anything stands in front of it, which is wrong and is a good deal
-        // less wrong than leaving the lamp out of the air entirely.
-        float pointPhase = HenyeyGreenstein(dot(direction, offsetToLight / max(distanceToLight, EPSILON)), u_anisotropy);
-        gathered += u_pointLights[p].diffuse.rgb * attenuation * pointPhase * u_lightScale;
-      }
-      for (uint s = 0; s < min(u_counts.y, MAX_SPOT_LIGHTS); ++s) {
-        float3 offsetToLight = u_spotLights[s].position.xyz - position;
-        float distanceToLight = length(offsetToLight);
-        float3 L = offsetToLight / max(distanceToLight, EPSILON);
-        float3 a = u_spotLights[s].attenuation.xyz;
-        float theta = dot(L, normalize(-u_spotLights[s].direction.xyz));
-        float cone = saturate((theta - u_spotLights[s].cutoff.y) / max(u_spotLights[s].cutoff.x - u_spotLights[s].cutoff.y, EPSILON));
-        if (cone <= 0.0)
-          continue;
-        float attenuation = u_spotLights[s].attenuation.w * cone / (a.x + a.y * distanceToLight + a.z * distanceToLight * distanceToLight);
-        float spotPhase = HenyeyGreenstein(dot(direction, L), u_anisotropy);
-        gathered += SpotVisibility(s, position) * u_spotLights[s].diffuse.rgb * attenuation * spotPhase * u_lightScale;
-      }
-      // Integrated across the step rather than sampled at its middle, so that a thick medium does
-      // not change brightness with the step count. The albedo is what separates this from the cloud
-      // march: a droplet scatters nearly everything it removes and a hazy room does not, so the
-      // ratio of scattering to extinction stays in the expression here where it cancelled there.
-      float stepTransmittance = exp(-density * stepLength);
-      scattering += transmittance * gathered * albedo * (1.0 - stepTransmittance);
-      transmittance *= stepTransmittance;
-    }
-  }
   // The atmosphere's air, applied over the same distance and not marched.
   //
   // Nothing is gained by marching it. A scene is tens of units across where the Rayleigh scale
   // height is eight kilometres, so the medium does not measurably change between the near plane and
   // the far one -- which makes the integral through it one that can be written down: constant
   // coefficients give `sunRadiance * scattering / extinction * (1 - exp(-extinction * d))`, exactly.
-  // What is approximated is the shadowing, which this does not have and the march above does; a
-  // shaft is the scene's own medium's job and the haze is this one's.
+  // What is approximated is the shadowing, which this does not have and the march does; a shaft is
+  // the scene's own medium's job and the haze is this one's.
   //
   // Surfaces only. A sky pixel is looking at a cubemap that was marched through this very medium
   // from this very altitude, and the cloud in front of it was marched through the layer it sits in
@@ -328,5 +487,8 @@ float4 PSMain(PSInput input) : SV_TARGET {
     // of a distant hill is seen through whatever dust is in the room, and not the other way round.
     background = background * aerialTransmittance + aerial * u_aerialPerspective;
   }
-  return float4(scattering + transmittance * background, 1.0);
+  if (u_hasFog == 0)
+    return float4(background, 1.0);
+  float4 fog = UpsampleFog(input.uv, depth);
+  return float4(fog.rgb + (1.0 - fog.a) * background, 1.0);
 }

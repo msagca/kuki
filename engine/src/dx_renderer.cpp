@@ -1571,96 +1571,32 @@ auto DXRenderer::MarchClouds(std::span<std::string> inputs, std::span<std::strin
   commandList->DrawInstanced(3, 1, 0, 0);
   cloudsReady = true;
 }
-auto DXRenderer::ApplyVolumetricFog(std::span<std::string> inputs, std::span<std::string> outputs) -> void {
-  // Consumed as it is read. The upload ring is reused within a frame, so an address left over from
-  // the previous one may by now point at somebody else's constants -- taking it means a fog pass
-  // that runs without a scene pass ahead of it finds nothing rather than shading the air by last
-  // frame's lights.
-  const auto frameConstantAddress = std::exchange(sceneFrameConstantAddress, D3D12_GPU_VIRTUAL_ADDRESS{});
-  auto context = GetContext();
-  auto scene = Internal(app).GetScene();
-  const auto *fog = scene ? scene->Entities().GetAny<VolumetricFog>() : nullptr;
-  auto *commandList = context ? context->GetCommandList() : nullptr;
-  auto *device = context ? context->GetDevice() : nullptr;
-  // Every one of these is an ordinary outcome rather than a failure: a scene with no air in it, or
-  // a frame whose scene pass was stood down, wants the picture through unaltered.
-  if (!commandList || !device || !fog || !frameConstantAddress || outputs.empty() || !scene) {
-    BypassCopy(inputs, outputs);
-    return;
-  }
-  auto camera = scene->GetActiveCamera();
-  auto destinationIt = nameToTarget.find(outputs[0]);
-  if (!camera || destinationIt == nameToTarget.end() || !destinationIt->second.resource || destinationIt->second.rtvIndex == DXDescriptorHeap::InvalidIndex) {
-    BypassCopy(inputs, outputs);
-    return;
-  }
-  auto &destination = destinationIt->second;
-  // Sorted out of the inputs by what each one is rather than by name, which is how every pass here
-  // reads its inputs. The two colour inputs are told apart by the order the graph declares them,
-  // the same convention `BypassCopy` already relies on: the picture first, the clouds after it.
-  DXRenderTarget *colorSource{};
-  DXRenderTarget *cloudSource{};
-  DXRenderTarget *depthSource{};
-  DXRenderTarget *shadowSource{};
-  DXRenderTarget *spotShadowSource{};
-  for (const auto &name : inputs) {
-    auto it = nameToTarget.find(name);
-    if (it == nameToTarget.end() || !it->second.resource)
-      continue;
-    auto &target = it->second;
-    if (!IsDepthFormat(target.desc.format)) {
-      if (target.desc.samples > 1)
-        continue;
-      if (!colorSource)
-        colorSource = &target;
-      else if (!cloudSource)
-        cloudSource = &target;
-      continue;
-    }
-    if (target.desc.type == TargetType::Texture2DArray) {
-      spotShadowSource = &target;
-      continue;
-    }
-    // The scene's own depth is the one that matches the picture it belongs to. The shadow map is a
-    // fixed size chosen for how much world one texel covers, so the two are only the same size by
-    // an accident nobody has arranged.
-    if (!depthSource && target.desc.width == destination.desc.width && target.desc.height == destination.desc.height)
-      depthSource = &target;
-    else if (!shadowSource)
-      shadowSource = &target;
-  }
-  auto fallbackTexture = EnsureDummyTexture();
-  if (!colorSource || !depthSource || !fallbackTexture) {
-    BypassCopy(inputs, outputs);
-    return;
-  }
-  const auto pipeline = pipelines.GetVolumetricPipeline(device, TargetFormatToRTVDXGI(destination.desc.format));
-  if (!pipeline || !*pipeline) {
-    BypassCopy(inputs, outputs);
-    return;
-  }
-  const auto *sky = scene->Entities().GetAny<AtmosphereSky>();
-  const auto hasAtmosphere = sky && environmentReady && environmentAtmosphere && sunTransmittanceLUT;
-  const auto hasClouds = cloudsReady && cloudSource;
-  DXVolumetricConstants constants{};
-  const auto inverseViewProjection = glm::inverse(camera->transform.projection * camera->transform.view);
+auto DXRenderer::FillVolumetricConstants(const VolumetricFog &fog, const Camera &camera, const AtmosphereSky *sky, const bool hasAtmosphere, const bool hasClouds, DXVolumetricConstants &constants) const -> void {
+  const auto inverseViewProjection = glm::inverse(camera.transform.projection * camera.transform.view);
   memcpy(constants.inverseViewProjection, glm::value_ptr(inverseViewProjection), sizeof(constants.inverseViewProjection));
-  memcpy(constants.cameraPosition, glm::value_ptr(camera->transform.position), sizeof(constants.cameraPosition));
-  constants.maxDistance = std::max(.01f, fog->maxDistance);
-  memcpy(constants.albedo, glm::value_ptr(fog->albedo), sizeof(constants.albedo));
-  constants.anisotropy = std::clamp(fog->anisotropy, -.95f, .95f);
-  memcpy(constants.ambient, glm::value_ptr(fog->ambient), sizeof(constants.ambient));
-  constants.lightScale = std::max(.0f, fog->lightScale);
-  constants.density = std::max(.0f, fog->density);
-  constants.baseHeight = fog->baseHeight;
-  constants.heightFalloff = std::max(.0f, fog->heightFalloff);
-  constants.aerialPerspective = hasAtmosphere ? std::max(.0f, fog->aerialPerspective) : .0f;
-  constants.steps = std::max(4u, fog->steps);
+  memcpy(constants.cameraPosition, glm::value_ptr(camera.transform.position), sizeof(constants.cameraPosition));
+  constants.maxDistance = std::max(.01f, fog.maxDistance);
+  memcpy(constants.albedo, glm::value_ptr(fog.albedo), sizeof(constants.albedo));
+  constants.anisotropy = std::clamp(fog.anisotropy, -.95f, .95f);
+  memcpy(constants.ambient, glm::value_ptr(fog.ambient), sizeof(constants.ambient));
+  constants.lightScale = std::max(.0f, fog.lightScale);
+  constants.density = std::max(.0f, fog.density);
+  constants.baseHeight = fog.baseHeight;
+  constants.heightFalloff = std::max(.0f, fog.heightFalloff);
+  constants.aerialPerspective = hasAtmosphere ? std::max(.0f, fog.aerialPerspective) : .0f;
   constants.frame = volumetricFrame;
   constants.hasAtmosphere = hasAtmosphere ? 1u : 0u;
   constants.hasClouds = hasClouds ? 1u : 0u;
-  constants.kilometresPerUnit = std::max(.0f, fog->kilometresPerUnit);
-  if (hasAtmosphere) {
+  constants.kilometresPerUnit = std::max(.0f, fog.kilometresPerUnit);
+  // A view-space depth from a depth-buffer value is the ratio of the inverse projection's third and
+  // fourth rows applied to (x, y, depth, 1). Neither row reaches x or y for any projection a camera
+  // makes, perspective or orthographic, so each comes down to a depth term and a constant.
+  const auto inverseProjection = glm::inverse(camera.transform.projection);
+  constants.depthUnproject[0] = inverseProjection[2][2];
+  constants.depthUnproject[1] = inverseProjection[3][2];
+  constants.depthUnproject[2] = inverseProjection[2][3];
+  constants.depthUnproject[3] = inverseProjection[3][3];
+  if (hasAtmosphere && sky) {
     // The atmosphere's medium evaluated once, at the altitude the scene sits at. A scene is tens of
     // units across where the Rayleigh scale height is eight kilometres, so the profile does not
     // measurably change across it -- which is what lets the haze be an expression rather than a
@@ -1680,59 +1616,68 @@ auto DXRenderer::ApplyVolumetricFog(std::span<std::string> inputs, std::span<std
     constants.mieAnisotropy = std::clamp(sky->mieAnisotropy, -.95f, .95f);
     constants.sunIntensity = sky->sunIntensity;
   }
-  Transition(*colorSource, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-  Transition(*depthSource, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-  if (shadowSource)
-    Transition(*shadowSource, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-  if (spotShadowSource)
-    Transition(*spotShadowSource, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-  if (cloudSource)
-    Transition(*cloudSource, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+}
+auto DXRenderer::DrawVolumetric(const DXPipeline &pipeline, const DXVolumetricConstants &constants, const D3D12_GPU_VIRTUAL_ADDRESS frameConstantAddress, DXRenderTarget &destination, const std::array<DXRenderTarget *, VOLUMETRIC_SRV_SLOTS> &sources, const uint32_t width, const uint32_t height) -> bool {
+  auto context = GetContext();
+  auto *commandList = context ? context->GetCommandList() : nullptr;
+  auto *device = context ? context->GetDevice() : nullptr;
+  auto fallbackTexture = EnsureDummyTexture();
+  if (!commandList || !device || !fallbackTexture)
+    return false;
+  for (auto *source : sources)
+    if (source)
+      Transition(*source, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
   Transition(destination, D3D12_RESOURCE_STATE_RENDER_TARGET);
   auto &srvHeap = context->GetSRVHeap();
   const auto block = srvHeap.AllocateRange(VOLUMETRIC_SRV_SLOTS);
-  if (block == DXDescriptorHeap::InvalidIndex) {
-    BypassCopy(inputs, outputs);
-    return;
-  }
-  // Built directly into the table rather than copied into it. Five of the seven are render targets,
+  if (block == DXDescriptorHeap::InvalidIndex)
+    return false;
+  // Built directly into the table rather than copied into it. Most of these are render targets,
   // whose own descriptors already live in the shader-visible heap -- and a shader-visible heap
   // cannot be a copy source, so there is nothing to copy from. See `DXTexture::format` for the same
   // problem solved the same way for material tables.
-  const auto CreateView = [&](ID3D12Resource *resource, const DXGI_FORMAT format, const D3D12_SRV_DIMENSION dimension, const uint32_t layers, const uint32_t slot) {
-    if (!resource)
-      return;
-    D3D12_SHADER_RESOURCE_VIEW_DESC desc{};
-    desc.Format = format;
-    desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-    desc.ViewDimension = dimension;
-    if (dimension == D3D12_SRV_DIMENSION_TEXTURE2DARRAY) {
-      desc.Texture2DArray.MipLevels = 1;
-      desc.Texture2DArray.ArraySize = layers;
-    } else
-      desc.Texture2D.MipLevels = 1;
-    device->CreateShaderResourceView(resource, &desc, srvHeap.GetCPUHandle(block + slot));
-  };
-  CreateView(colorSource->resource.Get(), TargetFormatToSRVDXGI(colorSource->desc.format), D3D12_SRV_DIMENSION_TEXTURE2D, 1, 0);
-  CreateView(depthSource->resource.Get(), TargetFormatToSRVDXGI(depthSource->desc.format), D3D12_SRV_DIMENSION_TEXTURE2D, 1, 1);
+  //
   // A slot the shader may never read still has to resolve to a resource of the right shape, so the
   // stand-in texture fills whichever of these a scene did not produce. The constants are what
   // actually decide: with no directional shadow map `u_counts.w` is zero and the tap never happens.
-  CreateView(shadowSource ? shadowSource->resource.Get() : fallbackTexture->resource.Get(), shadowSource ? TargetFormatToSRVDXGI(shadowSource->desc.format) : fallbackTexture->format, D3D12_SRV_DIMENSION_TEXTURE2D, 1, 2);
-  CreateView(spotShadowSource ? spotShadowSource->resource.Get() : fallbackTexture->resource.Get(), spotShadowSource ? TargetFormatToSRVDXGI(spotShadowSource->desc.format) : fallbackTexture->format, D3D12_SRV_DIMENSION_TEXTURE2DARRAY, spotShadowSource ? static_cast<uint32_t>(std::max(1, spotShadowSource->desc.layers)) : 1u, 3);
-  CreateView(cloudSource ? cloudSource->resource.Get() : fallbackTexture->resource.Get(), cloudSource ? TargetFormatToSRVDXGI(cloudSource->desc.format) : fallbackTexture->format, D3D12_SRV_DIMENSION_TEXTURE2D, 1, 4);
-  CreateView(hasAtmosphere ? sunTransmittanceLUT.resource.Get() : fallbackTexture->resource.Get(), hasAtmosphere ? DXGI_FORMAT_R16G16B16A16_FLOAT : fallbackTexture->format, D3D12_SRV_DIMENSION_TEXTURE2D, 1, 5);
-  CreateView(hasClouds ? cloudSunTransmittanceLUT.resource.Get() : fallbackTexture->resource.Get(), hasClouds ? DXGI_FORMAT_R16G16B16A16_FLOAT : fallbackTexture->format, D3D12_SRV_DIMENSION_TEXTURE2D, 1, 6);
+  for (uint32_t slot = 0; slot < VOLUMETRIC_SRV_SLOTS; ++slot) {
+    D3D12_SHADER_RESOURCE_VIEW_DESC desc{};
+    desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    const auto *source = sources[slot];
+    ID3D12Resource *resource = fallbackTexture->resource.Get();
+    desc.Format = fallbackTexture->format;
+    if (slot == VOLUMETRIC_SUN_SLOT || slot == VOLUMETRIC_CLOUD_SUN_SLOT) {
+      // The two single-texel look-ups the earlier passes keep, rather than targets.
+      const auto &lut = slot == VOLUMETRIC_SUN_SLOT ? sunTransmittanceLUT : cloudSunTransmittanceLUT;
+      const auto present = slot == VOLUMETRIC_SUN_SLOT ? constants.hasAtmosphere != 0 : constants.hasClouds != 0;
+      if (present && lut.resource) {
+        resource = lut.resource.Get();
+        desc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+      }
+    } else if (source) {
+      resource = source->resource.Get();
+      desc.Format = TargetFormatToSRVDXGI(source->desc.format);
+    }
+    if (slot == VOLUMETRIC_SPOT_SHADOW_SLOT) {
+      desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DARRAY;
+      desc.Texture2DArray.MipLevels = 1;
+      desc.Texture2DArray.ArraySize = source ? static_cast<uint32_t>(std::max(1, source->desc.layers)) : 1u;
+    } else {
+      desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+      desc.Texture2D.MipLevels = 1;
+    }
+    device->CreateShaderResourceView(resource, &desc, srvHeap.GetCPUHandle(block + slot));
+  }
   ID3D12DescriptorHeap *heaps[]{srvHeap.Get()};
   commandList->SetDescriptorHeaps(1, heaps);
   const auto rtv = context->GetRTVHeap().GetCPUHandle(destination.rtvIndex);
   commandList->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
-  const auto viewport = CD3DX12_VIEWPORT(.0f, .0f, static_cast<float>(destination.desc.width), static_cast<float>(destination.desc.height));
-  const auto scissor = CD3DX12_RECT(0, 0, static_cast<LONG>(destination.desc.width), static_cast<LONG>(destination.desc.height));
+  const auto viewport = CD3DX12_VIEWPORT(.0f, .0f, static_cast<float>(width), static_cast<float>(height));
+  const auto scissor = CD3DX12_RECT(0, 0, static_cast<LONG>(width), static_cast<LONG>(height));
   commandList->RSSetViewports(1, &viewport);
   commandList->RSSetScissorRects(1, &scissor);
-  commandList->SetGraphicsRootSignature(pipeline->rootSignature.Get());
-  commandList->SetPipelineState(pipeline->pipelineState.Get());
+  commandList->SetGraphicsRootSignature(pipeline.rootSignature.Get());
+  commandList->SetPipelineState(pipeline.pipelineState.Get());
   commandList->SetGraphicsRoot32BitConstants(0, sizeof(DXVolumetricConstants) / sizeof(uint32_t), &constants, 0);
   commandList->SetGraphicsRootConstantBufferView(1, frameConstantAddress);
   commandList->SetGraphicsRootDescriptorTable(2, srvHeap.GetGPUHandle(block));
@@ -1740,6 +1685,150 @@ auto DXRenderer::ApplyVolumetricFog(std::span<std::string> inputs, std::span<std
   commandList->IASetVertexBuffers(0, 0, nullptr);
   commandList->DrawInstanced(3, 1, 0, 0);
   RetireDescriptorRange(block, VOLUMETRIC_SRV_SLOTS);
+  return true;
+}
+auto DXRenderer::MarchFog(std::span<std::string> inputs, std::span<std::string> outputs) -> void {
+  // Said first, so that every early return below leaves the fog pass laying no scatter over the
+  // picture rather than whatever this buffer was holding from an earlier frame.
+  fogScattered = false;
+  auto context = GetContext();
+  auto scene = Internal(app).GetScene();
+  const auto *fog = scene ? scene->Entities().GetAny<VolumetricFog>() : nullptr;
+  auto *device = context ? context->GetDevice() : nullptr;
+  // A scene with no air of its own -- the common case outdoors, where the atmosphere's haze is the
+  // air and is laid on by the composite without a march -- costs nothing here at all.
+  if (!device || !fog || fog->density <= .0f || !sceneFrameConstantAddress || outputs.empty())
+    return;
+  auto camera = scene->GetActiveCamera();
+  auto destinationIt = nameToTarget.find(outputs[0]);
+  if (!camera || destinationIt == nameToTarget.end() || !destinationIt->second.resource || destinationIt->second.rtvIndex == DXDescriptorHeap::InvalidIndex)
+    return;
+  auto &destination = destinationIt->second;
+  // The spot lights' maps are the one array. The other two are told apart by size, as the composite
+  // tells them apart: this buffer is half the viewport, rounded down, so the scene's depth is twice
+  // its size or one texel more, where the sun's map is a fixed size chosen for how much world a
+  // texel covers and matches only by an accident nobody has arranged.
+  DXRenderTarget *depthSource{};
+  DXRenderTarget *shadowSource{};
+  DXRenderTarget *spotShadowSource{};
+  const auto IsViewportSized = [&](const DXRenderTarget &target) {
+    return std::abs(target.desc.width - destination.desc.width * 2) <= 1 && std::abs(target.desc.height - destination.desc.height * 2) <= 1;
+  };
+  for (const auto &name : inputs) {
+    auto it = nameToTarget.find(name);
+    if (it == nameToTarget.end() || !it->second.resource || !IsDepthFormat(it->second.desc.format))
+      continue;
+    auto &target = it->second;
+    if (target.desc.type == TargetType::Texture2DArray)
+      spotShadowSource = &target;
+    else if (!depthSource && IsViewportSized(target))
+      depthSource = &target;
+    else if (!shadowSource)
+      shadowSource = &target;
+  }
+  if (!depthSource)
+    return;
+  const auto pipeline = pipelines.GetVolumetricPipeline(device, TargetFormatToRTVDXGI(destination.desc.format), "PSScatter");
+  if (!pipeline || !*pipeline)
+    return;
+  const auto *sky = scene->Entities().GetAny<AtmosphereSky>();
+  const auto hasAtmosphere = sky && environmentReady && environmentAtmosphere && sunTransmittanceLUT;
+  DXVolumetricConstants constants{};
+  FillVolumetricConstants(*fog, *camera, sky, hasAtmosphere, cloudsReady, constants);
+  // What each level trades, in the order `FogQuality` lists them: the share of the buffer marched,
+  // the share of the scene's steps, and where a lamp's reach ends.
+  const auto quality = GetFogQuality();
+  const auto scale = quality == FogQuality::Low ? 2u : 1u;
+  const auto stepShare = quality == FogQuality::Low ? 4u : quality == FogQuality::Medium ? 2u
+                                                                                         : 1u;
+  constants.steps = std::max(4u, fog->steps / stepShare);
+  constants.lampCutoff = quality == FogQuality::Low ? 1.f / 8.f : quality == FogQuality::Medium ? 1.f / 16.f
+                                                                                                : 1.f / 64.f;
+  constants.lamps = GetFogLamps() ? 1u : 0u;
+  constants.marchSize[0] = std::max(1u, static_cast<uint32_t>(destination.desc.width) / scale);
+  constants.marchSize[1] = std::max(1u, static_cast<uint32_t>(destination.desc.height) / scale);
+  std::array<DXRenderTarget *, VOLUMETRIC_SRV_SLOTS> sources{};
+  sources[VOLUMETRIC_DEPTH_SLOT] = depthSource;
+  sources[VOLUMETRIC_SHADOW_SLOT] = shadowSource;
+  sources[VOLUMETRIC_SPOT_SHADOW_SLOT] = spotShadowSource;
+  fogScattered = DrawVolumetric(*pipeline, constants, sceneFrameConstantAddress, destination, sources, constants.marchSize[0], constants.marchSize[1]);
+  fogMarchSize = {constants.marchSize[0], constants.marchSize[1]};
+}
+auto DXRenderer::ApplyVolumetricFog(std::span<std::string> inputs, std::span<std::string> outputs) -> void {
+  // Consumed as it is read. The upload ring is reused within a frame, so an address left over from
+  // the previous one may by now point at somebody else's constants -- taking it means a fog pass
+  // that runs without a scene pass ahead of it finds nothing rather than shading the air by last
+  // frame's lights. The scatter's flag is consumed for the same reason.
+  const auto frameConstantAddress = std::exchange(sceneFrameConstantAddress, D3D12_GPU_VIRTUAL_ADDRESS{});
+  const auto scattered = std::exchange(fogScattered, false);
+  auto context = GetContext();
+  auto scene = Internal(app).GetScene();
+  const auto *fog = scene ? scene->Entities().GetAny<VolumetricFog>() : nullptr;
+  auto *device = context ? context->GetDevice() : nullptr;
+  // Every one of these is an ordinary outcome rather than a failure: a scene with no air in it, or
+  // a frame whose scene pass was stood down, wants the picture through unaltered.
+  if (!device || !fog || !frameConstantAddress || outputs.empty() || !scene) {
+    BypassCopy(inputs, outputs);
+    return;
+  }
+  auto camera = scene->GetActiveCamera();
+  auto destinationIt = nameToTarget.find(outputs[0]);
+  if (!camera || destinationIt == nameToTarget.end() || !destinationIt->second.resource || destinationIt->second.rtvIndex == DXDescriptorHeap::InvalidIndex) {
+    BypassCopy(inputs, outputs);
+    return;
+  }
+  auto &destination = destinationIt->second;
+  // Sorted out of the inputs by what each one is rather than by name, which is how every pass here
+  // reads its inputs. The three colour inputs are told apart by the order the graph declares them,
+  // the same convention `BypassCopy` already relies on: the picture first, the clouds after it,
+  // the scatter last.
+  DXRenderTarget *colorSource{};
+  DXRenderTarget *cloudSource{};
+  DXRenderTarget *fogSource{};
+  DXRenderTarget *depthSource{};
+  for (const auto &name : inputs) {
+    auto it = nameToTarget.find(name);
+    if (it == nameToTarget.end() || !it->second.resource)
+      continue;
+    auto &target = it->second;
+    if (IsDepthFormat(target.desc.format)) {
+      if (!depthSource && target.desc.type != TargetType::Texture2DArray)
+        depthSource = &target;
+      continue;
+    }
+    if (target.desc.samples > 1)
+      continue;
+    if (!colorSource)
+      colorSource = &target;
+    else if (!cloudSource)
+      cloudSource = &target;
+    else if (!fogSource)
+      fogSource = &target;
+  }
+  if (!colorSource || !depthSource) {
+    BypassCopy(inputs, outputs);
+    return;
+  }
+  const auto pipeline = pipelines.GetVolumetricPipeline(device, TargetFormatToRTVDXGI(destination.desc.format), "PSMain");
+  if (!pipeline || !*pipeline) {
+    BypassCopy(inputs, outputs);
+    return;
+  }
+  const auto *sky = scene->Entities().GetAny<AtmosphereSky>();
+  const auto hasAtmosphere = sky && environmentReady && environmentAtmosphere && sunTransmittanceLUT;
+  const auto hasClouds = cloudsReady && cloudSource;
+  DXVolumetricConstants constants{};
+  FillVolumetricConstants(*fog, *camera, sky, hasAtmosphere, hasClouds, constants);
+  constants.hasFog = scattered && fogSource ? 1u : 0u;
+  constants.marchSize[0] = fogMarchSize.x;
+  constants.marchSize[1] = fogMarchSize.y;
+  std::array<DXRenderTarget *, VOLUMETRIC_SRV_SLOTS> sources{};
+  sources[VOLUMETRIC_SCENE_SLOT] = colorSource;
+  sources[VOLUMETRIC_DEPTH_SLOT] = depthSource;
+  sources[VOLUMETRIC_CLOUD_SLOT] = cloudSource;
+  sources[VOLUMETRIC_FOG_SLOT] = constants.hasFog ? fogSource : nullptr;
+  if (!DrawVolumetric(*pipeline, constants, frameConstantAddress, destination, sources, static_cast<uint32_t>(destination.desc.width), static_cast<uint32_t>(destination.desc.height)))
+    BypassCopy(inputs, outputs);
 }
 auto DXRenderer::DrawParticles(std::span<std::string> inputs, std::span<std::string> outputs) -> void {
   // The picture through first, whatever follows -- which is nothing, since the graph has this pass
