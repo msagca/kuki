@@ -3812,17 +3812,21 @@ auto DXRenderer::RenderScene(std::span<std::string> inputs, std::span<std::strin
   }
   commandList->OMSetRenderTargets(hasIdBuffer ? 2 : 1, rtvs, FALSE, &dsv);
   commandList->ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH, 1.f, 0, 0, nullptr);
-  DrawSkybox(*camera, target);
-  commandList->SetGraphicsRootSignature(pipeline->rootSignature.Get());
-  commandList->SetPipelineState(pipeline->pipelineState.Get());
-  commandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-  commandList->SetGraphicsRootConstantBufferView(1, frameConstantAddress);
-  commandList->SetGraphicsRootDescriptorTable(3, shadowSrv);
-  commandList->SetGraphicsRootDescriptorTable(4, spotShadowSrv);
-  commandList->SetGraphicsRootDescriptorTable(7, environmentReady ? environmentTable : fallbackEnvironmentTable);
-  commandList->SetGraphicsRootDescriptorTable(11, fallbackTexture->srvGPU);
-  commandList->SetGraphicsRootDescriptorTable(13, occlusion ? occlusion->srvGPU : fallbackTexture->srvGPU);
-  BindProbeVolume(frameConstantAddress);
+  // Bound here, and again after the sky, which binds a root signature of its own between the opaque
+  // pools and the see-through ones and so clears every argument set against this one.
+  const auto BindSceneRoot = [&] {
+    commandList->SetGraphicsRootSignature(pipeline->rootSignature.Get());
+    commandList->SetPipelineState(pipeline->pipelineState.Get());
+    commandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    commandList->SetGraphicsRootConstantBufferView(1, frameConstantAddress);
+    commandList->SetGraphicsRootDescriptorTable(3, shadowSrv);
+    commandList->SetGraphicsRootDescriptorTable(4, spotShadowSrv);
+    commandList->SetGraphicsRootDescriptorTable(7, environmentReady ? environmentTable : fallbackEnvironmentTable);
+    commandList->SetGraphicsRootDescriptorTable(11, fallbackTexture->srvGPU);
+    commandList->SetGraphicsRootDescriptorTable(13, occlusion ? occlusion->srvGPU : fallbackTexture->srvGPU);
+    BindProbeVolume(frameConstantAddress);
+  };
+  BindSceneRoot();
   auto drawnInstances = 0;
   const auto ApplyMaterial = [&](const DXMaterial *material) {
     DXSceneConstants constants{};
@@ -3923,9 +3927,9 @@ auto DXRenderer::RenderScene(std::span<std::string> inputs, std::span<std::strin
   // from 7.2 ms to 5.3, and the probe field's lookup in it from about 2.2 ms to 1.6. Sorting by the
   // nearest point of each pool's bounds instead, which puts a long wall or the ground ahead of what
   // stands on it, measured the same. A pool is one instanced draw and is sorted as a whole, so what
-  // overlaps inside one is left in the pool's own order. What is left is 1.125 pixel shader
-  // invocations a pixel there, sky included, so filling this pass's depth before shading it would
-  // save a tenth at most and is not done.
+  // overlaps inside one is left in the pool's own order. What was left is 1.125 pixel shader
+  // invocations a pixel there, counting a sky that was then drawn first under everything, so filling
+  // this pass's depth before shading it would save a tenth at most and is not done.
   std::sort(opaqueOrder.begin(), opaqueOrder.end(), [](const auto &first, const auto &second) { return first.first < second.first; });
   commandList->SetPipelineState(pipeline->pipelineState.Get());
   for (const auto &[distance, poolDraw] : opaqueOrder) {
@@ -3937,7 +3941,14 @@ auto DXRenderer::RenderScene(std::span<std::string> inputs, std::span<std::strin
     DrawMesh(draw.mesh, draw.count);
     drawnInstances += static_cast<int>(draw.count);
   }
+  // The sky after the opaque geometry rather than under it: drawn first with the depth test off, it
+  // was shaded in full across the whole target and then covered, which in the duel's alley, where
+  // the facades hide all of it, was every sky pixel thrown away. Here the depth the geometry wrote
+  // turns the covered samples away before they are shaded. It comes before the see-through pools,
+  // which blend over it, and before the scene colour they refract is captured, which has to hold it.
+  DrawSkybox(*camera, target);
   if (!deferred.empty()) {
+    BindSceneRoot();
     std::sort(deferred.begin(), deferred.end(), [](const DXDeferredDraw &first, const DXDeferredDraw &second) { return first.depth > second.depth; });
     const auto refracts = std::any_of(deferred.begin(), deferred.end(), [&](const DXDeferredDraw &draw) { return Transmissive(draw.material); });
     if (refracts && CaptureSceneColor(target))

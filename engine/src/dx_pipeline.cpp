@@ -638,8 +638,13 @@ auto DXPipelineCache::GetSkyboxPipeline(ID3D12Device *device, const DXGI_FORMAT 
   desc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
   desc.RasterizerState.MultisampleEnable = samples > 1 ? TRUE : FALSE;
   desc.BlendState = CD3DX12_BLEND_DESC(D3D12_DEFAULT);
+  // Drawn after the opaque geometry, at the far plane, and kept only where nothing nearer was drawn:
+  // the depth buffer still holds the clear there, which the far plane equals, so the test is
+  // `LESS_EQUAL`. The shader neither writes depth nor discards, so the hardware turns the covered
+  // samples away before they are shaded. Nothing is written to depth: what the fog and the ink read
+  // behind the sky is the clear, as before.
   desc.DepthStencilState = CD3DX12_DEPTH_STENCIL_DESC(D3D12_DEFAULT);
-  desc.DepthStencilState.DepthEnable = FALSE;
+  desc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_LESS_EQUAL;
   desc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
   desc.DSVFormat = DXGI_FORMAT_D32_FLOAT;
   desc.SampleMask = UINT_MAX;
