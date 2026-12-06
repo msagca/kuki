@@ -995,10 +995,11 @@ private:
   /// region, which keeps the cone's edge from sampling outside the map. The projection is zero to
   /// one, Direct3D's clip range.
   auto FitSpotShadowFrustum(const Light &, const glm::mat4 &world, glm::mat4 &, glm::mat4 &) const -> void;
-  /// @brief Fills the target with the environment behind the scene, before any geometry is drawn.
+  /// @brief Fills what the opaque geometry left uncovered with the environment behind the scene.
   ///
-  /// Drawn first with depth testing off rather than last against the far plane, which saves the
-  /// scene pass from having to leave the depth buffer readable and costs one full-target overdraw.
+  /// Drawn after the opaque geometry, at the far plane and depth-tested against what it wrote, so
+  /// only the sky that shows is shaded; the see-through pools, which blend over it, come after.
+  /// It binds its own root signature, so the scene pass binds its own again after it.
   ///
   /// Samples the cubemap the compute path builds rather than the equirectangular source it was
   /// built from, so the background and the ambient light reflecting off the scene can only ever
