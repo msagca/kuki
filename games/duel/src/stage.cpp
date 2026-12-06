@@ -325,12 +325,17 @@ namespace {
     SpotLight(app, stage, "Street Lamp", {6.5f, 5.55f, -3.1f}, {-.15f, -1.f, .25f}, {.85f, .9f, 1.f}, 26.f, 12.f, 28.f, 46.f);
     // The rain: streaks over the whole street, a splash where each would land, rings spreading in the
     // puddles, and a breath of steam from the grate.
-    // Kept well short of the camera: a drop that falls past the lens is drawn the size of the screen.
-    Emitter(app, stage, "Rain", {.0f, 8.5f, -3.f}, Downwards(8.f), [](ParticleEmitter &rain) {
+    //
+    // The rain stops at z = 4, short of the nearest the camera comes (5.4): a drop that falls past the
+    // lens is drawn the size of the screen. The splashes and rings lie on the ground and cannot, so
+    // they reach z = 6, past the nearest ground the camera sees from as far back as it goes (5.7 at
+    // 9). Stopped where the rain stops, their edge was a line across the street, plain wherever it
+    // crossed a sign's reflection. Each rate follows its area, so the density is what it was.
+    Emitter(app, stage, "Rain", {.0f, 8.5f, -2.25f}, Downwards(8.f), [](ParticleEmitter &rain) {
       rain.shape = ParticleShape::Box;
-      rain.extent = {17.f, 4.5f, 5.5f};
+      rain.extent = {17.f, 4.5f, 6.25f};
       rain.capacity = 16384;
-      rain.rate = 9000.f;
+      rain.rate = 10200.f;
       rain.lifetime = 1.35f;
       rain.lifetimeVariance = .1f;
       rain.speed = 11.f;
@@ -346,11 +351,11 @@ namespace {
       rain.endColor = {.55f, .62f, .8f};
       rain.intensity = .9f;
     });
-    Emitter(app, stage, "Splashes", {.0f, .02f, -2.f}, glm::quat(1.f, .0f, .0f, .0f), [](ParticleEmitter &splash) {
+    Emitter(app, stage, "Splashes", {.0f, .02f, -.5f}, glm::quat(1.f, .0f, .0f, .0f), [](ParticleEmitter &splash) {
       splash.shape = ParticleShape::Box;
-      splash.extent = {16.f, .0f, 5.f};
+      splash.extent = {16.f, .0f, 6.5f};
       splash.capacity = 2048;
-      splash.rate = 2600.f;
+      splash.rate = 3380.f;
       splash.lifetime = .28f;
       splash.speed = 1.4f;
       splash.speedVariance = .6f;
@@ -365,11 +370,11 @@ namespace {
       splash.endColor = {.6f, .68f, .85f};
       splash.intensity = 1.1f;
     });
-    Emitter(app, stage, "Ripples", {.0f, .01f, -1.f}, glm::quat(1.f, .0f, .0f, .0f), [](ParticleEmitter &ripples) {
+    Emitter(app, stage, "Ripples", {.0f, .01f, .75f}, glm::quat(1.f, .0f, .0f, .0f), [](ParticleEmitter &ripples) {
       ripples.shape = ParticleShape::Box;
-      ripples.extent = {14.f, .0f, 3.5f};
-      ripples.capacity = 1024;
-      ripples.rate = 700.f;
+      ripples.extent = {14.f, .0f, 5.25f};
+      ripples.capacity = 1536;
+      ripples.rate = 1050.f;
       ripples.lifetime = .6f;
       ripples.lifetimeVariance = .3f;
       ripples.speed = .0f;
