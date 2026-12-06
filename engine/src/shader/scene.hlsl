@@ -501,7 +501,8 @@ float3 LeafColour(OctreeNode node) {
 // would otherwise live for the length of one expression: how much of the field the point was allowed
 // to believe, what the corners summed to, whether the leak guard gave up, where in its cell the
 // point sits. A member nothing reads is dropped by the compiler along with the arithmetic feeding
-// it, so this costs nothing in the frames where no view is selected.
+// it, which is why the views are their own entry point, `PSDebug`: in `PSMain` nothing reads these,
+// so they cost nothing there. See `Shade`.
 struct ProbeSample {
   float3 irradiance;
   /// @brief Share-weighted mean of the visibility the corners granted, nought to one.
@@ -910,7 +911,15 @@ float3 ToonContribution(float3 L, float3 radiance, float3 specularRadiance, floa
   }
   return diffuse + specularRadiance * (highlight * cel * 0.35);
 }
-PSOutput PSMain(PSInput input) {
+// The whole of the shading, with the debug views in it or not.
+//
+// `views` is a literal at both entry points below, so each is compiled with the views' branch
+// folded away or kept. They were a branch on `u_debug` alone, uniform across a draw and so taken
+// for free, but a branch the compiler cannot see through keeps everything it reads alive: the
+// probe field's visibility and weight totals, its fallback and the leaf's colour were worked out
+// in every pixel of every frame to be thrown away, along with the registers holding them. In the
+// duel's alley at 2560x1440 that was about 0.3 ms of the pass on the reference machine.
+PSOutput Shade(PSInput input, bool views) {
   PSOutput output;
   bool useAlbedo = (u_textureMask & 0x1) != 0;
   bool useNormal = (u_textureMask & 0x2) != 0;
@@ -932,7 +941,7 @@ PSOutput PSMain(PSInput input) {
   if (u_unlit != 0) {
     // Nothing here took part in the lighting at all. Under a debug view its albedo would be a colour
     // on the screen meaning something entirely different from every other colour on the screen.
-    output.color = u_debug.x != DEBUG_VIEW_NONE ? float4(0.0, 0.0, 0.0, alpha) : float4(A.rgb, alpha);
+    output.color = views && u_debug.x != DEBUG_VIEW_NONE ? float4(0.0, 0.0, 0.0, alpha) : float4(A.rgb, alpha);
     return output;
   }
   // Kept apart from N because the shadow lookup steps along the interpolated surface normal, not the
@@ -1059,11 +1068,11 @@ PSOutput PSMain(PSInput input) {
   }
   // One step of the shading, promoted to the output.
   //
-  // Everything below was computed above for the finished pixel, so a view costs a branch and no
-  // arithmetic, and the branch is uniform across the draw. It runs after the entity id is written so
-  // that picking still works while a view is up: the views are for looking at a scene, not for
-  // leaving a game unable to pick anything in it.
-  if (u_debug.x != DEBUG_VIEW_NONE) {
+  // Everything below was computed above for the finished pixel, and the branch is uniform across the
+  // draw; only `PSDebug` has it at all. It runs after the entity id is written so that picking still
+  // works while a view is up: the views are for looking at a scene, not for leaving a game unable to
+  // pick anything in it.
+  if (views && u_debug.x != DEBUG_VIEW_NONE) {
     float3 shown = 0.0;
     switch (u_debug.x) {
     case DEBUG_VIEW_INDIRECT_DIFFUSE:
@@ -1121,4 +1130,11 @@ PSOutput PSMain(PSInput input) {
   }
   output.color = float4(shaded + transmitted + E.rgb, alpha);
   return output;
+}
+PSOutput PSMain(PSInput input) {
+  return Shade(input, false);
+}
+// The scene shaded with the debug views in, which the pipeline is made with while one is selected.
+PSOutput PSDebug(PSInput input) {
+  return Shade(input, true);
 }

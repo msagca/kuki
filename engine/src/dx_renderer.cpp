@@ -3740,11 +3740,13 @@ auto DXRenderer::RenderScene(std::span<std::string> inputs, std::span<std::strin
   // The skinned and blended variants are asked for with the plain one, so all four are made at once.
   // Otherwise each would be asked for only on reaching a draw that needs it, and the pass returns
   // below until the plain one is there, so they would arrive frames apart.
+  // With the debug views compiled in only while one is up; see `DXPipelineCache::GetScenePipeline`.
+  const auto views = lightingDebugView != LightingDebugView::None;
   for (const auto skinned : {false, true})
     for (const auto blended : {false, true})
       if (skinned || blended)
-        pipelines.GetScenePipeline(context->GetDevice(), TargetFormatToRTVDXGI(target.desc.format), samples, skinned, blended);
-  const auto pipeline = pipelines.GetScenePipeline(context->GetDevice(), TargetFormatToRTVDXGI(target.desc.format), samples);
+        pipelines.GetScenePipeline(context->GetDevice(), TargetFormatToRTVDXGI(target.desc.format), samples, skinned, blended, views);
+  const auto pipeline = pipelines.GetScenePipeline(context->GetDevice(), TargetFormatToRTVDXGI(target.desc.format), samples, false, false, views);
   if (!pipeline || !*pipeline)
     return;
   auto fallbackTexture = EnsureDummyTexture();
@@ -3889,7 +3891,7 @@ auto DXRenderer::RenderScene(std::span<std::string> inputs, std::span<std::strin
     for (const auto &draw : skinnedDraws)
       required += sizeof(glm::mat4) + sizeof(EntityID) + draw.bones.size() * sizeof(glm::mat4) + 3 * D3D12_RAW_UAV_SRV_BYTE_ALIGNMENT;
     EnsureInstanceCapacity(required);
-    if (const auto skinnedPipeline = pipelines.GetScenePipeline(context->GetDevice(), TargetFormatToRTVDXGI(target.desc.format), samples, true); skinnedPipeline && *skinnedPipeline) {
+    if (const auto skinnedPipeline = pipelines.GetScenePipeline(context->GetDevice(), TargetFormatToRTVDXGI(target.desc.format), samples, true, false, views); skinnedPipeline && *skinnedPipeline) {
       commandList->SetPipelineState(skinnedPipeline->pipelineState.Get());
       for (const auto &draw : skinnedDraws) {
         const auto address = AllocateInstances(std::span(&draw.world, 1));
@@ -3942,7 +3944,7 @@ auto DXRenderer::RenderScene(std::span<std::string> inputs, std::span<std::strin
       commandList->SetGraphicsRootDescriptorTable(11, sceneColorTable);
     const DXPipeline *current{};
     for (const auto &draw : deferred) {
-      const auto deferredPipeline = pipelines.GetScenePipeline(context->GetDevice(), TargetFormatToRTVDXGI(target.desc.format), samples, draw.skinned, draw.blended);
+      const auto deferredPipeline = pipelines.GetScenePipeline(context->GetDevice(), TargetFormatToRTVDXGI(target.desc.format), samples, draw.skinned, draw.blended, views);
       if (!deferredPipeline || !*deferredPipeline)
         continue;
       if (deferredPipeline != current) {
