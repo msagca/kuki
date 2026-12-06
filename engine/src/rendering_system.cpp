@@ -129,10 +129,6 @@ auto RenderingSystem::Start() -> void {
                   .AddInput("AmbientOcclusion")
                   .AddOutput("SceneMulti", {.type = TargetType::Texture2DMulti, .width = screenWidth, .height = screenHeight, .samples = 4, .pickingBuffer = true})
                   .EndPass()
-                  .BeginPass(RenderPass::AntiAliasing)
-                  .AddInput("SceneMulti")
-                  .AddOutput("Scene", {.width = screenWidth, .height = screenHeight, .samples = 1})
-                  .EndPass()
                   // Half the viewport on each axis, which is the one place a resolution is chosen
                   // here rather than inherited. A cloud has no edges of its own -- it is a smooth
                   // thing seen across the whole sky -- so a quarter of the samples is a quarter of
@@ -158,12 +154,13 @@ auto RenderingSystem::Start() -> void {
                   // carries, and a view of that cannot be bound beside a single-sampled colour
                   // target. The prepass draws what casts a shadow, so a particle is hidden by
                   // exactly that -- a skinned mesh does not occlude one yet.
-                  // The lines of a cel, found in the prepass's depth -- which since the figures were
-                  // added to it is the depth of everything solid -- and drawn over the resolved scene.
-                  // Here rather than at the end, so that rain in front of a figure is not crossed by
-                  // the figure's outline and the fog hazes a far line as it hazes the wall behind it.
+                  // The scene resolved, and the lines of a cel, found in the prepass's depth -- which
+                  // since the figures were added to it is the depth of everything solid -- drawn over
+                  // it in the same pass. Here rather than at the end, so that rain in front of a
+                  // figure is not crossed by the figure's outline and the fog hazes a far line as it
+                  // hazes the wall behind it.
                   .BeginPass(RenderPass::Ink)
-                  .AddInput("Scene")
+                  .AddInput("SceneMulti")
                   .AddInput("SceneDepth")
                   .AddOutput("SceneInked", {.width = screenWidth, .height = screenHeight, .samples = 1})
                   .EndPass()

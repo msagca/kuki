@@ -194,12 +194,6 @@ struct DXParticleDraw {
 class KUKI_ENGINE_API DXRenderer final : public Renderer {
 public:
   DXRenderer(Application &);
-  /// @brief Resolves the multisampled scene target into the single-sampled one.
-  ///
-  /// The anti-aliasing is the multisampling itself; this pass only collapses the samples -- what a
-  /// blit from a multisampled buffer to a single-sampled one does -- so there is no post-process
-  /// filter missing here.
-  auto ApplyAntiAliasing(std::span<std::string>, std::span<std::string>) -> void override;
   /// @brief Blurs the first input into the first output through a chain of single-axis passes.
   ///
   /// A two-dimensional Gaussian separates into a horizontal and a vertical pass, so the passes
@@ -792,10 +786,10 @@ private:
   /// the full-sized depth buffer among the inputs, where the pass has one, and the dummy texture
   /// where it does not. False when nothing was drawn, so the caller can copy the picture through
   /// instead.
-  auto DrawStylizePass(std::span<std::string>, std::span<std::string>, const char *entryPoint, DXStylizeConstants &, DXRenderTarget *second = nullptr) -> bool;
+  auto DrawStylizePass(std::span<std::string>, std::span<std::string>, const char *entryPoint, DXStylizeConstants &, DXRenderTarget *second = nullptr, const bool multisampled = false) -> bool;
   /// @brief Finds a pass's colour and depth inputs and binds them, with its output, for a fullscreen
   /// draw. The colour is the first resolved input; the depth the full-sized one.
-  auto BindFullscreenInputs(std::span<std::string>, std::span<std::string>, DXRenderTarget *&, DXRenderTarget *&, DXRenderTarget *&) -> bool;
+  auto BindFullscreenInputs(std::span<std::string>, std::span<std::string>, DXRenderTarget *&, DXRenderTarget *&, DXRenderTarget *&, const bool multisampled = false) -> bool;
   /// @brief Uploads every skinned mesh's instance and bones for the depth-only passes.
   ///
   /// Not culled by any camera: a figure out of shot still casts a shadow into it.

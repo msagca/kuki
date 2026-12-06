@@ -28,7 +28,6 @@ class Scene;
 class KUKI_ENGINE_API Renderer {
 public:
   virtual ~Renderer() = default;
-  virtual auto ApplyAntiAliasing(std::span<std::string>, std::span<std::string>) -> void = 0;
   virtual auto ApplyBlurEffect(std::span<std::string>, std::span<std::string>) -> void = 0;
   virtual auto ApplyBrightPassFilter(std::span<std::string>, std::span<std::string>) -> void = 0;
   /// @brief Adds the bloom, exposes and tone maps, then grades and lays the scene's `ScreenEffects`
@@ -84,11 +83,12 @@ public:
   /// the fog pass above. A scene with no emitters therefore costs a copy, as does a backend with no
   /// particles at all -- `RendererCapabilities::particles` is what says which.
   virtual auto DrawParticles(std::span<std::string>, std::span<std::string>) -> void = 0;
-  /// @brief Inks the outlines and folds of solid things over the resolved scene.
+  /// @brief Resolves the multisampled scene and inks the outlines and folds of solid things over it.
   ///
-  /// Handed the picture and the depth it was drawn with, and returns the picture with lines in it.
-  /// A scene with no `Stylization`, or one whose ink is nought thick, costs a copy, as does a
-  /// backend that draws no lines -- `RendererCapabilities::stylization` says which.
+  /// Handed the multisampled picture and the depth it was drawn with, and returns the picture
+  /// resolved with lines in it. A scene with no `Stylization`, or one whose ink is nought thick,
+  /// costs a resolve, as does a backend that draws no lines -- `RendererCapabilities::stylization`
+  /// says which.
   virtual auto ApplyInk(std::span<std::string>, std::span<std::string>) -> void = 0;
   /// @brief Estimates from the depth prepass how much each pixel's surroundings hide the sky from it.
   ///

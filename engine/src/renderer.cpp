@@ -7,8 +7,6 @@ auto Renderer::ExecutePass(const RenderPass pass, std::span<std::string> inputs,
   if (!IsPassEnabled(pass))
     return BypassPass(pass, inputs, outputs);
   switch (pass) {
-  case RenderPass::AntiAliasing:
-    return ApplyAntiAliasing(inputs, outputs);
   case RenderPass::BrightPassFilter:
     return ApplyBrightPassFilter(inputs, outputs);
   case RenderPass::BlurEffect:

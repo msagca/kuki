@@ -2016,7 +2016,7 @@ auto DXRenderer::DrawParticles(std::span<std::string> inputs, std::span<std::str
   // most of them say so themselves, and this is for the one that some day does not.
   commandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 }
-auto DXRenderer::BindFullscreenInputs(std::span<std::string> inputs, std::span<std::string> outputs, DXRenderTarget *&source, DXRenderTarget *&depth, DXRenderTarget *&destination) -> bool {
+auto DXRenderer::BindFullscreenInputs(std::span<std::string> inputs, std::span<std::string> outputs, DXRenderTarget *&source, DXRenderTarget *&depth, DXRenderTarget *&destination, const bool multisampled) -> bool {
   auto context = GetContext();
   auto *commandList = context ? context->GetCommandList() : nullptr;
   if (!commandList || outputs.empty())
@@ -2029,7 +2029,12 @@ auto DXRenderer::BindFullscreenInputs(std::span<std::string> inputs, std::span<s
   depth = nullptr;
   for (const auto &name : inputs) {
     auto it = nameToTarget.find(name);
-    if (it == nameToTarget.end() || !it->second.resource || it->second.srvIndex == DXDescriptorHeap::InvalidIndex || it->second.desc.samples > 1)
+    if (it == nameToTarget.end() || !it->second.resource || it->second.srvIndex == DXDescriptorHeap::InvalidIndex)
+      continue;
+    // A multisampled colour source only for a shader that resolves it, and never a multisampled
+    // depth: what reads one reads it as a plain texture.
+    const auto samples = it->second.desc.samples > 0 ? it->second.desc.samples : 1;
+    if (samples > 1 && (!multisampled || IsDepthFormat(it->second.desc.format)))
       continue;
     if (IsDepthFormat(it->second.desc.format)) {
       if (!depth && it->second.desc.type != TargetType::Texture2DArray && it->second.desc.width == destination->desc.width && it->second.desc.height == destination->desc.height)
@@ -2051,7 +2056,7 @@ auto DXRenderer::BindFullscreenInputs(std::span<std::string> inputs, std::span<s
   commandList->RSSetScissorRects(1, &scissor);
   return true;
 }
-auto DXRenderer::DrawStylizePass(std::span<std::string> inputs, std::span<std::string> outputs, const char *entryPoint, DXStylizeConstants &constants, DXRenderTarget *second) -> bool {
+auto DXRenderer::DrawStylizePass(std::span<std::string> inputs, std::span<std::string> outputs, const char *entryPoint, DXStylizeConstants &constants, DXRenderTarget *second, const bool multisampled) -> bool {
   auto context = GetContext();
   auto *commandList = context ? context->GetCommandList() : nullptr;
   if (!commandList || outputs.empty())
@@ -2066,7 +2071,7 @@ auto DXRenderer::DrawStylizePass(std::span<std::string> inputs, std::span<std::s
   DXRenderTarget *source{};
   DXRenderTarget *depth{};
   DXRenderTarget *destination{};
-  if (!BindFullscreenInputs(inputs, outputs, source, depth, destination))
+  if (!BindFullscreenInputs(inputs, outputs, source, depth, destination, multisampled))
     return false;
   if (second)
     Transition(*second, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
@@ -2156,7 +2161,11 @@ auto DXRenderer::ApplyInk(std::span<std::string> inputs, std::span<std::string> 
   constants.inkFadeDistance = std::max(style->inkFadeDistance, 1.0e-3f);
   memcpy(constants.inkColor, glm::value_ptr(style->inkColor), sizeof(constants.inkColor));
   constants.inkTint = std::clamp(style->inkTint, .0f, 1.f);
-  if (!DrawStylizePass(inputs, outputs, "PSInk", constants))
+  // Resolved by the shader that inks it where the scene is multisampled, and read as it is where
+  // anti-aliasing is off and the scene has a sample a pixel.
+  const auto sceneIt = inputs.empty() ? nameToTarget.end() : nameToTarget.find(inputs[0]);
+  const auto multisampled = sceneIt != nameToTarget.end() && sceneIt->second.desc.samples > 1;
+  if (!DrawStylizePass(inputs, outputs, multisampled ? "PSInkResolve" : "PSInk", constants, nullptr, multisampled))
     BypassCopy(inputs, outputs);
 }
 auto DXRenderer::ApplyComposite(std::span<std::string> inputs, std::span<std::string> outputs) -> void {
@@ -3956,9 +3965,6 @@ auto DXRenderer::CreateDepthPrepass(std::span<std::string>, std::span<std::strin
   // Drawn from the camera, so a pool it cannot see has nothing to give the depth it keeps.
   DrawPoolDepth(true);
   DrawSkinnedDepth(UploadSkinnedDepth(*scene), nullptr);
-}
-auto DXRenderer::ApplyAntiAliasing(std::span<std::string> inputs, std::span<std::string> outputs) -> void {
-  BlitOrResolve(inputs, outputs);
 }
 auto DXRenderer::ApplyBlurEffect(std::span<std::string> inputs, std::span<std::string> outputs) -> void {
   if (inputs.size() != 1 || outputs.empty()) {

@@ -1,5 +1,5 @@
 // The two fullscreen passes that make the picture read as drawn: `PSInk`, which finds the lines in
-// the depth buffer and inks them over the lit scene, and `PSComposite`, which ends the chain -- it
+// the depth buffer and inks them over the lit scene (`PSInkResolve` resolving it first), and `PSComposite`, which ends the chain -- it
 // adds the bloom, exposes and tone maps, grades the picture and lays the game's screen effects over
 // it. One file because they share one block of constants and one root signature, and are tuned from
 // one component.
@@ -42,6 +42,8 @@ static const uint TONE_MAPPER_REINHARD = 1;
 static const uint TONE_MAPPER_ACES = 2;
 static const uint TONE_MAPPER_AGX = 3;
 Texture2D g_source : register(t0);
+// The scene as the scene pass drew it, for `PSInkResolve`, which reads it in place of `g_source`.
+Texture2DMS<float4> g_multisampled : register(t0);
 // The depth for `PSInk`, read through its first channel, and the half-size bloom for `PSComposite`:
 // one slot, since no pass reads both.
 Texture2D g_second : register(t1);
@@ -64,9 +66,8 @@ float InverseDistance(int2 pixel) {
   float d = g_second.Load(int3(pixel, 0)).r;
   return (d + u_projectionZ) / u_projectionW;
 }
-float4 PSInk(PSInput input) : SV_TARGET {
-  int2 pixel = int2(input.position.xy);
-  float4 base = g_source.Load(int3(pixel, 0));
+// The pixel with its line drawn over it, from the resolved colour `base`.
+float4 Ink(int2 pixel, float4 base) {
   float centreDepth = g_second.Load(int3(pixel, 0)).r;
   // The sky has nothing to outline, and its outline against the scene is drawn on the scene's side.
   if (centreDepth >= 1.0)
@@ -105,6 +106,22 @@ float4 PSInk(PSInput input) : SV_TARGET {
   // Dark, and taking the colour of what it is drawn across: a line across a red sleeve is a dark red.
   float3 ink = lerp(u_inkColor, base.rgb * 0.12, u_inkTint);
   return float4(lerp(base.rgb, ink, weight), base.a);
+}
+float4 PSInk(PSInput input) : SV_TARGET {
+  int2 pixel = int2(input.position.xy);
+  return Ink(pixel, g_source.Load(int3(pixel, 0)));
+}
+// The resolve and the ink in one: the samples averaged, as a hardware resolve of a float target
+// averages them, and the average inked. Saves the full-size target the two passes used to hand the
+// resolved picture through.
+float4 PSInkResolve(PSInput input) : SV_TARGET {
+  int2 pixel = int2(input.position.xy);
+  uint width, height, samples;
+  g_multisampled.GetDimensions(width, height, samples);
+  float4 sum = 0.0;
+  for (uint i = 0; i < samples; ++i)
+    sum += g_multisampled.Load(pixel, i);
+  return Ink(pixel, sum / float(samples));
 }
 float Hash(float2 p) {
   p = frac(p * float2(123.34, 456.21));

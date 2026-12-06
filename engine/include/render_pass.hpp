@@ -11,7 +11,6 @@ enum class RenderPass : uint8_t {
   /// crease in sunlight is shaded by the sun's shadow and a crease in shade by this, and the two are
   /// never laid one over the other.
   AmbientOcclusion,
-  AntiAliasing,
   BlurEffect,
   BrightPassFilter,
   /// @brief The end of the chain in one pass: the bloom added, the picture exposed and tone mapped,
@@ -38,7 +37,13 @@ enum class RenderPass : uint8_t {
   /// and is mapped as the rest of the picture is.
   DepthOfField,
   DepthPrepass,
-  /// @brief The lines a cel is inked with, found in the depth buffer and drawn over the resolved scene.
+  /// @brief The multisampled scene resolved, and the lines a cel is inked with, found in the depth
+  /// buffer and drawn over it.
+  ///
+  /// The resolve is here rather than a pass of its own because the ink reads the resolved colour at
+  /// its own pixel and nothing else: averaging the samples in the shader that inks them saves the
+  /// full-size target the two used to pass between them. Stood down, it resolves and draws no lines.
+  /// The anti-aliasing is the multisampling itself, so there is no filter missing from either.
   ///
   /// Ahead of the particles and the air rather than at the end of the chain, both on purpose. The
   /// lines come from the depth of solid things, and a particle has none to give: drawn after the
