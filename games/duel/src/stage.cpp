@@ -326,16 +326,28 @@ namespace {
     // The rain: streaks over the whole street, a splash where each would land, rings spreading in the
     // puddles, and a breath of steam from the grate.
     //
-    // The rain stops at z = 4, short of the nearest the camera comes (5.4): a drop that falls past the
-    // lens is drawn the size of the screen. The splashes and rings lie on the ground and cannot, so
-    // they reach z = 6, past the nearest ground the camera sees from as far back as it goes (5.7 at
-    // 9). Stopped where the rain stops, their edge was a line across the street, plain wherever it
-    // crossed a sign's reflection. Each rate follows its area, so the density is what it was.
-    Emitter(app, stage, "Rain", {.0f, 8.5f, -2.25f}, Downwards(8.f), [](ParticleEmitter &rain) {
+    // The rain stops 1.4 m in front of the camera, wherever the camera stands (`StageRain`): a drop
+    // that falls past the lens is drawn the size of the screen. Stopped at a fixed z instead, short of
+    // the nearest the camera comes (5.4), it left the street between there and a camera pulled back
+    // to 9 with rings and splashes on it and no rain falling in front of it, and the streaks ended
+    // along a line across the picture. It reaches back to the shopfronts (z = -6.5), which hide
+    // whatever falls behind them; the camera never sees over them.
+    //
+    // Its density is set by the camera at its furthest, where the box is deepest, 14.1 m: there it
+    // throws 10,800 drops a second, and the ring of 16384 comes round to a slot in 1.52 s, after the
+    // longest-lived drop (1.35 s and a tenth more) has landed. Any denser and the ring would take
+    // drops before they reached the ground. Nearer, the box and the rate are smaller together.
+    //
+    // The splashes and rings lie on the ground and cannot reach the lens, so they stand still and
+    // reach z = 6, past the nearest ground the camera sees from as far back as it goes. Each rate
+    // follows its area.
+    const auto downpour = Emitter(app, stage, "Rain", {.0f, 8.5f, -.75f}, Downwards(8.f), [](ParticleEmitter &rain) {
       rain.shape = ParticleShape::Box;
-      rain.extent = {17.f, 4.5f, 6.25f};
+      // The box's depth and the rate are `StageSystem`'s, every frame; these are for the camera at
+      // the select screen's distance (6.4).
+      rain.extent = {17.f, 4.5f, 5.75f};
       rain.capacity = 16384;
-      rain.rate = 10200.f;
+      rain.rate = 8800.f;
       rain.lifetime = 1.35f;
       rain.lifetimeVariance = .1f;
       rain.speed = 11.f;
@@ -351,6 +363,7 @@ namespace {
       rain.endColor = {.55f, .62f, .8f};
       rain.intensity = .9f;
     });
+    stage.rain = {downpour, -6.5f, 1.4f, 22.5f};
     Emitter(app, stage, "Splashes", {.0f, .02f, -.5f}, glm::quat(1.f, .0f, .0f, .0f), [](ParticleEmitter &splash) {
       splash.shape = ParticleShape::Box;
       splash.extent = {16.f, .0f, 6.5f};
@@ -698,5 +711,6 @@ auto ClearStage(Application &app, StageScene &stage) -> void {
   stage.entities.clear();
   stage.lights.clear();
   stage.blinkGlow = {};
+  stage.rain = {};
 }
 } // namespace duel
