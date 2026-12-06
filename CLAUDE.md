@@ -132,6 +132,13 @@ commit. Where the repo falls short of one, the shortfall is a GitHub issue, not 
 - **Performance before looks.** An effect's cost is measured (`KUKI_PROFILE_SCOPE`) and stated in
   its commit; one that is not cheap is a graphics setting with a `RendererCapabilities` flag. Against
   its share of the frame budget (below), the effect gives way.
+- **What only the picture needs, a player can turn down and off.** Work that changes how the game
+  looks but not how it plays -- an effect, a pass, a light reaching into the fog -- is a graphics
+  setting with an off, and its levels between are knobs that trade looks for time (steps,
+  resolution, which lights count), so the cheap end is always reachable. Looks need not be faithful
+  to physics, only to the style. Its default is chosen for the player's machine, by a short
+  benchmark at the first start or by matching the hardware against settings known to fit it, not
+  set to the highest.
 - **Every frame fits the budget, from the first.** A frame is at most 16 ms of work on the CPU and
   16 ms on the GPU, so a game holds 60 fps at the least, in a Release build on the reference machine
   (an RTX 3070 with an i5-3470). That holds for the frames that open the application, build a
