@@ -14,6 +14,7 @@
 #include <stage.hpp>
 #include <stage_system.hpp>
 #include <string>
+#include <transform.hpp>
 #include <vector>
 using namespace kuki;
 namespace duel {
@@ -72,6 +73,7 @@ auto StageSystem::Update(const float deltaTime) -> void {
   }
   clock += deltaTime;
   AnimateLights();
+  MoveRain();
   if (stage.storm)
     Storm(deltaTime);
 }
@@ -114,6 +116,24 @@ auto StageSystem::AnimateLights() -> void {
   if (auto *glow = stage.blinkGlow ? DuelWorld::Get<ParticleEmitter>(app, stage.blinkGlow) : nullptr; glow && beaconOn && !blinkWasOn)
     ++glow->fired;
   blinkWasOn = beaconOn;
+}
+auto StageSystem::MoveRain() -> void {
+  // The camera has been placed for this frame by `DuelSystem`, which runs first. Its x is not
+  // followed: the rain is wider than anything the camera sees from either end of the floor.
+  const auto &rain = stage.rain;
+  auto *emitter = rain.emitter ? DuelWorld::Get<ParticleEmitter>(app, rain.emitter) : nullptr;
+  auto *place = rain.emitter ? DuelWorld::Get<Transform>(app, rain.emitter) : nullptr;
+  const auto *camera = DuelWorld::Get<Transform>(app, app.GetCameraEntity());
+  if (!emitter || !place || !camera)
+    return;
+  const auto depth = std::max(camera->position.z - rain.gap - rain.back, .0f);
+  emitter->extent.z = depth * .5f;
+  emitter->rate = rain.density * emitter->extent.x * 2.f * depth;
+  const auto middle = rain.back + depth * .5f;
+  if (place->position.z != middle) {
+    place->position.z = middle;
+    app.MarkTransformDirty(rain.emitter);
+  }
 }
 auto StageSystem::Storm(const float deltaTime) -> void {
   auto *sun = [&]() -> Light * {

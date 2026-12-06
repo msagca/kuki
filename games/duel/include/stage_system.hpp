@@ -51,6 +51,7 @@ private:
   kuki::Random stormRandom{0x9e3779b9u};
   auto Build(const StageId) -> void;
   auto AnimateLights() -> void;
+  auto MoveRain() -> void;
   auto Storm(const float) -> void;
 };
 } // namespace duel

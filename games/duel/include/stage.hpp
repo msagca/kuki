@@ -38,6 +38,18 @@ struct StageLight {
   Kind kind{Kind::Steady};
   float intensity{};
 };
+/// @brief Rain that keeps its near side a set way in front of the camera, however far back the
+/// camera stands. Its box runs from `back` to `gap` short of the camera, and its rate follows the
+/// box's footprint at `density` drops a second on each square metre.
+struct StageRain {
+  kuki::EntityID emitter{};
+  /// @brief How far back the rain reaches, the z of what hides anything further.
+  float back{};
+  /// @brief How far in front of the camera the rain stops: a drop that falls past the lens is drawn
+  /// the size of the screen.
+  float gap{};
+  float density{};
+};
 /// @brief What a built stage leaves behind for its system: the entities to take away when another
 /// stage is built, and what is to be kept moving while this one stands.
 struct StageScene {
@@ -52,6 +64,8 @@ struct StageScene {
   bool storm{};
   /// @brief A glow that goes off with the blinking lights, where the stage has one.
   kuki::EntityID blinkGlow{};
+  /// @brief The rain, where it rains.
+  StageRain rain{};
 };
 /// @brief Loads every stage's parts and makes their materials. Once, before any stage is built.
 auto LoadStages(kuki::Application &) -> void;
