@@ -368,10 +368,8 @@ auto StressSystem::BeginRun(const StressLoad &requested) -> void {
   savedPaused = profiler.IsPaused();
   profiler.SetEnabled(true);
   profiler.SetPaused(false);
-  if (auto *context = Internal(app).GetGraphicsContext(); context) {
-    savedVSync = context->GetVSync();
-    context->SetVSync(false);
-  }
+  if (auto *context = Internal(app).GetGraphicsContext(); context)
+    context->HoldVSyncOff();
   BeginStep();
 }
 auto StressSystem::BeginStep() -> void {
@@ -460,7 +458,7 @@ auto StressSystem::CancelRun() -> void {
   profiler.SetPaused(savedPaused);
   profiler.SetEnabled(savedProfiling);
   if (auto *context = Internal(app).GetGraphicsContext(); context)
-    context->SetVSync(savedVSync);
+    context->ReleaseVSyncOff();
 }
 auto StressSystem::GetPhase() const -> StressPhase {
   return phase;
