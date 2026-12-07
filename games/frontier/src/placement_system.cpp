@@ -209,7 +209,7 @@ auto PlacementSystem::Update(const float deltaTime) -> void {
       }
     }
     mapSystem->Highlight(footprint, valid ? GOOD : BAD);
-    if (valid && app.IsMousePressed(MouseButton::Left))
+    if (valid && (app.IsMousePressed(MouseButton::Left) || app.IsBindingPressed(PLACE)))
       Build(selected, footprint, angle);
   } else {
     // Over a building, its cells; over anything else, the one cell.

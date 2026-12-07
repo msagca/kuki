@@ -18,11 +18,15 @@ inline constexpr const char *LEFT = "Frontier.Left";
 inline constexpr const char *RIGHT = "Frontier.Right";
 inline constexpr const char *TURN_LEFT = "Frontier.TurnLeft";
 inline constexpr const char *TURN_RIGHT = "Frontier.TurnRight";
+inline constexpr const char *TILT_UP = "Frontier.TiltUp";
+inline constexpr const char *TILT_DOWN = "Frontier.TiltDown";
 inline constexpr const char *MODIFIER = "Frontier.Modifier";
+inline constexpr const char *PLACE = "Frontier.Place";
 inline constexpr const char *DEMOLISH = "Frontier.Demolish";
 inline constexpr const char *LAYER = "Frontier.Layer";
 inline constexpr const char *NEW_MAP = "Frontier.NewMap";
 inline constexpr const char *TIME = "Frontier.Time";
+inline constexpr const char *PATH = "Frontier.Path";
 /// @brief How many buildings have a key of their own, one to nine down the number row.
 inline constexpr size_t BUILD_KEYS = 9;
 /// @brief The binding that picks up the building at a place in the catalogue.

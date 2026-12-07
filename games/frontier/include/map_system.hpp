@@ -32,7 +32,7 @@ inline constexpr std::array LAYER_NAMES{"None", "Cells", "Resources", "Movement"
 /// and its foam along the shore, and the props -- trees, grass, stones, crystals -- each an
 /// entity. G makes another map from a new seed in its place. Tab steps through the layers drawn over
 /// the ground: the cells' outlines, the resources, what it costs to walk where, and where a building
-/// can go. A right click marks one end of a path and a second the other, and the path the navigation
+/// can go. A right click, or P, marks one end of a path and a second the other, and the path the navigation
 /// mesh finds between them is drawn on the ground -- the movement layer at work, with nobody yet to
 /// walk it.
 ///
