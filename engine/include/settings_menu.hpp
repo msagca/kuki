@@ -170,8 +170,14 @@ private:
   static constexpr int TAB_ROW = -1;
   /// @brief How many rows the page is scrolled past, when it has more than fit.
   int scroll{};
-  /// @brief The binding waiting for a key, or empty when none is.
+  /// @brief The binding waiting for a key, or empty when none is, and which of its slots the key goes
+  /// in.
   std::string capturing;
+  size_t capturingSlot{};
+  /// @brief Which slot of a binding's row the keyboard is on: the primary key or the alternate.
+  /// Moved by Left and Right, which a binding's row has no other use for, and kept from row to row
+  /// so going down a column of keys stays in it.
+  size_t bindingSlot{};
   /// @brief A modifier pressed while waiting for a key, which becomes the key itself if it comes back
   /// up with nothing pressed meanwhile -- the only way to bind Shift on its own.
   int pendingModifier{};
@@ -210,16 +216,21 @@ private:
   /// ten steps at a time when `coarse`.
   auto Step(const Row &, const int, const bool coarse = false) -> void;
   auto Capture(const InputManager::Trigger &) -> void;
-  /// @brief Puts a binding on a trigger, or none, saying which binding lost the key if one did and
-  /// refusing the settings binding's key to anything else. What a captured key, a clear and a restore
-  /// all come down to.
-  auto Assign(const std::string &, const InputManager::Trigger &) -> void;
+  /// @brief Puts a trigger, or none, in one slot of a binding, saying which binding lost the key if
+  /// one did and refusing the settings binding's keys to anything else. What a captured key, a clear
+  /// and a restore all come down to.
+  auto Assign(const std::string &, const InputManager::Trigger &, const size_t slot) -> void;
+  /// @brief Whether a key and its modifiers are either of the settings binding's triggers.
+  auto OpensSettings(const int key, const int mods) const -> bool;
   auto ShowNotice(std::string) -> void;
   auto SwitchPage(const SettingsPage) -> void;
   /// @brief Moves to the page before or after the one shown, wrapping round.
   auto CyclePage(const int) -> void;
   auto Draw(const std::vector<Row> &) -> void;
   auto ValueText(const Row &) const -> std::string;
+  /// @brief What a binding's row shows for one of its slots: the key, "Press a key" while waiting
+  /// for one, or that there is none.
+  auto KeyText(const Row &, const size_t slot) const -> std::string;
   /// @brief Writes every binding that differs from its default into the preferences, and removes the
   /// rest, so that what is saved is exactly what was changed.
   auto SaveBindings() -> void;
