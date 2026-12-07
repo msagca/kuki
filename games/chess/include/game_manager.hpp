@@ -248,6 +248,18 @@ private:
   /// taking what stands on it has more to say about the piece than about the square.
   std::array<bool, Board::SquareCount> capturable{};
   int selected{-1};
+  /// @brief The square the keys point at, and whether it is shown.
+  ///
+  /// The keyboard's way to do what a click does: the arrows step it over the board and Space acts
+  /// on it as a click on that square would. Shown from the first key that moves it or acts, and
+  /// put away by a click, so it is never in a picture taken by someone using the mouse -- and an
+  /// act on a square the player cannot see is never made: the first press only shows it.
+  int cursor{12};
+  bool cursorShown{};
+  /// @brief The four thin bars framing the cursor's square, in one pool. A frame rather than a
+  /// tint, because the square's own colour already says whether it can be moved to, and the
+  /// cursor has to be seen on a green or red square as well as a plain one.
+  std::array<kuki::EntityID, 4> cursorBars{};
   /// @brief The position's standing, as `UpdateTitle` last worked it out.
   ///
   /// Cached because `Board::State` generates every move for both sides to answer, and the king's
@@ -292,7 +304,18 @@ private:
   float orbitYaw{};
   float orbitPitch{};
   float orbitDistance{};
-  /// @brief The binding that starts a new game, R unless the player has rebound it.
+  /// @brief The bindings, in the order the controls page lists them: the cursor, acting on its
+  /// square, putting a piece back, turning and raising the camera, and a new game.
+  static constexpr const char *CURSOR_UP_BINDING = "Chess.CursorUp";
+  static constexpr const char *CURSOR_DOWN_BINDING = "Chess.CursorDown";
+  static constexpr const char *CURSOR_LEFT_BINDING = "Chess.CursorLeft";
+  static constexpr const char *CURSOR_RIGHT_BINDING = "Chess.CursorRight";
+  static constexpr const char *CHOOSE_BINDING = "Chess.Choose";
+  static constexpr const char *CANCEL_BINDING = "Chess.Cancel";
+  static constexpr const char *TURN_LEFT_BINDING = "Chess.TurnLeft";
+  static constexpr const char *TURN_RIGHT_BINDING = "Chess.TurnRight";
+  static constexpr const char *RAISE_BINDING = "Chess.Raise";
+  static constexpr const char *LOWER_BINDING = "Chess.Lower";
   static constexpr const char *RESTART_BINDING = "Chess.Restart";
   /// @brief Centre of a square in world space, with `y` on the board's surface.
   static auto SquareCenter(const int) -> glm::vec3;
@@ -350,6 +373,20 @@ private:
   auto UpdateOcclusion() -> bool;
   /// @brief Answers a press: a move, a selection, or the beginning of a drag of the camera.
   auto OnPress() -> void;
+  /// @brief Makes the move to a square, or selects the piece on it, as a click there does.
+  /// @return Whether the board had an answer; a click without one turns the camera instead.
+  auto Choose(const int) -> bool;
+  /// @brief Reads the bindings: the cursor, acting on its square, putting a piece back and turning
+  /// the camera.
+  auto ReadKeys(kuki::Application &) -> void;
+  /// @brief Frames the cursor's square, or takes the frame off the board when it is not shown.
+  auto PlaceCursor() -> void;
+  /// @brief Reads the camera's place on its sphere about the board, so that a drag or a key starts
+  /// from where it is rather than fighting whatever moved it last.
+  /// @return Whether there is a camera off the centre to turn.
+  auto ReadOrbit() -> bool;
+  /// @brief Puts the camera where `orbitYaw`, `orbitPitch` and `orbitDistance` say.
+  auto PlaceCamera(kuki::Application &) -> void;
   /// @brief Takes the camera's current place on its sphere and starts following the mouse.
   auto BeginOrbit() -> void;
   /// @brief Moves the camera along its sphere by however far the mouse has travelled this frame.
