@@ -6,7 +6,7 @@ the shore, raises terraces and peaks, lays resource sites (stone and ore over tw
 builds the movement layer and navmesh. `MapSystem` builds the scene (a mesh per terrain, step faces,
 the sea in three tints, shore foam, props as entities) and draws the layers and a debug path (two
 right clicks, or P twice). The map has one cursor, the pointer's once the mouse moves and the
-middle of the picture once a movement key is pressed (`CameraSystem::CursorRay`), so every action
+middle of the picture once a movement key is pressed (`MapSystem::CursorRay`), so every action
 on a cell is played from the keys as well. Nothing is drawn over the picture but the settings menu. `PlacementSystem` places
 `props.cpp`'s buildings, freely rotated, through `Footprint`; `FlockSystem` flies gulls and swallows;
 `AmbienceSystem` moves the wind, clouds, emitters, foam and the sun (the day passes on a binding or

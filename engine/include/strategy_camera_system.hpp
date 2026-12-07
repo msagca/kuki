@@ -1,0 +1,114 @@
+#pragma once
+#include <functional>
+#include <glm/ext/vector_float2.hpp>
+#include <glm/ext/vector_float3.hpp>
+#include <kuki_engine_export.h>
+#include <optional>
+#include <system.hpp>
+namespace kuki {
+class Application;
+/// @brief The bindings a strategy camera moves on, by name: the game registers them, with its own
+/// names and keys, and leaves out any it does not want as null.
+struct StrategyCameraBindings {
+  const char *forward{};
+  const char *back{};
+  const char *left{};
+  const char *right{};
+  const char *turnLeft{};
+  const char *turnRight{};
+  const char *tiltUp{};
+  const char *tiltDown{};
+  /// @brief Held to move faster.
+  const char *fast{};
+};
+/// @brief How a strategy camera moves: its limits, speeds and easing, all a game's to tune. The
+/// defaults are a map seen from 6 to 70 units off.
+struct StrategyCameraSettings {
+  /// @brief How near and how far back it can be from the point it looks at, and where it starts.
+  float nearest{6.f};
+  float furthest{70.f};
+  float distance{34.f};
+  /// @brief Which way it starts turned, in radians about the vertical.
+  float yaw{.6f};
+  /// @brief How far down it looks, in radians, close in and far out, so that close in the land is
+  /// seen across and far out it is seen as a map; the tilt keys and the drag add to it, up to
+  /// `tiltLimit` either way, and it never goes past `lowestPitch` or `highestPitch`.
+  float flattest{.55f};
+  float steepest{1.1f};
+  float tiltLimit{.35f};
+  float lowestPitch{.25f};
+  float highestPitch{1.45f};
+  /// @brief How quickly each value closes on where it is going, per second, and the height on the
+  /// ground's under the point.
+  float ease{9.f};
+  float heightEase{3.f};
+  /// @brief How far the point moves a second, as a share of the distance back, so a map far off
+  /// crosses as quickly on screen as one close in; and how much faster with `fast` held.
+  float pan{.9f};
+  float fastFactor{2.5f};
+  /// @brief Radians a second the keys turn and tilt it.
+  float turnSpeed{1.6f};
+  float tiltSpeed{.5f};
+  /// @brief What one notch of the wheel takes off the distance, as a factor.
+  float zoomStep{.88f};
+  /// @brief Radians a pixel of the middle-button drag turns and tilts it.
+  float dragTurn{.006f};
+  float dragTilt{.004f};
+  /// @brief The longest frame it moves by, so a hitch does not throw it across the map.
+  float longestStep{.1f};
+};
+/// @brief The camera a strategy game is looked at through: over a plane, tilted down at a point on
+/// it, turned and zoomed about that point.
+///
+/// The movement bindings move the point over the plane, relative to which way the camera faces;
+/// the wheel brings it nearer or further; the turn bindings turn it about the point -- while
+/// turning is on, which a game turns off to give the keys to something else -- and the tilt
+/// bindings and a middle-button drag tilt it. Every value is eased towards where the input put it,
+/// so the camera glides rather than steps, and the point is kept within the bounds and rides the
+/// ground as the game's `SetGroundHeight` says it lies.
+///
+/// It moves the scene's camera entity, which it does in `Update`; a game lists it after whatever
+/// sets its bounds or reads where it looks.
+class KUKI_ENGINE_API StrategyCameraSystem final : public System {
+public:
+  explicit StrategyCameraSystem(Application &);
+  auto Update(const float) -> void override;
+  /// @brief Takes the game's settings and bindings, and starts at the settings' distance and turn.
+  auto Configure(const StrategyCameraSettings &, const StrategyCameraBindings &) -> void;
+  /// @brief Keeps the point it looks at over a rectangle of the plane, and starts it at the middle.
+  auto SetBounds(const glm::vec2 &min, const glm::vec2 &max) -> void;
+  /// @brief Moves the point it looks at there at once, without gliding.
+  auto LookAt(const glm::vec2 &) -> void;
+  /// @brief Puts it this far back at once, within the settings' limits.
+  auto SetDistance(const float) -> void;
+  /// @brief Lets the turn bindings turn the camera, or leaves them to something else.
+  auto SetTurning(const bool) -> void;
+  /// @brief How high the ground is under a point of the plane, asked each frame for the point it
+  /// looks at, so it rises over a hill. Only computes; never below nought. None keeps it at nought.
+  auto SetGroundHeight(std::function<float(const glm::vec2 &)>) -> void;
+  /// @brief The point it is looking at, its turn, and how far back it is, as they are this frame.
+  auto GetFocus() const -> glm::vec3;
+  auto GetYaw() const -> float;
+  auto GetDistance() const -> float;
+private:
+  StrategyCameraSettings settings;
+  StrategyCameraBindings bindings;
+  std::function<float(const glm::vec2 &)> groundHeight;
+  glm::vec2 min{};
+  glm::vec2 max{100.f};
+  glm::vec2 target{};
+  glm::vec2 focus{};
+  float targetYaw{settings.yaw};
+  float yaw{settings.yaw};
+  float targetDistance{settings.distance};
+  float distance{settings.distance};
+  float tilt{};
+  float targetTilt{};
+  float height{};
+  float targetHeight{};
+  bool turning{true};
+  bool dragging{};
+  glm::vec2 dragFrom{};
+  auto Held(const char *) const -> bool;
+};
+} // namespace kuki

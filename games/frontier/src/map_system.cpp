@@ -1,7 +1,7 @@
 #include <algorithm>
 #include <application.hpp>
 #include <bounding_box.hpp>
-#include <camera_system.hpp>
+#include <camera.hpp>
 #include <cctype>
 #include <chrono>
 #include <cmath>
@@ -12,6 +12,7 @@
 #include <frontier_world.hpp>
 #include <glm/geometric.hpp>
 #include <glm/gtc/quaternion.hpp>
+#include <glm/matrix.hpp>
 #include <macros.hpp>
 #include <map_system.hpp>
 #include <material_asset.hpp>
@@ -22,6 +23,7 @@
 #include <props.hpp>
 #include <settings_menu.hpp>
 #include <spdlog/spdlog.h>
+#include <strategy_camera_system.hpp>
 #include <transform.hpp>
 using namespace kuki;
 namespace frontier {
@@ -103,6 +105,20 @@ auto MapSystem::PostStart() -> void {
   AddMaterial(app, "path", {.albedo = {1.f, .85f, .3f}, .toon = .0f, .alpha = .9f, .unlit = true});
   AddMesh(app, "path", {});
   AddSettings();
+  // The engine's strategy camera with its own numbers, which are the frontier's, on the frontier's
+  // bindings, riding the ground the map says is under it.
+  if (auto *frontier = dynamic_cast<Frontier *>(&app)) {
+    auto *camera = frontier->GetSystem<StrategyCameraSystem>();
+    camera->Configure({}, {.forward = FORWARD, .back = BACK, .left = LEFT, .right = RIGHT, .turnLeft = TURN_LEFT, .turnRight = TURN_RIGHT, .tiltUp = TILT_UP, .tiltDown = TILT_DOWN, .fast = MODIFIER});
+    camera->SetGroundHeight([this](const glm::vec2 &point) { return map.GroundAt(point); });
+    if (const auto value = GetFlagValue(arguments, DISTANCE_FLAG)) {
+      try {
+        camera->SetDistance(std::stof(*value));
+      } catch (...) {
+        spdlog::warn("[Frontier] --distance wants a number, not {}", *value);
+      }
+    }
+  }
   Generate();
 }
 auto MapSystem::DemoPath() -> void {
@@ -217,7 +233,7 @@ auto MapSystem::Finish() -> void {
     }
   }
   if (auto *frontier = dynamic_cast<Frontier *>(&app)) {
-    auto *camera = frontier->GetSystem<CameraSystem>();
+    auto *camera = frontier->GetSystem<StrategyCameraSystem>();
     camera->SetBounds(map.grid.GetMin() + 4.f, map.grid.GetMax() - 4.f);
     camera->LookAt(start);
   }
@@ -750,6 +766,22 @@ auto MapSystem::Raycast(const glm::vec3 &origin, const glm::vec3 &direction) con
   }
   return std::nullopt;
 }
+auto MapSystem::CursorRay() const -> std::pair<glm::vec3, glm::vec3> {
+  const auto *camera = app.GetCamera();
+  const auto window = app.GetWindowSize();
+  if (!camera || window.x <= 0 || window.y <= 0)
+    return {{}, {.0f, -1.f, .0f}};
+  const auto at = app.GetMousePosition();
+  const auto ndc = pointerCursor ? glm::vec2(at.x / static_cast<float>(window.x) * 2.f - 1.f, 1.f - at.y / static_cast<float>(window.y) * 2.f) : glm::vec2(.0f);
+  const auto inverse = glm::inverse(camera->transform.projection * camera->transform.view);
+  // Two depths that are inside the frustum under either clip convention, so the line through them
+  // is the cursor's whichever the backend projects with.
+  auto near = inverse * glm::vec4(ndc, .1f, 1.f);
+  auto far = inverse * glm::vec4(ndc, .9f, 1.f);
+  near /= near.w;
+  far /= far.w;
+  return {camera->transform.position, glm::normalize(glm::vec3(far - near))};
+}
 auto MapSystem::NextMap() -> void {
   seed = seed * 6364136223846793005ull % 1000003ull + 1u;
   Generate();
@@ -772,15 +804,19 @@ auto MapSystem::Update(const float) -> void {
     layer = static_cast<Layer>((static_cast<size_t>(layer) + 1) % LAYER_NAMES.size());
     layersDirty = true;
   }
-  if (auto *frontier = dynamic_cast<Frontier *>(&app)) {
-    auto *camera = frontier->GetSystem<CameraSystem>();
-    const auto [origin, direction] = camera->CursorRay();
-    // Nothing to point at before the first map is in.
-    cursor = generation > 0 ? Raycast(origin, direction) : std::nullopt;
-    hovered = cursor ? map.grid.Locate({cursor->x, cursor->z}) : INVALID_CELL;
-    const auto focus = camera->GetFocus();
-    camera->SetFocusHeight(map.GroundAt({focus.x, focus.z}));
-  }
+  // Whichever moved last has the cursor: the pointer when it moves, the keys when one of them sets
+  // the map moving under the middle of the picture. Pressed rather than held, so a player panning
+  // with the keys and pointing with the mouse gets the pointer back by moving it, and keeps it.
+  const auto pointer = app.GetMousePosition();
+  if (lastPointer && pointer != *lastPointer)
+    pointerCursor = true;
+  lastPointer = pointer;
+  if (app.IsBindingPressed(FORWARD) || app.IsBindingPressed(BACK) || app.IsBindingPressed(LEFT) || app.IsBindingPressed(RIGHT))
+    pointerCursor = false;
+  const auto [origin, direction] = CursorRay();
+  // Nothing to point at before the first map is in.
+  cursor = generation > 0 ? Raycast(origin, direction) : std::nullopt;
+  hovered = cursor ? map.grid.Locate({cursor->x, cursor->z}) : INVALID_CELL;
   if (pathEnabled && (app.IsMousePressed(MouseButton::Right) || app.IsBindingPressed(PATH)) && cursor) {
     const glm::vec2 point{cursor->x, cursor->z};
     if (!pathStart || !path.empty()) {

@@ -183,6 +183,8 @@ Its public surface is what a game calls and only that; what the engine's own cod
 `SystemApplication<DuelWorld, AnimationSystem, NetworkSystem, DuelSystem, RenderingSystem>`.
 `RenderingSystem` is required. Every system's `Start` runs before the application's (where a game
 loads assets and builds its scene) and every `PostStart` after it. There are no scripts.
+The engine's cameras are systems a game lists and sets up with its own bindings and numbers:
+`StrategyCameraSystem` (the frontier's) and `OrbitCameraSystem` (chess's).
 
 Command-line flags are declared: a system lists `static constexpr std::array FLAGS` of `Flag`
 (`command_line.hpp`), and `SystemApplication::FLAGS` joins them with `ENGINE_FLAGS`, refusing a

@@ -12,6 +12,7 @@
 #include <string>
 #include <system.hpp>
 #include <terrain.hpp>
+#include <utility>
 #include <vector>
 namespace kuki {
 class Application;
@@ -43,15 +44,22 @@ inline constexpr std::array LAYER_NAMES{"None", "Cells", "Resources", "Movement"
 /// the last is in is it a new generation to the systems that follow it. Until the first has come
 /// there is no cursor.
 ///
-/// The cell under the cursor is found here, for every system that needs it. Nothing is written over
-/// the picture: what the player needs to know about the map, the map shows.
+/// The cell under the cursor is found here, for every system that needs it. The map has one cursor,
+/// and whichever input moved last has it: the pointer once the mouse moves, and the middle of the
+/// picture -- the point the camera looks at -- once a movement key is pressed, so the keys drive it
+/// by moving the map under it. Nothing is written over the picture: what the player needs to know
+/// about the map, the map shows.
+///
+/// It also sets up the engine's `StrategyCameraSystem` the frontier is seen through: its bindings,
+/// the ground it rides, and where it opens on each map.
 class MapSystem final : public kuki::System {
 public:
   static constexpr kuki::Flag SEED_FLAG{"--seed", kuki::FlagKind::Value, "<number>", "the seed the first map is made from; the same seed makes the same map"};
   static constexpr kuki::Flag LAYER_FLAG{"--layer", kuki::FlagKind::Value, "<name>", "the layer drawn over the ground to begin with: cells, resources, movement or building"};
   /// @brief Lays a path across the map on starting, as a right click at each end would.
   static constexpr kuki::Flag DEMO_FLAG{"--demo", kuki::FlagKind::Switch, "", "start with a path across the map and a few buildings put down"};
-  static constexpr std::array FLAGS{SEED_FLAG, LAYER_FLAG, DEMO_FLAG};
+  static constexpr kuki::Flag DISTANCE_FLAG{"--distance", kuki::FlagKind::Value, "<units>", "how far back the camera starts from the middle of the map, from 6 to 70"};
+  static constexpr std::array FLAGS{SEED_FLAG, LAYER_FLAG, DEMO_FLAG, DISTANCE_FLAG};
   explicit MapSystem(kuki::Application &);
   auto PostStart() -> void override;
   auto Update(const float) -> void override;
@@ -82,6 +90,11 @@ private:
   std::vector<kuki::EntityID> entities;
   glm::vec2 start{};
   std::optional<glm::vec3> cursor;
+  /// @brief Whether the cursor follows the pointer rather than the camera's focus, and where the
+  /// pointer was last frame, to tell when it moves. The keys' until the mouse moves, so a player on
+  /// the keyboard alone has the cursor from the start wherever the pointer happens to rest.
+  bool pointerCursor{};
+  std::optional<glm::vec2> lastPointer;
   kuki::CellIndex hovered{kuki::INVALID_CELL};
   std::vector<kuki::CellIndex> highlighted;
   glm::vec3 highlightColour{1.f};
@@ -120,6 +133,9 @@ private:
   auto Place(const std::string &mesh, const std::string &material, const glm::vec3 &, const float yaw = .0f, const float scale = 1.f) -> kuki::EntityID;
   /// @brief A point inside a cell, picked at random but not too near its edge.
   auto Scatter(const kuki::CellIndex, kuki::Random &, const float reach = .6f) const -> glm::vec2;
+  /// @brief The line through the cursor into the scene: where it starts and which way it goes.
+  /// Through the pointer or the middle of the picture, as the cursor is the pointer's or the keys'.
+  auto CursorRay() const -> std::pair<glm::vec3, glm::vec3>;
   /// @brief Makes a map from the next seed. What the new-map key and the settings' entry both do.
   auto NextMap() -> void;
   /// @brief Lists a new map and the layer among the game's settings.

@@ -1,0 +1,114 @@
+#include <algorithm>
+#include <application.hpp>
+#include <cmath>
+#include <glm/common.hpp>
+#include <glm/geometric.hpp>
+#include <glm/gtc/quaternion.hpp>
+#include <strategy_camera_system.hpp>
+#include <transform.hpp>
+#include <utility>
+namespace kuki {
+StrategyCameraSystem::StrategyCameraSystem(Application &app)
+  : System(std::in_place_type<StrategyCameraSystem>, app) {}
+auto StrategyCameraSystem::Configure(const StrategyCameraSettings &value, const StrategyCameraBindings &keys) -> void {
+  settings = value;
+  bindings = keys;
+  targetYaw = yaw = settings.yaw;
+  targetDistance = distance = std::clamp(settings.distance, settings.nearest, settings.furthest);
+}
+auto StrategyCameraSystem::SetBounds(const glm::vec2 &low, const glm::vec2 &high) -> void {
+  min = low;
+  max = high;
+  target = focus = (low + high) * .5f;
+}
+auto StrategyCameraSystem::LookAt(const glm::vec2 &point) -> void {
+  target = focus = glm::clamp(point, min, max);
+}
+auto StrategyCameraSystem::SetDistance(const float value) -> void {
+  targetDistance = distance = std::clamp(value, settings.nearest, settings.furthest);
+}
+auto StrategyCameraSystem::SetTurning(const bool enabled) -> void {
+  turning = enabled;
+}
+auto StrategyCameraSystem::SetGroundHeight(std::function<float(const glm::vec2 &)> source) -> void {
+  groundHeight = std::move(source);
+}
+auto StrategyCameraSystem::GetFocus() const -> glm::vec3 {
+  return {focus.x, height, focus.y};
+}
+auto StrategyCameraSystem::GetYaw() const -> float {
+  return yaw;
+}
+auto StrategyCameraSystem::GetDistance() const -> float {
+  return distance;
+}
+auto StrategyCameraSystem::Held(const char *binding) const -> bool {
+  return binding && app.IsBindingHeld(binding);
+}
+auto StrategyCameraSystem::Update(const float deltaTime) -> void {
+  // Under the point as it was last frame, which is where the camera is looking from.
+  if (groundHeight)
+    targetHeight = std::max(groundHeight(focus), .0f);
+  const auto cameraEntity = app.GetCameraEntity();
+  auto *place = app.GetEntityComponent<Transform>(cameraEntity);
+  if (!place)
+    return;
+  const auto dt = std::min(deltaTime, settings.longestStep);
+  // Along the ground, relative to which way the camera faces: forward is away from it.
+  const glm::vec2 forward{-std::sin(yaw), -std::cos(yaw)};
+  const glm::vec2 right{std::cos(yaw), -std::sin(yaw)};
+  glm::vec2 move{};
+  if (Held(bindings.forward))
+    move += forward;
+  if (Held(bindings.back))
+    move -= forward;
+  if (Held(bindings.right))
+    move += right;
+  if (Held(bindings.left))
+    move -= right;
+  const auto fast = Held(bindings.fast) ? settings.fastFactor : 1.f;
+  if (glm::length(move) > .0f)
+    target += glm::normalize(move) * targetDistance * settings.pan * fast * dt;
+  target = glm::clamp(target, min, max);
+  if (turning) {
+    if (Held(bindings.turnLeft))
+      targetYaw -= settings.turnSpeed * dt;
+    if (Held(bindings.turnRight))
+      targetYaw += settings.turnSpeed * dt;
+  }
+  if (Held(bindings.tiltUp))
+    targetTilt = std::clamp(targetTilt - settings.tiltSpeed * dt, -settings.tiltLimit, settings.tiltLimit);
+  if (Held(bindings.tiltDown))
+    targetTilt = std::clamp(targetTilt + settings.tiltSpeed * dt, -settings.tiltLimit, settings.tiltLimit);
+  if (const auto scroll = app.GetScrollOffset().y; scroll != .0f)
+    targetDistance = std::clamp(targetDistance * std::pow(settings.zoomStep, scroll), settings.nearest, settings.furthest);
+  const auto pointer = app.GetMousePosition();
+  if (app.IsMousePressed(MouseButton::Middle)) {
+    dragging = true;
+    dragFrom = pointer;
+  }
+  if (dragging) {
+    if (!app.IsMouseHeld(MouseButton::Middle))
+      dragging = false;
+    else {
+      const auto delta = pointer - dragFrom;
+      dragFrom = pointer;
+      targetYaw -= delta.x * settings.dragTurn;
+      targetTilt = std::clamp(targetTilt + delta.y * settings.dragTilt, -settings.tiltLimit, settings.tiltLimit);
+    }
+  }
+  const auto ease = 1.f - std::exp(-settings.ease * dt);
+  focus += (target - focus) * ease;
+  yaw += (targetYaw - yaw) * ease;
+  distance += (targetDistance - distance) * ease;
+  tilt += (targetTilt - tilt) * ease;
+  height += (targetHeight - height) * (1.f - std::exp(-settings.heightEase * dt));
+  const auto zoom = (distance - settings.nearest) / (settings.furthest - settings.nearest);
+  const auto pitch = std::clamp(settings.flattest + (settings.steepest - settings.flattest) * std::sqrt(zoom) + tilt, settings.lowestPitch, settings.highestPitch);
+  const glm::vec3 centre{focus.x, height, focus.y};
+  const glm::vec3 back{std::sin(yaw) * std::cos(pitch), std::sin(pitch), std::cos(yaw) * std::cos(pitch)};
+  place->position = centre + back * distance;
+  place->rotation = LookRotation(-back);
+  app.MarkTransformDirty(cameraEntity);
+}
+} // namespace kuki

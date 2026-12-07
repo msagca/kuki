@@ -290,20 +290,6 @@ private:
   /// answer and the occlusion pass would otherwise ask it once a frame. Refreshed by `UpdateTitle`,
   /// which is called at exactly the points the board changes and needs the answer anyway.
   bool playable{true};
-  /// @brief Whether the button is being held on a press the board had no answer for.
-  ///
-  /// A press that selects or moves belongs to the board; anything else belongs to the camera, and
-  /// holding it turns the view. Decided on the press rather than once the mouse has travelled, so
-  /// that a move is never also a nudge of the camera when the mouse slips a pixel under the click.
-  bool orbiting{};
-  glm::vec2 orbitLast{};
-  /// @brief Where the camera sits on its sphere about the board, and how far out.
-  ///
-  /// Read off the camera when a drag begins rather than kept in step with it, so that anything else
-  /// moving the camera is picked up rather than fought.
-  float orbitYaw{};
-  float orbitPitch{};
-  float orbitDistance{};
   /// @brief The bindings, in the order the controls page lists them: the cursor, acting on its
   /// square, putting a piece back, turning and raising the camera, and a new game.
   static constexpr const char *CURSOR_UP_BINDING = "Chess.CursorUp";
@@ -372,25 +358,19 @@ private:
   /// @return Whether the set changed, and so whether the pieces need drawing again.
   auto UpdateOcclusion() -> bool;
   /// @brief Answers a press: a move, a selection, or the beginning of a drag of the camera.
+  ///
+  /// A press that selects or moves belongs to the board; anything else starts the orbit camera's
+  /// drag. Decided on the press rather than once the mouse has travelled, so that a move is never
+  /// also a nudge of the camera when the mouse slips a pixel under the click.
   auto OnPress() -> void;
   /// @brief Makes the move to a square, or selects the piece on it, as a click there does.
   /// @return Whether the board had an answer; a click without one turns the camera instead.
   auto Choose(const int) -> bool;
-  /// @brief Reads the bindings: the cursor, acting on its square, putting a piece back and turning
-  /// the camera.
+  /// @brief Reads the bindings: the cursor, acting on its square and putting a piece back. Turning
+  /// the camera is the engine's `OrbitCameraSystem`'s, on the bindings named here.
   auto ReadKeys(kuki::Application &) -> void;
   /// @brief Frames the cursor's square, or takes the frame off the board when it is not shown.
   auto PlaceCursor() -> void;
-  /// @brief Reads the camera's place on its sphere about the board, so that a drag or a key starts
-  /// from where it is rather than fighting whatever moved it last.
-  /// @return Whether there is a camera off the centre to turn.
-  auto ReadOrbit() -> bool;
-  /// @brief Puts the camera where `orbitYaw`, `orbitPitch` and `orbitDistance` say.
-  auto PlaceCamera(kuki::Application &) -> void;
-  /// @brief Takes the camera's current place on its sphere and starts following the mouse.
-  auto BeginOrbit() -> void;
-  /// @brief Moves the camera along its sphere by however far the mouse has travelled this frame.
-  auto Orbit(kuki::Application &) -> void;
   auto Restart() -> void;
   /// @brief Reads the saved time control, or leaves the defaults where none was saved.
   auto LoadSettings(kuki::Application &) -> void;
