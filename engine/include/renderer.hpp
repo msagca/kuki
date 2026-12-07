@@ -11,6 +11,7 @@
 #include <kuki_engine_export.h>
 #include <lighting_quality.hpp>
 #include <material_type.hpp>
+#include <optional>
 #include <pool_policy.hpp>
 #include <post_process.hpp>
 #include <render_graph.hpp>
@@ -26,6 +27,16 @@
 namespace kuki {
 class Application;
 class Scene;
+/// @brief A frame read back for a screenshot, as the renderer holds it: rows of four channels,
+/// bytes or half floats, `rowPitch` bytes apart, top row first. The memory is the renderer's and
+/// stays valid until `Renderer::ReleaseScreenshot`.
+struct ScreenshotPixels {
+  const uint8_t *data{};
+  size_t rowPitch{};
+  int width{};
+  int height{};
+  bool half{};
+};
 class KUKI_ENGINE_API Renderer {
 public:
   virtual ~Renderer() = default;
@@ -121,11 +132,20 @@ public:
   /// Defaults to doing nothing so that a backend without a route to its own surface degrades to a
   /// blank window rather than failing to build. Both implemented backends override it.
   virtual auto PresentTarget(const std::string &) -> void {}
-  /// @brief Writes a target as it stands to a PNG file, waiting for the frame so far to be drawn.
-  /// False where the backend cannot, which by default is every one. See `CAPTURE_FLAG`.
-  virtual auto CaptureTarget(const std::string &, const std::filesystem::path &) -> bool {
+  /// @brief Asks for this frame to be read back for a screenshot, without waiting for it: copied
+  /// before the overlay is drawn over it or, if not, from the target `PresentTarget` is given.
+  /// False where the backend cannot, which by default is every one, or while one is still out.
+  virtual auto RequestScreenshot(const bool beforeOverlay) -> bool {
+    (void)beforeOverlay;
     return false;
   }
+  /// @brief The frame asked for, once the GPU has drawn it -- a few frames later, never by waiting
+  /// -- and from then until `ReleaseScreenshot`.
+  virtual auto GetScreenshot() -> std::optional<ScreenshotPixels> {
+    return std::nullopt;
+  }
+  /// @brief Says the frame `GetScreenshot` gave is written and its memory can go back.
+  virtual auto ReleaseScreenshot() -> void {}
   /// @brief Reads a target as it stands into eight-bit RGBA, top row first, waiting for the frame so
   /// far to be drawn, and says how big it was. The buffer is resized only when the target's size
   /// changes, so a caller reading every frame, as `RECORD_FLAG` does, allocates once. False where

@@ -42,7 +42,8 @@ directory, never the working directory.
 
 Flags for seeing what a build does:
 
-- `--capture <file.png>` saves frame `--capture-frame <n>` (300) and quits (the `capture` skill).
+- `--capture <file.png>` saves frame `--capture-frame <n>` (300) and quits (the `capture` skill),
+  with the overlay unless `--capture-ui` says `none` (the picture alone) or `pointer`.
 - `--record <file.mp4>` pipes `--record-frames <n>` (600) frames, one tick each, to an `ffmpeg` on
   the `PATH` and quits; without one the run exits 1. Never linked or shipped.
 - `--stress <load>` (`draws`, `rigs`, `lights`, `particles`, `all`; `--stress-scale`,
@@ -215,7 +216,10 @@ binding, registered first. Its pages are the game's (`games/CLAUDE.md`), graphic
 defaulting to `ApplicationDescription::lowestLatency`) and controls (every binding's primary key
 and alternate, each rebindable, saved in `Preferences` as `input.<name>` and
 `input.<name>.alternate`). Quitting is the menu's. While it is open the game hears
-no input and held input is released. `--settings <page>` opens it for a capture.
+no input and held input is released. `--settings <page>` opens it for a capture. The engine's other
+binding, after it, is the screenshot (`RenderingSystem::SCREENSHOT_BINDING`, F12): the frame is
+read back without waiting and written on a worker under `GetUserDataPath()`, keeping the UI or
+not as the graphics page says (`ScreenshotContent`).
 
 ### ECS
 

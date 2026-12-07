@@ -6,7 +6,8 @@ description: Build a Kuki game and look at a frame it draws, through --capture, 
 # Capture a frame
 
 `--capture <file.png>` draws `--capture-frame <n>` frames (300 by default, about five seconds at
-sixty), saves the last one and quits.
+sixty), saves the last one -- read back and written as a screenshot is, a few frames later -- and
+quits.
 
 ## 1. Build the target and its runtime
 
@@ -45,6 +46,9 @@ What sets up the picture (`--help` on any executable lists everything it reads):
 - any: `--capture-frame <n>` for a later or earlier frame -- later for something that settles
   (probes, clouds), earlier to catch a start-up state.
 - any game: `--settings game|graphics|controls` to capture the settings menu open on that page.
+- any: `--capture-ui none` for the picture without the overlay (text, bars, the menu), as a
+  comparison of the picture alone often wants; `pointer` draws the pointer in too, where it is
+  over the window.
 
 ## 3. Look
 
