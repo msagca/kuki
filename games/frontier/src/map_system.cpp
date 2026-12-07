@@ -12,6 +12,7 @@
 #include <frontier_world.hpp>
 #include <glm/geometric.hpp>
 #include <glm/gtc/quaternion.hpp>
+#include <macros.hpp>
 #include <map_system.hpp>
 #include <material_asset.hpp>
 #include <material_handle.hpp>
@@ -103,8 +104,6 @@ auto MapSystem::PostStart() -> void {
   AddMesh(app, "path", {});
   AddSettings();
   Generate();
-  if (HasFlag(arguments, DEMO_FLAG))
-    DemoPath();
 }
 auto MapSystem::DemoPath() -> void {
   Random random(map.seed, 77u);
@@ -137,8 +136,46 @@ auto MapSystem::Clear() -> void {
   entities.clear();
 }
 auto MapSystem::Generate() -> void {
+  if (pending.valid()) {
+    regenerate = true;
+    return;
+  }
+  // The seed by value: the worker reads nothing of the system's, and `GenerateMap` is windowless and
+  // deterministic, so the map a seed gives is the same on whatever thread makes it.
+  pending = std::async(std::launch::async, [seed = seed] { return GenerateMap({.seed = seed}); });
+}
+auto MapSystem::Advance() -> void {
+  KUKI_PROFILE_SCOPE("MapSystem::Advance");
+  switch (stage) {
+  case Stage::Idle:
+    break;
+  case Stage::Ground:
+    BuildGround();
+    stage = Stage::Water;
+    return;
+  case Stage::Water:
+    BuildWater();
+    stage = Stage::Props;
+    return;
+  case Stage::Props:
+    BuildProps();
+    Finish();
+    stage = Stage::Idle;
+    return;
+  }
+  if (!pending.valid() || pending.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+    return;
+  auto made = pending.get();
+  if (regenerate) {
+    regenerate = false;
+    Generate();
+    return;
+  }
+  // The old map goes in the frame the new one starts being built, not before, so the window shows
+  // a map the whole time it is being made.
   Clear();
-  map = GenerateMap({.seed = seed});
+  map = std::move(made);
+  stage = Stage::Ground;
   const auto [low, high] = map.grid.NeighbourRange();
   spdlog::info("[Frontier] Map {}: {} cells with {} to {} neighbours, settled with {} repairs in {} attempts, {:.0f} ms", seed, map.CellCount(), low, high, map.repairs, map.attempts, map.elapsed * 1000.f);
   {
@@ -150,9 +187,8 @@ auto MapSystem::Generate() -> void {
       shares += std::format("{} {:.0f}%  ", TERRAIN[t].name, 100.f * static_cast<float>(counts[t]) / static_cast<float>(map.CellCount()));
     spdlog::info("[Frontier] Terrain: {}", shares);
   }
-  BuildGround();
-  BuildWater();
-  BuildProps();
+}
+auto MapSystem::Finish() -> void {
   // The layers, the highlight and the path each have one entity, standing at the origin, whose mesh
   // is rebuilt as they change.
   for (auto k = 0; k < LAYER_CLASSES; ++k)
@@ -186,6 +222,8 @@ auto MapSystem::Generate() -> void {
     camera->LookAt(start);
   }
   ++generation;
+  if (generation == 1 && HasFlag(GetCommandLineArguments(), DEMO_FLAG))
+    DemoPath();
 }
 auto MapSystem::Place(const std::string &mesh, const std::string &material, const glm::vec3 &position, const float yaw, const float scale) -> EntityID {
   const PoolKey pool{.mesh = MeshId(mesh), .material = MaterialId(material)};
@@ -727,6 +765,7 @@ auto MapSystem::AddSettings() -> void {
   menu.AddAction(SettingsPage::Game, "New map", [this] { NextMap(); });
 }
 auto MapSystem::Update(const float) -> void {
+  Advance();
   if (app.IsBindingPressed(NEW_MAP))
     NextMap();
   if (app.IsBindingPressed(LAYER)) {
@@ -736,7 +775,8 @@ auto MapSystem::Update(const float) -> void {
   if (auto *frontier = dynamic_cast<Frontier *>(&app)) {
     auto *camera = frontier->GetSystem<CameraSystem>();
     const auto [origin, direction] = camera->CursorRay();
-    cursor = Raycast(origin, direction);
+    // Nothing to point at before the first map is in.
+    cursor = generation > 0 ? Raycast(origin, direction) : std::nullopt;
     hovered = cursor ? map.grid.Locate({cursor->x, cursor->z}) : INVALID_CELL;
     const auto focus = camera->GetFocus();
     camera->SetFocusHeight(map.GroundAt({focus.x, focus.z}));
