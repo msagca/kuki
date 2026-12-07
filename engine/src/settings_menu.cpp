@@ -30,7 +30,8 @@ namespace {
   /// @brief The ids the menu's text answers `Overlay::HitTest` with, far above any a game chooses.
   ///
   /// A row's id is its place on the page times four plus which part of it was hit, so one number says
-  /// both: the row as a whole, or the arrow either side of its value.
+  /// both: the row as a whole, or the arrow either side of its value -- on a binding's row, its
+  /// primary or its alternate key.
   /// @brief Where `SettingsMenu::LowestLatency` keeps the player's choice in the game's preferences.
   constexpr std::string_view LOWEST_LATENCY_PREFERENCE = "graphics.lowestLatency";
   constexpr int MENU_ID = 1 << 24;
@@ -42,6 +43,11 @@ namespace {
   constexpr int PART_WHOLE = 0;
   constexpr int PART_PREVIOUS = 1;
   constexpr int PART_NEXT = 2;
+  constexpr int PART_PRIMARY = 1;
+  constexpr int PART_ALTERNATE = 2;
+  /// @brief How wide a binding's row keeps the column of each of its two keys, so the keys of every
+  /// row line up.
+  constexpr float KEY_COLUMN = 190.f;
   constexpr int RowId(const int row, const int part) {
     return ROW_ID + row * 4 + part;
   }
@@ -172,8 +178,7 @@ auto SettingsMenu::OnKey(const int key, const int action, const int mods) -> boo
   if (!open) {
     if (action != GLFW_PRESS)
       return false;
-    const auto trigger = app.inputManager.GetBinding(BINDING);
-    if (trigger.key == 0 || key != trigger.key || (mods & trigger.mods) != trigger.mods)
+    if (!OpensSettings(key, mods))
       return false;
     Open();
     return open;
@@ -472,16 +477,23 @@ auto SettingsMenu::CyclePage(const int delta) -> void {
   const auto at = static_cast<int>(std::ranges::find(pages, page) - pages.begin());
   SwitchPage(pages[static_cast<size_t>(((at + delta) % count + count) % count)]);
 }
+auto SettingsMenu::OpensSettings(const int key, const int mods) const -> bool {
+  for (size_t slot = 0; slot < InputManager::SLOTS; ++slot)
+    if (const auto trigger = app.inputManager.GetBinding(BINDING, slot); trigger.key != 0 && key == trigger.key && (mods & trigger.mods) == trigger.mods)
+      return true;
+  return false;
+}
 auto SettingsMenu::SaveBindings() -> void {
   auto &input = app.inputManager;
   auto &preferences = app.GetPreferences();
-  for (const auto &name : input.GetBindingNames()) {
-    const auto key = "input." + name;
-    if (const auto trigger = input.GetBinding(name); trigger == input.GetDefaultBinding(name))
-      preferences.Remove(key);
-    else
-      preferences.Set(key, FormatTrigger(trigger));
-  }
+  for (const auto &name : input.GetBindingNames())
+    for (size_t slot = 0; slot < InputManager::SLOTS; ++slot) {
+      const auto key = BindingPreference(name, slot);
+      if (const auto trigger = input.GetBinding(name, slot); trigger == input.GetDefaultBinding(name, slot))
+        preferences.Remove(key);
+      else
+        preferences.Set(key, FormatTrigger(trigger));
+    }
   // Now as well as on the way out, so a rebinding survives a game that does not get to shut down.
   preferences.Save();
 }
@@ -490,15 +502,15 @@ auto SettingsMenu::Capture(const InputManager::Trigger &trigger) -> void {
   const auto name = std::exchange(capturing, {});
   pendingModifier = 0;
   if (!name.empty())
-    Assign(name, trigger);
+    Assign(name, trigger, capturingSlot);
 }
-auto SettingsMenu::Assign(const std::string &name, const InputManager::Trigger &trigger) -> void {
+auto SettingsMenu::Assign(const std::string &name, const InputManager::Trigger &trigger, const size_t slot) -> void {
   auto &input = app.inputManager;
   const auto Label = [&](const std::string &binding) {
     const auto description = input.GetBindingDescription(binding);
     return description.empty() ? binding : description;
   };
-  if (trigger.key != 0 && name != BINDING && trigger == input.GetBinding(BINDING)) {
+  if (trigger.key != 0 && name != BINDING && (trigger == input.GetBinding(BINDING, 0) || trigger == input.GetBinding(BINDING, 1))) {
     ShowNotice(std::format("{} opens these settings", input.GetTriggerName(trigger)));
     return;
   }
@@ -507,9 +519,10 @@ auto SettingsMenu::Assign(const std::string &name, const InputManager::Trigger &
   std::string displaced;
   if (trigger.key != 0)
     for (const auto &other : input.GetBindingNames())
-      if (other != name && input.GetBinding(other) == trigger)
-        displaced = other;
-  input.SetBinding(name, trigger);
+      for (size_t otherSlot = 0; otherSlot < InputManager::SLOTS; ++otherSlot)
+        if (other != name && input.GetBinding(other, otherSlot) == trigger)
+          displaced = other;
+  input.SetBinding(name, trigger, slot);
   if (!displaced.empty())
     ShowNotice(std::format("{} is now unbound", Label(displaced)));
   SaveBindings();
@@ -555,7 +568,9 @@ auto SettingsMenu::Activate(const int id, const std::vector<Row> &rows) -> void 
     return;
   const auto &row = rows[static_cast<size_t>(index)];
   focus = index;
-  if (part == PART_PREVIOUS || part == PART_NEXT) {
+  if (row.kind == Row::Kind::Binding && (part == PART_PRIMARY || part == PART_ALTERNATE))
+    bindingSlot = part == PART_ALTERNATE ? 1 : 0;
+  else if (part == PART_PREVIOUS || part == PART_NEXT) {
     Step(row, part == PART_NEXT ? 1 : -1);
     return;
   }
@@ -573,12 +588,14 @@ auto SettingsMenu::Activate(const int id, const std::vector<Row> &rows) -> void 
     return;
   case Row::Kind::Binding:
     capturing = row.binding;
+    capturingSlot = bindingSlot;
     pendingModifier = 0;
     return;
   case Row::Kind::ResetBindings: {
     auto &input = app.inputManager;
     for (const auto &name : input.GetBindingNames())
-      input.SetBinding(name, input.GetDefaultBinding(name));
+      for (size_t slot = 0; slot < InputManager::SLOTS; ++slot)
+        input.SetBinding(name, input.GetDefaultBinding(name, slot), slot);
     SaveBindings();
     ShowNotice("Every key is back where it started");
     return;
@@ -614,8 +631,7 @@ auto SettingsMenu::Handle(const Event &event, const std::vector<Row> &rows) -> v
         Capture({event.key, event.mods});
       return;
     }
-    const auto settings = app.inputManager.GetBinding(BINDING);
-    if (event.key == GLFW_KEY_ESCAPE || (settings.key != 0 && event.key == settings.key && (event.mods & settings.mods) == settings.mods)) {
+    if (event.key == GLFW_KEY_ESCAPE || OpensSettings(event.key, event.mods)) {
       Close();
       return;
     }
@@ -633,6 +649,8 @@ auto SettingsMenu::Handle(const Event &event, const std::vector<Row> &rows) -> v
     case GLFW_KEY_RIGHT:
       if (focus == TAB_ROW)
         CyclePage(event.key == GLFW_KEY_RIGHT ? 1 : -1);
+      else if (focus < rowCount && rows[static_cast<size_t>(focus)].kind == Row::Kind::Binding)
+        bindingSlot = event.key == GLFW_KEY_RIGHT ? 1 : 0;
       else if (focus < rowCount)
         Step(rows[static_cast<size_t>(focus)], event.key == GLFW_KEY_RIGHT ? 1 : -1, (event.mods & GLFW_MOD_SHIFT) != 0);
       else
@@ -647,8 +665,9 @@ auto SettingsMenu::Handle(const Event &event, const std::vector<Row> &rows) -> v
       CyclePage((event.mods & GLFW_MOD_SHIFT) ? -1 : 1);
       return;
     // The keyboard's way to what the right click does, and to the one thing nothing else does: one
-    // binding back to its default without resetting the rest. The settings binding cannot be
-    // cleared, for the reason it cannot be given away; it can be restored.
+    // key back to its default without resetting the rest. Either acts on the slot the keyboard is
+    // on. The settings binding's primary cannot be cleared, for the reason it cannot be given away;
+    // it can be restored.
     case GLFW_KEY_DELETE:
     case GLFW_KEY_BACKSPACE: {
       if (focus < 0 || focus >= rowCount)
@@ -657,9 +676,9 @@ auto SettingsMenu::Handle(const Event &event, const std::vector<Row> &rows) -> v
       if (row.kind != Row::Kind::Binding)
         return;
       if (event.key == GLFW_KEY_BACKSPACE)
-        Assign(row.binding, app.inputManager.GetDefaultBinding(row.binding));
-      else if (row.binding != BINDING)
-        Assign(row.binding, {});
+        Assign(row.binding, app.inputManager.GetDefaultBinding(row.binding, bindingSlot), bindingSlot);
+      else if (row.binding != BINDING || bindingSlot != 0)
+        Assign(row.binding, {}, bindingSlot);
       return;
     }
     default:
@@ -676,7 +695,10 @@ auto SettingsMenu::Handle(const Event &event, const std::vector<Row> &rows) -> v
     // besides Escape. A click off the menu's own lines does nothing more than that.
     if (!capturing.empty()) {
       const auto index = (id - ROW_ID) / 4;
-      const auto same = id >= ROW_ID && index < rowCount && rows[static_cast<size_t>(index)].binding == capturing;
+      const auto part = (id - ROW_ID) % 4;
+      const auto slot = part == PART_ALTERNATE ? size_t{1} : part == PART_PRIMARY ? size_t{0}
+                                                                                  : capturingSlot;
+      const auto same = id >= ROW_ID && index < rowCount && rows[static_cast<size_t>(index)].binding == capturing && slot == capturingSlot;
       capturing.clear();
       pendingModifier = 0;
       if (same || id < ROW_ID)
@@ -686,16 +708,20 @@ auto SettingsMenu::Handle(const Event &event, const std::vector<Row> &rows) -> v
     return;
   }
   case Event::Kind::RightClick: {
-    // On a key, clears it; the settings binding is kept, since without it the menu is unreachable.
+    // On a key, clears it; the settings binding's primary is kept, since without it the menu is
+    // unreachable. On the row but off both keys, the one the keyboard is on.
     const auto id = app.PickOverlay(app.GetMousePosition());
     const auto index = (id - ROW_ID) / 4;
     if (id < ROW_ID || index >= rowCount)
       return;
     const auto &row = rows[static_cast<size_t>(index)];
-    if (row.kind != Row::Kind::Binding || row.binding == BINDING)
+    const auto part = (id - ROW_ID) % 4;
+    const auto slot = part == PART_ALTERNATE ? size_t{1} : part == PART_PRIMARY ? size_t{0}
+                                                                                : bindingSlot;
+    if (row.kind != Row::Kind::Binding || (row.binding == BINDING && slot == 0))
       return;
     capturing.clear();
-    Assign(row.binding, {});
+    Assign(row.binding, {}, slot);
     return;
   }
   case Event::Kind::Scroll:
@@ -714,16 +740,22 @@ auto SettingsMenu::ValueText(const Row &row) const -> std::string {
       return std::format("{:.{}f}", entry.getNumber(), std::max(entry.range.decimals, 0));
     return entry.options[std::min(entry.get(), entry.options.size() - 1)].label;
   }
-  case Row::Kind::Binding: {
-    if (capturing == row.binding)
-      return "Press a key";
-    const auto trigger = input.GetBinding(row.binding);
-    return trigger.key == 0 ? "Unbound" : input.GetTriggerName(trigger);
-  }
+  case Row::Kind::Binding:
+    return KeyText(row, 0);
   case Row::Kind::ResetBindings:
   default:
     return "";
   }
+}
+auto SettingsMenu::KeyText(const Row &row, const size_t slot) const -> std::string {
+  const auto &input = app.inputManager;
+  if (capturing == row.binding && capturingSlot == slot)
+    return "Press a key";
+  const auto trigger = input.GetBinding(row.binding, slot);
+  // A dash for an alternate left empty, which most are: a column of "Unbound" down the right would
+  // say the same thing on every row as loudly as the keys that are there.
+  return trigger.key != 0 ? input.GetTriggerName(trigger) : slot == 0 ? "Unbound"
+                                                                      : "-";
 }
 auto SettingsMenu::Update(const float deltaTime) -> void {
   noticeLeft = std::max(noticeLeft - deltaTime, .0f);
@@ -759,9 +791,11 @@ auto SettingsMenu::Update(const float deltaTime) -> void {
     lastMouse = mouse;
     pointerLast = true;
     const auto id = app.PickOverlay(mouse);
-    if (id >= ROW_ID && (id - ROW_ID) / 4 < rowCount)
+    if (id >= ROW_ID && (id - ROW_ID) / 4 < rowCount) {
       focus = (id - ROW_ID) / 4;
-    else if (id >= TAB_ID && id < TAB_ID + 3)
+      if (const auto part = (id - ROW_ID) % 4; rows[static_cast<size_t>(focus)].kind == Row::Kind::Binding && (part == PART_PRIMARY || part == PART_ALTERNATE))
+        bindingSlot = part == PART_ALTERNATE ? 1 : 0;
+    } else if (id >= TAB_ID && id < TAB_ID + 3)
       focus = TAB_ROW;
     else if (id == RESUME_ID)
       focus = rowCount;
@@ -899,11 +933,27 @@ auto SettingsMenu::Draw(const std::vector<Row> &rows) -> void {
     Text(label, left + SIDE * unit, baseline, size, focused ? TEXT : isAction ? glm::vec4(1.f, 1.f, 1.f, .75f)
                                                                               : glm::vec4(1.f, 1.f, 1.f, .82f),
       Align::Left);
+    // A binding's two keys, each in a column of its own and each answering a click; the one the
+    // keyboard is on is lit while the row has the focus.
+    if (row.kind == Row::Kind::Binding) {
+      for (size_t slot = 0; slot < InputManager::SLOTS; ++slot) {
+        const auto text = KeyText(row, slot);
+        const auto waiting = capturing == row.binding && capturingSlot == slot;
+        const auto unbound = !waiting && app.inputManager.GetBinding(row.binding, slot).key == 0;
+        const auto edge = right - SIDE * unit - static_cast<float>(InputManager::SLOTS - 1 - slot) * KEY_COLUMN * unit;
+        const auto lit = focused && slot == bindingSlot;
+        const auto colour = waiting ? ACCENT : unbound ? FAINT
+                                             : lit     ? TEXT
+                                                       : DIM;
+        // The column as a whole answers the click, not only the ink of a short key name.
+        Rect(edge - KEY_COLUMN * unit + 12.f * unit, y, KEY_COLUMN * unit - 12.f * unit, (ROW_HEIGHT - 4.f) * unit, lit && !waiting ? FOCUS : glm::vec4(.0f), RowId(index, slot == 0 ? PART_PRIMARY : PART_ALTERNATE));
+        Text(text, edge, baseline, size, colour, Align::Right, RowId(index, slot == 0 ? PART_PRIMARY : PART_ALTERNATE));
+      }
+      continue;
+    }
     const auto value = ValueText(row);
     if (value.empty())
       continue;
-    const auto waiting = row.kind == Row::Kind::Binding && capturing == row.binding;
-    const auto unbound = row.kind == Row::Kind::Binding && !waiting && app.inputManager.GetBinding(row.binding).key == 0;
     auto edge = right - SIDE * unit;
     // A choice is flanked by arrows that step it either way; the line itself steps it forward.
     if (choice) {
@@ -911,10 +961,7 @@ auto SettingsMenu::Draw(const std::vector<Row> &rows) -> void {
       Text(">", edge, baseline, size, arrow, Align::Right, RowId(index, PART_NEXT));
       edge -= Ink(">", size) + 18.f * unit;
     }
-    Text(value, edge, baseline, size, waiting ? ACCENT : unbound ? FAINT
-                                                       : focused ? TEXT
-                                                                 : DIM,
-      Align::Right);
+    Text(value, edge, baseline, size, focused ? TEXT : DIM, Align::Right);
     edge -= Ink(value, size);
     if (swatches && !swatches->empty()) {
       const auto swatch = size * .9f;
@@ -951,7 +998,7 @@ auto SettingsMenu::Draw(const std::vector<Row> &rows) -> void {
     Text(notice, centre, hintBaseline, NOTICE_SIZE * unit, {ACCENT.r, ACCENT.g, ACCENT.b, std::min(1.f, noticeLeft * 2.f)}, Align::Centre);
   else if (page == SettingsPage::Controls)
     Text(!capturing.empty() ? "Press the new key, or Escape to keep the old one" : pointerLast ? "Click a key to change it, right click to clear it"
-                                                                                               : "Enter changes a key, Delete clears it, Backspace restores it",
+                                                                                               : "Enter changes a key, Left and Right pick which, Delete clears it, Backspace restores it",
       centre,
       hintBaseline,
       NOTICE_SIZE * unit,

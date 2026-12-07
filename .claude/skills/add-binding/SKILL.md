@@ -14,10 +14,12 @@ Every action is a binding: rebindable in the settings menu's controls, saved in 
    two peers must register the same buttons in the same order.
 2. **The name.** `"<Game>.<Action>"` (`"Frontier.Demolish"`), a constant in the game's controls
    header (`games/frontier/include/controls.hpp`) so every system reads it by the same name. The
-   description is the third argument, in the words the controls page shows ("Pull down the
+   description is the last argument, in the words the controls page shows ("Pull down the
    building under the cursor").
 3. **The default key.** A `Key` alone (`key.hpp`), never a chord: a game's action is one key. A
-   key belongs to one binding, so a second binding on the same key takes it from the first. One
+   movement may name an alternate after it, which works it too and is rebound on its own (the
+   frontier's `Key::W, Key::Up`); a binding holds `InputManager::SLOTS` triggers. A key belongs to
+   one slot of one binding, so a second binding on the same key takes it from the first. One
    key meaning two things in two modes (the frontier's turn keys turn a building in hand, the
    camera otherwise) is one binding read by two systems, not two bindings.
 4. **Where.** Registered once, before any system reads it, in the order the controls page should

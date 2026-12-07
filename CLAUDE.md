@@ -212,8 +212,9 @@ that tick. Rigs, crossfades and IK are in `engine/CLAUDE.md`.
 Every game has a `SettingsMenu` (`settings_menu.hpp`), opened and closed by Escape, the `Settings`
 binding, registered first. Its pages are the game's (`games/CLAUDE.md`), graphics (saved in
 `EngineConfig`, but "Lowest latency", whose best answer differs between games, in `Preferences`,
-defaulting to `ApplicationDescription::lowestLatency`) and controls (every binding, rebindable,
-saved in `Preferences` as `input.<name>`). Quitting is the menu's. While it is open the game hears
+defaulting to `ApplicationDescription::lowestLatency`) and controls (every binding's primary key
+and alternate, each rebindable, saved in `Preferences` as `input.<name>` and
+`input.<name>.alternate`). Quitting is the menu's. While it is open the game hears
 no input and held input is released. `--settings <page>` opens it for a capture.
 
 ### ECS
