@@ -1,6 +1,5 @@
 #include <algorithm>
 #include <application.hpp>
-#include <camera_system.hpp>
 #include <cmath>
 #include <command_line.hpp>
 #include <controls.hpp>
@@ -15,6 +14,7 @@
 #include <props.hpp>
 #include <random.hpp>
 #include <spdlog/spdlog.h>
+#include <strategy_camera_system.hpp>
 #include <transform.hpp>
 #include <wind.hpp>
 using namespace kuki;
@@ -28,11 +28,11 @@ constexpr glm::vec3 BAD{1.f, .25f, .2f};
 auto Turn(const float angle) -> glm::quat {
   return glm::angleAxis(-angle, UP);
 }
-auto Systems(Application &app) -> std::pair<MapSystem *, CameraSystem *> {
+auto Systems(Application &app) -> std::pair<MapSystem *, StrategyCameraSystem *> {
   auto *frontier = dynamic_cast<Frontier *>(&app);
   if (!frontier)
     return {nullptr, nullptr};
-  return {frontier->GetSystem<MapSystem>(), frontier->GetSystem<CameraSystem>()};
+  return {frontier->GetSystem<MapSystem>(), frontier->GetSystem<StrategyCameraSystem>()};
 }
 } // namespace
 PlacementSystem::PlacementSystem(Application &app)
@@ -180,7 +180,7 @@ auto PlacementSystem::Update(const float deltaTime) -> void {
   // A right click puts the building down again, as its key does. Escape is the settings menu's now.
   if (selected >= 0 && app.IsMousePressed(MouseButton::Right))
     Select(-1);
-  camera->SetTurnKeys(selected < 0);
+  camera->SetTurning(selected < 0);
   mapSystem->SetPathEnabled(selected < 0);
   const auto &cursor = mapSystem->GetCursor();
   const auto hovered = mapSystem->GetHoveredCell();

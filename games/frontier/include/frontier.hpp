@@ -1,12 +1,12 @@
 #pragma once
 #include <ambience_system.hpp>
 #include <application_description.hpp>
-#include <camera_system.hpp>
 #include <flock_system.hpp>
 #include <frontier_world.hpp>
 #include <map_system.hpp>
 #include <placement_system.hpp>
 #include <rendering_system.hpp>
+#include <strategy_camera_system.hpp>
 #include <stress_system.hpp>
 #include <system_application.hpp>
 namespace kuki {
@@ -25,10 +25,11 @@ auto SetupFrontier(kuki::Application &) -> void;
 /// navigation and flocking at work together, under the cel look with the wind in the grass and
 /// waves on the sea.
 ///
-/// The map comes first, so the cell under the cursor is known to everything after it; the camera
-/// after it, so the map has the camera's last frame to cast the cursor's ray from; then the
+/// The map comes first, so the cell under the cursor is known to everything after it; the engine's
+/// strategy camera after it, so the map has the camera's last frame to cast the cursor's ray from;
+/// then the
 /// buildings, the birds, and the weather, which writes the wind everything else is drawn in.
-class Frontier final : public kuki::SystemApplication<FrontierWorld, MapSystem, CameraSystem, PlacementSystem, FlockSystem, AmbienceSystem, kuki::StressSystem, kuki::RenderingSystem> {
+class Frontier final : public kuki::SystemApplication<FrontierWorld, MapSystem, kuki::StrategyCameraSystem, PlacementSystem, FlockSystem, AmbienceSystem, kuki::StressSystem, kuki::RenderingSystem> {
 public:
   Frontier();
 private:

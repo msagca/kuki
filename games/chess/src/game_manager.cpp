@@ -3,6 +3,7 @@
 #include <array>
 #include <bounding_box.hpp>
 #include <camera.hpp>
+#include <chess.hpp>
 #include <chess_world.hpp>
 #include <cmath>
 #include <engine_archetypes.hpp>
@@ -24,6 +25,7 @@
 #include <memory>
 #include <mesh.hpp>
 #include <mesh_asset.hpp>
+#include <orbit_camera_system.hpp>
 #include <overlay.hpp>
 #include <particle_emitter.hpp>
 #include <particle_presets.hpp>
@@ -42,16 +44,6 @@ namespace chess {
 namespace {
 /// @brief What the camera turns about, which is the middle of the board.
 constexpr glm::vec3 ORBIT_CENTER{.0f, .0f, .0f};
-/// @brief Radians of turn per pixel of drag.
-constexpr auto ORBIT_SPEED = .005f;
-/// @brief Radians a second the camera keys turn it round and raise or lower it.
-constexpr auto KEY_TURN_SPEED = 1.6f;
-constexpr auto KEY_RAISE_SPEED = .8f;
-/// @brief Never quite level with the board and never straight down: the board is a flat slab, so a
-/// view from underneath shows nothing, and the pole is where a look-at with a fixed world up gives
-/// out.
-constexpr auto MIN_PITCH = glm::radians(6.f);
-constexpr auto MAX_PITCH = glm::radians(88.f);
 /// @brief How wide and tall the cursor's bars are, in squares. Thin enough to leave the square's
 /// colour to be read, and standing at its edge where no piece does.
 constexpr auto CURSOR_WIDTH = .06f;
@@ -319,15 +311,11 @@ auto GameManager::PostStart() -> void {
 auto GameManager::Update(const float) -> void {
   // Polled, where it used to be a pair of actions registered on the button: a callback ran in the
   // middle of the input manager's event handling, captured `this`, and had to be unregistered by
-  // hand before the system went, or the next click called into a destroyed one. The release is
-  // read before the press so that a drag let go and a new click begun within one frame starts the
-  // new one; a click begun and let go within one frame ends with the button up, and is no drag.
-  if (app.IsMouseReleased(MouseButton::Left))
-    orbiting = false;
+  // hand before the system went, or the next click called into a destroyed one. A drag this starts
+  // is the orbit camera's, which ends it when the button is up -- so a click begun and let go
+  // within one frame is no drag.
   if (app.IsMousePressed(MouseButton::Left))
     OnPress();
-  if (!app.IsMouseHeld(MouseButton::Left))
-    orbiting = false;
   ReadKeys(app);
   Frame(app);
 }
@@ -372,6 +360,10 @@ auto GameManager::Begin(Application &application) -> void {
   app->RegisterBinding(RAISE_BINDING, Key::Z, "Look from higher");
   app->RegisterBinding(LOWER_BINDING, Key::X, "Look from lower");
   app->RegisterBinding(RESTART_BINDING, Key::R, "New game");
+  // The engine's orbit camera, about the middle of the board, on the drag the board leaves it and
+  // on the keys above; its limits are the board's -- never under the table, never straight down.
+  if (auto *chess = dynamic_cast<Chess *>(app))
+    chess->GetSystem<OrbitCameraSystem>()->Configure({.centre = ORBIT_CENTER}, {.turnLeft = TURN_LEFT_BINDING, .turnRight = TURN_RIGHT_BINDING, .raise = RAISE_BINDING, .lower = LOWER_BINDING});
   AddSettings(application);
   spdlog::info("[Chess] Click a piece to select it, then a green square to move it; red marks a piece it can take; drag anywhere else to turn the board. Or step the cursor with the arrows and press Space");
 }
@@ -414,8 +406,6 @@ auto GameManager::AddSettings(Application &application) -> void {
 auto GameManager::Frame(Application &application) -> void {
   if (application.IsBindingPressed(RESTART_BINDING))
     Restart();
-  if (orbiting)
-    Orbit(application);
   UpdateClocks(application);
   UpdateClock(application);
   UpdateSparks(application);
@@ -536,35 +526,6 @@ auto GameManager::UpdateClock(Application &application) -> void {
     rockerAngle = target;
   Builder().Entity<MeshObject>(rocker).RotateEuler({.0f, .0f, rockerAngle});
 }
-auto GameManager::Orbit(Application &application) -> void {
-  const auto cameraEntity = application.GetCameraEntity();
-  auto *place = application.GetEntityComponent<Transform>(cameraEntity);
-  if (!place) {
-    orbiting = false;
-    return;
-  }
-  const auto mouse = application.GetMousePosition();
-  const auto drag = mouse - orbitLast;
-  orbitLast = mouse;
-  if (drag.x == .0f && drag.y == .0f)
-    return;
-  // Dragging right turns the board right, which means the camera goes the other way; dragging up
-  // brings the far edge up, which lowers the camera. Both are the sense of taking hold of the board
-  // rather than of the camera.
-  orbitYaw -= drag.x * ORBIT_SPEED;
-  orbitPitch = std::clamp(orbitPitch + drag.y * ORBIT_SPEED, MIN_PITCH, MAX_PITCH);
-  PlaceCamera(application);
-}
-auto GameManager::PlaceCamera(Application &application) -> void {
-  const auto cameraEntity = application.GetCameraEntity();
-  auto *place = application.GetEntityComponent<Transform>(cameraEntity);
-  if (!place)
-    return;
-  const auto cosPitch = std::cos(orbitPitch);
-  place->position = ORBIT_CENTER + orbitDistance * glm::vec3(cosPitch * std::sin(orbitYaw), std::sin(orbitPitch), cosPitch * std::cos(orbitYaw));
-  place->rotation = LookRotation(ORBIT_CENTER - place->position);
-  application.MarkTransformDirty(cameraEntity);
-}
 auto GameManager::ReadKeys(Application &application) -> void {
   // A click puts the cursor away: the pointer is pointing, and a frame left on another square would
   // say two things at once.
@@ -613,23 +574,6 @@ auto GameManager::ReadKeys(Application &application) -> void {
   }
   if (application.IsBindingPressed(CANCEL_BINDING) && selected >= 0)
     Select(-1);
-  // The keys turn the camera as a drag does, from wherever it is; not while a drag has it.
-  const auto dt = application.DeltaTime();
-  auto turn = .0f;
-  auto raise = .0f;
-  if (application.IsBindingHeld(TURN_LEFT_BINDING))
-    turn += KEY_TURN_SPEED * dt;
-  if (application.IsBindingHeld(TURN_RIGHT_BINDING))
-    turn -= KEY_TURN_SPEED * dt;
-  if (application.IsBindingHeld(RAISE_BINDING))
-    raise += KEY_RAISE_SPEED * dt;
-  if (application.IsBindingHeld(LOWER_BINDING))
-    raise -= KEY_RAISE_SPEED * dt;
-  if (orbiting || (turn == .0f && raise == .0f) || !ReadOrbit())
-    return;
-  orbitYaw += turn;
-  orbitPitch = std::clamp(orbitPitch + raise, MIN_PITCH, MAX_PITCH);
-  PlaceCamera(application);
 }
 auto GameManager::PlaceCursor() -> void {
   auto *app = GetApp();
@@ -1013,7 +957,8 @@ auto GameManager::OnPress() -> void {
   // Nothing on the board answers this press, so the camera takes it -- and the selection stays put.
   // Turning the board to look at a move from another angle is not a change of mind about the piece,
   // and the coloured squares are most of what there is to look at while turning it.
-  BeginOrbit();
+  if (auto *chess = dynamic_cast<Chess *>(app))
+    chess->GetSystem<OrbitCameraSystem>()->BeginDrag();
 }
 auto GameManager::Choose(const int square) -> bool {
   if (playable && square >= 0) {
@@ -1067,27 +1012,6 @@ auto GameManager::Choose(const int square) -> bool {
     }
   }
   return false;
-}
-auto GameManager::ReadOrbit() -> bool {
-  auto *app = GetApp();
-  const auto *camera = app ? app->GetCamera() : nullptr;
-  if (!camera)
-    return false;
-  const auto offset = camera->transform.position - ORBIT_CENTER;
-  orbitDistance = glm::length(offset);
-  // A camera sitting on the point it turns about has no angles to take, and nothing sensible to do
-  // with a drag either.
-  if (orbitDistance <= .0f)
-    return false;
-  orbitPitch = std::asin(std::clamp(offset.y / orbitDistance, -1.f, 1.f));
-  orbitYaw = std::atan2(offset.x, offset.z);
-  return true;
-}
-auto GameManager::BeginOrbit() -> void {
-  if (!ReadOrbit())
-    return;
-  orbitLast = GetApp()->GetMousePosition();
-  orbiting = true;
 }
 auto GameManager::Restart() -> void {
   board.Reset();

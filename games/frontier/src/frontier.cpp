@@ -39,7 +39,7 @@ auto SetupFrontier(Application &app) -> void {
     .With<Camera>([](Camera &camera) {
       camera.fov = 38.f;
       camera.nearPlane = .3f;
-      // Far enough for the open sea to reach the horizon. `CameraSystem` places it from here on.
+      // Far enough for the open sea to reach the horizon. `StrategyCameraSystem` places it from here on.
       camera.farPlane = 900.f;
       camera.exposure = .1f;
     })
