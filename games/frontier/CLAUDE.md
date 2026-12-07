@@ -5,7 +5,9 @@ tested in `tests/terrain_test.cpp`) grows a grid, collapses nine terrains over i
 the shore, raises terraces and peaks, lays resource sites (stone and ore over two or three cells), and
 builds the movement layer and navmesh. `MapSystem` builds the scene (a mesh per terrain, step faces,
 the sea in three tints, shore foam, props as entities) and draws the layers and a debug path (two
-right clicks). Nothing is drawn over the picture but the settings menu. `PlacementSystem` places
+right clicks, or P twice). The map has one cursor, the pointer's once the mouse moves and the
+middle of the picture once a movement key is pressed (`CameraSystem::CursorRay`), so every action
+on a cell is played from the keys as well. Nothing is drawn over the picture but the settings menu. `PlacementSystem` places
 `props.cpp`'s buildings, freely rotated, through `Footprint`; `FlockSystem` flies gulls and swallows;
 `AmbienceSystem` moves the wind, clouds, emitters, foam and the sun (the day passes on a binding or
 setting). Every key is a binding in `controls.hpp`, registered in order by `RegisterControls`.

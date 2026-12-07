@@ -15,9 +15,9 @@ namespace frontier {
 /// A number key picks a building and shows it under the cursor, see-through: green where it can go
 /// and red where it cannot, with its cells outlined on the ground. Q and E turn it -- to any angle,
 /// since a cell has no sides to line up with -- and which cells it covers follows the turn: the
-/// grid's `Footprint` finds the cells nearest where each of its own lies. A left click sets it down
-/// if every cell is free; a right click or Escape puts it away. Delete, or X, over a building
-/// takes it down.
+/// grid's `Footprint` finds the cells nearest where each of its own lies. A left click, Space or
+/// Enter sets it down if every cell is free; a right click or its number key again puts it away. X
+/// over a building takes it down.
 ///
 /// Setting one down takes its cells in the building layer, blocks them in the movement layer and
 /// in the navigation mesh, and a windmill's sails turn from then on as hard as the wind blows.

@@ -741,7 +741,7 @@ auto MapSystem::Update(const float) -> void {
     const auto focus = camera->GetFocus();
     camera->SetFocusHeight(map.GroundAt({focus.x, focus.z}));
   }
-  if (pathEnabled && app.IsMousePressed(MouseButton::Right) && cursor) {
+  if (pathEnabled && (app.IsMousePressed(MouseButton::Right) || app.IsBindingPressed(PATH)) && cursor) {
     const glm::vec2 point{cursor->x, cursor->z};
     if (!pathStart || !path.empty()) {
       pathStart = point;
