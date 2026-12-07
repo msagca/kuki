@@ -2,6 +2,7 @@
 #include <array>
 #include <command_line.hpp>
 #include <cstdint>
+#include <future>
 #include <glm/ext/vector_float2.hpp>
 #include <glm/ext/vector_float3.hpp>
 #include <id.hpp>
@@ -35,6 +36,12 @@ inline constexpr std::array LAYER_NAMES{"None", "Cells", "Resources", "Movement"
 /// can go. A right click, or P, marks one end of a path and a second the other, and the path the navigation
 /// mesh finds between them is drawn on the ground -- the movement layer at work, with nobody yet to
 /// walk it.
+///
+/// A map is generated on a worker thread, which takes most of a tenth of a second in a release build
+/// and more in a debug one, while the old map stays on screen; it is then built into the scene one
+/// part a frame -- the ground, the water, the props -- each within a frame's share, and only once
+/// the last is in is it a new generation to the systems that follow it. Until the first has come
+/// there is no cursor.
 ///
 /// The cell under the cursor is found here, for every system that needs it. Nothing is written over
 /// the picture: what the player needs to know about the map, the map shows.
@@ -81,8 +88,28 @@ private:
   bool pathEnabled{true};
   std::optional<glm::vec2> pathStart;
   std::vector<glm::vec2> path;
-  /// @brief Makes a map from `seed` and puts it in the scene in place of the last.
+  /// @brief The map being generated on a worker, and whether the seed changed again meanwhile, in
+  /// which case what it makes is thrown away and the seed that is wanted now made instead. A
+  /// future from `std::async` waits for its thread when it is dropped, so a second is never
+  /// started over the first.
+  std::future<TerrainMap> pending;
+  bool regenerate{};
+  /// @brief Which part of a generated map is built into the scene next; `Idle` once it all is.
+  enum class Stage : uint8_t {
+    Idle,
+    Ground,
+    Water,
+    Props
+  };
+  Stage stage{Stage::Idle};
+  /// @brief Starts making a map from `seed` on a worker; `Update` puts it in the scene in place of
+  /// the last once it is made.
   auto Generate() -> void;
+  /// @brief Takes a finished map from the worker, or starts the one wanted now, and builds one part
+  /// of a map taken into the scene each frame.
+  auto Advance() -> void;
+  /// @brief The last part of a map's building: the layers, where the camera opens, and the count.
+  auto Finish() -> void;
   auto Clear() -> void;
   auto BuildGround() -> void;
   auto BuildWater() -> void;
