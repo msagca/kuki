@@ -544,8 +544,8 @@ public:
   /// so the agreement is checked directly instead.
   ///
   /// Waits until the tree has first settled after being laid down, since a tree still growing is
-  /// expected to be part way through a change. Runs once per volume after that, and stalls the
-  /// pipeline to read its results back.
+  /// expected to be part way through a change. Runs once per volume after that, and reads its result
+  /// back a few frames later, without waiting on the GPU.
   auto Validate(DXContext &, DXPipelineCache &) -> void;
   /// @brief Casts a fresh set of rays out of every probe and folds what they see into its coefficients.
   ///
@@ -592,7 +592,9 @@ public:
   /// and how it differs across the volume is what separates those cases before anything depends on
   /// them being right.
   ///
-  /// Runs once, after enough frames for the blend to settle, and stalls to read the buffer back.
+  /// Runs once, after enough frames for the blend to settle: copies the probes in one frame, reads
+  /// them a few frames later without waiting on the GPU, and walks them `REPORT_PROBES_PER_FRAME` a
+  /// frame. Called every frame until it has logged.
   auto Report(DXContext &) -> void;
   /// @brief Address of the octree nodes, to bind as a root shader resource view.
   auto GetNodeAddress() const -> D3D12_GPU_VIRTUAL_ADDRESS;
@@ -708,6 +710,47 @@ private:
   bool ready{};
   bool validated{};
   bool reported{};
+  /// @brief The generation an audit was recorded under, or nought while none is waiting to be read;
+  /// the frame slot it was recorded in; and how many frames are left before that slot comes round.
+  uint64_t auditGeneration{};
+  uint32_t auditSlot{};
+  uint32_t auditWait{};
+  /// @brief What `Report` has summed over the probes it has walked so far.
+  struct ProbeTally {
+    glm::vec3 total{};
+    glm::vec3 lower{};
+    glm::vec3 upper{};
+    uint32_t lit{};
+    uint32_t moved{};
+    uint32_t filled{};
+    double displacement{};
+    uint32_t lowerCount{};
+    uint32_t upperCount{};
+    double reach{};
+    double deviation{};
+    double behind{};
+    uint32_t backfacing{};
+    uint32_t shell{};
+    double shellMean{};
+    double shellSquare{};
+    double coreMean{};
+    double coreSquare{};
+    uint32_t coreCount{};
+    uint32_t open{};
+    uint32_t outside{};
+    float brightest{};
+    uint32_t probeCount{};
+    /// @brief How many frames had been traced when the probes were copied, which is what they say.
+    uint32_t frames{};
+  };
+  ProbeTally tally;
+  /// @brief The report's copy as `auditGeneration`, `auditSlot` and `auditWait` are the audit's; the
+  /// mapped copy once it is read; and the next probe to walk.
+  uint64_t reportGeneration{};
+  uint32_t reportSlot{};
+  uint32_t reportWait{};
+  const DXProbe *reportProbes{};
+  uint32_t reportCursor{};
   /// @brief Creates a default-heap buffer the update passes write, already in the unordered access state.
   auto CreateBuffer(const uint64_t, const char *) -> ComPtr<ID3D12Resource>;
   /// @brief Creates every buffer whose size does not depend on the pool, if it does not exist yet.
@@ -726,6 +769,12 @@ private:
   auto Transition(ID3D12Resource *, D3D12_RESOURCE_STATES &, const D3D12_RESOURCE_STATES) -> void;
   /// @brief Creates the seed, result and readback buffers the audit reports through.
   auto EnsureAuditBuffers() -> bool;
+  /// @brief Reads and logs the audit `Validate` recorded, once the GPU has finished with it.
+  auto ReadAudit() -> void;
+  /// @brief Lets go of the report's copy, read or not.
+  auto FinishReport() -> void;
+  /// @brief Logs what the walk of the probes summed.
+  auto LogReport(const ProbeTally &) const -> void;
 };
 } // namespace kuki
 #endif

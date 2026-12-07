@@ -23,6 +23,9 @@ constexpr uint32_t AUDIT_SLOTS = 8;
 constexpr uint32_t AUDIT_GRID = 32;
 constexpr uint32_t AUDIT_GROUP = 4;
 constexpr uint32_t REPORT_AFTER_FRAMES = 90;
+/// How many probes `DXProbeVolume::Report` walks a frame. Each is a few hundred texels to unpack and
+/// sum; the frontier's 35937 then take about thirty-five frames.
+constexpr uint32_t REPORT_PROBES_PER_FRAME = 1024;
 constexpr float SH_DC_TO_IRRADIANCE = .886227f;
 constexpr float CHROMA_SEPARATION = .02f;
 /// @brief Probes `CSClassify` looks at per frame, as one in this many. Mirrors `CLASSIFY_STRIDE` in
@@ -485,6 +488,7 @@ auto DXProbeVolume::Update(DXContext &context, DXPipelineCache &pipelines, const
     loggedLeaves = 0;
     validated = false;
     reported = false;
+    auditGeneration = 0;
     tracedFrames = 0;
     sweepPhase = 0;
     traceHash = 0;
@@ -522,6 +526,23 @@ auto DXProbeVolume::EnsureAuditBuffers() -> bool {
   return true;
 }
 auto DXProbeVolume::Validate(DXContext &context, DXPipelineCache &pipelines) -> void {
+  KUKI_PROFILE_SCOPE("ProbeVolume::Validate");
+  // The audit recorded a few frames ago, read once its frame's slot comes round again and
+  // `BeginFrame` has waited on that frame's fence, as the counters are: read in the frame it was
+  // recorded in, with a flush, it stalled that frame.
+  if (auditGeneration != 0) {
+    if (auditGeneration != generation) {
+      auditGeneration = 0;
+      return;
+    }
+    if (auditWait > 0)
+      --auditWait;
+    if (auditWait == 0 && context.GetFrameIndex() % DX_FRAME_COUNT == auditSlot) {
+      auditGeneration = 0;
+      ReadAudit();
+    }
+    return;
+  }
   // Not until the tree has settled after being laid down: a tree still growing has leaves whose
   // corners are being allocated this frame, and would be reported as broken for being unfinished.
   if (validated || !ready || !settled)
@@ -564,9 +585,13 @@ auto DXProbeVolume::Validate(DXContext &context, DXPipelineCache &pipelines) -> 
   commandList->CopyBufferRegion(auditReadback.Get(), 0, auditResult.Get(), 0, sizeof(seed));
   auto toSeed = CD3DX12_RESOURCE_BARRIER::Transition(auditResult.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COPY_DEST);
   commandList->ResourceBarrier(1, &toSeed);
-  context.FlushCommandList();
+  auditGeneration = generation;
+  auditSlot = context.GetFrameIndex() % DX_FRAME_COUNT;
+  auditWait = DX_FRAME_COUNT;
+}
+auto DXProbeVolume::ReadAudit() -> void {
   uint32_t *mapped{};
-  const CD3DX12_RANGE readRange(0, sizeof(seed));
+  const CD3DX12_RANGE readRange(0, AUDIT_SLOTS * sizeof(uint32_t));
   if (DXFailed(auditReadback->Map(0, &readRange, reinterpret_cast<void **>(&mapped)), "Map the probe audit readback"))
     return;
   uint32_t result[AUDIT_SLOTS]{};
@@ -682,54 +707,80 @@ auto DXProbeVolume::Trace(DXContext &context, DXPipelineCache &pipelines, const 
     sweepPhase = 0;
 }
 auto DXProbeVolume::Report(DXContext &context) -> void {
-  if (reported || !ready || !settled || tracedFrames < REPORT_AFTER_FRAMES)
+  // In three steps across frames, none of which waits on the GPU: the probes are copied into a
+  // readback buffer in one frame, read once that frame's slot comes round again -- `BeginFrame` has
+  // waited on its fence by then, as it has for the counters -- and walked a slice a frame. Done in one
+  // frame with a flush, as it was, the frame it ran in took 40 to 115 ms on a cold start.
+  KUKI_PROFILE_SCOPE("ProbeVolume::Report");
+  if (reportGeneration != 0 && reportGeneration != generation) {
+    // The volume was laid down again under the copy, which describes a pool that is gone.
+    FinishReport();
     return;
-  reported = true;
-  auto *device = context.GetDevice();
-  auto *commandList = context.GetCommandList();
-  if (!device || !commandList)
+  }
+  if (reportGeneration == 0) {
+    if (reported || !ready || !settled || tracedFrames < REPORT_AFTER_FRAMES)
+      return;
+    reported = true;
+    auto *device = context.GetDevice();
+    auto *commandList = context.GetCommandList();
+    if (!device || !commandList)
+      return;
+    const auto bytes = static_cast<uint64_t>(capacity) * sizeof(DXProbe);
+    const auto readbackProperties = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_READBACK);
+    auto desc = CD3DX12_RESOURCE_DESC::Buffer(bytes);
+    if (DXFailed(device->CreateCommittedResource(&readbackProperties, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&probeReadback)), "CreateCommittedResource for the probe readback"))
+      return;
+    const auto toSource = CD3DX12_RESOURCE_BARRIER::Transition(probeBuffer.Get(), probeState, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    commandList->ResourceBarrier(1, &toSource);
+    commandList->CopyBufferRegion(probeReadback.Get(), 0, probeBuffer.Get(), 0, bytes);
+    const auto toPrevious = CD3DX12_RESOURCE_BARRIER::Transition(probeBuffer.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, probeState);
+    commandList->ResourceBarrier(1, &toPrevious);
+    reportGeneration = generation;
+    reportSlot = context.GetFrameIndex() % DX_FRAME_COUNT;
+    reportWait = DX_FRAME_COUNT;
+    reportCursor = 0;
+    tally = {.frames = tracedFrames};
     return;
-  const auto bytes = static_cast<uint64_t>(capacity) * sizeof(DXProbe);
-  const auto readbackProperties = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_READBACK);
-  auto desc = CD3DX12_RESOURCE_DESC::Buffer(bytes);
-  if (DXFailed(device->CreateCommittedResource(&readbackProperties, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&probeReadback)), "CreateCommittedResource for the probe readback"))
-    return;
-  const auto toSource = CD3DX12_RESOURCE_BARRIER::Transition(probeBuffer.Get(), probeState, D3D12_RESOURCE_STATE_COPY_SOURCE);
-  commandList->ResourceBarrier(1, &toSource);
-  commandList->CopyBufferRegion(probeReadback.Get(), 0, probeBuffer.Get(), 0, bytes);
-  const auto toPrevious = CD3DX12_RESOURCE_BARRIER::Transition(probeBuffer.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, probeState);
-  commandList->ResourceBarrier(1, &toPrevious);
-  context.FlushCommandList();
-  const DXProbe *probes{};
-  const CD3DX12_RANGE readRange(0, static_cast<SIZE_T>(bytes));
-  if (DXFailed(probeReadback->Map(0, &readRange, reinterpret_cast<void **>(const_cast<DXProbe **>(&probes))), "Map the probe readback"))
-    return;
-  glm::vec3 total{};
-  glm::vec3 lower{};
-  glm::vec3 upper{};
-  auto lit = 0u;
-  auto moved = 0u;
-  auto filled = 0u;
-  auto displacement = 0.;
-  auto lowerCount = 0u;
-  auto upperCount = 0u;
-  auto reach = 0.;
-  auto deviation = 0.;
-  auto behind = 0.;
-  auto backfacing = 0u;
-  auto shell = 0u;
-  auto shellMean = 0.;
-  auto shellSquare = 0.;
-  auto coreMean = 0.;
-  auto coreSquare = 0.;
-  auto coreCount = 0u;
-  auto open = 0u;
-  auto outside = 0u;
-  auto brightest = 0.f;
+  }
+  if (!reportProbes) {
+    if (reportWait > 0)
+      --reportWait;
+    if (reportWait > 0 || context.GetFrameIndex() % DX_FRAME_COUNT != reportSlot)
+      return;
+    const CD3DX12_RANGE readRange(0, static_cast<SIZE_T>(static_cast<uint64_t>(capacity) * sizeof(DXProbe)));
+    if (DXFailed(probeReadback->Map(0, &readRange, reinterpret_cast<void **>(const_cast<DXProbe **>(&reportProbes))), "Map the probe readback")) {
+      FinishReport();
+      return;
+    }
+  }
+  const auto *probes = reportProbes;
+  auto &total = tally.total;
+  auto &lower = tally.lower;
+  auto &upper = tally.upper;
+  auto &lit = tally.lit;
+  auto &moved = tally.moved;
+  auto &filled = tally.filled;
+  auto &displacement = tally.displacement;
+  auto &lowerCount = tally.lowerCount;
+  auto &upperCount = tally.upperCount;
+  auto &reach = tally.reach;
+  auto &deviation = tally.deviation;
+  auto &behind = tally.behind;
+  auto &backfacing = tally.backfacing;
+  auto &shell = tally.shell;
+  auto &shellMean = tally.shellMean;
+  auto &shellSquare = tally.shellSquare;
+  auto &coreMean = tally.coreMean;
+  auto &coreSquare = tally.coreSquare;
+  auto &coreCount = tally.coreCount;
+  auto &open = tally.open;
+  auto &outside = tally.outside;
+  auto &brightest = tally.brightest;
+  auto &probeCount = tally.probeCount;
   const auto middle = origin.x + side * .5f;
   const auto range = PROBE_DEPTH_RANGE * side;
-  auto probeCount = 0u;
-  for (uint32_t index = 0; index < capacity; ++index) {
+  const auto last = std::min(capacity, reportCursor + REPORT_PROBES_PER_FRAME);
+  for (uint32_t index = reportCursor; index < last; ++index) {
     // A slot no lattice point holds.
     if (probes[index].anchor[3] <= 0.f)
       continue;
@@ -790,9 +841,48 @@ auto DXProbeVolume::Report(DXContext &context) -> void {
     upper += ambient;
     ++upperCount;
   }
-  const CD3DX12_RANGE writeRange(0, 0);
-  probeReadback->Unmap(0, &writeRange);
+  reportCursor = last;
+  if (reportCursor < capacity)
+    return;
+  const auto finished = tally;
+  FinishReport();
+  LogReport(finished);
+}
+auto DXProbeVolume::FinishReport() -> void {
+  if (reportProbes && probeReadback) {
+    const CD3DX12_RANGE writeRange(0, 0);
+    probeReadback->Unmap(0, &writeRange);
+  }
+  reportProbes = nullptr;
   probeReadback.Reset();
+  reportGeneration = 0;
+  reportCursor = 0;
+}
+auto DXProbeVolume::LogReport(const ProbeTally &t) const -> void {
+  const auto range = PROBE_DEPTH_RANGE * side;
+  auto total = t.total;
+  auto lower = t.lower;
+  auto upper = t.upper;
+  auto lit = t.lit;
+  auto moved = t.moved;
+  auto filled = t.filled;
+  auto displacement = t.displacement;
+  auto lowerCount = t.lowerCount;
+  auto upperCount = t.upperCount;
+  auto reach = t.reach;
+  auto deviation = t.deviation;
+  auto behind = t.behind;
+  auto backfacing = t.backfacing;
+  auto shell = t.shell;
+  auto shellMean = t.shellMean;
+  auto shellSquare = t.shellSquare;
+  auto coreMean = t.coreMean;
+  auto coreSquare = t.coreSquare;
+  auto coreCount = t.coreCount;
+  auto open = t.open;
+  auto outside = t.outside;
+  auto brightest = t.brightest;
+  auto probeCount = t.probeCount;
   if (probeCount == 0)
     return;
   total /= static_cast<float>(probeCount);
@@ -800,7 +890,7 @@ auto DXProbeVolume::Report(DXContext &context) -> void {
     lower /= static_cast<float>(lowerCount);
   if (upperCount > 0)
     upper /= static_cast<float>(upperCount);
-  spdlog::info("[DX12] Probe trace: {} of {} probes lit after {} frames, mean irradiance {:.4f} {:.4f} {:.4f}, brightest {:.3f}", lit, probeCount, tracedFrames, total.r, total.g, total.b, brightest);
+  spdlog::info("[DX12] Probe trace: {} of {} probes lit after {} frames, mean irradiance {:.4f} {:.4f} {:.4f}, brightest {:.3f}", lit, probeCount, t.frames, total.r, total.g, total.b, brightest);
   // What the visibility test has to work with. The reach is clamped at `PROBE_DEPTH_RANGE` of the
   // side, so a high open fraction is health rather than a fault: it says most directions hold nothing
   // within the only range reconstruction ever asks about, which is one leaf diagonal. A deviation of
@@ -846,7 +936,7 @@ auto DXProbeVolume::Report(DXContext &context) -> void {
   else
     spdlog::info("[DX12] Probe trace: every probe stands in front of the geometry, so each is judged on its own rays alone");
   if (lit == 0) {
-    spdlog::error("[DX12] Probe trace: all {} probes are still black after {} frames", probeCount, tracedFrames);
+    spdlog::error("[DX12] Probe trace: all {} probes are still black after {} frames", probeCount, t.frames);
     return;
   }
   const auto lowerSum = std::max(lower.r + lower.g + lower.b, 1e-6f);
@@ -934,6 +1024,8 @@ auto DXProbeVolume::Clear() -> void {
   ready = false;
   validated = false;
   reported = false;
+  auditGeneration = 0;
+  FinishReport();
 }
 } // namespace kuki
 #endif
