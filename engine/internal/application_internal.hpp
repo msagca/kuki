@@ -105,6 +105,9 @@ public:
     app.network = value;
   }
   auto SetCursorLocked(const bool) -> void;
+  /// @brief Whether the system draws the pointer over the window: while it is over it, and not
+  /// locked or hidden. Off the window the last position reported is stale.
+  auto IsCursorShown() const -> bool;
   /// @brief The id of the overlay text under a point in window coordinates, or `Overlay::NoHit`.
   ///
   /// The overlay's counterpart of `PickEntity`, and there for the same reason that one is: the

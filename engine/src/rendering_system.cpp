@@ -6,9 +6,15 @@
 #include <asset_type.hpp>
 #include <atmosphere_sky.hpp>
 #include <camera.hpp>
+#include <chrono>
+#include <cmath>
 #include <command_line.hpp>
 #include <cstdint>
 #include <cstdlib>
+#include <future>
+#include <glm/ext/vector_int2.hpp>
+#include <overlay.hpp>
+#include <screenshot.hpp>
 #ifdef KUKI_HAS_DIRECTX
 #include <dx_renderer.hpp>
 #endif
@@ -38,6 +44,11 @@
 #include <utility>
 #include <vector>
 #include <video_recorder.hpp>
+// <windows.h>, reached through the Direct3D 12 renderer's header, defines `DrawText` as
+// `DrawTextA`, which would rename the overlay's method where the screenshot notice is drawn.
+#ifdef DrawText
+#undef DrawText
+#endif
 namespace kuki {
 RenderingSystem::RenderingSystem(Application &app)
   : System(std::in_place_type<RenderingSystem>, app) {}
@@ -50,6 +61,14 @@ auto RenderingSystem::Start() -> void {
     serialPassesFlag = HasFlag(arguments, SERIAL_PASSES_FLAG);
     if (const auto path = GetFlagValue(arguments, CAPTURE_FLAG))
       capturePath = *path;
+    if (const auto content = GetFlagValue(arguments, CAPTURE_UI_FLAG)) {
+      if (*content == "none")
+        captureContent = ScreenshotContent::Picture;
+      else if (*content == "pointer")
+        captureContent = ScreenshotContent::Pointer;
+      else if (*content != "overlay")
+        spdlog::warn("[RenderingSystem] --capture-ui wants none, overlay or pointer, not {}", *content);
+    }
     if (const auto frame = GetFlagValue(arguments, CAPTURE_FRAME_FLAG)) {
       try {
         captureFrame = std::max<size_t>(1, std::stoul(*frame));
@@ -339,6 +358,31 @@ auto RenderingSystem::Update(float deltaTime) -> void {
       KUKI_PROFILE_SCOPE("LoadScene");
       activeRenderer->LoadScene(*scene);
     }
+    // Asked for before the graph runs, which is where the copy is recorded: in the overlay's pass
+    // for the picture alone, or from the final target as it is presented.
+    auto screenshotTaken = false;
+    if (renderGraph) {
+      if (!capturePath.empty() && capturedFrames < captureFrame)
+        ++capturedFrames;
+      // Put off while a player's screenshot is out, rather than lost: a capture is waited on.
+      if (!capturePath.empty() && capturedFrames == captureFrame && !captureTaken && !screenshotPending) {
+        captureTaken = true;
+        screenshotTaken = TakeScreenshot(captureContent, capturePath, true);
+        if (!screenshotTaken) {
+          spdlog::warn("[RenderingSystem] This backend cannot save a frame, so {} was not written", capturePath.string());
+          captureSaved = true;
+        }
+      }
+      if (!screenshotTaken && !screenshotPending && app.IsBindingPressed(SCREENSHOT_BINDING))
+        screenshotTaken = TakeScreenshot(screenshotContent, ScreenshotPath(Internal(app).GetDescription().name), false);
+      // In the bottom corner, where no game's own text is, and left out of the frame a screenshot
+      // is taken of, since it would be in the screenshot that follows one.
+      screenshotNotice = std::max(screenshotNotice - deltaTime, .0f);
+      if (const auto [width, height] = GetResolution(); screenshotNotice > .0f && !screenshotTaken && height > 0) {
+        const auto unit = static_cast<float>(height) / 1080.f;
+        app.GetOverlay().DrawText("Screenshot saved", {-16.f * unit, -14.f * unit}, 20.f * unit, {1.f, 1.f, 1.f, std::min(1.f, screenshotNotice * 2.f) * .8f}, TextAnchor::BottomRight);
+      }
+    }
     if (renderGraph)
       renderGraph->Execute(*activeRenderer);
     if (renderGraph) {
@@ -348,12 +392,7 @@ auto RenderingSystem::Update(float deltaTime) -> void {
     // After the frame is whole, overlay and all, and before it is presented.
     if (recorder && renderGraph)
       RecordFrame();
-    if (!capturePath.empty() && renderGraph && ++capturedFrames == captureFrame) {
-      if (activeRenderer->CaptureTarget(renderGraph->GetFinalOutputName(), capturePath))
-        spdlog::info("[RenderingSystem] Saved frame {} to {}", captureFrame, capturePath.string());
-      else
-        spdlog::warn("[RenderingSystem] This backend cannot save a frame, so {} was not written", capturePath.string());
-    }
+    AdvanceScreenshot();
     // Once whatever was asked for last is saved: a capture inside a recording does not cut it short,
     // and a recording does not end a run before the frame a capture is waiting for.
     if (!savedEverything && (!capturePath.empty() || !recordPath.empty()) && SavedEverything()) {
@@ -476,13 +515,19 @@ auto RenderingSystem::FinishRecording(const bool closing) -> void {
   // it is told to.
 }
 auto RenderingSystem::SavedEverything() const -> bool {
-  const auto captured = capturePath.empty() || capturedFrames >= captureFrame;
+  const auto captured = capturePath.empty() || captureSaved;
   const auto recorded = recordPath.empty() || recordEnded;
   return captured && recorded;
 }
 auto RenderingSystem::Shutdown() -> void {
   // A run closed before the last frame still leaves a video that plays, of the frames it got to.
   FinishRecording(true);
+  // And a screenshot being written is finished: the worker reads memory the renderer keeps.
+  if (screenshotWrite.valid())
+    screenshotWrite.wait();
+  if (screenshotPending && activeRenderer)
+    activeRenderer->ReleaseScreenshot();
+  screenshotPending = false;
   for (auto &renderer : renderers)
     if (renderer)
       renderer->Clear();
@@ -551,6 +596,66 @@ auto RenderingSystem::GetGpuTimings() const -> const GpuTimings * {
 }
 auto RenderingSystem::SetTimingsShown(const bool shown) -> void {
   timingsShown = shown;
+}
+auto RenderingSystem::SetScreenshotContent(const ScreenshotContent content) -> void {
+  screenshotContent = content;
+}
+auto RenderingSystem::TakeScreenshot(const ScreenshotContent content, std::filesystem::path path, const bool capture) -> bool {
+  if (!activeRenderer || screenshotPending || !activeRenderer->RequestScreenshot(content == ScreenshotContent::Picture))
+    return false;
+  screenshotPending = true;
+  screenshotIsCapture = capture;
+  screenshotFrames = 0;
+  screenshotPath = std::move(path);
+  screenshotWindow = app.GetWindowSize();
+  // Where the pointer is now, not when the frame comes back: the screenshot is of this frame. Not
+  // drawn while the game hides it.
+  screenshotPointer.reset();
+  if (content == ScreenshotContent::Pointer && Internal(app).IsCursorShown())
+    screenshotPointer = app.GetMousePosition();
+  return true;
+}
+auto RenderingSystem::AdvanceScreenshot() -> void {
+  if (!screenshotPending || !activeRenderer)
+    return;
+  KUKI_PROFILE_SCOPE("Screenshot");
+  const auto Done = [this](const bool written) {
+    activeRenderer->ReleaseScreenshot();
+    screenshotPending = false;
+    if (written)
+      spdlog::info("[RenderingSystem] Saved a screenshot to {}", screenshotPath.string());
+    else
+      spdlog::warn("[RenderingSystem] Could not save a screenshot to {}", screenshotPath.string());
+    if (screenshotIsCapture)
+      captureSaved = true;
+    else if (written)
+      screenshotNotice = 2.f;
+  };
+  if (!screenshotWrite.valid()) {
+    const auto pixels = activeRenderer->GetScreenshot();
+    if (!pixels) {
+      // Back in a few frames; a copy the backend found it could not take never comes back, and is
+      // given up after a second's worth rather than holding the binding for good.
+      if (++screenshotFrames > 60)
+        Done(false);
+      return;
+    }
+    std::optional<glm::ivec2> pointer;
+    if (screenshotPointer && screenshotWindow.x > 0 && screenshotWindow.y > 0) {
+      // The window's pixels to the frame's, which are the same only while the frame is drawn at the
+      // window's size.
+      const auto at = *screenshotPointer * glm::vec2(pixels->width, pixels->height) / glm::vec2(screenshotWindow);
+      if (at.x >= .0f && at.y >= .0f && at.x < static_cast<float>(pixels->width) && at.y < static_cast<float>(pixels->height))
+        pointer = glm::ivec2(at);
+    }
+    // The system's pointer is drawn about this size against a frame of 1080 rows.
+    const auto scale = std::max(1, static_cast<int>(std::lround(static_cast<float>(pixels->height) / 1080.f)));
+    screenshotWrite = std::async(std::launch::async, [frame = *pixels, pointer, scale, path = screenshotPath] { return WriteScreenshot(frame, pointer, scale, path); });
+    return;
+  }
+  if (screenshotWrite.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+    return;
+  Done(screenshotWrite.get());
 }
 auto RenderingSystem::GetToneMapper() const -> ToneMapper {
   return activeRenderer ? activeRenderer->GetToneMapper() : DEFAULT_TONE_MAPPER;

@@ -126,6 +126,8 @@ auto Application::PreStart() -> void {
     desc.vsync = config.vsync;
     // First, so it heads the list on the controls page, and claims Escape before any game can.
     RegisterBinding(SettingsMenu::BINDING, Key::Escape, "Open or close the settings");
+    // The other the engine answers in every game, after it.
+    RegisterBinding(RenderingSystem::SCREENSHOT_BINDING, Key::F12, "Take a screenshot");
   }
   if (!CreateWindow())
     return;
@@ -510,6 +512,9 @@ auto Application::GetRig(const EntityID id) -> Rig * {
 }
 auto ApplicationInternal::SetTickScale(const double scale) -> void {
   app.tickScale = std::clamp(scale, .1, 1.);
+}
+auto ApplicationInternal::IsCursorShown() const -> bool {
+  return app.window && glfwGetInputMode(app.window, GLFW_CURSOR) == GLFW_CURSOR_NORMAL && glfwGetWindowAttrib(app.window, GLFW_HOVERED) == GLFW_TRUE;
 }
 auto ApplicationInternal::SetCursorLocked(const bool locked) -> void {
   glfwSetInputMode(app.window, GLFW_CURSOR, locked ? GLFW_CURSOR_DISABLED : GLFW_CURSOR_NORMAL);

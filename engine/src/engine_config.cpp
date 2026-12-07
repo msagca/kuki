@@ -109,6 +109,11 @@ auto EngineConfig::Load() -> EngineConfig {
       config.lighting = name == "low" ? LightingQuality::Low : name == "medium" ? LightingQuality::Medium
                                                                               : LightingQuality::High;
     }
+    if (const auto it = json.find("screenshot"); it != json.end() && it->is_string()) {
+      const auto name = it->get<std::string>();
+      config.screenshot = name == "picture" ? ScreenshotContent::Picture : name == "pointer" ? ScreenshotContent::Pointer
+                                                                                             : ScreenshotContent::Interface;
+    }
     if (const auto it = json.find("fog"); it != json.end() && it->is_string()) {
       const auto name = it->get<std::string>();
       config.fog = name == "low" ? FogQuality::Low : name == "medium" ? FogQuality::Medium
@@ -153,6 +158,8 @@ auto EngineConfig::Save() const -> bool {
                                                                            : "high";
   json["fogLamps"] = fogLamps;
   json["showFrameRate"] = showFrameRate;
+  json["screenshot"] = screenshot == ScreenshotContent::Picture ? "picture" : screenshot == ScreenshotContent::Pointer ? "pointer"
+                                                                                                                       : "interface";
   json["showTimings"] = showTimings;
   // The user's data folder does not exist until something is first kept in it.
   std::error_code error;
