@@ -439,10 +439,9 @@ auto RenderingSystem::RecordFrame() -> void {
       FinishRecording();
       return;
     }
-    // No waiting on the display, which would only make a slow recording slower. Here rather than in
-    // `Start`, since the settings menu puts the player's vsync back after every system has started.
+    // No waiting on the display, which would only make a slow recording slower.
     if (auto *context = Internal(app).GetGraphicsContext())
-      context->SetVSync(false);
+      context->HoldVSyncOff();
     spdlog::info("[RenderingSystem] Recording {} frames of {}x{} at {} a second to {}", recordFrames, width, height, app.TickRate(), recordPath.string());
   }
   // A raw stream cannot change size, and scaling every frame back to the first's would hide that the
@@ -473,7 +472,7 @@ auto RenderingSystem::FinishRecording(const bool closing) -> void {
   }
   recorder.reset();
   recordEnded = true;
-  // Neither the clock nor the vsync is put back: the run ends with the recording, which is the frame
+  // Neither the clock nor the vsync hold is given back: the run ends with the recording, which is the frame
   // it is told to.
 }
 auto RenderingSystem::SavedEverything() const -> bool {

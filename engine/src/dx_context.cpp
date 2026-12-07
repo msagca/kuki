@@ -229,8 +229,9 @@ auto DXContext::Present() -> void {
   ID3D12CommandList *lists[]{commandList.Get()};
   commandQueue->ExecuteCommandLists(1, lists);
   frameOpen = false;
-  const auto flags = tearingSupported && !vsync ? DXGI_PRESENT_ALLOW_TEARING : 0u;
-  if (const auto presented = swapChain->Present(vsync ? 1u : 0u, flags); DXFailed(presented, "SwapChain::Present")) {
+  const auto synced = vsync && vsyncHolds == 0;
+  const auto flags = tearingSupported && !synced ? DXGI_PRESENT_ALLOW_TEARING : 0u;
+  if (const auto presented = swapChain->Present(synced ? 1u : 0u, flags); DXFailed(presented, "SwapChain::Present")) {
     // Present is usually the first call to notice, because it is the first one that waits on the
     // GPU rather than merely recording for it. Everything after this fails with the same code, so
     // the reason is asked for here and once.

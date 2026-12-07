@@ -180,7 +180,6 @@ private:
   float budget{1000.f / 60.f};
   bool passed{};
   /// @brief What a ramp turned off or on, to put back when it ends.
-  bool savedVSync{true};
   bool savedProfiling{true};
   bool savedPaused{};
   /// @brief Whether the ramp came from the command line, and so quits the application when it ends.

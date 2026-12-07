@@ -31,9 +31,6 @@ public:
   auto Present() -> void override;
   auto SetVSync(const bool) -> void override;
   auto SetLowestLatency(const bool) -> void override;
-  auto GetVSync() const -> bool override {
-    return vsync;
-  }
   auto Shutdown() -> void override;
   auto OnResize(const int, const int) -> void override;
   auto GetDevice() const -> ID3D12Device *;
