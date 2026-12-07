@@ -4,7 +4,8 @@ My Game, a game on the Kuki engine. The engine is the submodule external/kuki, a
 add_subdirectory in CMakeLists.txt, and the game is game/, declared with kuki_add_game (the engine's
 cmake/KukiGame.cmake).
 
-The engine's rules hold here as in its own games: read external/kuki/CLAUDE.md before a change, and
+The engine's rules hold here as in its own games: read external/kuki/CLAUDE.md and
+external/kuki/games/CLAUDE.md (what a game is, shows and is made of) before a change, and
 external/kuki/engine/CLAUDE.md for the renderer. Its skills, in external/kuki/.claude/skills/, say
 how a binding, a component or a graphics setting is added.
 
