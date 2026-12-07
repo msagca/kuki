@@ -85,11 +85,20 @@ TEST(Netplay, TwoCopiesOfTheGameFindEachOtherOverARealSocketAndStayInStep) {
   Netplay joiner(MakeConfig(model, joinOptions));
   constexpr int64_t TICKS = 600;
   const auto ticks = [](const Netplay &netplay) { return netplay.GetSession() ? netplay.GetSession()->GetTick() : int64_t{0}; };
+  // Each step is held to the 2 ms it says it is, on the clock the lag is simulated on. The session
+  // gives up on a peer after `RollbackConfig::timeout` calls to `Step` with nothing heard, which in
+  // the game is a call a tick; stepped as fast as the loop could go, a Release build made those
+  // calls in a few milliseconds, before the first packet through the 5 ms lag could land, and the
+  // joiner gave up on the host every time.
+  constexpr auto STEP = std::chrono::microseconds(2000);
+  auto due = std::chrono::steady_clock::now();
   for (auto iteration = 0; iteration < 20000 && (ticks(host) < TICKS || ticks(joiner) < TICKS); ++iteration) {
-    host.Step(0, .002);
-    joiner.Step(0, .002);
-    // Not a sleep: the system's shortest is several times longer than the delay being simulated.
-    std::this_thread::yield();
+    host.Step(0, std::chrono::duration<double>(STEP).count());
+    joiner.Step(0, std::chrono::duration<double>(STEP).count());
+    // Not a sleep: the system's shortest is several times longer than the step.
+    due += STEP;
+    while (std::chrono::steady_clock::now() < due)
+      std::this_thread::yield();
   }
   ASSERT_EQ(host.GetPhase(), Netplay::Phase::Playing);
   ASSERT_EQ(joiner.GetPhase(), Netplay::Phase::Playing);
