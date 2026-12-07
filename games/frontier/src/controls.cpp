@@ -12,12 +12,11 @@ auto BuildBinding(const size_t index) -> std::string {
 }
 auto RegisterControls(kuki::Application &app) -> void {
   using kuki::Key;
-  // The arrow keys used to move the camera as well as these. A binding has one key, so they are no
-  // longer a second way of doing it; any of the four can be moved onto them here.
-  app.RegisterBinding(FORWARD, Key::W, "Move forward");
-  app.RegisterBinding(BACK, Key::S, "Move back");
-  app.RegisterBinding(LEFT, Key::A, "Move left");
-  app.RegisterBinding(RIGHT, Key::D, "Move right");
+  // The arrow keys are the alternates of the four moves, where many players' hands go first.
+  app.RegisterBinding(FORWARD, Key::W, Key::Up, "Move forward");
+  app.RegisterBinding(BACK, Key::S, Key::Down, "Move back");
+  app.RegisterBinding(LEFT, Key::A, Key::Left, "Move left");
+  app.RegisterBinding(RIGHT, Key::D, Key::Right, "Move right");
   app.RegisterBinding(TURN_LEFT, Key::Q, "Turn left");
   app.RegisterBinding(TURN_RIGHT, Key::E, "Turn right");
   app.RegisterBinding(MODIFIER, Key::LeftShift, "Hold to move faster, or turn a building finely");

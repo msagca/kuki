@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cctype>
 #include <charconv>
+#include <format>
 #include <glm/ext/vector_float2.hpp>
 #include <glm/ext/vector_int2.hpp>
 #include <input_manager.hpp>
@@ -62,13 +63,13 @@ auto InputManager::CursorPosCallback(GLFWwindow *window, double xpos, double ypo
   mousePosition.x = xpos;
   mousePosition.y = ypos;
 }
-auto InputManager::GetBinding(const std::string &name) const -> Trigger {
+auto InputManager::GetBinding(const std::string &name, const size_t slot) const -> Trigger {
   auto it = nameToBinding.find(name);
-  return it != nameToBinding.end() ? it->second : Trigger{};
+  return it != nameToBinding.end() && slot < SLOTS ? it->second[slot] : Trigger{};
 }
-auto InputManager::GetDefaultBinding(const std::string &name) const -> Trigger {
+auto InputManager::GetDefaultBinding(const std::string &name, const size_t slot) const -> Trigger {
   auto it = nameToDefault.find(name);
-  return it != nameToDefault.end() ? it->second : Trigger{};
+  return it != nameToDefault.end() && slot < SLOTS ? it->second[slot] : Trigger{};
 }
 auto InputManager::GetBindingDescription(const std::string &name) const -> std::string {
   auto it = nameToDescription.find(name);
@@ -86,22 +87,20 @@ auto InputManager::GetButtonNames() const -> const std::vector<std::string> & {
 auto InputManager::LatchTick() -> void {
   const auto mods = CurrentMods();
   tickButtons = 0;
-  for (size_t bit = 0; bit < buttonOrder.size(); ++bit) {
-    const auto trigger = GetBinding(buttonOrder[bit]);
-    const auto index = GLFWInputToIndex(trigger.key);
-    if (index != 255 && (inputState[index] || tickLatch[index]) && ModsSatisfy(trigger, mods))
+  const auto down = inputState | tickLatch;
+  for (size_t bit = 0; bit < buttonOrder.size(); ++bit)
+    if (const auto it = nameToBinding.find(buttonOrder[bit]); it != nameToBinding.end() && AnySlot(it->second, down, mods))
       tickButtons |= uint32_t{1} << bit;
-  }
   tickLatch.reset();
 }
-auto InputManager::RegisterButton(const std::string &name, const Trigger &trigger, std::string description, const std::optional<Trigger> &saved) -> int {
+auto InputManager::RegisterButton(const std::string &name, const Triggers &triggers, std::string description, const SavedTriggers &saved) -> int {
   if (const auto it = std::ranges::find(buttonOrder, name); it != buttonOrder.end())
     return static_cast<int>(it - buttonOrder.begin());
   if (buttonOrder.size() >= 32) {
     spdlog::warn("[InputManager] Failed to register button {}: all 32 are taken", name);
     return -1;
   }
-  RegisterBinding(name, trigger, std::move(description), saved);
+  RegisterBinding(name, triggers, std::move(description), saved);
   buttonOrder.push_back(name);
   return static_cast<int>(buttonOrder.size() - 1);
 }
@@ -141,21 +140,19 @@ auto InputManager::GetTriggerName(const Trigger &trigger) const -> std::string {
 }
 auto InputManager::IsBindingHeld(const std::string &name) const -> bool {
   auto it = nameToBinding.find(name);
-  if (it == nameToBinding.end())
-    return false;
-  const auto index = GLFWInputToIndex(it->second.key);
-  if (index == 255)
-    return false;
-  return inputState[index] && ModsSatisfy(it->second, CurrentMods());
+  return it != nameToBinding.end() && AnySlot(it->second, inputState, CurrentMods());
 }
 auto InputManager::IsBindingPressed(const std::string &name) const -> bool {
   auto it = nameToBinding.find(name);
-  if (it == nameToBinding.end())
-    return false;
-  const auto index = GLFWInputToIndex(it->second.key);
-  if (index == 255)
-    return false;
-  return pressState[index] && ModsSatisfy(it->second, CurrentMods());
+  return it != nameToBinding.end() && AnySlot(it->second, pressState, CurrentMods());
+}
+auto InputManager::AnySlot(const Triggers &triggers, const std::bitset<256> &state, const int mods) const -> bool {
+  for (const auto &trigger : triggers) {
+    const auto index = GLFWInputToIndex(trigger.key);
+    if (trigger.key != 0 && index != 255 && state[index] && ModsSatisfy(trigger, mods))
+      return true;
+  }
+  return false;
 }
 auto InputManager::IsPressed(int input) const -> bool {
   const auto index = GLFWInputToIndex(input);
@@ -204,13 +201,15 @@ auto InputManager::PollKeyCapture() -> CaptureOutcome {
   captureResolved = false;
   return capturedResult;
 }
-auto InputManager::RegisterBinding(const std::string &name, const Trigger &trigger, std::string description, const std::optional<Trigger> &saved) -> void {
+auto InputManager::RegisterBinding(const std::string &name, const Triggers &triggers, std::string description, const SavedTriggers &saved) -> void {
   if (nameToBinding.contains(name))
     return;
   bindingOrder.push_back(name);
   nameToDescription[name] = std::move(description);
-  nameToDefault[name] = trigger;
-  AssignBinding(name, saved.value_or(trigger));
+  nameToDefault[name] = triggers;
+  nameToBinding[name] = {};
+  for (size_t slot = 0; slot < SLOTS; ++slot)
+    AssignBinding(name, saved[slot].value_or(triggers[slot]), slot);
 }
 auto InputManager::ReleaseAll() -> void {
   for (size_t index = 0; index < inputState.size(); ++index)
@@ -222,10 +221,11 @@ auto InputManager::ReleaseAll() -> void {
   tickButtons = 0;
   scrollOffset = {};
 }
-auto InputManager::SetBinding(const std::string &name, const Trigger &trigger) -> void {
-  AssignBinding(name, trigger);
+auto InputManager::SetBinding(const std::string &name, const Trigger &trigger, const size_t slot) -> void {
+  if (slot < SLOTS && nameToBinding.contains(name))
+    AssignBinding(name, trigger, slot);
 }
-auto InputManager::AssignBinding(const std::string &name, const Trigger &trigger) -> void {
+auto InputManager::AssignBinding(const std::string &name, const Trigger &trigger, const size_t slot) -> void {
   // A key belongs to one binding, so claiming it takes it from whoever had it. That has always been
   // the rule; what is new is that it says so. Silence here is what made two bindings wanting the
   // same key look like one of them simply not working -- the later one wins, and the earlier stops
@@ -235,13 +235,18 @@ auto InputManager::AssignBinding(const std::string &name, const Trigger &trigger
   // start, and a rebind on the settings menu. And in the engine, so that a build running two
   // systems that both want the same key reports it. That is the case with no
   // other way of being found out -- there is no shortcut list to look at and no panel to open.
+  //
+  // From whichever slot held it, this binding's other slot included: one key in both of a binding's
+  // slots is the alternate wasted.
   if (trigger.key != 0)
-    for (auto &[otherName, otherTrigger] : nameToBinding)
-      if (otherName != name && otherTrigger == trigger) {
-        spdlog::warn("[InputManager] {} took {} from {}, which is now unbound", name, GetTriggerName(trigger), otherName);
-        otherTrigger = Trigger{};
-      }
-  nameToBinding[name] = trigger;
+    for (auto &[otherName, otherTriggers] : nameToBinding)
+      for (size_t otherSlot = 0; otherSlot < SLOTS; ++otherSlot)
+        if ((otherName != name || otherSlot != slot) && otherTriggers[otherSlot] == trigger) {
+          if (otherName != name)
+            spdlog::warn("[InputManager] {} took {} from {}, which no longer answers to it", name, GetTriggerName(trigger), otherName);
+          otherTriggers[otherSlot] = Trigger{};
+        }
+  nameToBinding[name][slot] = trigger;
 }
 auto InputManager::ResetPulses() -> void {
   pressState.reset();
@@ -272,9 +277,10 @@ auto InputManager::CurrentMods() const -> int {
 auto InputManager::ModsSatisfy(const Trigger &trigger, const int mods) const -> bool {
   if ((mods & trigger.mods) != trigger.mods)
     return false;
-  for (const auto &[name, other] : nameToBinding)
-    if (other.key == trigger.key && other.mods != trigger.mods && (other.mods & trigger.mods) == trigger.mods && (mods & other.mods) == other.mods)
-      return false;
+  for (const auto &[name, triggers] : nameToBinding)
+    for (const auto &other : triggers)
+      if (other.key == trigger.key && other.mods != trigger.mods && (other.mods & trigger.mods) == trigger.mods && (mods & other.mods) == other.mods)
+        return false;
   return true;
 }
 auto InputManager::GLFWInputToIndex(int key) -> unsigned char {
@@ -445,6 +451,9 @@ auto InputManager::GLFWKeyToString(int key) -> std::string {
 }
 auto FormatTrigger(const InputManager::Trigger &trigger) -> std::string {
   return std::to_string(trigger.key) + " " + std::to_string(trigger.mods);
+}
+auto BindingPreference(const std::string_view name, const size_t slot) -> std::string {
+  return std::format("input.{}{}", name, slot == 0 ? "" : ".alternate");
 }
 auto ParseTrigger(const std::string_view text) -> std::optional<InputManager::Trigger> {
   InputManager::Trigger trigger;

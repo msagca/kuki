@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdint>
 #include <kuki_engine_export.h>
 #include <memory>
 #include <rendering_api.hpp>
@@ -51,15 +52,27 @@ public:
   auto GetSurfaceSize() const -> std::pair<int, int> {
     return {surfaceWidth, surfaceHeight};
   }
-  /// @brief Whether a present waits for the display's refresh. Backends that cannot, ignore it.
+  /// @brief Whether a present waits for the display's refresh: the player's choice, from the
+  /// settings menu. Backends that cannot, ignore it. A hold (`HoldVSyncOff`) outranks it.
   virtual auto SetVSync(const bool) -> void {}
+  /// @brief Presents without waiting for the display until as many `ReleaseVSyncOff` calls, whatever
+  /// `SetVSync` is told meanwhile.
+  ///
+  /// A hold rather than turning the player's vsync off and putting it back: the settings menu
+  /// applies the player's choice whenever it likes -- once after every system's `PostStart`, and on
+  /// every change -- and a stress run started from the command line had its vsync put back on by
+  /// that before its first frame, so it measured the display's refresh instead of the work.
+  auto HoldVSyncOff() -> void {
+    ++vsyncHolds;
+  }
+  /// @brief Ends one `HoldVSyncOff`.
+  auto ReleaseVSyncOff() -> void {
+    if (vsyncHolds > 0)
+      --vsyncHolds;
+  }
   /// @brief Whether a frame waits in `WaitForFrame` until the last has left the display's queue,
   /// rather than until at most one is in it. See `ApplicationDescription::lowestLatency`.
   virtual auto SetLowestLatency(const bool) -> void {}
-  /// @brief What `SetVSync` was last told, for whatever turns it off for a while to put back.
-  virtual auto GetVSync() const -> bool {
-    return false;
-  }
   /// @brief Tears the device or context down while the window is still alive.
   virtual auto Shutdown() -> void = 0;
 protected:
@@ -69,5 +82,8 @@ protected:
   GLFWwindow *window{};
   int surfaceWidth{};
   int surfaceHeight{};
+  /// @brief How many `HoldVSyncOff` calls have not been released. A backend presents without vsync
+  /// while it is above zero.
+  uint32_t vsyncHolds{};
 };
 } // namespace kuki

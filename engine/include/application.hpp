@@ -88,9 +88,14 @@ public:
   /// key alone: the player may rebind it to a key with modifiers, but a game does not start one
   /// there, since a chord is a tool's kind of shortcut and not a game's kind of action.
   auto RegisterBinding(const std::string &, const Key, std::string = "") -> void;
+  /// @brief `RegisterBinding` with an alternate default beside the primary, either of which works
+  /// the binding, as the arrow keys beside WASD. Each is rebound and saved on its own.
+  auto RegisterBinding(const std::string &, const Key, const Key alternate, std::string = "") -> void;
   /// @brief Registers a binding that is also one of the game's buttons, on a rebound key as
   /// `RegisterBinding` is. See `InputManager::RegisterButton`.
   auto RegisterButton(const std::string &, const Key, std::string = "") -> int;
+  /// @brief `RegisterButton` with an alternate default, as `RegisterBinding` takes one.
+  auto RegisterButton(const std::string &, const Key, const Key alternate, std::string = "") -> int;
   auto IsBindingHeld(const std::string &) const -> bool;
   auto IsBindingPressed(const std::string &) const -> bool;
   /// @brief Which registered buttons are down for the tick being run. See `InputManager::GetButtons`.
@@ -321,11 +326,8 @@ private:
   auto SetPlayState(const PlayState) -> void;
   /// @brief Takes the window to borderless fullscreen on the primary monitor, or back to a window.
   auto SetFullscreen(const bool) -> void;
-  /// @brief Registers a binding on a trigger that may carry modifiers, on the saved one if there
-  /// is one. Behind `RegisterBinding`, which gives it a key alone.
-  auto RegisterTrigger(const std::string &, const InputManager::Trigger &, std::string) -> void;
-  /// @brief The trigger a binding was last saved on, if it was.
-  auto SavedBinding(const std::string &) const -> std::optional<InputManager::Trigger>;
+  /// @brief The triggers a binding's slots were last saved on, each if it was.
+  auto SavedBinding(const std::string &) const -> InputManager::SavedTriggers;
   /// @brief The overlay text under a point in window coordinates. See `ApplicationInternal::PickOverlay`.
   auto PickOverlay(const glm::vec2 &) -> int;
   static auto CursorPosCallback(GLFWwindow *, double, double) -> void;
