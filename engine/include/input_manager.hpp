@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include <bitset>
 #include <cstdint>
 #include <glm/ext/vector_float2.hpp>
@@ -19,6 +20,14 @@ public:
     int mods{};
     auto operator==(const Trigger &) const -> bool = default;
   };
+  /// @brief How many triggers a binding holds: its primary and an alternate, either of which works
+  /// it. Two so that movement on WASD can also be on the arrow keys, where many players' hands go
+  /// first and where a left-handed player or a compact keyboard may need it.
+  static constexpr size_t SLOTS = 2;
+  /// @brief A binding's triggers, the primary first. An unbound slot holds a trigger with no key.
+  using Triggers = std::array<Trigger, SLOTS>;
+  /// @brief What was saved for each slot of a binding, if anything was.
+  using SavedTriggers = std::array<std::optional<Trigger>, SLOTS>;
   enum class CaptureState : uint8_t { Pending,
     Cancelled,
     Captured };
@@ -38,12 +47,14 @@ public:
   auto BeginKeyCapture() -> void;
   auto CancelKeyCapture() -> void;
   auto CursorPosCallback(GLFWwindow *, double, double) -> void;
-  auto GetBinding(const std::string &) const -> Trigger;
-  /// @brief The trigger a binding was registered with, which is what resetting the controls puts back.
+  /// @brief The trigger in one slot of a binding, the primary (0) unless asked for another.
+  auto GetBinding(const std::string &, const size_t slot = 0) const -> Trigger;
+  /// @brief The trigger a binding's slot was registered with, which is what resetting the controls
+  /// puts back.
   ///
   /// Kept apart from the binding itself because a registration may be handed a saved trigger to use
   /// instead -- see `RegisterBinding` -- and then the two differ from the first frame.
-  auto GetDefaultBinding(const std::string &) const -> Trigger;
+  auto GetDefaultBinding(const std::string &, const size_t slot = 0) const -> Trigger;
   auto GetBindingDescription(const std::string &) const -> std::string;
   auto GetBindingNames() const -> const std::vector<std::string> &;
   /// @brief Which registered buttons are down for the tick being run, a bit each in the order they were registered.
@@ -79,13 +90,14 @@ public:
   auto LatchTick() -> void;
   auto MouseButtonCallback(GLFWwindow *, int, int, int) -> void;
   auto PollKeyCapture() -> CaptureOutcome;
-  /// @brief Registers a named binding, on `saved` if one is given and on the trigger otherwise.
+  /// @brief Registers a named binding, each slot on what was saved for it if anything was and on its
+  /// default otherwise.
   ///
-  /// The trigger is the default either way, and is what `GetDefaultBinding` answers. A saved trigger
-  /// is taken at registration rather than applied after it, because applying it after would let the
-  /// default claim its key first: a player who swapped punch and kick would find the kick's default
-  /// taking the key the punch had been saved on, and the punch left with nothing.
-  auto RegisterBinding(const std::string &, const Trigger &, std::string = "", const std::optional<Trigger> & = std::nullopt) -> void;
+  /// The triggers are the defaults either way, and are what `GetDefaultBinding` answers. A saved
+  /// trigger is taken at registration rather than applied after it, because applying it after would
+  /// let the default claim its key first: a player who swapped punch and kick would find the kick's
+  /// default taking the key the punch had been saved on, and the punch left with nothing.
+  auto RegisterBinding(const std::string &, const Triggers &, std::string = "", const SavedTriggers & = {}) -> void;
   /// @brief Registers a binding that is also one of the game's buttons, and answers its bit.
   ///
   /// A button is a binding and nothing less: it has a name, it is rebound the same way, and it loses
@@ -95,14 +107,15 @@ public:
   /// same buttons in the same order for their masks to mean the same thing.
   ///
   /// Registering a name again answers the bit it already has. Past thirty-two the answer is -1.
-  auto RegisterButton(const std::string &, const Trigger &, std::string = "", const std::optional<Trigger> & = std::nullopt) -> int;
+  auto RegisterButton(const std::string &, const Triggers &, std::string = "", const SavedTriggers & = {}) -> int;
   /// @brief Lets go of everything held, as though every key and button had come up at once.
   ///
   /// For a menu taking the keyboard away from the game: what the game was holding when it opened is
   /// released then, rather than left down until a release the menu has kept for itself. Each reads
   /// as released this frame, so a drag that was under way ends the way a drag ends.
   auto ReleaseAll() -> void;
-  auto SetBinding(const std::string &, const Trigger &) -> void;
+  /// @brief Puts a trigger in one slot of a binding, taking it from wherever else it was.
+  auto SetBinding(const std::string &, const Trigger &, const size_t slot = 0) -> void;
   /// @brief Turns one half of the input space on or off, or both.
   ///
   /// In place of six `EnableX`/`DisableX` methods over two booleans. The shape is the one
@@ -127,11 +140,14 @@ private:
   std::bitset<256> tickLatch{0};
   uint32_t tickButtons{};
   std::vector<std::string> buttonOrder;
-  std::unordered_map<std::string, Trigger> nameToBinding;
+  std::unordered_map<std::string, Triggers> nameToBinding;
   std::unordered_map<std::string, std::string> nameToDescription;
-  std::unordered_map<std::string, Trigger> nameToDefault;
+  std::unordered_map<std::string, Triggers> nameToDefault;
   std::vector<std::string> bindingOrder;
-  auto AssignBinding(const std::string &, const Trigger &) -> void;
+  auto AssignBinding(const std::string &, const Trigger &, const size_t slot) -> void;
+  /// @brief Whether either of a binding's triggers is satisfied by an input state: down in `state`
+  /// with its modifiers held.
+  auto AnySlot(const Triggers &, const std::bitset<256> &, const int mods) const -> bool;
   auto CurrentMods() const -> int;
   /// @brief Whether the held modifiers are this trigger's, given every binding on its key.
   ///
@@ -154,4 +170,10 @@ private:
 /// another is unbound by choice, and loading the default in its place would take the key back.
 auto KUKI_ENGINE_API FormatTrigger(const InputManager::Trigger &) -> std::string;
 auto KUKI_ENGINE_API ParseTrigger(const std::string_view) -> std::optional<InputManager::Trigger>;
+/// @brief The preference a binding's slot is saved under: `input.<name>` for the primary and
+/// `input.<name>.alternate` for the alternate.
+///
+/// The primary under the name alone, so a preferences file written when a binding held one trigger
+/// loads that trigger into the primary, and the alternate, saved nowhere there, is its default.
+auto KUKI_ENGINE_API BindingPreference(const std::string_view name, const size_t slot) -> std::string;
 } // namespace kuki

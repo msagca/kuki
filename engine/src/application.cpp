@@ -383,13 +383,17 @@ auto Application::GetButtons() const -> uint32_t {
   return inputManager.GetButtons();
 }
 auto Application::RegisterButton(const std::string &name, const Key key, std::string description) -> int {
-  return inputManager.RegisterButton(name, {std::to_underlying(key), 0}, std::move(description), SavedBinding(name));
+  return inputManager.RegisterButton(name, {InputManager::Trigger{std::to_underlying(key), 0}}, std::move(description), SavedBinding(name));
 }
-auto Application::SavedBinding(const std::string &name) const -> std::optional<InputManager::Trigger> {
-  const auto key = "input." + name;
-  if (!preferences.Has(key))
-    return std::nullopt;
-  return ParseTrigger(preferences.GetString(key));
+auto Application::RegisterButton(const std::string &name, const Key key, const Key alternate, std::string description) -> int {
+  return inputManager.RegisterButton(name, {InputManager::Trigger{std::to_underlying(key), 0}, InputManager::Trigger{std::to_underlying(alternate), 0}}, std::move(description), SavedBinding(name));
+}
+auto Application::SavedBinding(const std::string &name) const -> InputManager::SavedTriggers {
+  InputManager::SavedTriggers saved;
+  for (size_t slot = 0; slot < InputManager::SLOTS; ++slot)
+    if (const auto key = BindingPreference(name, slot); preferences.Has(key))
+      saved[slot] = ParseTrigger(preferences.GetString(key));
+  return saved;
 }
 auto Application::GetEntityParent(const EntityID id) const -> EntityID {
   return scene->Entities().GetParent(id);
@@ -465,10 +469,10 @@ auto Application::IsBindingPressed(const std::string &name) const -> bool {
   return inputManager.IsBindingPressed(name);
 }
 auto Application::RegisterBinding(const std::string &name, const Key key, std::string description) -> void {
-  RegisterTrigger(name, {std::to_underlying(key), 0}, std::move(description));
+  inputManager.RegisterBinding(name, {InputManager::Trigger{std::to_underlying(key), 0}}, std::move(description), SavedBinding(name));
 }
-auto Application::RegisterTrigger(const std::string &name, const InputManager::Trigger &trigger, std::string description) -> void {
-  inputManager.RegisterBinding(name, trigger, std::move(description), SavedBinding(name));
+auto Application::RegisterBinding(const std::string &name, const Key key, const Key alternate, std::string description) -> void {
+  inputManager.RegisterBinding(name, {InputManager::Trigger{std::to_underlying(key), 0}, InputManager::Trigger{std::to_underlying(alternate), 0}}, std::move(description), SavedBinding(name));
 }
 auto Application::PickEntity(const glm::vec2 &position) -> EntityID {
   auto *renderingSystem = GetRenderingSystem();
