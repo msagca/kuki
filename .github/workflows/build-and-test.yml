@@ -3,9 +3,14 @@ name: Build and test
 # main's protection lets through once `cmake` has passed on the branch's head and the branch is up
 # to date with main. So what lands on main is what was tested, and main is not built or tested
 # again: it only fills the caches every branch starts from (`caches`).
+#
+# A release is a tag `v*` on main, and its run is the only one that packages (`Package`). The tags
+# are named here as well as the branches: with `branches` alone, GitHub starts nothing for a pushed
+# tag at all.
 on:
   push:
     branches: ["**"]
+    tags: ["v*"]
 env:
   # The Blender the games' .blend files are saved with and exported by. A .blend saved by a newer
   # Blender may not open in an older one, so this moves when they are saved by a newer one.

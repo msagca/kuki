@@ -309,7 +309,8 @@ beside the executable in the build tree, in `%LOCALAPPDATA%\Kuki` once installed
 - Every name between backticks in a `CLAUDE.md` or a skill must exist (`tests/check_docs.py`, the
   `Docs.NamesExist` test); a rename brings the text along.
 - CI (`build-and-test.yml`) builds the `Test` preset and runs `ctest` (Windows/cl) on a push to any
-  branch but `main`, with Blender at a pinned `BLENDER_VERSION` and it and the submodules cached. A
+  branch but `main` or of a release tag `v*`, which alone also packages the installer, with Blender
+  at a pinned `BLENDER_VERSION` and it and the submodules cached. A
   test run by Blender (labelled `blender`) runs only when the push changed what it reads
   (`blender_test_inputs.txt`). `main` is protected, kept in step with the remote and never worked
   on: work reaches it by pull request once `cmake (windows-latest)` passes on the head. A fix gets

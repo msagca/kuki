@@ -80,6 +80,19 @@ auto CameraSystem::Update(const float deltaTime) -> void {
     if (app.IsBindingHeld(TURN_RIGHT))
       targetYaw += 1.6f * dt;
   }
+  if (app.IsBindingHeld(TILT_UP))
+    targetTilt = std::clamp(targetTilt - .5f * dt, -.35f, .35f);
+  if (app.IsBindingHeld(TILT_DOWN))
+    targetTilt = std::clamp(targetTilt + .5f * dt, -.35f, .35f);
+  // Whichever moved last has the cursor: the pointer when it moves, the keys when one of them sets
+  // the map moving under the middle of the picture. Pressed rather than held, so a player panning
+  // with the keys and pointing with the mouse gets the pointer back by moving it, and keeps it.
+  const auto pointer = app.GetMousePosition();
+  if (lastPointer && pointer != *lastPointer)
+    pointerCursor = true;
+  lastPointer = pointer;
+  if (app.IsBindingPressed(FORWARD) || app.IsBindingPressed(BACK) || app.IsBindingPressed(LEFT) || app.IsBindingPressed(RIGHT))
+    pointerCursor = false;
   if (const auto scroll = app.GetScrollOffset().y; scroll != .0f)
     targetDistance = std::clamp(targetDistance * std::pow(.88f, scroll), NEAREST, FURTHEST);
   const auto cursor = app.GetMousePosition();
@@ -117,7 +130,7 @@ auto CameraSystem::CursorRay() const -> std::pair<glm::vec3, glm::vec3> {
   if (!camera || window.x <= 0 || window.y <= 0)
     return {{}, {.0f, -1.f, .0f}};
   const auto cursor = app.GetMousePosition();
-  const glm::vec2 ndc{cursor.x / static_cast<float>(window.x) * 2.f - 1.f, 1.f - cursor.y / static_cast<float>(window.y) * 2.f};
+  const auto ndc = pointerCursor ? glm::vec2(cursor.x / static_cast<float>(window.x) * 2.f - 1.f, 1.f - cursor.y / static_cast<float>(window.y) * 2.f) : glm::vec2(.0f);
   const auto inverse = glm::inverse(camera->transform.projection * camera->transform.view);
   // Two depths that are inside the frustum under either clip convention, so the line through them
   // is the cursor's whichever the backend projects with.
