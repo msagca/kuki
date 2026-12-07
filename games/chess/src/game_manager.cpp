@@ -34,6 +34,7 @@
 #include <string_view>
 #include <texture_asset.hpp>
 #include <transform.hpp>
+#include <tuple>
 #include <utility>
 #include <vector>
 using namespace kuki;
@@ -43,6 +44,18 @@ namespace {
 constexpr glm::vec3 ORBIT_CENTER{.0f, .0f, .0f};
 /// @brief Radians of turn per pixel of drag.
 constexpr auto ORBIT_SPEED = .005f;
+/// @brief Radians a second the camera keys turn it round and raise or lower it.
+constexpr auto KEY_TURN_SPEED = 1.6f;
+constexpr auto KEY_RAISE_SPEED = .8f;
+/// @brief Never quite level with the board and never straight down: the board is a flat slab, so a
+/// view from underneath shows nothing, and the pole is where a look-at with a fixed world up gives
+/// out.
+constexpr auto MIN_PITCH = glm::radians(6.f);
+constexpr auto MAX_PITCH = glm::radians(88.f);
+/// @brief How wide and tall the cursor's bars are, in squares. Thin enough to leave the square's
+/// colour to be read, and standing at its edge where no piece does.
+constexpr auto CURSOR_WIDTH = .06f;
+constexpr auto CURSOR_HEIGHT = .03f;
 /// @brief Mesh, footprint and standing height for each kind of piece.
 ///
 /// The meshes are the Blender models staged under `model/`, built to the board's units and standing
@@ -315,6 +328,7 @@ auto GameManager::Update(const float) -> void {
     OnPress();
   if (!app.IsMouseHeld(MouseButton::Left))
     orbiting = false;
+  ReadKeys(app);
   Frame(app);
 }
 auto GameManager::Shutdown() -> void {
@@ -343,11 +357,23 @@ auto GameManager::Begin(Application &application) -> void {
   UpdateStanding();
   UpdateTitle();
   Refresh();
-  // A binding rather than an action on R, so that it is listed with the settings' controls and can
-  // be moved. Escape is the settings menu's, which is also where quitting is now.
+  // Every action a binding, so the game is played from the keyboard alone and the controls page
+  // lists and moves each. The arrows step the cursor, as they would on a diagram, with WASD beside
+  // them for a hand already on the left of the keyboard; Escape is the settings menu's, which is
+  // also where quitting is, so putting a piece back is Backspace.
+  app->RegisterBinding(CURSOR_UP_BINDING, Key::Up, Key::W, "Move the cursor away");
+  app->RegisterBinding(CURSOR_DOWN_BINDING, Key::Down, Key::S, "Move the cursor nearer");
+  app->RegisterBinding(CURSOR_LEFT_BINDING, Key::Left, Key::A, "Move the cursor left");
+  app->RegisterBinding(CURSOR_RIGHT_BINDING, Key::Right, Key::D, "Move the cursor right");
+  app->RegisterBinding(CHOOSE_BINDING, Key::Space, Key::Enter, "Pick up the piece under the cursor, or move to it");
+  app->RegisterBinding(CANCEL_BINDING, Key::Backspace, "Put the piece back");
+  app->RegisterBinding(TURN_LEFT_BINDING, Key::Q, "Turn the board left");
+  app->RegisterBinding(TURN_RIGHT_BINDING, Key::E, "Turn the board right");
+  app->RegisterBinding(RAISE_BINDING, Key::Z, "Look from higher");
+  app->RegisterBinding(LOWER_BINDING, Key::X, "Look from lower");
   app->RegisterBinding(RESTART_BINDING, Key::R, "New game");
   AddSettings(application);
-  spdlog::info("[Chess] Click a piece to select it, then a green square to move it; red marks a piece it can take; drag anywhere else to turn the board");
+  spdlog::info("[Chess] Click a piece to select it, then a green square to move it; red marks a piece it can take; drag anywhere else to turn the board. Or step the cursor with the arrows and press Space");
 }
 auto GameManager::AddSettings(Application &application) -> void {
   auto &menu = application.GetSettingsMenu();
@@ -517,10 +543,6 @@ auto GameManager::Orbit(Application &application) -> void {
     orbiting = false;
     return;
   }
-  // Never quite level with the board and never straight down: the board is a flat slab, so a view
-  // from underneath shows nothing, and the pole is where a look-at with a fixed world up gives out.
-  static constexpr auto MIN_PITCH = glm::radians(6.f);
-  static constexpr auto MAX_PITCH = glm::radians(88.f);
   const auto mouse = application.GetMousePosition();
   const auto drag = mouse - orbitLast;
   orbitLast = mouse;
@@ -531,10 +553,100 @@ auto GameManager::Orbit(Application &application) -> void {
   // rather than of the camera.
   orbitYaw -= drag.x * ORBIT_SPEED;
   orbitPitch = std::clamp(orbitPitch + drag.y * ORBIT_SPEED, MIN_PITCH, MAX_PITCH);
+  PlaceCamera(application);
+}
+auto GameManager::PlaceCamera(Application &application) -> void {
+  const auto cameraEntity = application.GetCameraEntity();
+  auto *place = application.GetEntityComponent<Transform>(cameraEntity);
+  if (!place)
+    return;
   const auto cosPitch = std::cos(orbitPitch);
   place->position = ORBIT_CENTER + orbitDistance * glm::vec3(cosPitch * std::sin(orbitYaw), std::sin(orbitPitch), cosPitch * std::cos(orbitYaw));
   place->rotation = LookRotation(ORBIT_CENTER - place->position);
   application.MarkTransformDirty(cameraEntity);
+}
+auto GameManager::ReadKeys(Application &application) -> void {
+  // A click puts the cursor away: the pointer is pointing, and a frame left on another square would
+  // say two things at once.
+  if (application.IsMousePressed(MouseButton::Left) && cursorShown) {
+    cursorShown = false;
+    PlaceCursor();
+  }
+  // Up is away from the camera, whichever side of the board it is on: the board axis nearest the
+  // way the camera looks along the ground, so the arrows move the cursor the way they point on the
+  // screen however the board has been turned.
+  const auto *camera = application.GetCamera();
+  const auto look = camera ? glm::vec2(ORBIT_CENTER.x - camera->transform.position.x, ORBIT_CENTER.z - camera->transform.position.z) : glm::vec2(.0f, -1.f);
+  const auto Step = [](const glm::vec2 along) -> std::pair<int, int> {
+    // A file runs along +x and a rank along -z; see `SquareCenter`.
+    if (std::abs(along.x) > std::abs(along.y))
+      return {along.x > .0f ? 1 : -1, 0};
+    return {0, along.y < .0f ? 1 : -1};
+  };
+  const auto forward = Step(look);
+  // The camera's right along the ground, a quarter turn from where it looks.
+  const auto right = Step({-look.y, look.x});
+  std::pair<int, int> step{};
+  const auto Add = [&](const std::pair<int, int> by, const int sign) {
+    step.first += by.first * sign;
+    step.second += by.second * sign;
+  };
+  auto moved = false;
+  for (const auto &[binding, by, sign] : {std::tuple{CURSOR_UP_BINDING, forward, 1}, std::tuple{CURSOR_DOWN_BINDING, forward, -1}, std::tuple{CURSOR_RIGHT_BINDING, right, 1}, std::tuple{CURSOR_LEFT_BINDING, right, -1}})
+    if (application.IsBindingPressed(binding)) {
+      // The first press only shows the cursor where it was, so nothing is acted on unseen and the
+      // player sees where it starts before it goes anywhere.
+      if (cursorShown)
+        Add(by, sign);
+      moved = true;
+    }
+  const auto choose = application.IsBindingPressed(CHOOSE_BINDING);
+  if (moved || choose) {
+    const auto file = std::clamp(Board::FileOf(cursor) + step.first, 0, Board::Size - 1);
+    const auto rank = std::clamp(Board::RankOf(cursor) + step.second, 0, Board::Size - 1);
+    const auto acting = choose && cursorShown;
+    cursor = rank * Board::Size + file;
+    cursorShown = true;
+    PlaceCursor();
+    if (acting)
+      Choose(cursor);
+  }
+  if (application.IsBindingPressed(CANCEL_BINDING) && selected >= 0)
+    Select(-1);
+  // The keys turn the camera as a drag does, from wherever it is; not while a drag has it.
+  const auto dt = application.DeltaTime();
+  auto turn = .0f;
+  auto raise = .0f;
+  if (application.IsBindingHeld(TURN_LEFT_BINDING))
+    turn += KEY_TURN_SPEED * dt;
+  if (application.IsBindingHeld(TURN_RIGHT_BINDING))
+    turn -= KEY_TURN_SPEED * dt;
+  if (application.IsBindingHeld(RAISE_BINDING))
+    raise += KEY_RAISE_SPEED * dt;
+  if (application.IsBindingHeld(LOWER_BINDING))
+    raise -= KEY_RAISE_SPEED * dt;
+  if (orbiting || (turn == .0f && raise == .0f) || !ReadOrbit())
+    return;
+  orbitYaw += turn;
+  orbitPitch = std::clamp(orbitPitch + raise, MIN_PITCH, MAX_PITCH);
+  PlaceCamera(application);
+}
+auto GameManager::PlaceCursor() -> void {
+  auto *app = GetApp();
+  if (!app)
+    return;
+  auto builder = ChessWorld::Game(*app);
+  const auto center = SquareCenter(cursor);
+  // Off the board and under the table while hidden, rather than made and destroyed: four entities
+  // that keep their ids and their pool.
+  const auto y = cursorShown ? CURSOR_HEIGHT * .5f : -10.f;
+  constexpr auto EDGE = (SQUARE_SIZE - CURSOR_WIDTH) * .5f;
+  const std::array<glm::vec3, 4> offsets{glm::vec3(EDGE, .0f, .0f), glm::vec3(-EDGE, .0f, .0f), glm::vec3(.0f, .0f, EDGE), glm::vec3(.0f, .0f, -EDGE)};
+  for (size_t i = 0; i < cursorBars.size(); ++i) {
+    const auto along = i < 2 ? glm::vec3(CURSOR_WIDTH, CURSOR_HEIGHT, SQUARE_SIZE) : glm::vec3(SQUARE_SIZE, CURSOR_HEIGHT, CURSOR_WIDTH);
+    auto entity = cursorBars[i] ? builder.Entity<MeshObject>(cursorBars[i]) : builder.Entity<MeshObject>("cursor" + std::to_string(i)).Mesh("Cube").Material("cursor");
+    cursorBars[i] = entity.Scale(along).At({center.x + offsets[i].x, y, center.z + offsets[i].z}).Id();
+  }
 }
 auto GameManager::End(Application &application) -> void {
   // Written on the way out as well as on every change, so that a first run leaves a file behind
@@ -647,6 +759,9 @@ auto GameManager::CreateThemeMaterials() -> void {
     material->fallback.roughness = roughness;
     app->AddAsset(std::move(material), name);
   };
+  // The cursor's frame, warm and lit from within so it reads on either shade of every board and on
+  // the green and red of a move.
+  Add("cursor", {.95f, .82f, .45f}, {.35f, .26f, .08f}, .5f);
   for (const auto &theme : THEMES) {
     for (const auto light : {true, false}) {
       const auto base = light ? theme.light : theme.dark;
@@ -884,11 +999,23 @@ auto GameManager::OnPress() -> void {
     return;
   const auto picked = app->PickEntity(app->GetMousePosition());
   auto square = SquareOfEntity(picked);
+  // The cursor's frame was on the board last frame, which is the frame picking reads, so a click on
+  // it is a click on its square.
+  if (picked && std::ranges::find(cursorBars, picked) != cursorBars.end())
+    square = cursor;
   // A see-through piece does not take the click. It is drawn that way to say the square behind it
   // is reachable, and handing the click on is the other half of saying so -- tested against the
   // piece rather than the square, so the slab it stands on is still its own thing to click.
   if (square >= 0 && pieces[square] == picked && hidden[square] >= 0)
     square = hidden[square];
+  if (Choose(square))
+    return;
+  // Nothing on the board answers this press, so the camera takes it -- and the selection stays put.
+  // Turning the board to look at a move from another angle is not a change of mind about the piece,
+  // and the coloured squares are most of what there is to look at while turning it.
+  BeginOrbit();
+}
+auto GameManager::Choose(const int square) -> bool {
   if (playable && square >= 0) {
     if (selected >= 0)
       if (const auto move = board.Legal(selected, square); move) {
@@ -929,35 +1056,37 @@ auto GameManager::OnPress() -> void {
         PushMove(std::move(text));
         UpdateTitle();
         Select(-1);
-        return;
+        return true;
       }
     // Not a move, so it is a new selection if it is one of this side's pieces. Selecting only those
     // is what keeps a player from dragging their opponent's pieces about.
     const auto piece = board.Get(square);
     if (piece.Occupied() && piece.color == board.ToMove()) {
       Select(square);
-      return;
+      return true;
     }
   }
-  // Nothing on the board answers this press, so the camera takes it -- and the selection stays put.
-  // Turning the board to look at a move from another angle is not a change of mind about the piece,
-  // and the coloured squares are most of what there is to look at while turning it.
-  BeginOrbit();
+  return false;
 }
-auto GameManager::BeginOrbit() -> void {
+auto GameManager::ReadOrbit() -> bool {
   auto *app = GetApp();
   const auto *camera = app ? app->GetCamera() : nullptr;
   if (!camera)
-    return;
+    return false;
   const auto offset = camera->transform.position - ORBIT_CENTER;
   orbitDistance = glm::length(offset);
   // A camera sitting on the point it turns about has no angles to take, and nothing sensible to do
   // with a drag either.
   if (orbitDistance <= .0f)
-    return;
+    return false;
   orbitPitch = std::asin(std::clamp(offset.y / orbitDistance, -1.f, 1.f));
   orbitYaw = std::atan2(offset.x, offset.z);
-  orbitLast = app->GetMousePosition();
+  return true;
+}
+auto GameManager::BeginOrbit() -> void {
+  if (!ReadOrbit())
+    return;
+  orbitLast = GetApp()->GetMousePosition();
   orbiting = true;
 }
 auto GameManager::Restart() -> void {
