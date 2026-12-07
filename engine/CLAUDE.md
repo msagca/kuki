@@ -48,6 +48,11 @@ never saved into it; a goal's `target` is saved as an entity index and resolved 
   each is timed alone at the cost of the overlap, and every reader says which kind it shows
   (`GpuTimings::IsSerialized`).
 
+A screenshot (`Renderer::RequestScreenshot`) is copied into a readback buffer of its own -- in the
+`Overlay` pass before the text for the picture alone, else from the final target in
+`PresentTarget` -- mapped once its frame's slot comes round, and composed and written on a worker
+(`WriteScreenshot`); `--capture` is one too.
+
 A disabled pass runs a bypass instead of leaving the graph, so nothing reads a stale image. Before
 the scene pass, `AmbientOcclusion` finds the creases in the depth prepass, and the scene pass
 scales its indirect light by it. After the scene pass: `Ink` (the resolve, then the lines),

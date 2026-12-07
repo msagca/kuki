@@ -32,10 +32,10 @@
 #include <random>
 #include <scene.hpp>
 #include <screen_effects.hpp>
+#include <screenshot.hpp>
 #include <skeleton.hpp>
 #include <skybox_handle.hpp>
 #include <spdlog/spdlog.h>
-#include <stb_image_write.h>
 #include <string>
 #include <stylization.hpp>
 #include <texture.hpp>
@@ -3542,7 +3542,7 @@ auto DXRenderer::GetCapabilities() const -> RendererCapabilities {
   // The debug views are not conditional on the same thing. They are branches in `scene.hlsl`, which
   // compiles and runs whatever the hardware can trace, and a field that never filled is worth
   // looking at through them more than a full one is.
-  return {.probeVolume = traces, .lightingDebugViews = true, .proceduralSky = true, .volumetrics = true, .particles = true, .stylization = true, .wind = true, .ambientOcclusion = true, .depthOfField = true, .gpuTimings = context != nullptr};
+  return {.probeVolume = traces, .lightingDebugViews = true, .proceduralSky = true, .volumetrics = true, .particles = true, .stylization = true, .wind = true, .ambientOcclusion = true, .depthOfField = true, .gpuTimings = context != nullptr, .screenshots = context != nullptr};
 }
 auto DXRenderer::EnsureTimestamps() -> bool {
   if (timestampHeap && timestampReadback)
@@ -4136,6 +4136,11 @@ auto DXRenderer::ApplyOverlay(std::span<std::string> inputs, std::span<std::stri
   // graph has it. Every early return below is a frame with no text on it rather than a frame with
   // nothing on it.
   BlitOrResolve(inputs, outputs);
+  // The picture alone, for a screenshot that keeps no text: the frame as it stands before any is
+  // laid over it, which is here, the overlay drawing in place.
+  if (screenshotState == ScreenshotState::Requested && screenshotBeforeOverlay && !outputs.empty())
+    if (const auto it = nameToTarget.find(outputs[0]); it != nameToTarget.end())
+      CopyScreenshot(it->second);
   auto &overlay = app.GetOverlay();
   auto context = GetContext();
   if (overlay.IsEmpty() || !context || outputs.empty())
@@ -4608,6 +4613,9 @@ auto DXRenderer::PresentTarget(const std::string &name) -> void {
   // rather than as a request that could not be served.
   if (!source.resource || source.desc.samples > 1 || source.srvIndex == DXDescriptorHeap::InvalidIndex)
     return;
+  // The frame as shown, overlay and all, for a screenshot that keeps it -- or that asked for the
+  // picture alone and found no overlay pass to take it from.
+  CopyScreenshot(source);
   const auto pipeline = pipelines.GetPostPipeline(context->GetDevice(), context->GetBackBufferFormat(), "PSCopy");
   if (!pipeline || !*pipeline)
     return;
@@ -4671,33 +4679,79 @@ auto DXRenderer::ReleaseAllTargets() -> void {
   nameToTarget.clear();
   nameToId.clear();
 }
-namespace {
-/// @brief Every half float's value as a byte, clamped to the picture's 0 to 1.
-///
-/// Worked out once rather than per channel, since there are only 65536 halves and a frame has
-/// millions of channels: unpacked one at a time, a 2560x1440 frame took over a second to read in a
-/// Debug build, which made a recording of a few seconds take minutes.
-auto HalfToByte() -> const std::array<uint8_t, 65536> & {
-  static const auto table = [] {
-    std::array<uint8_t, 65536> bytes{};
-    for (size_t half = 0; half < bytes.size(); ++half) {
-      const auto value = glm::unpackHalf1x16(static_cast<uint16_t>(half));
-      // A NaN compares false both ways and would clamp to whatever the order of the tests made it;
-      // black is what the display shows for one.
-      bytes[half] = value == value ? static_cast<uint8_t>(std::clamp(value, .0f, 1.f) * 255.f + .5f) : 0;
-    }
-    return bytes;
-  }();
-  return table;
-}
-} // namespace
-auto DXRenderer::CaptureTarget(const std::string &name, const std::filesystem::path &path) -> bool {
-  std::vector<uint8_t> pixels;
-  int width{};
-  int height{};
-  if (!ReadTarget(name, pixels, width, height))
+auto DXRenderer::RequestScreenshot(const bool beforeOverlay) -> bool {
+  if (screenshotState != ScreenshotState::None || !GetContext())
     return false;
-  return stbi_write_png(path.string().c_str(), width, height, 4, pixels.data(), width * 4) != 0;
+  screenshotState = ScreenshotState::Requested;
+  screenshotBeforeOverlay = beforeOverlay;
+  return true;
+}
+auto DXRenderer::CopyScreenshot(DXRenderTarget &source) -> void {
+  auto *context = GetContext();
+  auto *commandList = context ? context->GetCommandList() : nullptr;
+  auto *device = context ? context->GetDevice() : nullptr;
+  if (screenshotState != ScreenshotState::Requested || !commandList || !device || !source.resource || source.desc.samples > 1)
+    return;
+  // Asked for and not to be had: given up rather than kept waiting, so the next press can try.
+  screenshotState = ScreenshotState::None;
+  const auto description = source.resource->GetDesc();
+  screenshotHalf = description.Format == DXGI_FORMAT_R16G16B16A16_FLOAT;
+  if (!screenshotHalf && description.Format != DXGI_FORMAT_R8G8B8A8_UNORM && description.Format != DXGI_FORMAT_R8G8B8A8_UNORM_SRGB)
+    return;
+  UINT rows{};
+  UINT64 rowBytes{};
+  UINT64 total{};
+  device->GetCopyableFootprints(&description, 0, 1, 0, &screenshotFootprint, &rows, &rowBytes, &total);
+  if (!screenshotBuffer || screenshotBufferSize < total) {
+    // Nothing can still be copying into the old one: a copy is asked for only once the last is
+    // released.
+    screenshotBuffer.Reset();
+    screenshotBufferSize = 0;
+    const CD3DX12_HEAP_PROPERTIES heap(D3D12_HEAP_TYPE_READBACK);
+    const auto bufferDescription = CD3DX12_RESOURCE_DESC::Buffer(total);
+    if (DXFailed(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &bufferDescription, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&screenshotBuffer)), "CreateCommittedResource for a screenshot"))
+      return;
+    screenshotBufferSize = total;
+  }
+  Transition(source, D3D12_RESOURCE_STATE_COPY_SOURCE);
+  const CD3DX12_TEXTURE_COPY_LOCATION destination(screenshotBuffer.Get(), screenshotFootprint);
+  const CD3DX12_TEXTURE_COPY_LOCATION from(source.resource.Get(), 0);
+  commandList->CopyTextureRegion(&destination, 0, 0, 0, &from, nullptr);
+  screenshotState = ScreenshotState::Copied;
+  screenshotSlot = context->GetFrameIndex() % DX_FRAME_COUNT;
+  screenshotWait = DX_FRAME_COUNT;
+}
+auto DXRenderer::GetScreenshot() -> std::optional<ScreenshotPixels> {
+  auto *context = GetContext();
+  if (!context || !screenshotBuffer)
+    return std::nullopt;
+  if (screenshotState == ScreenshotState::Copied) {
+    // Called once a frame: the copy's frame is done once its slot has come round again, since
+    // `BeginFrame` waited on that slot's fence before this frame was recorded.
+    if (screenshotWait > 0)
+      --screenshotWait;
+    if (screenshotWait > 0 || context->GetFrameIndex() % DX_FRAME_COUNT != screenshotSlot)
+      return std::nullopt;
+    void *mapped{};
+    const CD3DX12_RANGE readRange(0, static_cast<SIZE_T>(screenshotBufferSize));
+    if (DXFailed(screenshotBuffer->Map(0, &readRange, &mapped), "Map a screenshot")) {
+      screenshotState = ScreenshotState::None;
+      return std::nullopt;
+    }
+    screenshotData = static_cast<const uint8_t *>(mapped) + screenshotFootprint.Offset;
+    screenshotState = ScreenshotState::Mapped;
+  }
+  if (screenshotState != ScreenshotState::Mapped)
+    return std::nullopt;
+  return ScreenshotPixels{.data = screenshotData, .rowPitch = screenshotFootprint.Footprint.RowPitch, .width = static_cast<int>(screenshotFootprint.Footprint.Width), .height = static_cast<int>(screenshotFootprint.Footprint.Height), .half = screenshotHalf};
+}
+auto DXRenderer::ReleaseScreenshot() -> void {
+  if (screenshotState == ScreenshotState::Mapped && screenshotBuffer) {
+    const CD3DX12_RANGE writeRange(0, 0);
+    screenshotBuffer->Unmap(0, &writeRange);
+  }
+  screenshotData = nullptr;
+  screenshotState = ScreenshotState::None;
 }
 auto DXRenderer::ReadTarget(const std::string &name, std::vector<uint8_t> &pixels, int &width, int &height) -> bool {
   auto *context = GetContext();

@@ -7,6 +7,9 @@
 #include <desktop_size.hpp>
 #include <filesystem>
 #include <fog_quality.hpp>
+#include <future>
+#include <glm/ext/vector_float2.hpp>
+#include <glm/ext/vector_int2.hpp>
 #include <gpu_timings.hpp>
 #include <indirect_lighting.hpp>
 #include <kuki_engine_export.h>
@@ -20,6 +23,7 @@
 #include <render_pass.hpp>
 #include <renderer.hpp>
 #include <rendering_api.hpp>
+#include <screenshot_content.hpp>
 #include <shader_asset.hpp>
 #include <system.hpp>
 #include <target_description.hpp>
@@ -121,6 +125,17 @@ public:
   /// the passes run one at a time and each pass's time is its own (`Renderer::SetSerializedPassTiming`).
   /// `--serial-passes` does the same for a run with nobody at the screen.
   auto SetTimingsShown(const bool) -> void;
+  /// @brief The binding that takes a screenshot, F12 unless rebound: registered by the engine for
+  /// every game, after the settings menu's, and read here, so a game does nothing for it.
+  ///
+  /// The frame it is pressed in is copied on the GPU and read back once drawn, a few frames later,
+  /// and written as a PNG on a worker (`ScreenshotPath`), so the frame that takes it does not wait.
+  /// A brief notice in the corner says it was saved, and is never in a screenshot itself. A press
+  /// while one is still being written is not taken.
+  static constexpr const char *SCREENSHOT_BINDING = "Screenshot";
+  /// @brief What a screenshot keeps besides the picture, from the settings menu. See
+  /// `ScreenshotContent`.
+  auto SetScreenshotContent(const ScreenshotContent) -> void;
   auto SetRenderer(const RenderingAPI = RenderingAPI::DirectX) -> void;
   /// @brief Requests a render resolution, reallocating only once the request stops moving.
   ///
@@ -159,10 +174,32 @@ private:
   int pendingWidth{};
   int pendingHeight{};
   bool hasPending{};
-  /// @brief Where `--capture` wants the frame saved, and the frame it wants; empty when it was not given.
+  /// @brief Where `--capture` wants the frame saved, the frame it wants, and what it keeps
+  /// (`CAPTURE_UI_FLAG`); empty when it was not given. Taken as a screenshot is, and the run ends
+  /// once it is written.
   std::filesystem::path capturePath;
   size_t captureFrame{300};
   size_t capturedFrames{};
+  ScreenshotContent captureContent{ScreenshotContent::Interface};
+  bool captureTaken{};
+  bool captureSaved{};
+  /// @brief The screenshot on its way: asked of the renderer, read back, written on a worker. One at
+  /// a time; the pointer is where it was in the window when it was asked for, and whether it was
+  /// shown, and is drawn into the copy once its size is known.
+  ScreenshotContent screenshotContent{ScreenshotContent::Interface};
+  bool screenshotPending{};
+  bool screenshotIsCapture{};
+  size_t screenshotFrames{};
+  std::filesystem::path screenshotPath;
+  std::optional<glm::vec2> screenshotPointer;
+  glm::ivec2 screenshotWindow{};
+  std::future<bool> screenshotWrite;
+  /// @brief How long the notice that a screenshot was saved has left, in seconds.
+  float screenshotNotice{};
+  /// @brief Asks the renderer for this frame, to be written to `path`.
+  auto TakeScreenshot(const ScreenshotContent, std::filesystem::path path, const bool capture) -> bool;
+  /// @brief Hands a read-back frame to a worker, and once it is written lets it go and says so.
+  auto AdvanceScreenshot() -> void;
   /// @brief Where `--record` wants the video, how many frames it wants, and the encoder they are
   /// piped to once the first is drawn, which is when the picture's size is known. The pixels are
   /// kept between frames so that reading one back allocates only when the size changes.

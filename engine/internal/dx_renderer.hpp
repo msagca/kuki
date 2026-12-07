@@ -237,7 +237,9 @@ public:
   /// would reallocate every target on every frame. `CreateTarget` already no-ops when a target
   /// exists with a matching description, so leaving them alone is both correct and free.
   auto PresentTarget(const std::string &) -> void override;
-  auto CaptureTarget(const std::string &, const std::filesystem::path &) -> bool override;
+  auto RequestScreenshot(const bool) -> bool override;
+  auto GetScreenshot() -> std::optional<ScreenshotPixels> override;
+  auto ReleaseScreenshot() -> void override;
   auto ReadTarget(const std::string &, std::vector<uint8_t> &, int &, int &) -> bool override;
   auto Reset() -> void override;
   /// @brief Bytes of upload staging allowed in flight before the upload path stops and waits.
@@ -571,6 +573,28 @@ private:
   /// does not make a committed resource every frame; grown, never shrunk, as a larger target asks.
   ComPtr<ID3D12Resource> targetReadbackBuffer;
   UINT64 targetReadbackSize{};
+  /// @brief A screenshot on its way back: asked for, copied into its own readback buffer by the
+  /// frame that asked (`CopyScreenshot`), mapped once that frame's slot comes round again -- when
+  /// `BeginFrame` has waited on its fence, so nothing waits here -- and held mapped while it is
+  /// written on a worker, until `ReleaseScreenshot`. Its own buffer rather than the recorder's, which
+  /// is read and overwritten within a frame.
+  enum class ScreenshotState : uint8_t {
+    None,
+    Requested,
+    Copied,
+    Mapped
+  };
+  ScreenshotState screenshotState{ScreenshotState::None};
+  bool screenshotBeforeOverlay{};
+  ComPtr<ID3D12Resource> screenshotBuffer;
+  UINT64 screenshotBufferSize{};
+  D3D12_PLACED_SUBRESOURCE_FOOTPRINT screenshotFootprint{};
+  bool screenshotHalf{};
+  uint64_t screenshotSlot{};
+  uint32_t screenshotWait{};
+  const uint8_t *screenshotData{};
+  /// @brief Records the copy of a target into the screenshot's buffer, if one is asked for.
+  auto CopyScreenshot(DXRenderTarget &) -> void;
   EntityID nextTargetId{1};
   /// @brief Staging buffers whose copies are recorded into the open command list but not yet run.
   std::vector<ComPtr<ID3D12Resource>> pendingStaging;

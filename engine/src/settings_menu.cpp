@@ -252,6 +252,7 @@ auto SettingsMenu::ApplyGraphics() -> void {
     rendering->SetPassEnabled(RenderPass::PlanarReflection, graphics.reflections);
     rendering->SetLightingQuality(graphics.lighting);
     rendering->SetTimingsShown(graphics.showTimings);
+    rendering->SetScreenshotContent(graphics.screenshot);
     if (rendering->GetCapabilities().volumetrics) {
       rendering->SetPassEnabled(RenderPass::VolumetricFog, graphics.volumetrics);
       rendering->SetPassEnabled(RenderPass::VolumetricScatter, graphics.volumetrics);
@@ -290,6 +291,7 @@ auto SettingsMenu::SaveGraphics() const -> void {
   config.lighting = graphics.lighting;
   config.showFrameRate = graphics.showFrameRate;
   config.showTimings = graphics.showTimings;
+  config.screenshot = graphics.screenshot;
   config.Save();
 }
 auto SettingsMenu::AddGraphicsEntries() -> void {
@@ -347,6 +349,13 @@ auto SettingsMenu::AddGraphicsEntries() -> void {
     if (auto *rendering = app.GetRenderingSystem(); rendering)
       rendering->SetTimingsShown(graphics.showTimings);
     SaveGraphics(); });
+  // What the screenshot binding keeps. Here rather than on the controls page, beside the binding,
+  // because it is how this machine's pictures are made, kept in `EngineConfig` like the rest.
+  if (capabilities.screenshots)
+    AddChoice(SettingsPage::Graphics, "Screenshots", {{"Picture alone"}, {"With the UI"}, {"With the UI and pointer"}}, [this] { return static_cast<size_t>(graphics.screenshot); }, [this](const size_t index) {
+      graphics.screenshot = static_cast<ScreenshotContent>(std::min<size_t>(index, 2));
+      ApplyGraphics();
+      SaveGraphics(); });
 }
 auto SettingsMenu::DrawTimings(const float deltaTime, const float unit) -> void {
   const auto &profiler = Profiler::Get();

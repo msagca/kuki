@@ -95,5 +95,11 @@ struct RendererCapabilities {
   /// Without it the Timings readout and the `--stress` report give the CPU's times alone, rather
   /// than a column of noughts that reads as passes costing nothing.
   bool gpuTimings{};
+  /// @brief Whether the backend reads a frame back for a screenshot without waiting for it. See
+  /// `Renderer::RequestScreenshot`.
+  ///
+  /// Gates the binding's work and the setting for what a screenshot keeps; without it `--capture`
+  /// says it cannot save a frame.
+  bool screenshots{};
 };
 } // namespace kuki

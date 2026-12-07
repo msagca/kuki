@@ -73,6 +73,10 @@ inline constexpr Flag HELP_FLAG{"--help", FlagKind::Switch, "", "list these and 
 /// @brief Saves one finished frame as a picture and closes, for a look at what a build draws without
 /// anyone at the screen: a check run from a script, or a picture for a change's description.
 inline constexpr Flag CAPTURE_FLAG{"--capture", FlagKind::Value, "<file.png>", "save the frame drawn after --capture-frame frames to this picture and quit (Direct3D 12)"};
+/// @brief What `--capture` keeps besides the picture, as a screenshot would: `none` for the frame
+/// before the overlay, `overlay` (the default) for the frame as shown, `pointer` for that with the
+/// pointer drawn in. See `ScreenshotContent`.
+inline constexpr Flag CAPTURE_UI_FLAG{"--capture-ui", FlagKind::Value, "<none|overlay|pointer>", "what --capture keeps besides the picture: none, the overlay (the default), or the overlay and the pointer"};
 inline constexpr Flag CAPTURE_FRAME_FLAG{"--capture-frame", FlagKind::Value, "<count>", "how many frames to draw before --capture takes one (300)"};
 /// @brief Saves a run as a video and closes: what `CAPTURE_FLAG` is for an effect that lives in
 /// motion. Each frame is piped to an `ffmpeg` found on the `PATH`, and the clock steps exactly one
@@ -87,7 +91,7 @@ inline constexpr Flag SETTINGS_FLAG{"--settings", FlagKind::Value, "<page>", "st
 /// work of its neighbours. The frame takes longer for it, so a stress run's budget is judged on a
 /// slower frame than a player gets.
 inline constexpr Flag SERIAL_PASSES_FLAG{"--serial-passes", FlagKind::Switch, "", "run the render passes one at a time, so each pass's GPU time is its own (slower)"};
-inline constexpr std::array ENGINE_FLAGS{HELP_FLAG, CAPTURE_FLAG, CAPTURE_FRAME_FLAG, RECORD_FLAG, RECORD_FRAMES_FLAG, SETTINGS_FLAG, SERIAL_PASSES_FLAG};
+inline constexpr std::array ENGINE_FLAGS{HELP_FLAG, CAPTURE_FLAG, CAPTURE_FRAME_FLAG, CAPTURE_UI_FLAG, RECORD_FLAG, RECORD_FRAMES_FLAG, SETTINGS_FLAG, SERIAL_PASSES_FLAG};
 /// @brief Whether a flag was given.
 KUKI_ENGINE_API auto HasFlag(const std::span<const std::string>, const Flag &) -> bool;
 /// @brief What follows a flag, if it was given with something after it.
