@@ -15,7 +15,7 @@ description: Checklist for adding a render pass to Kuki's render graph -- the en
 5. Each backend: `DXRenderer` (`dx_*.cpp`) is the only one now. A backend with no such path
    implements it as `BypassCopy(inputs, outputs)`, which is the honest one-liner.
 6. `RenderingSystem::Start` (`engine/src/rendering_system.cpp`) -- a `BeginPass`/`AddInput`/
-   `AddOutput` block, placed in the chain where it belongs (the root `CLAUDE.md` lists the chain
+   `AddOutput` block, placed in the chain where it belongs (`engine/CLAUDE.md` lists the chain
    after the scene pass).
 7. If only one backend implements it, a flag in `RendererCapabilities`, set by that backend's
    `GetCapabilities()`, so the settings menu hides entries that would reach nothing.

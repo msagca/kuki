@@ -4,6 +4,14 @@ What the root `CLAUDE.md` leaves out because only work inside the engine, or dee
 parts, needs it. The rules, the ECS and what a game calls are there; shaders are in
 `src/shader/CLAUDE.md`.
 
+## The scene
+
+`Application` owns the one `Scene` (`internal/scene.hpp`), made with the world's archetypes before
+anything is built. `Scene` is only what it adds to its `EntityManager` -- the active camera and the
+rigs -- and every entity operation is the manager's, through `scene->Entities()`, under the
+manager's names. Something a game needs goes on `Application`; something only the engine needs goes
+on `ApplicationInternal`.
+
 ## Animation
 
 An `Animator` is plain data. Its states are an `AnimatorController` asset it names by id, shared by
