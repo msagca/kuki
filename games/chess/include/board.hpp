@@ -76,6 +76,13 @@ public:
   auto LegalMoves(const int) const -> std::vector<Move>;
   /// @brief The legal move between two squares, if there is one.
   auto Legal(const int, const int) const -> std::optional<Move>;
+  /// @brief The one legal move that fits what is known of it, if exactly one does.
+  ///
+  /// What a move typed short leaves out is worked out from what it gives, as notation does when
+  /// `Nf3` is enough because one knight alone can reach f3: `from` is the square moved from, and the
+  /// destination's file and rank are `file` and `rank`, each -1 where it was left out. Nothing when
+  /// no legal move fits or more than one does: a guess between two moves is not the player's.
+  auto Only(const int from, const int file, const int rank) const -> std::optional<Move>;
   auto Apply(const Move &) -> void;
   auto InCheck(const PieceColor) const -> bool;
   static auto FileOf(const int square) -> int {
