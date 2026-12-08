@@ -9,6 +9,7 @@
 #include <engine_archetypes.hpp>
 #include <entity_manager.hpp>
 #include <font.hpp>
+#include <format>
 #include <game_builder.hpp>
 #include <game_manager.hpp>
 #include <glm/common.hpp>
@@ -355,8 +356,16 @@ auto GameManager::Begin(Application &application) -> void {
   app->RegisterBinding(CURSOR_RIGHT_BINDING, Key::Right, "Move the cursor right");
   app->RegisterBinding(CHOOSE_BINDING, Key::Space, Key::Enter, "Pick up the piece under the cursor, or move to it");
   app->RegisterBinding(CANCEL_BINDING, Key::Backspace, "Put the piece back");
-  app->RegisterBinding(TURN_LEFT_BINDING, Key::Q, "Turn the board left");
-  app->RegisterBinding(TURN_RIGHT_BINDING, Key::E, "Turn the board right");
+  // A square typed as it is written, `a4`: the letters a to h and the digits 1 to 8 are the board's,
+  // so nothing else here is on them, and the board turns on the keys marked < and >.
+  for (auto i = 0; i < Board::Size; ++i) {
+    const auto file = static_cast<char>('a' + i);
+    app->RegisterBinding(FILE_BINDINGS[i], static_cast<Key>(std::to_underlying(Key::A) + i), std::format("Type file {}", file));
+  }
+  for (auto i = 0; i < Board::Size; ++i)
+    app->RegisterBinding(RANK_BINDINGS[i], static_cast<Key>(std::to_underlying(Key::Digit1) + i), std::format("Type rank {}", i + 1));
+  app->RegisterBinding(TURN_LEFT_BINDING, Key::Comma, "Turn the board left");
+  app->RegisterBinding(TURN_RIGHT_BINDING, Key::Period, "Turn the board right");
   app->RegisterBinding(RAISE_BINDING, Key::Z, "Look from higher");
   app->RegisterBinding(LOWER_BINDING, Key::X, "Look from lower");
   app->RegisterBinding(RESTART_BINDING, Key::R, "New game");
@@ -365,7 +374,7 @@ auto GameManager::Begin(Application &application) -> void {
   if (auto *chess = dynamic_cast<Chess *>(app))
     chess->GetSystem<OrbitCameraSystem>()->Configure({.centre = ORBIT_CENTER}, {.turnLeft = TURN_LEFT_BINDING, .turnRight = TURN_RIGHT_BINDING, .raise = RAISE_BINDING, .lower = LOWER_BINDING});
   AddSettings(application);
-  spdlog::info("[Chess] Click a piece to select it, then a green square to move it; red marks a piece it can take; drag anywhere else to turn the board. Or step the cursor with the arrows and press Space");
+  spdlog::info("[Chess] Click a piece to select it, then a green square to move it; red marks a piece it can take; drag anywhere else to turn the board. Or step the cursor with the arrows and press Space, or type a move as its squares, such as e2e4, or as e4 alone when one piece alone can go there");
 }
 auto GameManager::AddSettings(Application &application) -> void {
   auto &menu = application.GetSettingsMenu();
@@ -529,8 +538,10 @@ auto GameManager::UpdateClock(Application &application) -> void {
 auto GameManager::ReadKeys(Application &application) -> void {
   // A click puts the cursor away: the pointer is pointing, and a frame left on another square would
   // say two things at once.
+  // A file typed before it is forgotten with the cursor that showed it.
   if (application.IsMousePressed(MouseButton::Left) && cursorShown) {
     cursorShown = false;
+    fileTyped = false;
     PlaceCursor();
   }
   // Up is away from the camera, whichever side of the board it is on: the board axis nearest the
@@ -562,18 +573,66 @@ auto GameManager::ReadKeys(Application &application) -> void {
       moved = true;
     }
   const auto choose = application.IsBindingPressed(CHOOSE_BINDING);
+  const auto cancel = application.IsBindingPressed(CANCEL_BINDING);
+  // A half-typed square is the board's keys' alone: any other of them starts over, and so does the
+  // settings menu, so a player coming back from it is not met by the file they typed before it.
+  if (moved || choose || cancel || application.GetSettingsMenu().IsOpen())
+    fileTyped = false;
   if (moved || choose) {
     const auto file = std::clamp(Board::FileOf(cursor) + step.first, 0, Board::Size - 1);
     const auto rank = std::clamp(Board::RankOf(cursor) + step.second, 0, Board::Size - 1);
     const auto acting = choose && cursorShown;
-    cursor = rank * Board::Size + file;
-    cursorShown = true;
-    PlaceCursor();
+    MoveCursor(Board::SquareOf(file, rank));
     if (acting)
       Choose(cursor);
   }
-  if (application.IsBindingPressed(CANCEL_BINDING) && selected >= 0)
+  // The file goes to the cursor at once, which is what shows it typed; the rank after it completes
+  // the square and acts on it.
+  for (auto file = 0; file < Board::Size; ++file)
+    if (application.IsBindingPressed(FILE_BINDINGS[file])) {
+      MoveCursor(Board::SquareOf(file, Board::RankOf(cursor)));
+      fileTyped = true;
+    }
+  for (auto rank = 0; rank < Board::Size; ++rank)
+    if (application.IsBindingPressed(RANK_BINDINGS[rank])) {
+      const auto named = std::exchange(fileTyped, false);
+      MoveCursor(Board::SquareOf(Board::FileOf(cursor), rank));
+      if (!playable)
+        continue;
+      // What a move typed short leaves out is filled in when one legal move alone fits the rest,
+      // as `Nf3` is read when one knight alone can reach f3. Only the source or the destination's
+      // file is ever left out. Never the rank: a file always begins a square, so one acting alone
+      // would take a player typing `b1` to pick up another piece and make a move to b6 instead.
+      if (named) {
+        // Acting at once, unlike the arrows' first press: a typed square is one the player has
+        // named, not one they have yet to see. Their own piece is picked up and a move made, as a
+        // click there does. With nothing in hand, a square that is neither is a move named by its
+        // destination alone, `e4`. With a piece in hand it is a wrong move, which puts the piece
+        // back, where a click there would turn the camera and keep it: the next starts afresh.
+        if (Choose(cursor))
+          continue;
+        if (selected >= 0)
+          Select(-1);
+        else if (const auto move = board.Only(-1, Board::FileOf(cursor), rank); move) {
+          MoveCursor(move->to);
+          Play(*move);
+        }
+      } else if (selected >= 0) {
+        // A rank with a piece in hand and no file before it: the one move of the piece's to that
+        // rank, if it has one. Otherwise only the cursor moves, as it always did.
+        if (const auto move = board.Only(selected, -1, rank); move) {
+          MoveCursor(move->to);
+          Play(*move);
+        }
+      }
+    }
+  if (cancel && selected >= 0)
     Select(-1);
+}
+auto GameManager::MoveCursor(const int square) -> void {
+  cursor = square;
+  cursorShown = true;
+  PlaceCursor();
 }
 auto GameManager::PlaceCursor() -> void {
   auto *app = GetApp();
@@ -967,47 +1026,49 @@ auto GameManager::OnPress() -> void {
   if (auto *chess = dynamic_cast<Chess *>(app))
     chess->GetSystem<OrbitCameraSystem>()->BeginDrag();
 }
+auto GameManager::Play(const Move &move) -> void {
+  // Read before the move, since applying it is what changes whose turn it is. The increment goes to
+  // the side that has just moved, which is how an increment works: it pays for the move that was
+  // made rather than for the one about to be.
+  const auto mover = SideIndex(board.ToMove());
+  // Written before the move is made, which is when the position can still say what else was legal.
+  // See `Notation`.
+  auto text = Notation(board, move);
+  // Likewise: once the move is made the piece it took is no longer there to be asked how tall it
+  // was. It is cut where it stood -- which for en passant is not the square the move ends on.
+  const auto taken = move.captured;
+  const auto takenPiece = taken >= 0 ? board.Get(taken) : Piece{};
+  board.Apply(move);
+  if (taken >= 0) {
+    Dissolve(taken, takenPiece);
+    Slash(SquareCenter(taken), ShapeOf(takenPiece.type).height);
+    // Kept off the square until the grains have left it -- unless the piece taken was not on it,
+    // which is en passant, and then there is nothing there to wait for.
+    if (taken == move.to) {
+      arriveFrom = move.from;
+      arriveTo = move.to;
+      arriveLeft = ARRIVE_DELAY;
+    }
+  }
+  clocks[mover] += IncrementSeconds();
+  // First, because everything below reads what it works out: the check mark on the notation, the
+  // king's colour when `Select` redraws, and whether the game is still playable.
+  UpdateStanding();
+  if (state == GameState::Checkmate)
+    text += '#';
+  else if (state == GameState::Check)
+    text += '+';
+  // Then recorded, and only then written up -- the title shows the move that was just made, so it
+  // cannot be built before the move reaches the list.
+  PushMove(std::move(text));
+  UpdateTitle();
+  Select(-1);
+}
 auto GameManager::Choose(const int square) -> bool {
   if (playable && square >= 0) {
     if (selected >= 0)
       if (const auto move = board.Legal(selected, square); move) {
-        // Read before the move, since applying it is what changes whose turn it is. The increment
-        // goes to the side that has just moved, which is how an increment works: it pays for the
-        // move that was made rather than for the one about to be.
-        const auto mover = SideIndex(board.ToMove());
-        // Written before the move is made, which is when the position can still say what else was
-        // legal. See `Notation`.
-        auto text = Notation(board, *move);
-        // Likewise: once the move is made the piece it took is no longer there to be asked how
-        // tall it was. It is cut where it stood -- which for en passant is not the square the move
-        // ends on.
-        const auto taken = move->captured;
-        const auto takenPiece = taken >= 0 ? board.Get(taken) : Piece{};
-        board.Apply(*move);
-        if (taken >= 0) {
-          Dissolve(taken, takenPiece);
-          Slash(SquareCenter(taken), ShapeOf(takenPiece.type).height);
-          // Kept off the square until the grains have left it -- unless the piece taken was not on
-          // it, which is en passant, and then there is nothing there to wait for.
-          if (taken == move->to) {
-            arriveFrom = move->from;
-            arriveTo = move->to;
-            arriveLeft = ARRIVE_DELAY;
-          }
-        }
-        clocks[mover] += IncrementSeconds();
-        // First, because everything below reads what it works out: the check mark on the notation,
-        // the king's colour when `Select` redraws, and whether the game is still playable.
-        UpdateStanding();
-        if (state == GameState::Checkmate)
-          text += '#';
-        else if (state == GameState::Check)
-          text += '+';
-        // Then recorded, and only then written up -- the title shows the move that was just made,
-        // so it cannot be built before the move reaches the list.
-        PushMove(std::move(text));
-        UpdateTitle();
-        Select(-1);
+        Play(*move);
         return true;
       }
     // Not a move, so it is a new selection if it is one of this side's pieces. Selecting only those
