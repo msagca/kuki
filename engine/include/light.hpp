@@ -45,5 +45,19 @@ struct Light {
   /// Nought is a point, with the fixed-width shadow. Read only by a spot light; a point light casts
   /// no shadow at all.
   float sourceRadius{.05f};
+  /// @brief A quick swing in the light, as a factor on its `diffuse` and `specular`, that the
+  /// picture shows and the probe field does not follow: a flame's flicker, a beacon's blink, a bolt
+  /// of lightning.
+  ///
+  /// The field gathers the light at `intensity`, `diffuse` and `specular` alone. Any change to those
+  /// winds back every probe in the volume, since a light reaches all of them, and a probe wound back
+  /// is traced again until it settles. The duel's lamps changed them every frame and its lightning
+  /// every few seconds, so its field never settled: 150 wind-backs in 1,080 traced frames on the
+  /// select screen, and the trace's full cost on a stage that stood still. A swing this fast is gone
+  /// before the field could follow it anyway, so the field keeps the light it swings around, and that
+  /// is what a game should leave in the three: the light's mean (a beacon lit a fifth of the time
+  /// bounces a fifth of its light), with the swing about it here. One, the default, is no swing.
+  /// The direct light, the fog and the particles shaded by the sun all take it.
+  glm::vec3 pulse{1.f};
 };
 } // namespace kuki

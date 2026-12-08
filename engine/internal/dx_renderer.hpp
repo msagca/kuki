@@ -777,7 +777,11 @@ private:
   /// shadow map is found by its index rather than by any identity of its own.
   ///
   /// The last directional light in the scene wins.
-  auto BuildFrameConstants(Scene &, const Camera &, const bool, DXFrameConstants &) const -> void;
+  ///
+  /// The second flag says whether each light's `pulse` is taken: by the scene pass, and so the fog
+  /// that shades from its constants, but not by the probe trace, which gathers the steady light and
+  /// hashes it (see `Light::pulse`).
+  auto BuildFrameConstants(Scene &, const Camera &, const bool, const bool, DXFrameConstants &) const -> void;
   /// @brief Uploads the frame constants and returns the address to bind, or zero on failure.
   auto UploadFrameConstants(const DXFrameConstants &) -> D3D12_GPU_VIRTUAL_ADDRESS;
   /// @brief Builds a material's contiguous run of texture views, filling unused slots with white.
