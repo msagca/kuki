@@ -258,6 +258,13 @@ private:
   /// act on a square the player cannot see is never made: the first press only shows it.
   int cursor{12};
   bool cursorShown{};
+  /// @brief Whether the last key was a file's, so a rank's next names a square and acts on it.
+  ///
+  /// A file and then a rank, `a4`, is a square typed: the cursor goes to it and acts there as Space
+  /// would, so `a4b6` picks up the piece on a4 and moves it to b6. The cursor is what shows a file
+  /// typed and waiting for its rank -- it has already gone to that file -- so nothing waits on a
+  /// clock and nothing is written on the screen. Any other key of the board's starts over.
+  bool fileTyped{};
   /// @brief The four thin bars framing the cursor's square, in one pool. A frame rather than a
   /// tint, because the square's own colour already says whether it can be moved to, and the
   /// cursor has to be seen on a green or red square as well as a plain one.
@@ -293,13 +300,17 @@ private:
   /// which is called at exactly the points the board changes and needs the answer anyway.
   bool playable{true};
   /// @brief The bindings, in the order the controls page lists them: the cursor, acting on its
-  /// square, putting a piece back, turning and raising the camera, and a new game.
+  /// square, putting a piece back, the files and ranks a square is typed with, turning and raising
+  /// the camera, and a new game.
   static constexpr const char *CURSOR_UP_BINDING = "Chess.CursorUp";
   static constexpr const char *CURSOR_DOWN_BINDING = "Chess.CursorDown";
   static constexpr const char *CURSOR_LEFT_BINDING = "Chess.CursorLeft";
   static constexpr const char *CURSOR_RIGHT_BINDING = "Chess.CursorRight";
   static constexpr const char *CHOOSE_BINDING = "Chess.Choose";
   static constexpr const char *CANCEL_BINDING = "Chess.Cancel";
+  /// @brief One binding a file, a to h, and one a rank, 1 to 8, on those keys unless rebound.
+  static constexpr std::array<const char *, Board::Size> FILE_BINDINGS{"Chess.FileA", "Chess.FileB", "Chess.FileC", "Chess.FileD", "Chess.FileE", "Chess.FileF", "Chess.FileG", "Chess.FileH"};
+  static constexpr std::array<const char *, Board::Size> RANK_BINDINGS{"Chess.Rank1", "Chess.Rank2", "Chess.Rank3", "Chess.Rank4", "Chess.Rank5", "Chess.Rank6", "Chess.Rank7", "Chess.Rank8"};
   static constexpr const char *TURN_LEFT_BINDING = "Chess.TurnLeft";
   static constexpr const char *TURN_RIGHT_BINDING = "Chess.TurnRight";
   static constexpr const char *RAISE_BINDING = "Chess.Raise";
@@ -368,8 +379,11 @@ private:
   /// @brief Makes the move to a square, or selects the piece on it, as a click there does.
   /// @return Whether the board had an answer; a click without one turns the camera instead.
   auto Choose(const int) -> bool;
-  /// @brief Reads the bindings: the cursor, acting on its square and putting a piece back. Turning
-  /// the camera is the engine's `OrbitCameraSystem`'s, on the bindings named here.
+  /// @brief Puts the cursor on a square and shows it there.
+  auto MoveCursor(const int) -> void;
+  /// @brief Reads the bindings: the cursor, acting on its square, putting a piece back, and a
+  /// square typed as its file and rank. Turning the camera is the engine's `OrbitCameraSystem`'s,
+  /// on the bindings named here.
   auto ReadKeys(kuki::Application &) -> void;
   /// @brief Frames the cursor's square, or takes the frame off the board when it is not shown.
   auto PlaceCursor() -> void;

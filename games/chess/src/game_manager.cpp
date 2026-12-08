@@ -9,6 +9,7 @@
 #include <engine_archetypes.hpp>
 #include <entity_manager.hpp>
 #include <font.hpp>
+#include <format>
 #include <game_builder.hpp>
 #include <game_manager.hpp>
 #include <glm/common.hpp>
@@ -355,8 +356,16 @@ auto GameManager::Begin(Application &application) -> void {
   app->RegisterBinding(CURSOR_RIGHT_BINDING, Key::Right, "Move the cursor right");
   app->RegisterBinding(CHOOSE_BINDING, Key::Space, Key::Enter, "Pick up the piece under the cursor, or move to it");
   app->RegisterBinding(CANCEL_BINDING, Key::Backspace, "Put the piece back");
-  app->RegisterBinding(TURN_LEFT_BINDING, Key::Q, "Turn the board left");
-  app->RegisterBinding(TURN_RIGHT_BINDING, Key::E, "Turn the board right");
+  // A square typed as it is written, `a4`: the letters a to h and the digits 1 to 8 are the board's,
+  // so nothing else here is on them, and the board turns on the keys marked < and >.
+  for (auto i = 0; i < Board::Size; ++i) {
+    const auto file = static_cast<char>('a' + i);
+    app->RegisterBinding(FILE_BINDINGS[i], static_cast<Key>(std::to_underlying(Key::A) + i), std::format("Type file {}", file));
+  }
+  for (auto i = 0; i < Board::Size; ++i)
+    app->RegisterBinding(RANK_BINDINGS[i], static_cast<Key>(std::to_underlying(Key::Digit1) + i), std::format("Type rank {}", i + 1));
+  app->RegisterBinding(TURN_LEFT_BINDING, Key::Comma, "Turn the board left");
+  app->RegisterBinding(TURN_RIGHT_BINDING, Key::Period, "Turn the board right");
   app->RegisterBinding(RAISE_BINDING, Key::Z, "Look from higher");
   app->RegisterBinding(LOWER_BINDING, Key::X, "Look from lower");
   app->RegisterBinding(RESTART_BINDING, Key::R, "New game");
@@ -365,7 +374,7 @@ auto GameManager::Begin(Application &application) -> void {
   if (auto *chess = dynamic_cast<Chess *>(app))
     chess->GetSystem<OrbitCameraSystem>()->Configure({.centre = ORBIT_CENTER}, {.turnLeft = TURN_LEFT_BINDING, .turnRight = TURN_RIGHT_BINDING, .raise = RAISE_BINDING, .lower = LOWER_BINDING});
   AddSettings(application);
-  spdlog::info("[Chess] Click a piece to select it, then a green square to move it; red marks a piece it can take; drag anywhere else to turn the board. Or step the cursor with the arrows and press Space");
+  spdlog::info("[Chess] Click a piece to select it, then a green square to move it; red marks a piece it can take; drag anywhere else to turn the board. Or step the cursor with the arrows and press Space, or type a move as its squares, such as e2e4");
 }
 auto GameManager::AddSettings(Application &application) -> void {
   auto &menu = application.GetSettingsMenu();
@@ -529,8 +538,10 @@ auto GameManager::UpdateClock(Application &application) -> void {
 auto GameManager::ReadKeys(Application &application) -> void {
   // A click puts the cursor away: the pointer is pointing, and a frame left on another square would
   // say two things at once.
+  // A file typed before it is forgotten with the cursor that showed it.
   if (application.IsMousePressed(MouseButton::Left) && cursorShown) {
     cursorShown = false;
+    fileTyped = false;
     PlaceCursor();
   }
   // Up is away from the camera, whichever side of the board it is on: the board axis nearest the
@@ -562,18 +573,44 @@ auto GameManager::ReadKeys(Application &application) -> void {
       moved = true;
     }
   const auto choose = application.IsBindingPressed(CHOOSE_BINDING);
+  const auto cancel = application.IsBindingPressed(CANCEL_BINDING);
+  // A half-typed square is the board's keys' alone: any other of them starts over, and so does the
+  // settings menu, so a player coming back from it is not met by the file they typed before it.
+  if (moved || choose || cancel || application.GetSettingsMenu().IsOpen())
+    fileTyped = false;
   if (moved || choose) {
     const auto file = std::clamp(Board::FileOf(cursor) + step.first, 0, Board::Size - 1);
     const auto rank = std::clamp(Board::RankOf(cursor) + step.second, 0, Board::Size - 1);
     const auto acting = choose && cursorShown;
-    cursor = rank * Board::Size + file;
-    cursorShown = true;
-    PlaceCursor();
+    MoveCursor(Board::SquareOf(file, rank));
     if (acting)
       Choose(cursor);
   }
-  if (application.IsBindingPressed(CANCEL_BINDING) && selected >= 0)
+  // The file goes to the cursor at once, which is what shows it typed; the rank after it completes
+  // the square and acts on it. A rank without a file before it moves the cursor and does no more,
+  // since a square half-named by its rank alone is not one the player has said.
+  for (auto file = 0; file < Board::Size; ++file)
+    if (application.IsBindingPressed(FILE_BINDINGS[file])) {
+      MoveCursor(Board::SquareOf(file, Board::RankOf(cursor)));
+      fileTyped = true;
+    }
+  for (auto rank = 0; rank < Board::Size; ++rank)
+    if (application.IsBindingPressed(RANK_BINDINGS[rank])) {
+      MoveCursor(Board::SquareOf(Board::FileOf(cursor), rank));
+      // Acting at once, unlike the arrows' first press: a typed square is one the player has named,
+      // not one they have yet to see. One that is neither a move nor a piece of theirs puts the piece
+      // in hand back, where a click there would turn the camera and keep it: the typed move was
+      // wrong, and the next one starts from nothing in hand.
+      if (std::exchange(fileTyped, false) && !Choose(cursor) && selected >= 0)
+        Select(-1);
+    }
+  if (cancel && selected >= 0)
     Select(-1);
+}
+auto GameManager::MoveCursor(const int square) -> void {
+  cursor = square;
+  cursorShown = true;
+  PlaceCursor();
 }
 auto GameManager::PlaceCursor() -> void {
   auto *app = GetApp();
