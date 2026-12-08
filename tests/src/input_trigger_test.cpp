@@ -24,6 +24,17 @@ TEST(InputTrigger, RefusesWhatItDidNotWrite) {
   for (const auto *text : {"", "74", "74 ", " 74 0", "74 0 1", "J 0", "74 x", "-1 0", "74 -2"})
     EXPECT_FALSE(ParseTrigger(text)) << '"' << text << '"';
 }
+// The controls page shows these: a key whose character cannot be seen is a word, and one whose
+// character can is that character.
+TEST(InputTrigger, NamesEveryKeySoItCanBeSeen) {
+  kuki::Application app;
+  const InputManager input(app);
+  EXPECT_EQ(input.GetTriggerName({GLFW_KEY_SPACE, 0}), "Space");
+  EXPECT_EQ(input.GetTriggerName({GLFW_KEY_SPACE, GLFW_MOD_SHIFT}), "Shift+Space");
+  EXPECT_EQ(input.GetTriggerName({GLFW_KEY_COMMA, 0}), ",");
+  EXPECT_EQ(input.GetTriggerName({GLFW_KEY_A, 0}), "A");
+  EXPECT_EQ(input.GetTriggerName({GLFW_KEY_ESCAPE, 0}), "Escape");
+}
 // The alternate's preference is new; the primary's is the name alone, which is what a file written
 // when a binding held one trigger has in it.
 TEST(InputBinding, SavesThePrimaryUnderTheNameAlone) {

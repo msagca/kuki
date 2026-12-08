@@ -367,7 +367,11 @@ auto InputManager::GLFWInputToIndex(int key) -> unsigned char {
   return 255;
 }
 auto InputManager::GLFWKeyToString(int key) -> std::string {
-  if (key >= GLFW_KEY_SPACE && key <= GLFW_KEY_GRAVE_ACCENT)
+  // A key is named by its own character where that can be seen, and by a word where it cannot: a
+  // space printed as itself is a blank on the controls page, which reads as no key at all.
+  if (key == GLFW_KEY_SPACE)
+    return "Space";
+  if (key > GLFW_KEY_SPACE && key <= GLFW_KEY_GRAVE_ACCENT)
     return std::string(1, static_cast<char>(key));
   if (key >= GLFW_KEY_F1 && key <= GLFW_KEY_F12)
     return "F" + std::to_string(1 + key - GLFW_KEY_F1);
