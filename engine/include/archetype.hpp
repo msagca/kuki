@@ -183,6 +183,8 @@ struct ArchetypeTable {
   PoolKey pool{};
   /// @brief The pool's bounds around each entity's origin. See `PoolSettings::bounds`.
   BoundingBox bounds{};
+  /// @brief Whether the pool is kept out of the probe field. See `PoolSettings::dynamic`.
+  bool dynamic{};
   /// @brief Raised whenever a row comes or goes, or an entity of it moves: how whoever keeps
   /// something worked out from the pool -- its bounds in the world, its ray-tracing instances --
   /// tells whether it is still current without looking at the entities.

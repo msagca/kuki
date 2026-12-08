@@ -579,8 +579,9 @@ struct DXProbeTraceConstants {
   /// anchor by the octree update, from the leaves the probe corners, so it belongs with the octree
   /// settings rather than with these -- see `DXProbeUpdateConstants`.
   float relocation[4]{};
-  /// @brief How far a probe's visibility reaches as a fraction of the volume's side, and how much
-  /// light must still be getting through an alpha-blended chain before a ray stops being followed.
+  /// @brief How far a probe's visibility reaches as a fraction of the volume's side, how much light
+  /// must still be getting through an alpha-blended chain before a ray stops being followed, and the
+  /// count of estimates past which a probe is settled and not traced (`SettledSamples`).
   float field[4]{};
   /// @brief Which probes this dispatch traces: every `schedule[0]`th slot, starting at `schedule[1]`.
   /// One and nought trace them all. See `PROBE_TRACE_BUDGET`.
