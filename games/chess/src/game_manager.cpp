@@ -346,13 +346,13 @@ auto GameManager::Begin(Application &application) -> void {
   UpdateTitle();
   Refresh();
   // Every action a binding, so the game is played from the keyboard alone and the controls page
-  // lists and moves each. The arrows step the cursor, as they would on a diagram, with WASD beside
-  // them for a hand already on the left of the keyboard; Escape is the settings menu's, which is
-  // also where quitting is, so putting a piece back is Backspace.
-  app->RegisterBinding(CURSOR_UP_BINDING, Key::Up, Key::W, "Move the cursor away");
-  app->RegisterBinding(CURSOR_DOWN_BINDING, Key::Down, Key::S, "Move the cursor nearer");
-  app->RegisterBinding(CURSOR_LEFT_BINDING, Key::Left, Key::A, "Move the cursor left");
-  app->RegisterBinding(CURSOR_RIGHT_BINDING, Key::Right, Key::D, "Move the cursor right");
+  // lists and moves each. The arrows alone step the cursor, as they would on a diagram: the letters
+  // are left to name the board's files, so a move can be typed as its squares. Escape is the
+  // settings menu's, which is also where quitting is, so putting a piece back is Backspace.
+  app->RegisterBinding(CURSOR_UP_BINDING, Key::Up, "Move the cursor away");
+  app->RegisterBinding(CURSOR_DOWN_BINDING, Key::Down, "Move the cursor nearer");
+  app->RegisterBinding(CURSOR_LEFT_BINDING, Key::Left, "Move the cursor left");
+  app->RegisterBinding(CURSOR_RIGHT_BINDING, Key::Right, "Move the cursor right");
   app->RegisterBinding(CHOOSE_BINDING, Key::Space, Key::Enter, "Pick up the piece under the cursor, or move to it");
   app->RegisterBinding(CANCEL_BINDING, Key::Backspace, "Put the piece back");
   app->RegisterBinding(TURN_LEFT_BINDING, Key::Q, "Turn the board left");
