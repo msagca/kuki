@@ -72,6 +72,8 @@ private:
   /// @brief Key the chosen board theme is kept under, by the theme's key rather than its place in
   /// the list, for the same reason the time control is kept by value.
   static constexpr const char *PREF_THEME = "board.theme";
+  /// @brief Key the typed-move readout's toggle is kept under.
+  static constexpr const char *PREF_SHOW_TYPED = "board.showTyped";
   /// @brief How many recent moves are kept for the title bar.
   ///
   /// More than will usually fit, because what fits is decided in characters by
@@ -265,6 +267,8 @@ private:
   /// typed and waiting for its rank -- it has already gone to that file -- so nothing waits on a
   /// clock and nothing is written on the screen. Any other key of the board's starts over.
   bool fileTyped{};
+  /// @brief Whether the move in progress is written in the bottom-left corner. See `DrawTyped`.
+  bool showTyped{true};
   /// @brief The four thin bars framing the cursor's square, in one pool. A frame rather than a
   /// tint, because the square's own colour already says whether it can be moved to, and the
   /// cursor has to be seen on a green or red square as well as a plain one.
@@ -383,6 +387,15 @@ private:
   auto Play(const Move &) -> void;
   /// @brief Puts the cursor on a square and shows it there.
   auto MoveCursor(const int) -> void;
+  /// @brief Writes the move in progress in the bottom-left corner, as it would be written down: the
+  /// square of the piece in hand and a dash, then the file typed after it, `e2-e`; or the file
+  /// alone, `e`, with nothing in hand. Nothing while there is no move in progress or the settings
+  /// menu is open, or with the readout turned off on the game page.
+  ///
+  /// Text over the picture, which the games' rules keep for what the world cannot say. The cursor
+  /// says where a typed file went but not that it is waiting for its rank, and a player who lost
+  /// track of what they typed makes a move they did not mean. It is a toggle, as a hint is.
+  auto DrawTyped(kuki::Application &) -> void;
   /// @brief Reads the bindings: the cursor, acting on its square, putting a piece back, and a
   /// square typed as its file and rank. Turning the camera is the engine's `OrbitCameraSystem`'s,
   /// on the bindings named here.

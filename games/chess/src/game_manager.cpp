@@ -319,6 +319,31 @@ auto GameManager::Update(const float) -> void {
     OnPress();
   ReadKeys(app);
   Frame(app);
+  DrawTyped(app);
+}
+auto GameManager::DrawTyped(Application &application) -> void {
+  if (!showTyped || !playable || application.GetSettingsMenu().IsOpen() || (selected < 0 && !fileTyped))
+    return;
+  const auto [width, height] = application.GetSurfaceSize();
+  if (height <= 0)
+    return;
+  // Short enough to stay in the string's own storage, so a frame that writes it allocates nothing.
+  std::string text;
+  if (selected >= 0) {
+    text += static_cast<char>('a' + Board::FileOf(selected));
+    text += static_cast<char>('1' + Board::RankOf(selected));
+    text += '-';
+  }
+  if (fileTyped)
+    text += static_cast<char>('a' + Board::FileOf(cursor));
+  // In the bottom-left corner, as far from either edge, and far enough in to be read without looking
+  // away from the board: hard against the corner it is out at the edge of sight. Measured against a
+  // 1080-line picture, as the engine's own corner text is, so it keeps its place and size on the
+  // screen at any resolution. Dark, as the clock's figures are: what lies behind it is the pale
+  // table, which white text vanishes into.
+  constexpr auto MARGIN = 80.f;
+  const auto unit = static_cast<float>(height) / 1080.f;
+  application.GetOverlay().DrawText(std::move(text), {MARGIN * unit, -MARGIN * unit}, 48.f * unit, {.1f, .1f, .1f, .85f}, TextAnchor::BottomLeft);
 }
 auto GameManager::Shutdown() -> void {
   End(app);
@@ -410,6 +435,9 @@ auto GameManager::AddSettings(Application &application) -> void {
     incrementOption = index;
     SaveSettings(app);
     Restart(); });
+  menu.AddToggle(SettingsPage::Game, "Show typed move", [this] { return showTyped; }, [this](const bool on) {
+    showTyped = on;
+    SaveSettings(app); });
   menu.AddAction(SettingsPage::Game, "New game", [this] { Restart(); });
 }
 auto GameManager::Frame(Application &application) -> void {
@@ -446,12 +474,14 @@ auto GameManager::LoadSettings(Application &application) -> void {
   for (size_t i = 0; i < std::size(THEMES); ++i)
     if (theme == THEMES[i].key)
       themeOption = i;
+  showTyped = preferences.GetBool(PREF_SHOW_TYPED, showTyped);
 }
 auto GameManager::SaveSettings(Application &application) -> void {
   auto &preferences = application.GetPreferences();
   preferences.Set(PREF_MINUTES, TIME_OPTIONS[timeOption]);
   preferences.Set(PREF_INCREMENT, INCREMENT_OPTIONS[incrementOption]);
   preferences.Set(PREF_THEME, std::string(THEMES[themeOption].key));
+  preferences.Set(PREF_SHOW_TYPED, showTyped);
 }
 auto GameManager::PushMove(std::string text) -> void {
   // Oldest first, so the list reads downward the way a game score does. Shifting three strings a
