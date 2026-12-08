@@ -38,6 +38,7 @@ auto ArchetypeRegistry::FindOrCreate(const ComponentMask &mask, const PoolKey &p
   table->signature = mask;
   table->pool = pool;
   table->bounds = settings.bounds.value_or(BoundingBox{});
+  table->dynamic = settings.dynamic;
   table->columnIndexById = model.columnIndexById;
   for (const auto &column : model.columns) {
     table->columns.push_back(column->CloneEmpty());

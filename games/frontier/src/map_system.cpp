@@ -249,8 +249,13 @@ auto MapSystem::Place(const std::string &mesh, const std::string &material, cons
   // map over all of it. The bounds are the pool's, so they are given when the pool is made, which
   // is the first time anything is placed with that mesh and material.
   const auto own = mesh.starts_with("map/") || mesh.starts_with("layer") || mesh == "highlight" || mesh == "path";
+  // The overlays are dynamic: the foam's alpha pulses every frame (`AmbienceSystem`), and the layers,
+  // highlight and path are rebuilt as the cursor moves. Each change wound back the probes under it
+  // -- the foam's, all along the shore, every frame -- for light a thin translucent overlay does not
+  // visibly bounce.
+  const auto overlay = mesh == "map/water/foam" || (own && !mesh.starts_with("map/"));
   if (own)
-    FrontierWorld::CreatePool<MeshObject>(app, pool, {.bounds = BoundingBox{}});
+    FrontierWorld::CreatePool<MeshObject>(app, pool, {.bounds = BoundingBox{}, .dynamic = overlay});
   const auto id = FrontierWorld::Create<MeshObject>(app, pool);
   if (!id)
     return id;
