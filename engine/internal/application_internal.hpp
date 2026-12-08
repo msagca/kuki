@@ -129,11 +129,11 @@ public:
   }
   /// @brief The unchecked creation `World` checks, for the builder and the scene loader, which
   /// have a mask and not a type. See `Application::CreateEntity`.
-  auto CreateEntity(const ComponentMask &mask, std::string name = "") -> EntityID {
-    return app.CreateEntity(mask, std::move(name));
+  auto CreateEntity(const ComponentMask &mask) -> EntityID {
+    return app.CreateEntity(mask);
   }
-  auto CreateEntity(const ComponentMask &mask, const PoolKey &pool, std::string name = "") -> EntityID {
-    return app.CreateEntity(mask, pool, std::move(name));
+  auto CreateEntity(const ComponentMask &mask, const PoolKey &pool) -> EntityID {
+    return app.CreateEntity(mask, pool);
   }
   auto CreatePool(const ComponentMask &mask, const PoolKey &pool, PoolSettings settings = {}) -> bool {
     return app.CreatePool(mask, pool, std::move(settings));
@@ -144,9 +144,6 @@ public:
   auto InstantiateAsset(const std::string &name, const ComponentMask &root) -> EntityID {
     return app.InstantiateAsset(name, root);
   }
-  /// @brief Rebinds a loaded model's entities to the model's meshes and nodes. See
-  /// `AssetManager::ResolveModelInstance`.
-  auto ResolveModelInstance(const EntityID, const AssetID) -> void;
   /// @brief The scene's entities, every archetype at once, unchecked.
   ///
   /// For the engine's own systems, which serve whatever world they are listed in and so cannot
@@ -164,14 +161,6 @@ public:
   auto ForEachChildEntity(this auto &&self, const EntityID parent, auto &&func) -> void {
     if (auto scene = self.GetScene(); scene)
       scene->Entities().ForEachChild(parent, std::forward<decltype(func)>(func));
-  }
-  auto GetEntityName(const EntityID id) const -> std::string {
-    const auto scene = GetScene();
-    return scene ? scene->Entities().GetName(id) : "";
-  }
-  auto RenameEntity(const EntityID id, std::string name) -> bool {
-    auto scene = GetScene();
-    return scene && scene->Entities().Rename(id, std::move(name));
   }
   auto EntityHasChildren(const EntityID id) const -> bool {
     const auto scene = GetScene();

@@ -507,7 +507,7 @@ auto GameManager::UpdateClock(Application &application) -> void {
       // the screen's slope, so each slot is only ever placed along the model's x.
       id = Builder()
              .Entity<EmptyNode>(clock)
-             .Child<MeshObject>("clock" + std::to_string(side) + "_" + std::to_string(slot))
+             .Child<MeshObject>()
              .Mesh(GlyphName(c))
              .Material(std::string(material))
              .Scale(glyphSize)
@@ -588,7 +588,7 @@ auto GameManager::PlaceCursor() -> void {
   const std::array<glm::vec3, 4> offsets{glm::vec3(EDGE, .0f, .0f), glm::vec3(-EDGE, .0f, .0f), glm::vec3(.0f, .0f, EDGE), glm::vec3(.0f, .0f, -EDGE)};
   for (size_t i = 0; i < cursorBars.size(); ++i) {
     const auto along = i < 2 ? glm::vec3(CURSOR_WIDTH, CURSOR_HEIGHT, SQUARE_SIZE) : glm::vec3(SQUARE_SIZE, CURSOR_HEIGHT, CURSOR_WIDTH);
-    auto entity = cursorBars[i] ? builder.Entity<MeshObject>(cursorBars[i]) : builder.Entity<MeshObject>("cursor" + std::to_string(i)).Mesh("Cube").Material("cursor");
+    auto entity = cursorBars[i] ? builder.Entity<MeshObject>(cursorBars[i]) : builder.Entity<MeshObject>().Mesh("Cube").Material("cursor");
     cursorBars[i] = entity.Scale(along).At({center.x + offsets[i].x, y, center.z + offsets[i].z}).Id();
   }
 }
@@ -621,7 +621,7 @@ auto GameManager::RefreshSquares() -> void {
                                                                                                                          : "");
     // Full width, so a square meets its neighbours rather than floating in a grid of gaps. The
     // slab is positioned by its upper face, since that is the surface everything else stands on.
-    squares[square] = (squares[square] ? builder.Entity<MeshObject>(squares[square]) : builder.Entity<MeshObject>("square" + std::to_string(square)))
+    squares[square] = (squares[square] ? builder.Entity<MeshObject>(squares[square]) : builder.Entity<MeshObject>())
                         .Mesh("Cube")
                         .Material(material)
                         .Scale({SQUARE_SIZE, SQUARE_HEIGHT, SQUARE_SIZE})
@@ -668,7 +668,7 @@ auto GameManager::CreateLabels() -> void {
   meshAsset->mesh = std::move(mesh);
   app->AddAsset(std::move(meshAsset), "labels");
   labels = ChessWorld::Game(*app)
-             .Entity<MeshObject>("Labels")
+             .Entity<MeshObject>()
              .Mesh("labels")
              .Material("label")
              .Scale(LABEL_SIZE)
@@ -685,7 +685,7 @@ auto GameManager::CreateFrame() -> void {
     return;
   // The frame's top is level with the squares' and its recess is exactly their size and depth, so
   // it is placed at the origin and the squares drop into it as they are.
-  frame = ChessWorld::Game(*app).Entity<MeshObject>("Frame").Mesh("board").Material(FrameMaterial(THEMES[themeOption])).At({.0f, .0f, .0f}).Id();
+  frame = ChessWorld::Game(*app).Entity<MeshObject>().Mesh("board").Material(FrameMaterial(THEMES[themeOption])).At({.0f, .0f, .0f}).Id();
 }
 auto GameManager::CreateThemeMaterials() -> void {
   auto *app = GetApp();
@@ -795,14 +795,14 @@ auto GameManager::CreateClock() -> void {
           ChessWorld::CreatePool<MeshObject>(*app, {.mesh = glyph, .material = material->id}, {.bounds = bounds, .dynamic = true});
     }
   }
-  clock = ChessWorld::Game(*app).Entity<EmptyNode>("Clock").At(CLOCK_POSITION).RotateEuler({.0f, CLOCK_YAW, .0f}).Id();
+  clock = ChessWorld::Game(*app).Entity<EmptyNode>().At(CLOCK_POSITION).RotateEuler({.0f, CLOCK_YAW, .0f}).Id();
   // Children of the clock, so the model's own coordinates place them -- the numbers in the header
   // are the ones Blender printed, and they hold wherever the clock is put.
   const auto &theme = THEMES[themeOption];
-  clockBody = ChessWorld::Game(*app).Entity<EmptyNode>(clock).Child<MeshObject>("ClockBody").Mesh("clock_body").Material(ClockMaterial(theme, "case")).Id();
-  clockScreen = ChessWorld::Game(*app).Entity<EmptyNode>(clock).Child<MeshObject>("ClockScreen").Mesh("clock_screen").Material(ClockMaterial(theme, "screen")).Id();
+  clockBody = ChessWorld::Game(*app).Entity<EmptyNode>(clock).Child<MeshObject>().Mesh("clock_body").Material(ClockMaterial(theme, "case")).Id();
+  clockScreen = ChessWorld::Game(*app).Entity<EmptyNode>(clock).Child<MeshObject>().Mesh("clock_screen").Material(ClockMaterial(theme, "screen")).Id();
   // Placed by its pivot, which is its origin, so leaning it is a rotation and nothing else.
-  rocker = ChessWorld::Game(*app).Entity<EmptyNode>(clock).Child<MeshObject>("ClockRocker").Mesh("clock_rocker").Material(ClockMaterial(theme, "lever")).At(ROCKER_PIVOT).RotateEuler({.0f, .0f, rockerAngle}).Id();
+  rocker = ChessWorld::Game(*app).Entity<EmptyNode>(clock).Child<MeshObject>().Mesh("clock_rocker").Material(ClockMaterial(theme, "lever")).At(ROCKER_PIVOT).RotateEuler({.0f, .0f, rockerAngle}).Id();
 }
 auto GameManager::RefreshPieces() -> void {
   auto *app = GetApp();
@@ -849,7 +849,7 @@ auto GameManager::RefreshPieces() -> void {
     // Every value below is written whether the entity is new or reused. A square a knight has left
     // and a queen has arrived on keeps one entity, and anything not overwritten here would still be
     // the knight's -- so the rotation is set on all of them rather than only where it is wanted.
-    pieces[square] = (pieces[square] ? builder.Entity<MeshObject>(pieces[square]) : builder.Entity<MeshObject>("piece" + std::to_string(square)))
+    pieces[square] = (pieces[square] ? builder.Entity<MeshObject>(pieces[square]) : builder.Entity<MeshObject>())
                        .Mesh(shape.mesh)
                        .Material(material)
                        .Scale(1.f)
@@ -1051,7 +1051,7 @@ auto GameManager::CreateSparks() -> void {
   // because a line of light that sagged would read as something falling rather than as a cut. Pale
   // and hot, where the burst after it is embers -- steel first and then what the steel struck.
   slashSparks = ChessWorld::Game(*app)
-                  .Entity<ParticleObject>("SlashSparks")
+                  .Entity<ParticleObject>()
                   .At({.0f, .0f, .0f})
                   .With<ParticleEmitter>([](ParticleEmitter &emitter) {
                     emitter.capacity = 2048;
@@ -1074,7 +1074,7 @@ auto GameManager::CreateSparks() -> void {
   // The engine's own but for how long they take: one grain a slot, each with its own point on the
   // mesh, all born at once. The mesh and the colour are filled in by `Dissolve`, a capture at a time.
   dissolveGrains = ChessWorld::Game(*app)
-                     .Entity<ParticleObject>("DissolveGrains")
+                     .Entity<ParticleObject>()
                      .At({.0f, .0f, .0f})
                      .With<ParticleEmitter>([](ParticleEmitter &emitter) {
                        emitter = ParticlePresets::Dissolve();
@@ -1086,7 +1086,7 @@ auto GameManager::CreateSparks() -> void {
   // hangs and falls rather than travelling. At the emitter's default drag these cleared the board's
   // edge from a centre square.
   captureSparks = ChessWorld::Game(*app)
-                    .Entity<ParticleObject>("CaptureSparks")
+                    .Entity<ParticleObject>()
                     .At({.0f, .0f, .0f})
                     .With<ParticleEmitter>([](ParticleEmitter &emitter) {
                       emitter = ParticlePresets::Burst();
@@ -1097,7 +1097,7 @@ auto GameManager::CreateSparks() -> void {
   // A narrow fountain in gold, steady rather than sudden. Its rate times its lifetime is under the
   // pool, so no spark is cut short by the ring coming back round to it.
   victorySparks = ChessWorld::Game(*app)
-                    .Entity<ParticleObject>("VictorySparks")
+                    .Entity<ParticleObject>()
                     .At({.0f, .0f, .0f})
                     .With<ParticleEmitter>([](ParticleEmitter &emitter) {
                       emitter.capacity = 1024;

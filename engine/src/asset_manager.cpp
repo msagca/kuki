@@ -179,11 +179,12 @@ auto AssetManager::Instantiate(const AssetID assetId, Scene &scene, const Compon
     spdlog::error("[AssetManager] A model is placed by its root, and the root asked for has no transform to place it with");
     return EntityID::Invalid;
   }
-  const auto name = prefabManager.GetName(prefabId);
-  const auto entityId = scene.Entities().Create(root, name);
+  const auto entityId = scene.Entities().Create(root);
   if (!entityId)
     return EntityID::Invalid;
   scene.Entities().CopyComponents(prefabManager, prefabId, entityId);
+  // Which entity here each prefab entity became, for the rig to find the model's nodes by.
+  std::unordered_map<EntityID, EntityID> copies{{prefabId, entityId}};
   // A top node that is a mesh has its bounds in its pool and no component to copy them from.
   if (auto *bounds = scene.Entities().GetComponent<BoundingBox>(entityId); bounds && !*bounds)
     *bounds = prefabManager.GetBounds(prefabId);
@@ -191,7 +192,7 @@ auto AssetManager::Instantiate(const AssetID assetId, Scene &scene, const Compon
   // root, from the same pool, with the bounds the prefab's pool has.
   if (const auto pool = prefabManager.GetPool(prefabId); pool && !root[ComponentIdOf<Pooled>]) {
     scene.Entities().CreatePool(MeshObject::Mask(), pool, {.bounds = prefabManager.GetBounds(prefabId)});
-    if (const auto meshId = scene.Entities().Create(MeshObject::Mask(), pool, name + " mesh"); meshId) {
+    if (const auto meshId = scene.Entities().Create(MeshObject::Mask(), pool); meshId) {
       scene.Entities().CopyComponents(prefabManager, prefabId, meshId);
       // Where the root is, rather than where the top node was relative to its parent: the root has
       // already taken that, and the mesh hangs from the root, which the next line makes its parent.
@@ -200,31 +201,25 @@ auto AssetManager::Instantiate(const AssetID assetId, Scene &scene, const Compon
     }
   }
   prefabManager.ForEachChild(prefabId, [&](const EntityID childPrefabId) {
-    if (const auto childId = scene.Entities().CopyFrom(prefabManager, childPrefabId); childId)
+    if (const auto childId = scene.Entities().CopyFrom(prefabManager, childPrefabId, &copies); childId)
       scene.Entities().AddChild(entityId, childId);
   });
-  ResolveModelInstance(scene, entityId, *modelAsset, assetId);
+  ResolveModelInstance(scene, entityId, *modelAsset, assetId, copies);
   return entityId;
 }
-auto AssetManager::ResolveModelInstance(Scene &scene, const EntityID root, const ModelAsset &modelAsset, const AssetID modelAssetId) -> void {
+auto AssetManager::ResolveModelInstance(Scene &scene, const EntityID root, const ModelAsset &modelAsset, const AssetID modelAssetId, const std::unordered_map<EntityID, EntityID> &copies) -> void {
   if (modelAsset.animations.empty() || !root)
     return;
-  std::unordered_map<std::string, EntityID> nameToEntityId;
-  const auto Walk = [&](const EntityID id, const auto &self) -> void {
-    nameToEntityId.emplace(scene.Entities().GetName(id), id);
-    scene.Entities().ForEachChild(id, [&](const EntityID childId) {
-      self(childId, self);
-    });
-  };
-  Walk(root, Walk);
+  // By the node each copied prefab entity was made for, not by name: two nodes of a file can share
+  // a name, and an entity has none.
   std::vector<EntityID> nodeEntities(modelAsset.nodes.size(), EntityID::Invalid);
-  for (auto i = 0u; i < modelAsset.nodes.size(); ++i)
-    if (auto it = nameToEntityId.find(modelAsset.nodes[i].name); it != nameToEntityId.end())
-      nodeEntities[i] = it->second;
+  for (const auto &[prefabId, entityId] : copies)
+    if (auto it = prefabToNode.find(prefabId); it != prefabToNode.end() && it->second < nodeEntities.size())
+      nodeEntities[it->second] = entityId;
   auto *rig = scene.ClaimRig(root);
   auto *animator = scene.Entities().GetComponent<Animator>(root);
   if (!rig || !animator) {
-    spdlog::warn("[AssetManager] {} has clips, but was placed as an entity with no skeleton and animator to play them with -- place it as an archetype with `Animated`", scene.Entities().GetName(root));
+    spdlog::warn("[AssetManager] {} has clips, but was placed as an entity with no skeleton and animator to play them with -- place it as an archetype with `Animated`", GetName(modelAssetId));
     return;
   }
   rig->nodes = std::move(nodeEntities);
@@ -273,7 +268,8 @@ auto AssetManager::CreateNodePrefab(const AssetID assetId, const ModelAsset &mod
   // A node with one mesh is that mesh; one with none, or with several, is a node, and the several
   // are its children. Which one is decided before the entity is made, since it cannot change after.
   const auto single = node.meshes.size() == 1 && IsMesh(node.meshes[0]);
-  const auto prefabId = single ? prefabManager.Create<MeshObject>(PoolOf(node.meshes[0]), node.name) : prefabManager.Create<ModelNodeObject>(node.name);
+  const auto prefabId = single ? prefabManager.Create<MeshObject>(PoolOf(node.meshes[0])) : prefabManager.Create<ModelNodeObject>();
+  prefabToNode.emplace(prefabId, static_cast<uint32_t>(nodeIndex));
   auto transform = prefabManager.GetComponent<Transform>(prefabId);
   transform->local = node.transform;
   glm::vec3 skew;

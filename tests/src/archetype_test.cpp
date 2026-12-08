@@ -52,7 +52,7 @@ static_assert(!HasDistinctIds<TypeList<Health, Tag, test_game::Clash>>, "a world
 TEST(Archetype, MakesAnEntityOfADeclaredArchetypeAndNoOther) {
   EntityManager manager;
   Declare(manager);
-  const auto unit = manager.Create<Unit>("unit");
+  const auto unit = manager.Create<Unit>();
   ASSERT_TRUE(unit);
   EXPECT_EQ(manager.GetSignature(unit), Unit::Mask());
   EXPECT_NE(manager.GetComponent<Health>(unit), nullptr);
@@ -61,7 +61,7 @@ TEST(Archetype, MakesAnEntityOfADeclaredArchetypeAndNoOther) {
   EXPECT_TRUE(manager.HasComponent<Transform>(unit));
   EXPECT_FALSE((manager.HasComponent<Transform, Tag>(unit)));
   // Not declared: no entity, rather than an archetype made on the spot.
-  EXPECT_FALSE(manager.Create<Archetype<Health>>("stray"));
+  EXPECT_FALSE(manager.Create<Archetype<Health>>());
   EXPECT_EQ(manager.GetCount(), 1u);
 }
 TEST(Archetype, QueriesVisitTheArchetypesTheyMatch) {
@@ -134,9 +134,9 @@ TEST(Archetype, ADeleteDuringAQueryWaitsForItToFinish) {
 TEST(Archetype, ChildrenNeedTransformsAndMoveWithTheirParent) {
   EntityManager manager;
   Declare(manager);
-  const auto parent = manager.Create<Unit>("parent");
-  const auto child = manager.Create<TaggedUnit>("child");
-  const auto marker = manager.Create<Marker>("marker");
+  const auto parent = manager.Create<Unit>();
+  const auto child = manager.Create<TaggedUnit>();
+  const auto marker = manager.Create<Marker>();
   EXPECT_FALSE(manager.AddChild(parent, marker)) << "an entity with no transform has nothing to inherit";
   ASSERT_TRUE(manager.AddChild(parent, child));
   manager.GetComponent<Transform>(child)->position = {1.f, .0f, .0f};
@@ -158,8 +158,8 @@ TEST(Archetype, CopiesAnEntityAndItsChildrenToAnotherManager) {
   Declare(from);
   EntityManager to;
   Declare(to);
-  const auto parent = from.Create<Unit>("parent");
-  const auto child = from.Create<TaggedUnit>("child");
+  const auto parent = from.Create<Unit>();
+  const auto child = from.Create<TaggedUnit>();
   from.AddChild(parent, child);
   from.GetComponent<Health>(parent)->points = 7;
   from.GetComponent<Health>(child)->points = 9;

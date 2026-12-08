@@ -77,7 +77,7 @@ auto SetupChess(Application &app) -> void {
   // discards the entity frame the previous one left open -- which is what lets these run on after
   // one another without a closing call between them. See `kuki::Game`.
   ChessWorld::Game(app, "Chess")
-    .Entity<CameraObject>("Camera")
+    .Entity<CameraObject>()
     .At({.0f, 9.5f, 8.5f})
     .Facing(-glm::vec3(.0f, 9.5f, 8.5f))
     .With<Camera>([](Camera &camera) {
@@ -85,7 +85,7 @@ auto SetupChess(Application &app) -> void {
       camera.farPlane = 60.f;
     })
     .ActiveCamera()
-    .Entity<LightObject>("Sun")
+    .Entity<LightObject>()
     .Facing({-.35f, -1.f, -.45f})
     .With<Light>([](Light &light) {
       light.type = LightType::Directional;
@@ -93,7 +93,7 @@ auto SetupChess(Application &app) -> void {
       light.specular = {1.f, 1.f, 1.f};
       light.intensity = 3.f;
     })
-    .Entity<Settings>("Settings")
+    .Entity<Settings>()
     // The board is meant to read as being up in the sky, so it is given one to be up in. Present is
     // what switches the computed sky on: this scene had no skybox at all before, so what it stood
     // in front of was the flat background below, and the two settings after this are now what it

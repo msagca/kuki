@@ -156,11 +156,10 @@ public:
   auto GetRecentOffset() const -> size_t;
 private:
   auto LoadAssets() -> void;
-  /// @brief Whether the scene has the entity a load hangs from, which is then `root`.
+  /// @brief Whether the scene still has the entity a load hangs from, `root`.
   ///
-  /// Asked again each time rather than trusted: a scene opened since may have taken the load away,
-  /// or brought it back under another id and given its old one to something else -- which a load
-  /// deleted by id alone would have taken with it.
+  /// Asked rather than trusted, since the game may have deleted it. The id is enough: an entity's
+  /// id is never given to another, so one that is still an entity is still the root.
   auto HasRoot() -> bool;
   auto BeginStep() -> void;
   auto EndStep() -> void;

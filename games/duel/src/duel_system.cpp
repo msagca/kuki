@@ -90,7 +90,7 @@ auto DuelSystem::PostStart() -> void {
     network->SetBot(ScriptedButtons);
   }
   sparks = DuelWorld::Game(app)
-             .Entity<ParticleObject>("Sparks")
+             .Entity<ParticleObject>()
              .With<ParticleEmitter>([](ParticleEmitter &emitter) {
                // Streaks rather than dots, the way a cel draws sparks: each is smeared along the
                // way it flies, and hot enough to bloom.
@@ -112,7 +112,7 @@ auto DuelSystem::PostStart() -> void {
              })
              .Id();
   shockwave = DuelWorld::Game(app)
-                .Entity<ParticleObject>("Shockwave")
+                .Entity<ParticleObject>()
                 .With<ParticleEmitter>([](ParticleEmitter &ring) {
                   ring.capacity = 8;
                   ring.emitting = false;
@@ -131,7 +131,7 @@ auto DuelSystem::PostStart() -> void {
                 })
                 .Id();
   dust = DuelWorld::Game(app)
-           .Entity<ParticleObject>("Dust")
+           .Entity<ParticleObject>()
            .With<ParticleEmitter>([](ParticleEmitter &puff) {
              puff.capacity = 256;
              puff.emitting = false;
@@ -235,7 +235,7 @@ auto DuelSystem::EnterSelect() -> void {
   // From above and in front of the row, aimed at the one chosen; moved along with the choice in
   // `UpdateSelect`.
   spotlight = DuelWorld::Game(app)
-                .Entity<LightObject>("Pick")
+                .Entity<LightObject>()
                 .With<Light>([](Light &light) {
                   light.type = LightType::Spot;
                   light.diffuse = {1.f, .92f, .82f};

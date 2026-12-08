@@ -26,15 +26,13 @@
 #include <random.hpp>
 #include <render_pass.hpp>
 #include <rendering_system.hpp>
-#include <scene.hpp>
 #include <spdlog/spdlog.h>
 #include <stress_system.hpp>
 #include <transform.hpp>
 #include <world.hpp>
 namespace kuki {
 namespace {
-  /// @brief The entity a load hangs from, by which it is told from anything else in the scene.
-  constexpr auto ROOT_NAME = "StressRoot";
+  /// @brief The model asset the rigs of a load are placed from.
   constexpr auto FIGURE_NAME = "StressFigure";
   constexpr auto MATERIAL_COUNT = 8u;
   /// @brief The figure: a column of bones, each a tapering six-sided segment of the body, swaying.
@@ -265,12 +263,7 @@ auto StressSystem::Shutdown() -> void {
     CancelRun();
 }
 auto StressSystem::HasRoot() -> bool {
-  if (root && app.IsEntity(root) && Internal(app).GetEntityName(root) == ROOT_NAME)
-    return true;
-  // Found again by its name, which a scene keeps where it may not keep the id.
-  const auto *scene = Internal(app).GetScene();
-  root = scene ? scene->Entities().GetID(ROOT_NAME) : EntityID{};
-  return static_cast<bool>(root);
+  return root && app.IsEntity(root);
 }
 auto StressSystem::SetLoad(const StressLoad &requested) -> void {
   Clear();
@@ -289,7 +282,7 @@ auto StressSystem::SetLoad(const StressLoad &requested) -> void {
   auto centre = glm::vec3(.0f, extent, .0f);
   if (const auto *camera = app.GetEntityComponent<WorldMatrix>(app.GetCameraEntity()); camera)
     centre = WorldPosition(camera->matrix) + WorldForward(camera->matrix) * (extent + 1.f);
-  root = EngineWorld::Create<EmptyNode>(app, ROOT_NAME);
+  root = EngineWorld::Create<EmptyNode>(app);
   if (!root)
     return;
   app.GetEntityComponent<Transform>(root)->position = centre;

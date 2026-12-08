@@ -75,7 +75,7 @@ auto SetupDuel(Application &app) -> void {
   DuelWorld::Game(app, "Kuki Duel")
     // From the side and a little above the waist, far enough back to keep both figures in frame
     // across the whole floor.
-    .Entity<CameraObject>("Camera")
+    .Entity<CameraObject>()
     .At({.0f, 1.5f, 6.5f})
     .Facing(glm::vec3(.0f, 1.f, .0f) - glm::vec3(.0f, 1.5f, 6.5f))
     .With<Camera>([](Camera &camera) {
@@ -85,7 +85,7 @@ auto SetupDuel(Application &app) -> void {
       camera.farPlane = 400.f;
     })
     .ActiveCamera()
-    .Entity<LightObject>("Sun")
+    .Entity<LightObject>()
     .Facing({-.4f, -1.f, -.55f})
     .With<Light>([](Light &light) {
       light.type = LightType::Directional;
@@ -95,20 +95,20 @@ auto SetupDuel(Application &app) -> void {
       // Wider than the sun, so the shadows of the limbs soften as they leave the feet.
       light.angularDiameter = 2.f;
     })
-    .Entity<Sky>("Sky")
+    .Entity<Sky>()
     .With<AtmosphereSky>([](AtmosphereSky &) {})
     .With<IndirectLighting>([](IndirectLighting &lighting) {
       lighting.ambientFallback = .18f;
     })
-    .Entity<Look>("Look")
+    .Entity<Look>()
     .With<Stylization>([](Stylization &) {})
     .With<ScreenEffects>([](ScreenEffects &) {})
     .With<PlanarReflection>([](PlanarReflection &) {})
     // The air and the clouds, which every stage has and sets to suit itself. The ground and
     // everything on it is the stage's: `StageSystem` builds one once the fight is set up.
-    .Entity<VolumetricFogObject>("Air")
+    .Entity<VolumetricFogObject>()
     .With<VolumetricFog>([](VolumetricFog &) {})
-    .Entity<VolumetricCloudsObject>("Clouds")
+    .Entity<VolumetricCloudsObject>()
     .With<VolumetricClouds>([](VolumetricClouds &) {});
 }
 } // namespace duel

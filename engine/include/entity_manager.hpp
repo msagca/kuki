@@ -69,8 +69,11 @@ constexpr auto QueryMatches(const uint64_t bits) -> bool {
 }
 template <typename... Qs>
 concept IsQuery = (IsComponent<typename QueryTraits<Qs>::Type> && ...) && RequiredBits<Qs...> != 0 && (RequiredBits<Qs...> & ExcludedBits<Qs...>) == 0;
-/// @brief The entities of one scene, or of one asset manager's prefabs: their names and hierarchy,
-/// and their components, stored by archetype.
+/// @brief The entities of one scene, or of one asset manager's prefabs: their hierarchy and their
+/// components, stored by archetype.
+///
+/// An entity is its id and nothing more: it has no name. Code keeps the ids it makes, finds
+/// entities by query, and reaches a placed model's nodes through its rig.
 ///
 /// Holds entities of the archetypes it was told about with `Declare`, and no others. An entity is
 /// made of one (`Create<A>`) and keeps it: there is no adding a component to an entity and no
@@ -102,8 +105,10 @@ public:
   auto Clear() -> void;
   /// @brief Makes a copy of an entity of another manager, and of its children, here.
   ///
-  /// Of the same archetype, which this manager must have been told about. Invalid if not.
-  auto CopyFrom(const EntityManager &, const EntityID) -> EntityID;
+  /// Of the same archetype, which this manager must have been told about. Invalid if not. Given
+  /// `copies`, it adds each entity copied, the one asked for and every child, mapped to its copy:
+  /// how whoever copies a model's prefab finds the entity it made for a given node.
+  auto CopyFrom(const EntityManager &, const EntityID, std::unordered_map<EntityID, EntityID> *copies = nullptr) -> EntityID;
   auto CopyTo(const EntityID, EntityManager &) const -> EntityID;
   /// @brief Copies the components two entities share, from one of another manager to one here.
   ///
@@ -118,17 +123,17 @@ public:
   ///
   /// Invalid, with an error in the log, if the archetype was never declared here.
   template <IsArchetype A>
-  auto Create(std::string = "") -> EntityID;
+  auto Create() -> EntityID;
   /// @brief Makes an entity of the archetype with exactly these components, if one was declared.
   ///
   /// For what learns the components at run time: a scene file, a copy from another manager.
-  auto Create(const ComponentMask &, std::string = "") -> EntityID;
+  auto Create(const ComponentMask &) -> EntityID;
   /// @brief Makes an entity of a drawn archetype in one of its pools, making the pool if it is new.
   ///
   /// A key with no mesh makes it in the archetype's own table, where it is not drawn.
   template <IsArchetype A>
-  auto Create(const PoolKey &, std::string = "") -> EntityID;
-  auto Create(const ComponentMask &, const PoolKey &, std::string = "") -> EntityID;
+  auto Create(const PoolKey &) -> EntityID;
+  auto Create(const ComponentMask &, const PoolKey &) -> EntityID;
   /// @brief Makes a pool of a drawn archetype ahead of its entities, with settings of its own.
   ///
   /// A pool made by an entity's `Create` takes the default settings, which are empty bounds here;
@@ -157,15 +162,12 @@ public:
   auto GetComponent(this auto &self, const EntityID, const ComponentType) -> ConstBasedValue<decltype(self), ConstComponentVariant, ComponentVariant>;
   auto GetComponentTypes(const EntityID) const -> std::vector<ComponentType>;
   auto GetCount() const -> size_t;
-  auto GetID(const std::string &) const -> EntityID;
   auto GetStructuralGeneration() const -> size_t;
-  auto GetName(const EntityID) const -> std::string;
   auto GetParent(const EntityID) const -> EntityID;
   /// @brief The components of an entity's archetype. Empty for an id that is not an entity here.
   auto GetSignature(const EntityID) const -> ComponentMask;
   auto HasChildren(const EntityID) const -> bool;
   auto IsEntity(const EntityID) const -> bool;
-  auto IsEntity(const std::string &) const -> bool;
   /// @brief Whether any entity at all carries this component. What enforces `IsSceneSingleton`.
   ///
   /// Reads the archetype signatures rather than fetching the component, because the question is
@@ -185,7 +187,6 @@ public:
   /// next update rebuild and mark everything anyway. Making or deleting an entity does that, so a
   /// new entity's transform needs no call here.
   auto MarkTransformDirty(const EntityID) -> void;
-  auto Rename(const EntityID, std::string) -> bool;
   /// @brief Calls `func(id, components...)` for every entity of every archetype the query matches.
   ///
   /// A parameter is a component the archetype must have, `Optional<T>` for one read where it exists
@@ -208,8 +209,6 @@ public:
   template <IsComponent... T>
   auto GetComponent(this auto &, const EntityID) -> decltype(auto);
   template <IsComponent... T>
-  auto GetComponent(this auto &, const std::string &) -> decltype(auto);
-  template <IsComponent... T>
   auto HasComponent(const EntityID) const -> bool;
   template <typename... T>
   auto UpdateComponents() -> void;
@@ -218,9 +217,7 @@ private:
   ArchetypeRegistry archetypeRegistry;
   std::unordered_map<EntityID, EntityLocation> idToLocation;
   std::unordered_map<EntityID, EntityID> idToParent;
-  std::unordered_map<EntityID, std::string> idToName;
   std::unordered_map<EntityID, std::unordered_set<EntityID>> idToChildren;
-  std::unordered_multimap<std::string, EntityID> nameToId;
   std::unordered_set<EntityID> rootEntities;
   /// @brief Entities in depth-first preorder, so a parent always precedes its children.
   ///
@@ -282,7 +279,7 @@ private:
   mutable size_t forEachDepth{};
   mutable std::vector<std::function<void()>> pendingStructuralChanges;
   void DeleteRecords(const EntityID);
-  auto CreateIn(const uint32_t table, std::string name) -> EntityID;
+  auto CreateIn(const uint32_t table) -> EntityID;
   auto DrainPendingStructuralChanges() const -> void;
   auto RebuildTransformOrder() -> void;
   auto RebuildTransformCache() -> void;
@@ -327,13 +324,13 @@ auto EntityManager::Declare() -> void {
   Declare(spec);
 }
 template <IsArchetype A>
-auto EntityManager::Create(std::string name) -> EntityID {
-  return Create(A::Mask(), std::move(name));
+auto EntityManager::Create() -> EntityID {
+  return Create(A::Mask());
 }
 template <IsArchetype A>
-auto EntityManager::Create(const PoolKey &pool, std::string name) -> EntityID {
+auto EntityManager::Create(const PoolKey &pool) -> EntityID {
   static_assert(A::template Has<Pooled>, "Create: only an archetype that is drawn -- one with `Renderable` in it -- has pools");
-  return Create(A::Mask(), pool, std::move(name));
+  return Create(A::Mask(), pool);
 }
 auto EntityManager::ForEachPool(this auto &self, auto &&func) -> void {
   self.archetypeRegistry.ForEachTable([&](auto &table) {
@@ -441,14 +438,6 @@ auto EntityManager::GetComponent(this auto &self, const EntityID id) -> decltype
     return PointerType(&column->components[it->second.row]);
   } else
     return std::make_tuple(self.template GetComponent<T>(id)...);
-}
-template <IsComponent... T>
-auto EntityManager::GetComponent(this auto &self, const std::string &name) -> decltype(auto) {
-  EntityID id{};
-  auto ids = self.nameToId.equal_range(name);
-  if (auto it = ids.first; it != ids.second)
-    id = it->second;
-  return self.template GetComponent<T...>(id);
 }
 template <IsComponent... T>
 auto EntityManager::HasComponent(const EntityID id) const -> bool {

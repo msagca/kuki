@@ -60,17 +60,17 @@ struct World {
   }
   /// @brief Makes an entity of one of the world's archetypes.
   template <IsArchetype A>
-  static auto Create(Application &app, std::string name = "") -> EntityID {
+  static auto Create(Application &app) -> EntityID {
     static_assert(Has<A>, "World::Create: this world does not declare that archetype, so no scene of it can hold one");
-    return app.CreateEntity(A::Mask(), std::move(name));
+    return app.CreateEntity(A::Mask());
   }
   /// @brief Makes an entity of one of the world's drawn archetypes in the pool of a mesh and a
   /// material. See `Application::CreateEntity`.
   template <IsArchetype A>
-  static auto Create(Application &app, const PoolKey &pool, std::string name = "") -> EntityID {
+  static auto Create(Application &app, const PoolKey &pool) -> EntityID {
     static_assert(Has<A>, "World::Create: this world does not declare that archetype, so no scene of it can hold one");
     static_assert(A::template Has<Pooled>, "World::Create: only an archetype that is drawn -- one with `Renderable` in it -- has pools");
-    return app.CreateEntity(A::Mask(), pool, std::move(name));
+    return app.CreateEntity(A::Mask(), pool);
   }
   /// @brief Makes a pool of one of the world's drawn archetypes ahead of its entities.
   template <IsArchetype A>
