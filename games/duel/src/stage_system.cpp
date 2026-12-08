@@ -31,6 +31,25 @@ constexpr float STRIKE_FLASH = .22f;
 constexpr float FLICKER_AT[]{.0f, .14f, .32f};
 constexpr float FLICKER_FOR[]{.07f, .05f, .16f};
 constexpr float FLICKER_STRENGTH[]{1.f, .55f, .8f};
+/// @brief A light's brightness over time, as a share of what its stage made it: the light the probe
+/// field keeps, while the swing about it is the light's `pulse` (`Light::pulse`).
+///
+/// Worked out from `AnimateLights`. A flicker's three waves average out about its .82. A beacon is lit
+/// .35 of every 1.6 s. A sign is out for its stutter's dim half, about 44 % of .7 s at .15, in every
+/// 4.3 s.
+constexpr auto MeanScale(const StageLight::Kind kind) -> float {
+  switch (kind) {
+  case StageLight::Kind::Steady:
+    return 1.f;
+  case StageLight::Kind::Flicker:
+    return .82f;
+  case StageLight::Kind::Blink:
+    return .35f / 1.6f;
+  case StageLight::Kind::Stutter:
+    return .94f;
+  }
+  return 1.f;
+}
 } // namespace
 StageSystem::StageSystem(Application &app)
   : System(std::in_place_type<StageSystem>, app) {}
@@ -63,6 +82,18 @@ auto StageSystem::Build(const StageId id) -> void {
   clock = .0f;
   strike = -1.f;
   nextStrike = STRIKE_GAP_MIN * .5f;
+  // The sun is the scene's and stays from one stage to the next, which sets its colour and strength
+  // but not its pulse: a stage left in the middle of a bolt would otherwise keep the bolt.
+  if (auto *sun = Sun())
+    sun->pulse = glm::vec3(1.f);
+}
+auto StageSystem::Sun() -> Light * {
+  Light *found{};
+  DuelWorld::ForEach<Light>(app, [&](const EntityID, Light *light) {
+    if (!found && light->type == LightType::Directional)
+      found = light;
+  });
+  return found;
 }
 auto StageSystem::Update(const float deltaTime) -> void {
   // From the stage asked for, if one is waiting, so two presses in a frame move two stages.
@@ -115,7 +146,12 @@ auto StageSystem::AnimateLights() -> void {
       break;
     }
     }
-    light->intensity = entry.intensity * std::max(scale, .0f);
+    // The same value every frame, so the probe field settles on the light's mean and is never wound
+    // back by its swing: it kept every probe in the stage tracing at full cost while the scale was
+    // written here instead.
+    const auto mean = MeanScale(entry.kind);
+    light->intensity = entry.intensity * mean;
+    light->pulse = glm::vec3(std::max(scale, .0f) / mean);
   }
   // The glow round a blinking light goes off with it, a burst of one large soft particle each time
   // it comes on.
@@ -142,14 +178,7 @@ auto StageSystem::MoveRain() -> void {
   }
 }
 auto StageSystem::Storm(const float deltaTime) -> void {
-  auto *sun = [&]() -> Light * {
-    Light *found{};
-    DuelWorld::ForEach<Light>(app, [&](const EntityID, Light *light) {
-      if (!found && light->type == LightType::Directional)
-        found = light;
-    });
-    return found;
-  }();
+  auto *sun = Sun();
   if (strike < .0f) {
     nextStrike -= deltaTime;
     if (nextStrike <= .0f) {
@@ -166,10 +195,13 @@ auto StageSystem::Storm(const float deltaTime) -> void {
     if (strike > STRIKE_LENGTH)
       strike = -1.f;
   }
+  // As a pulse on the moon the stage set, which is left as it is: a bolt is over in a few frames,
+  // too soon for the probe field to follow, and changing the moon itself wound the whole field back
+  // at each one. The bolt's light over the moon's, colour by colour, so it whitens as it brightens.
   if (sun) {
-    sun->intensity = stage.sunIntensity + STRIKE_SUN * brightness;
-    sun->diffuse = glm::mix(stage.sunColour, glm::vec3(.85f, .9f, 1.f), brightness);
-    sun->specular = sun->diffuse;
+    const auto steady = glm::max(stage.sunColour * stage.sunIntensity, glm::vec3(1.0e-4f));
+    const auto struck = glm::mix(stage.sunColour, glm::vec3(.85f, .9f, 1.f), brightness) * (stage.sunIntensity + STRIKE_SUN * brightness);
+    sun->pulse = brightness > .0f ? struck / steady : glm::vec3(1.f);
   }
   // The lightning lights the street either way; it is only the white over the whole screen that the
   // duel's setting -- and its `--no-flash` -- takes away.

@@ -9,6 +9,7 @@
 #include <system.hpp>
 namespace kuki {
 class Application;
+struct Light;
 } // namespace kuki
 namespace duel {
 /// @brief The place the match is fought in, and everything in it that moves without being told to.
@@ -68,6 +69,8 @@ private:
   /// random numbers -- which they must not touch, since a rollback replays them.
   kuki::Random stormRandom{0x9e3779b9u};
   auto Build(const StageId) -> void;
+  /// @brief The scene's first directional light, which the stages dress as their sun or moon.
+  auto Sun() -> kuki::Light *;
   auto AnimateLights() -> void;
   auto MoveRain() -> void;
   auto Storm(const float) -> void;

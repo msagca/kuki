@@ -19,7 +19,8 @@ The four fighters come from `tools/make_fighter.py`: one rig, with clips shared 
 any two can fight, and an armature in a .blend's `Export` collection exported with its skin and clips.
 The four stages (alley, temple, rooftop, shrine) come from `tools/make_stages.py` into `stages.blend`
 and are dressed in `stage.cpp`; `StageSystem` builds the one `--stage` names, switches on its
-`STAGE_KEYS` or the game page, and animates the lights and lightning. Both scripts are run by hand and their .blend files
+`STAGE_KEYS` or the game page, and animates the lights and lightning, each as a light's `pulse`
+about its mean, so the probe field settles. Both scripts are run by hand and their .blend files
 committed, and a test fails when a .blend is not what its script writes: rerun the script and commit
 the result with the change to it.
 

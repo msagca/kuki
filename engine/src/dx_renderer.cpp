@@ -1925,7 +1925,9 @@ auto DXRenderer::DrawParticles(std::span<std::string> inputs, std::span<std::str
       sun = light;
   });
   const auto sunDirection = SunDirection(*scene);
-  const auto sunRadiance = sun ? sun->diffuse * sun->intensity * glm::one_over_pi<float>() : glm::vec3(.0f);
+  // With its pulse, as the scene pass lights the surface they come from, or a flash of lightning
+  // would light the surface and not what breaks off it.
+  const auto sunRadiance = sun ? sun->diffuse * sun->pulse * sun->intensity * glm::one_over_pi<float>() : glm::vec3(.0f);
   const auto ambient = sun ? sun->ambient : glm::vec3(1.f);
   auto computeBound = false;
   scene->Entities().ForEach<ParticleEmitter, WorldMatrix>([&](const EntityID id, const ParticleEmitter *emitter, const WorldMatrix *transform) {
@@ -3243,7 +3245,7 @@ auto DXRenderer::UploadFrameConstants(const DXFrameConstants &constants) -> D3D1
   memcpy(frameConstantData + offset, &constants, sizeof(constants));
   return frameConstantBuffer->GetGPUVirtualAddress() + offset;
 }
-auto DXRenderer::BuildFrameConstants(Scene &scene, const Camera &camera, const bool hasShadowMap, DXFrameConstants &constants) const -> void {
+auto DXRenderer::BuildFrameConstants(Scene &scene, const Camera &camera, const bool hasShadowMap, const bool pulsed, DXFrameConstants &constants) const -> void {
   const auto viewProjection = camera.transform.projection * camera.transform.view;
   memcpy(constants.viewProjection, glm::value_ptr(viewProjection), sizeof(constants.viewProjection));
   memcpy(constants.viewPosition, glm::value_ptr(camera.transform.position), sizeof(float) * 3);
@@ -3251,9 +3253,14 @@ auto DXRenderer::BuildFrameConstants(Scene &scene, const Camera &camera, const b
   glm::vec3 directionalForward{.0f, .0f, -1.f};
   auto pointCount = 0u;
   auto spotCount = 0u;
+  // Folded into the colours rather than sent on its own, so the shaders need not know of it: the
+  // trace, which leaves it out, reads the same layout as the scene pass.
+  const auto Pulse = [pulsed](const Light &light) { return pulsed ? light.pulse : glm::vec3(1.f); };
   scene.Entities().ForEach<Light, WorldMatrix>([&](const EntityID, const Light *light, const WorldMatrix *world) {
     const auto position = WorldPosition(world->matrix);
     const auto forward = WorldForward(world->matrix);
+    const auto diffuse = light->diffuse * Pulse(*light);
+    const auto specular = light->specular * Pulse(*light);
     switch (light->type) {
     case LightType::Directional:
       directional = light;
@@ -3263,8 +3270,8 @@ auto DXRenderer::BuildFrameConstants(Scene &scene, const Camera &camera, const b
       if (pointCount < MAX_POINT_LIGHTS) {
         auto &target = constants.pointLights[pointCount++];
         memcpy(target.position, glm::value_ptr(position), sizeof(float) * 3);
-        memcpy(target.diffuse, glm::value_ptr(light->diffuse), sizeof(float) * 3);
-        memcpy(target.specular, glm::value_ptr(light->specular), sizeof(float) * 3);
+        memcpy(target.diffuse, glm::value_ptr(diffuse), sizeof(float) * 3);
+        memcpy(target.specular, glm::value_ptr(specular), sizeof(float) * 3);
         target.attenuation[0] = light->constant;
         target.attenuation[1] = light->linear;
         target.attenuation[2] = light->quadratic;
@@ -3276,8 +3283,8 @@ auto DXRenderer::BuildFrameConstants(Scene &scene, const Camera &camera, const b
         auto &target = constants.spotLights[spotCount++];
         memcpy(target.position, glm::value_ptr(position), sizeof(float) * 3);
         memcpy(target.direction, glm::value_ptr(forward), sizeof(float) * 3);
-        memcpy(target.diffuse, glm::value_ptr(light->diffuse), sizeof(float) * 3);
-        memcpy(target.specular, glm::value_ptr(light->specular), sizeof(float) * 3);
+        memcpy(target.diffuse, glm::value_ptr(diffuse), sizeof(float) * 3);
+        memcpy(target.specular, glm::value_ptr(specular), sizeof(float) * 3);
         target.attenuation[0] = light->constant;
         target.attenuation[1] = light->linear;
         target.attenuation[2] = light->quadratic;
@@ -3293,8 +3300,10 @@ auto DXRenderer::BuildFrameConstants(Scene &scene, const Camera &camera, const b
   if (directional) {
     memcpy(constants.directionalDirection, glm::value_ptr(directionalForward), sizeof(float) * 3);
     memcpy(constants.directionalAmbient, glm::value_ptr(directional->ambient), sizeof(float) * 3);
-    memcpy(constants.directionalDiffuse, glm::value_ptr(directional->diffuse), sizeof(float) * 3);
-    memcpy(constants.directionalSpecular, glm::value_ptr(directional->specular), sizeof(float) * 3);
+    const auto diffuse = directional->diffuse * Pulse(*directional);
+    const auto specular = directional->specular * Pulse(*directional);
+    memcpy(constants.directionalDiffuse, glm::value_ptr(diffuse), sizeof(float) * 3);
+    memcpy(constants.directionalSpecular, glm::value_ptr(specular), sizeof(float) * 3);
     constants.directionalIntensity[0] = directional->intensity;
     // Sent as the tangent of the half angle, which is the only form the shader uses it in: how far
     // a penumbra's edge moves sideways for each unit its shadow falls. Held short of a hemisphere,
@@ -3693,7 +3702,9 @@ auto DXRenderer::TraceProbes(std::span<std::string>, std::span<std::string>) -> 
   // for. The flag reaches the hash below, so leaving it false also stops a shadow map arriving or
   // going from winding the running mean back over a change the trace cannot see. A light itself
   // arriving still winds it back: the direction, the colour and the count are all in the same range.
-  BuildFrameConstants(*scene, *camera, false, frameConstants);
+  // Without the lights' pulses: the field gathers the light a flicker or a flash swings around, so
+  // neither reaches the hash below and neither winds the field back (`Light::pulse`).
+  BuildFrameConstants(*scene, *camera, false, false, frameConstants);
   const auto frameConstantAddress = UploadFrameConstants(frameConstants);
   if (!frameConstantAddress)
     return;
@@ -3780,7 +3791,7 @@ auto DXRenderer::RenderScene(std::span<std::string> inputs, std::span<std::strin
   // The field this shades out of was filled by the `ProbeTrace` pass, which the graph puts ahead of
   // this one because this one names `ProbeField` among its inputs. That ordering is also what makes
   // the probe bounds gathered below current: the volume is rebuilt there, before they are read.
-  BuildFrameConstants(*scene, *camera, hasShadowMap, frameConstants);
+  BuildFrameConstants(*scene, *camera, hasShadowMap, true, frameConstants);
   // Past `HashLighting`'s range, beside the view: the shade in the creases changes as the camera
   // moves, and is applied after the field is sampled rather than gathered into it.
   frameConstants.debug[1] = occlusion ? 1u : 0u;

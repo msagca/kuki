@@ -282,8 +282,11 @@ one, and never holds the `Scene` itself.
 Direct3D 12 (`DXRenderer`) sits behind `GraphicsContext` and `Renderer`, its passes ordered by a
 `RenderGraph` that `RenderingSystem` builds (`engine/CLAUDE.md`; shaders in
 `engine/src/shader/CLAUDE.md`). A game reaches it only through components and scene singletons: a
-material's `toon` and `Stylization` for the cel look, `Wind`, and `ScreenEffects` (written every
-frame for flashes, impact frames, speed lines and smears, never saved).
+material's `toon` and `Stylization` for the cel look, `Wind`, `ScreenEffects` (written every
+frame for flashes, impact frames, speed lines and smears, never saved), and a light's `pulse`: a
+flicker or a flash of it the probe field does not follow. A light's own colour and intensity are
+what the field holds, and any change to them winds back every probe, so a light that swings keeps
+its mean there and the swing in `pulse`.
 
 Procedural generation is windowless and deterministic, so a map is shared by its seed: `Random`
 (never `<random>`), `noise.hpp`, `IrregularGrid`, `WaveFunctionCollapse`, `NavMesh`, `Flock` and
