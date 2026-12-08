@@ -171,9 +171,9 @@ namespace {
   }
   /// @brief A lamp: a point light at a place, of a colour and a strength, that falls off over about
   /// `reach` units.
-  auto PointLight(Application &app, StageScene &stage, const char *name, const glm::vec3 &position, const glm::vec3 &colour, const float intensity, const float reach, const StageLight::Kind kind = StageLight::Kind::Steady) -> EntityID {
+  auto PointLight(Application &app, StageScene &stage, const glm::vec3 &position, const glm::vec3 &colour, const float intensity, const float reach, const StageLight::Kind kind = StageLight::Kind::Steady) -> EntityID {
     const auto id = DuelWorld::Game(app)
-                      .Entity<LightObject>(name)
+                      .Entity<LightObject>()
                       .At(position)
                       .With<Light>([&](Light &light) {
                         light.type = LightType::Point;
@@ -189,9 +189,9 @@ namespace {
     stage.lights.push_back({id, kind, intensity});
     return id;
   }
-  auto SpotLight(Application &app, StageScene &stage, const char *name, const glm::vec3 &position, const glm::vec3 &direction, const glm::vec3 &colour, const float intensity, const float reach, const float inner, const float outer) -> EntityID {
+  auto SpotLight(Application &app, StageScene &stage, const glm::vec3 &position, const glm::vec3 &direction, const glm::vec3 &colour, const float intensity, const float reach, const float inner, const float outer) -> EntityID {
     const auto id = DuelWorld::Game(app)
-                      .Entity<LightObject>(name)
+                      .Entity<LightObject>()
                       .At(position)
                       .Facing(direction)
                       .With<Light>([&](Light &light) {
@@ -211,8 +211,8 @@ namespace {
     return id;
   }
   /// @brief An emitter, set up by `configure`, at a place and turned by a rotation.
-  auto Emitter(Application &app, StageScene &stage, const char *name, const glm::vec3 &position, const glm::quat &rotation, auto &&configure) -> EntityID {
-    const auto id = DuelWorld::Game(app).Entity<ParticleObject>(name).With<ParticleEmitter>(configure).At(position).Rotate(rotation).Id();
+  auto Emitter(Application &app, StageScene &stage, const glm::vec3 &position, const glm::quat &rotation, auto &&configure) -> EntityID {
+    const auto id = DuelWorld::Game(app).Entity<ParticleObject>().With<ParticleEmitter>(configure).At(position).Rotate(rotation).Id();
     stage.entities.push_back(id);
     return id;
   }
@@ -314,15 +314,15 @@ namespace {
     ApplyAir(app, stage, air);
     // The neon spills onto the street and the figures: pink, cyan and amber along the shopfronts, a
     // cold lamp over the kerb, the glow of the vending machines. One sign stutters.
-    PointLight(app, stage, "Neon Pink", {-12.f, 4.2f, -5.4f}, {1.f, .2f, .6f}, 7.f, 9.f);
-    PointLight(app, stage, "Neon Cyan", {-3.5f, 3.8f, -5.4f}, {.2f, .8f, 1.f}, 6.f, 9.f, StageLight::Kind::Stutter);
-    PointLight(app, stage, "Neon Amber", {5.5f, 3.6f, -5.4f}, {1.f, .55f, .12f}, 6.f, 8.f);
-    PointLight(app, stage, "Neon Pink 2", {14.f, 4.4f, -5.4f}, {1.f, .25f, .7f}, 7.f, 9.f);
-    PointLight(app, stage, "Vending", {-3.f, 1.2f, -4.6f}, {.75f, .85f, 1.f}, 3.f, 4.f);
-    PointLight(app, stage, "Shop", {-19.f, 1.5f, -5.6f}, {1.f, .7f, .35f}, 3.f, 6.f);
+    PointLight(app, stage, {-12.f, 4.2f, -5.4f}, {1.f, .2f, .6f}, 7.f, 9.f); // neon pink
+    PointLight(app, stage, {-3.5f, 3.8f, -5.4f}, {.2f, .8f, 1.f}, 6.f, 9.f, StageLight::Kind::Stutter); // neon cyan
+    PointLight(app, stage, {5.5f, 3.6f, -5.4f}, {1.f, .55f, .12f}, 6.f, 8.f); // neon amber
+    PointLight(app, stage, {14.f, 4.4f, -5.4f}, {1.f, .25f, .7f}, 7.f, 9.f); // neon pink
+    PointLight(app, stage, {-3.f, 1.2f, -4.6f}, {.75f, .85f, 1.f}, 3.f, 4.f); // vending
+    PointLight(app, stage, {-19.f, 1.5f, -5.6f}, {1.f, .7f, .35f}, 3.f, 6.f); // shop
     // A shop on this side of the street, out of shot, whose window lights the figures from the front.
-    PointLight(app, stage, "Shop Behind", {1.5f, 2.6f, 5.5f}, {1.f, .62f, .35f}, 4.5f, 11.f);
-    SpotLight(app, stage, "Street Lamp", {6.5f, 5.55f, -3.1f}, {-.15f, -1.f, .25f}, {.85f, .9f, 1.f}, 26.f, 12.f, 28.f, 46.f);
+    PointLight(app, stage, {1.5f, 2.6f, 5.5f}, {1.f, .62f, .35f}, 4.5f, 11.f); // shop behind
+    SpotLight(app, stage, {6.5f, 5.55f, -3.1f}, {-.15f, -1.f, .25f}, {.85f, .9f, 1.f}, 26.f, 12.f, 28.f, 46.f); // street lamp
     // The rain: streaks over the whole street, a splash where each would land, rings spreading in the
     // puddles, and a breath of steam from the grate.
     //
@@ -341,7 +341,7 @@ namespace {
     // The splashes and rings lie on the ground and cannot reach the lens, so they stand still and
     // reach z = 6, past the nearest ground the camera sees from as far back as it goes. Each rate
     // follows its area.
-    const auto downpour = Emitter(app, stage, "Rain", {.0f, 8.5f, -.75f}, Downwards(8.f), [](ParticleEmitter &rain) {
+    const auto downpour = Emitter(app, stage, {.0f, 8.5f, -.75f}, Downwards(8.f), [](ParticleEmitter &rain) {
       rain.shape = ParticleShape::Box;
       // The box's depth and the rate are `StageSystem`'s, every frame; these are for the camera at
       // the select screen's distance (6.4).
@@ -364,7 +364,7 @@ namespace {
       rain.intensity = .9f;
     });
     stage.rain = {downpour, -6.5f, 1.4f, 22.5f};
-    Emitter(app, stage, "Splashes", {.0f, .02f, -.5f}, glm::quat(1.f, .0f, .0f, .0f), [](ParticleEmitter &splash) {
+    Emitter(app, stage, {.0f, .02f, -.5f}, glm::quat(1.f, .0f, .0f, .0f), [](ParticleEmitter &splash) {
       splash.shape = ParticleShape::Box;
       splash.extent = {16.f, .0f, 6.5f};
       splash.capacity = 2048;
@@ -383,7 +383,7 @@ namespace {
       splash.endColor = {.6f, .68f, .85f};
       splash.intensity = 1.1f;
     });
-    Emitter(app, stage, "Ripples", {.0f, .01f, .75f}, glm::quat(1.f, .0f, .0f, .0f), [](ParticleEmitter &ripples) {
+    Emitter(app, stage, {.0f, .01f, .75f}, glm::quat(1.f, .0f, .0f, .0f), [](ParticleEmitter &ripples) {
       ripples.shape = ParticleShape::Box;
       ripples.extent = {14.f, .0f, 5.25f};
       ripples.capacity = 1536;
@@ -400,7 +400,7 @@ namespace {
       ripples.endColor = {.5f, .58f, .75f};
       ripples.intensity = .55f;
     });
-    Emitter(app, stage, "Steam", {-5.f, .05f, -1.f}, glm::quat(1.f, .0f, .0f, .0f), [](ParticleEmitter &steam) {
+    Emitter(app, stage, {-5.f, .05f, -1.f}, glm::quat(1.f, .0f, .0f, .0f), [](ParticleEmitter &steam) {
       steam.capacity = 256;
       steam.rate = 22.f;
       steam.blend = ParticleBlend::Alpha;
@@ -450,9 +450,9 @@ namespace {
     air.look.inkFadeDistance = 34.f;
     ApplyAir(app, stage, air);
     for (const auto x : {-11.f, -5.5f, 5.5f, 11.f})
-      PointLight(app, stage, "Lantern", {x, 1.82f, -3.2f}, {1.f, .6f, .25f}, 2.4f, 3.5f, StageLight::Kind::Flicker);
+      PointLight(app, stage, {x, 1.82f, -3.2f}, {1.f, .6f, .25f}, 2.4f, 3.5f, StageLight::Kind::Flicker); // lantern
     // Petals falling and wandering, and dust lit gold where the sun catches it.
-    Emitter(app, stage, "Petals", {.0f, 6.f, -3.f}, glm::quat(1.f, .0f, .0f, .0f), [](ParticleEmitter &petals) {
+    Emitter(app, stage, {.0f, 6.f, -3.f}, glm::quat(1.f, .0f, .0f, .0f), [](ParticleEmitter &petals) {
       petals.shape = ParticleShape::Box;
       petals.extent = {16.f, 3.f, 6.f};
       petals.capacity = 1024;
@@ -472,7 +472,7 @@ namespace {
       petals.endColor = {.9f, .3f, .46f};
       petals.intensity = .75f;
     });
-    Emitter(app, stage, "Motes", {.0f, 1.8f, -2.f}, glm::quat(1.f, .0f, .0f, .0f), [](ParticleEmitter &motes) {
+    Emitter(app, stage, {.0f, 1.8f, -2.f}, glm::quat(1.f, .0f, .0f, .0f), [](ParticleEmitter &motes) {
       motes.shape = ParticleShape::Box;
       motes.extent = {10.f, 1.6f, 4.f};
       motes.capacity = 512;
@@ -520,12 +520,12 @@ namespace {
     air.look.rimIntensity = 1.3f;
     air.look.inkFadeDistance = 30.f;
     ApplyAir(app, stage, air);
-    PointLight(app, stage, "Beacon", {3.5f, 12.2f, -6.8f}, {1.f, .1f, .05f}, 6.f, 5.f, StageLight::Kind::Blink);
-    PointLight(app, stage, "Door Lamp", {14.5f, 2.4f, -2.8f}, {1.f, .8f, .55f}, 3.f, 5.f, StageLight::Kind::Stutter);
-    SpotLight(app, stage, "Billboard", {-3.5f, 3.6f, -9.f}, {.0f, .55f, -1.f}, {1.f, .85f, .6f}, 22.f, 9.f, 30.f, 50.f);
-    PointLight(app, stage, "City Glow", {.0f, 1.f, -9.f}, {.45f, .4f, .9f}, 2.5f, 14.f);
+    PointLight(app, stage, {3.5f, 12.2f, -6.8f}, {1.f, .1f, .05f}, 6.f, 5.f, StageLight::Kind::Blink); // beacon
+    PointLight(app, stage, {14.5f, 2.4f, -2.8f}, {1.f, .8f, .55f}, 3.f, 5.f, StageLight::Kind::Stutter); // door lamp
+    SpotLight(app, stage, {-3.5f, 3.6f, -9.f}, {.0f, .55f, -1.f}, {1.f, .85f, .6f}, 22.f, 9.f, 30.f, 50.f); // billboard
+    PointLight(app, stage, {.0f, 1.f, -9.f}, {.45f, .4f, .9f}, 2.5f, 14.f); // city glow
     // Litter carried off the roof by the wind, and a glow round the beacon when it lights.
-    Emitter(app, stage, "Litter", {-2.f, 1.5f, -1.5f}, glm::quat(1.f, .0f, .0f, .0f), [](ParticleEmitter &litter) {
+    Emitter(app, stage, {-2.f, 1.5f, -1.5f}, glm::quat(1.f, .0f, .0f, .0f), [](ParticleEmitter &litter) {
       litter.shape = ParticleShape::Box;
       litter.extent = {14.f, 1.5f, 5.f};
       litter.capacity = 256;
@@ -544,7 +544,7 @@ namespace {
       litter.endColor = {.6f, .56f, .5f};
       litter.intensity = .6f;
     });
-    stage.blinkGlow = Emitter(app, stage, "Beacon Glow", {3.5f, 12.2f, -6.8f}, glm::quat(1.f, .0f, .0f, .0f), [](ParticleEmitter &glow) {
+    stage.blinkGlow = Emitter(app, stage, {3.5f, 12.2f, -6.8f}, glm::quat(1.f, .0f, .0f, .0f), [](ParticleEmitter &glow) {
       glow.capacity = 4;
       glow.emitting = false;
       glow.burst = 1;
@@ -588,12 +588,12 @@ namespace {
     air.look.vignette = .3f;
     air.look.inkFadeDistance = 32.f;
     ApplyAir(app, stage, air);
-    PointLight(app, stage, "Fire", {-7.5f, .8f, -2.f}, {1.f, .45f, .12f}, 9.f, 7.f, StageLight::Kind::Flicker);
+    PointLight(app, stage, {-7.5f, .8f, -2.f}, {1.f, .45f, .12f}, 9.f, 7.f, StageLight::Kind::Flicker); // fire
     for (const auto x : {-6.f, 6.f})
-      PointLight(app, stage, "Lantern", {x, 1.82f, -4.f}, {1.f, .6f, .25f}, 2.f, 3.f, StageLight::Kind::Flicker);
-    PointLight(app, stage, "Hall", {.0f, 2.4f, -13.f}, {1.f, .7f, .35f}, 4.f, 6.f);
+      PointLight(app, stage, {x, 1.82f, -4.f}, {1.f, .6f, .25f}, 2.f, 3.f, StageLight::Kind::Flicker); // lantern
+    PointLight(app, stage, {.0f, 2.4f, -13.f}, {1.f, .7f, .35f}, 4.f, 6.f); // hall
     // Short of the camera, as the rain is, so no flake is drawn the size of the lens.
-    Emitter(app, stage, "Snow", {.0f, 7.f, -4.5f}, Downwards(10.f), [](ParticleEmitter &snow) {
+    Emitter(app, stage, {.0f, 7.f, -4.5f}, Downwards(10.f), [](ParticleEmitter &snow) {
       snow.shape = ParticleShape::Box;
       snow.extent = {18.f, 4.5f, 6.f};
       snow.capacity = 16384;
@@ -612,7 +612,7 @@ namespace {
       snow.endColor = {.95f, .97f, 1.f};
       snow.intensity = 1.f;
     });
-    Emitter(app, stage, "Embers", {-7.5f, .4f, -2.f}, glm::quat(1.f, .0f, .0f, .0f), [](ParticleEmitter &embers) {
+    Emitter(app, stage, {-7.5f, .4f, -2.f}, glm::quat(1.f, .0f, .0f, .0f), [](ParticleEmitter &embers) {
       embers = ParticlePresets::Embers();
       embers.rate = 45.f;
       embers.radius = .35f;
@@ -621,7 +621,7 @@ namespace {
       embers.turbulence = 2.f;
       embers.intensity = 6.f;
     });
-    Emitter(app, stage, "Smoke", {-7.5f, .9f, -2.f}, glm::quat(1.f, .0f, .0f, .0f), [](ParticleEmitter &smoke) {
+    Emitter(app, stage, {-7.5f, .9f, -2.f}, glm::quat(1.f, .0f, .0f, .0f), [](ParticleEmitter &smoke) {
       smoke.capacity = 256;
       smoke.rate = 14.f;
       smoke.blend = ParticleBlend::Alpha;
@@ -686,7 +686,7 @@ auto BuildStage(Application &app, const StageId id) -> StageScene {
       continue;
     // Where it was built: the parts were modelled in place round the origin, so they stand where
     // they belong with no transform of their own.
-    stage.entities.push_back(DuelWorld::Game(app).Entity<MeshObject>(std::string(name)).Mesh(std::string(name)).Material(SurfaceName(name)).Id());
+    stage.entities.push_back(DuelWorld::Game(app).Entity<MeshObject>().Mesh(std::string(name)).Material(SurfaceName(name)).Id());
   }
   switch (id) {
   case StageId::Alley:

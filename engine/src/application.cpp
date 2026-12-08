@@ -284,13 +284,13 @@ auto Application::CreateWindow() -> bool {
 auto Application::AddChildEntity(const EntityID parent, const EntityID child) -> bool {
   return scene->Entities().AddChild(parent, child);
 }
-auto Application::CreateEntity(const ComponentMask &mask, std::string name) -> EntityID {
-  return scene->Entities().Create(mask, std::move(name));
+auto Application::CreateEntity(const ComponentMask &mask) -> EntityID {
+  return scene->Entities().Create(mask);
 }
-auto Application::CreateEntity(const ComponentMask &mask, const PoolKey &pool, std::string name) -> EntityID {
+auto Application::CreateEntity(const ComponentMask &mask, const PoolKey &pool) -> EntityID {
   if (pool && !scene->Entities().HasPool(mask, pool))
     CreatePool(mask, pool);
-  return scene->Entities().Create(mask, pool, std::move(name));
+  return scene->Entities().Create(mask, pool);
 }
 auto Application::CreatePool(const ComponentMask &mask, const PoolKey &pool, PoolSettings settings) -> bool {
   if (!settings.bounds)
@@ -523,11 +523,6 @@ auto ApplicationInternal::SetCursorLocked(const bool locked) -> void {
     glfwGetCursorPos(app.window, &x, &y);
     app.inputManager.CursorPosCallback(app.window, x, y);
   }
-}
-auto ApplicationInternal::ResolveModelInstance(const EntityID root, const AssetID modelAssetId) -> void {
-  auto *scene = app.scene.get();
-  if (auto modelAsset = app.GetAsset<ModelAsset>(modelAssetId); modelAsset)
-    app.assetManager.ResolveModelInstance(*scene, root, *modelAsset, modelAssetId);
 }
 auto Application::GetExePath() -> std::filesystem::path {
   return GetLaunchPath();

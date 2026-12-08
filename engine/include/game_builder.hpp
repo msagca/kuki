@@ -26,7 +26,7 @@ enum class BuilderScope : uint8_t { Game,
 /// `shared_ptr`, which is what lets each call return a builder by value without copying state.
 ///
 /// The stack is the whole trick. A call names the level it needs rather than the level it is at,
-/// and `PopTo` unwinds until it gets there -- so `.With<Light>(...).Entity<MeshObject>("Pawn")`
+/// and `PopTo` unwinds until it gets there -- so `.With<Light>(...).Entity<MeshObject>()`
 /// works without a matching `End()`, because `Entity` asks for game scope and the entity frame
 /// above it is discarded on the way. Descending is explicit (`Child`) and so is coming back up
 /// (`Parent`), because those are the two cases the level of a call cannot disambiguate: at entity
@@ -82,11 +82,11 @@ namespace builder {
   KUKI_ENGINE_API auto ResolveAsset(Application &, const std::string &) -> AssetID;
   KUKI_ENGINE_API auto BeginGame(Application &, const std::string &) -> void;
   /// @brief Makes a root entity of an archetype and makes it the one calls apply to.
-  KUKI_ENGINE_API auto BeginEntity(BuilderStack &, const ComponentMask &, std::string) -> void;
+  KUKI_ENGINE_API auto BeginEntity(BuilderStack &, const ComponentMask &) -> void;
   /// @brief Makes an existing entity the one calls apply to, if it has every component of `mask`.
   KUKI_ENGINE_API auto ReopenEntity(BuilderStack &, const ComponentMask &, const EntityID) -> void;
   /// @brief Makes an entity of an archetype under the current one and descends into it.
-  KUKI_ENGINE_API auto BeginChild(BuilderStack &, const ComponentMask &, std::string) -> void;
+  KUKI_ENGINE_API auto BeginChild(BuilderStack &, const ComponentMask &) -> void;
   KUKI_ENGINE_API auto MarkMoved(BuilderStack &) -> void;
   /// @brief Moves the current entity to the pool of this mesh and the material it has, or the
   /// mesh's own material if it has none yet.
@@ -198,10 +198,10 @@ public:
   }
   /// @brief Makes a child of the current entity, of archetype `B`, and descends into it.
   template <IsArchetype B>
-  auto Child(std::string name = "") -> EntityBuilder<W, B, EntityBuilder> {
+  auto Child() -> EntityBuilder<W, B, EntityBuilder> {
     static_assert(A::template Has<Transform> && B::template Has<Transform>, "Child: a parent and its child both need a Transform");
     static_assert(W::template Has<B>, "Child: this world does not declare that archetype");
-    builder::BeginChild(*stack, B::Mask(), std::move(name));
+    builder::BeginChild(*stack, B::Mask());
     return EntityBuilder<W, B, EntityBuilder>(stack);
   }
   /// @brief Comes back up one level, so a sibling child can follow.
@@ -214,8 +214,8 @@ public:
   }
   /// @brief Starts a new root entity of archetype `B`, abandoning whatever entity was open.
   template <IsArchetype B>
-  auto Entity(std::string name = "") -> EntityBuilder<W, B, GameBuilder<W>> {
-    return GameBuilder<W>(stack).template Entity<B>(std::move(name));
+  auto Entity() -> EntityBuilder<W, B, GameBuilder<W>> {
+    return GameBuilder<W>(stack).template Entity<B>();
   }
   /// @brief Re-opens an entity that already exists, so the calls after it edit that one. See
   /// `GameBuilder::Entity`.
@@ -254,9 +254,9 @@ public:
     : stack(std::move(stack)) {}
   /// @brief Makes a root entity of archetype `A`, which the game's world must declare.
   template <IsArchetype A>
-  auto Entity(std::string name = "") -> EntityBuilder<W, A, GameBuilder> {
+  auto Entity() -> EntityBuilder<W, A, GameBuilder> {
     static_assert(W::template Has<A>, "Entity: this world does not declare that archetype, so the scene cannot hold one");
-    builder::BeginEntity(*stack, A::Mask(), std::move(name));
+    builder::BeginEntity(*stack, A::Mask());
     return EntityBuilder<W, A, GameBuilder>(stack);
   }
   /// @brief Re-opens an entity that already exists, so the calls after it edit that one.
@@ -283,7 +283,7 @@ private:
 /// expression describes a whole scene, and the builders track their own nesting
 /// so no call has to be paired with a closing one:
 ///
-///     Game(app, "Chess").Entity<CameraObject>("Camera").ActiveCamera().Entity<MeshObject>("Pawn").Mesh("Cube");
+///     Game(app, "Chess").Entity<CameraObject>().ActiveCamera().Entity<MeshObject>().Mesh("Cube");
 ///
 /// The name is the window's title, which is the only effect it can honestly have.
 ///

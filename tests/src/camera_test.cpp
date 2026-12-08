@@ -34,8 +34,8 @@ TEST(Camera, SeesFromItsEntitysPlace) {
   Declare(manager);
   // Hung under something that is not at the origin, so a camera that read only its own transform,
   // or kept a place of its own, would be somewhere else.
-  const auto rig = manager.Create<EmptyNode>("rig");
-  const auto entity = manager.Create<CameraObject>("camera");
+  const auto rig = manager.Create<EmptyNode>();
+  const auto entity = manager.Create<CameraObject>();
   ASSERT_TRUE(manager.AddChild(rig, entity));
   manager.GetComponent<Transform>(rig)->position = {.0f, 2.f, .0f};
   auto *place = manager.GetComponent<Transform>(entity);

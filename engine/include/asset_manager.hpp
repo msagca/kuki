@@ -57,7 +57,7 @@ public:
   /// @brief Places an asset in a scene, from its prefab.
   ///
   /// A model is placed as an entity of archetype `root`, which stands for the model's top node: it
-  /// is named after that node and takes the components the two have in common -- its transform and
+  /// takes the components the two have in common -- its transform and
   /// bounds -- and the nodes below come in as its children. A top node that carries a mesh, which
   /// `root` has no place for, brings it as a child of its own, drawn where it was. Then the model's
   /// skeleton and animator are resolved, if `root` has them and the model has clips.
@@ -72,7 +72,10 @@ public:
   auto Instantiate(const AssetID, Scene &, const ComponentMask &root) -> EntityID;
   auto Instantiate(const std::string &, Scene &, const ComponentMask &root) -> EntityID;
   auto IsLoaded(const AssetID) const -> bool;
-  auto ResolveModelInstance(Scene &, const EntityID, const ModelAsset &, const AssetID) -> void;
+  /// @brief Gives a placed model's rig the entities that stand for its nodes, found through what
+  /// each was copied from: `copies` maps a prefab entity to its copy, and `prefabToNode` a prefab
+  /// entity to the node it was made for.
+  auto ResolveModelInstance(Scene &, const EntityID, const ModelAsset &, const AssetID, const std::unordered_map<EntityID, EntityID> &copies) -> void;
   auto Rename(const AssetID, std::string = "") -> bool;
   auto Update() -> void;
   template <IsAsset... T>
@@ -91,6 +94,9 @@ public:
   auto LoadAsync(const std::filesystem::path &, std::string = "", const AssetID = {}) -> AssetID;
 private:
   EntityManager prefabManager;
+  /// @brief The model node each prefab entity of a model was made for. A node with several meshes
+  /// is the entity above them, which is the one listed here; the meshes under it are not nodes.
+  std::unordered_map<EntityID, uint32_t> prefabToNode;
   std::queue<std::unique_ptr<Asset>> loadedAssets;
   std::unordered_map<AssetID, EntityID> idToPrefabId;
   std::unordered_map<AssetID, std::future<std::unique_ptr<Asset>>> idToFuture;
@@ -241,8 +247,7 @@ auto AssetManager::CreatePrefab(const AssetID) -> EntityID {
 template <>
 inline auto AssetManager::CreatePrefab<MaterialAsset>(const AssetID assetId) -> EntityID {
   if (auto materialAsset = Get<MaterialAsset>(assetId); materialAsset) {
-    const auto name = GetName(assetId);
-    const auto prefabId = prefabManager.Create<MaterialPrefab>(name);
+    const auto prefabId = prefabManager.Create<MaterialPrefab>();
     prefabManager.GetComponent<MaterialHandle>(prefabId)->assetId = assetId;
     return prefabId;
   }
@@ -251,11 +256,10 @@ inline auto AssetManager::CreatePrefab<MaterialAsset>(const AssetID assetId) -> 
 template <>
 inline auto AssetManager::CreatePrefab<MeshAsset>(const AssetID assetId) -> EntityID {
   if (auto meshAsset = Get<MeshAsset>(assetId); meshAsset) {
-    const auto name = GetName(assetId);
     // In the pool of the mesh and the material it came with, which a placed copy is drawn from too.
     const PoolKey pool{.mesh = assetId, .material = meshAsset->material};
     prefabManager.CreatePool(MeshObject::Mask(), pool, {.bounds = meshAsset->bounds});
-    const auto prefabId = prefabManager.Create<MeshObject>(pool, name);
+    const auto prefabId = prefabManager.Create<MeshObject>(pool);
     CreatePrefab(meshAsset->material);
     return prefabId;
   }
@@ -270,8 +274,7 @@ inline auto AssetManager::CreatePrefab<ModelAsset>(const AssetID assetId) -> Ent
 template <>
 inline auto AssetManager::CreatePrefab<TextureAsset>(const AssetID assetId) -> EntityID {
   if (auto textureAsset = Get<TextureAsset>(assetId); textureAsset) {
-    const auto name = GetName(assetId);
-    const auto prefabId = prefabManager.Create<TexturePrefab>(name);
+    const auto prefabId = prefabManager.Create<TexturePrefab>();
     prefabManager.GetComponent<TextureHandle>(prefabId)->assetId = assetId;
     return prefabId;
   }

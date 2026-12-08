@@ -58,21 +58,21 @@ auto SetupMyGame(Application &app) -> void {
   ground.SetColor(glm::vec3{.45f, .6f, .35f}).Box({-6.f, -.1f, -6.f}, {6.f, .0f, 6.f});
   AddMesh(app, "Ground", ground);
   MyGameWorld::Game(app, "My Game")
-    .Entity<CameraObject>("Camera")
+    .Entity<CameraObject>()
     .At({.0f, 2.5f, 5.f})
     .Facing({.0f, -.4f, -1.f})
     .ActiveCamera()
-    .Entity<LightObject>("Sun")
+    .Entity<LightObject>()
     .Facing({-.5f, -.7f, -.4f})
     .With<Light>([](Light &light) {
       light.type = LightType::Directional;
       light.intensity = 3.f;
     })
-    .Entity<Sky>("Sky")
-    .Entity<MeshObject>("Ground")
+    .Entity<Sky>()
+    .Entity<MeshObject>()
     .Mesh("Ground")
     .Material("Painted")
-    .Entity<Spinner>("Box")
+    .Entity<Spinner>()
     .Mesh("Box")
     .Material("Painted")
     .With<Spin>([](Spin &spin) { spin.speed = 1.2f; });

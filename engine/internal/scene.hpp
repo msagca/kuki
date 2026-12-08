@@ -11,8 +11,8 @@ namespace kuki {
 ///
 /// Only what a scene adds to its `EntityManager`. Every entity operation is the manager's, reached
 /// through `Entities()`, and is not repeated here: the scene used to forward forty of them under
-/// names of its own (`GetEntityName` for `GetName`, `DeleteEntity` for `Delete`), which made two
-/// names for each and a second place for every change to land.
+/// names of its own (`DeleteEntity` for `Delete`), which made two names for each and a second
+/// place for every change to land.
 ///
 /// Internal. A game never holds a scene: its entities are reached through its `World` and
 /// `Application`, the camera through `Application::GetCamera`, and the scene's singletons through

@@ -38,7 +38,7 @@ auto EntityManager::AddChild(const EntityID parent, const EntityID child, bool k
   auto *childTransform = GetComponent<Transform>(child);
   auto *parentTransform = GetComponent<Transform>(parent);
   if (!childTransform || !parentTransform) {
-    spdlog::warn("[EntityManager] {} cannot be put under {}: both need a transform", GetName(child), GetName(parent));
+    spdlog::warn("[EntityManager] {} cannot be put under {}: both need a transform", child.ToString(), parent.ToString());
     return false;
   }
   rootEntities.erase(child);
@@ -56,16 +56,14 @@ auto EntityManager::Clear() -> void {
   archetypeRegistry.ClearRows();
   idToChildren.clear();
   idToLocation.clear();
-  idToName.clear();
   idToParent.clear();
-  nameToId.clear();
   rootEntities.clear();
   transformUpdateOrder.clear();
   transformOrderDirty = false;
   transformCacheValid = false;
   ++structuralGeneration;
 }
-auto EntityManager::CopyFrom(const EntityManager &other, const EntityID otherId) -> EntityID {
+auto EntityManager::CopyFrom(const EntityManager &other, const EntityID otherId, std::unordered_map<EntityID, EntityID> *copies) -> EntityID {
   if (!otherId || !other.IsEntity(otherId))
     return EntityID::Invalid;
   // Into the same pool here as it was in there, made with the same bounds if it is new: a model's
@@ -74,12 +72,14 @@ auto EntityManager::CopyFrom(const EntityManager &other, const EntityID otherId)
   const auto *source = other.archetypeRegistry.GetTable(location.table);
   if (source->pool)
     archetypeRegistry.FindOrCreate(source->signature, source->pool, {.bounds = source->bounds});
-  const auto id = Create(source->signature, source->pool, other.GetName(otherId));
+  const auto id = Create(source->signature, source->pool);
   if (!id)
     return EntityID::Invalid;
   CopyComponents(other, otherId, id);
+  if (copies)
+    copies->emplace(otherId, id);
   other.ForEachChild(otherId, [&](const EntityID otherChildId) {
-    if (const auto childId = CopyFrom(other, otherChildId); childId)
+    if (const auto childId = CopyFrom(other, otherChildId, copies); childId)
       AddChild(id, childId);
   });
   return id;
@@ -107,25 +107,25 @@ auto EntityManager::CopyComponents(const EntityManager &other, const EntityID fr
   }
   return sourceTable->signature & ~destinationTable->signature;
 }
-auto EntityManager::Create(const ComponentMask &mask, std::string name) -> EntityID {
+auto EntityManager::Create(const ComponentMask &mask) -> EntityID {
   const auto table = archetypeRegistry.Find(mask);
   if (!table) {
-    spdlog::error("[EntityManager] No archetype of {} was declared, so '{}' was not made", Describe(mask), name);
+    spdlog::error("[EntityManager] No archetype of {} was declared, so no entity of it was made", Describe(mask));
     return EntityID::Invalid;
   }
-  return CreateIn(*table, std::move(name));
+  return CreateIn(*table);
 }
-auto EntityManager::Create(const ComponentMask &mask, const PoolKey &pool, std::string name) -> EntityID {
+auto EntityManager::Create(const ComponentMask &mask, const PoolKey &pool) -> EntityID {
   if (pool && !mask[ComponentIdOf<Pooled>]) {
-    spdlog::error("[EntityManager] {} is not drawn, so it has no pools to make '{}' in", Describe(mask), name);
+    spdlog::error("[EntityManager] {} is not drawn, so it has no pools to make an entity in", Describe(mask));
     return EntityID::Invalid;
   }
   const auto table = archetypeRegistry.FindOrCreate(mask, pool);
   if (!table) {
-    spdlog::error("[EntityManager] No archetype of {} was declared, so '{}' was not made", Describe(mask), name);
+    spdlog::error("[EntityManager] No archetype of {} was declared, so no entity of it was made", Describe(mask));
     return EntityID::Invalid;
   }
-  return CreateIn(*table, std::move(name));
+  return CreateIn(*table);
 }
 auto EntityManager::CreatePool(const ComponentMask &mask, const PoolKey &pool, const PoolSettings &settings) -> bool {
   if (!pool || !mask[ComponentIdOf<Pooled>])
@@ -180,12 +180,8 @@ auto EntityManager::GetBounds(const EntityID id) const -> BoundingBox {
     return archetypeRegistry.GetTable(it->second.table)->bounds;
   return {};
 }
-auto EntityManager::CreateIn(const uint32_t table, std::string name) -> EntityID {
+auto EntityManager::CreateIn(const uint32_t table) -> EntityID {
   const auto id = nextId++;
-  if (!name.empty()) {
-    idToName[id] = name;
-    nameToId.insert({std::move(name), id});
-  }
   const auto row = archetypeRegistry.Append(table, id);
   idToLocation[id] = {table, row};
   rootEntities.insert(id);
@@ -228,19 +224,6 @@ auto EntityManager::GetComponentTypes(const EntityID id) const -> std::vector<Co
 auto EntityManager::GetCount() const -> size_t {
   return idToLocation.size();
 }
-auto EntityManager::GetName(const EntityID id) const -> std::string {
-  if (auto it = idToName.find(id); it != idToName.end())
-    return it->second;
-  if (idToLocation.contains(id))
-    return id.ToString();
-  return "";
-}
-auto EntityManager::GetID(const std::string &name) const -> EntityID {
-  auto ids = nameToId.equal_range(name);
-  if (auto it = ids.first; it != ids.second)
-    return it->second;
-  return EntityID::Invalid;
-}
 auto EntityManager::GetStructuralGeneration() const -> size_t {
   return structuralGeneration;
 }
@@ -261,12 +244,6 @@ auto EntityManager::HasChildren(const EntityID id) const -> bool {
 }
 auto EntityManager::IsEntity(const EntityID id) const -> bool {
   return idToLocation.find(id) != idToLocation.end();
-}
-auto EntityManager::IsEntity(const std::string &name) const -> bool {
-  auto ids = nameToId.equal_range(name);
-  if (auto it = ids.first; it != ids.second)
-    return true;
-  return false;
 }
 auto EntityManager::HasComponentAnywhere(const ComponentType type) const -> bool {
   const auto id = static_cast<size_t>(type);
@@ -293,44 +270,7 @@ auto EntityManager::RemoveChild(const EntityID parent, const EntityID child) -> 
   transformOrderDirty = true;
   return true;
 }
-auto EntityManager::Rename(const EntityID id, std::string nameNew) -> bool {
-  if (auto it = idToName.find(id); it != idToName.end()) {
-    const auto &nameOld = it->second;
-    auto ids = nameToId.equal_range(nameOld);
-    for (auto &it2 = ids.first; it2 != ids.second;) {
-      if (it2->second == id) {
-        it2 = nameToId.erase(it2);
-        break;
-      } else
-        ++it2;
-    }
-    if (nameNew.empty())
-      idToName.erase(it);
-    else {
-      it->second = nameNew;
-      nameToId.insert({std::move(nameNew), id});
-    }
-    return true;
-  } else if (idToLocation.contains(id)) {
-    idToName[id] = nameNew;
-    nameToId.insert({std::move(nameNew), id});
-    return true;
-  }
-  return false;
-}
 auto EntityManager::DeleteRecords(const EntityID id) -> void {
-  if (auto it = idToName.find(id); it != idToName.end()) {
-    const auto &name = it->second;
-    auto ids = nameToId.equal_range(name);
-    for (auto &it2 = ids.first; it2 != ids.second;) {
-      if (it2->second == id) {
-        it2 = nameToId.erase(it2);
-        break;
-      } else
-        ++it2;
-    }
-  }
-  idToName.erase(id);
   idToChildren.erase(id);
   idToParent.erase(id);
   rootEntities.erase(id);

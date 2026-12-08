@@ -18,24 +18,24 @@ auto BeginGame(Application &app, const std::string &name) -> void {
   if (!name.empty())
     app.SetWindowTitle(name);
 }
-auto BeginEntity(BuilderStack &stack, const ComponentMask &mask, std::string name) -> void {
+auto BeginEntity(BuilderStack &stack, const ComponentMask &mask) -> void {
   stack.PopTo(BuilderScope::Game);
   // An archetype the world does not declare makes no entity, and says so; the frame is pushed
   // anyway with the invalid id, and every call checks the frame before touching anything.
-  stack.Push(BuilderScope::Entity, Internal(stack.app).CreateEntity(mask, std::move(name)));
+  stack.Push(BuilderScope::Entity, Internal(stack.app).CreateEntity(mask));
 }
 auto ReopenEntity(BuilderStack &stack, const ComponentMask &mask, const EntityID id) -> void {
   stack.PopTo(BuilderScope::Game);
   auto valid = id && stack.app.IsEntity(id);
   if (valid && (Internal(stack.app).GetEntitySignature(id) & mask) != mask) {
-    spdlog::error("[GameBuilder] {} is not of the archetype it was reopened as, so the calls after it edit nothing", Internal(stack.app).GetEntityName(id));
+    spdlog::error("[GameBuilder] Entity {} is not of the archetype it was reopened as, so the calls after it edit nothing", id.ToString());
     valid = false;
   }
   stack.Push(BuilderScope::Entity, valid ? id : EntityID::Invalid);
 }
-auto BeginChild(BuilderStack &stack, const ComponentMask &mask, std::string name) -> void {
+auto BeginChild(BuilderStack &stack, const ComponentMask &mask) -> void {
   const auto parent = stack.Current();
-  const auto id = Internal(stack.app).CreateEntity(mask, std::move(name));
+  const auto id = Internal(stack.app).CreateEntity(mask);
   if (id && parent)
     stack.app.AddChildEntity(parent, id);
   stack.Push(BuilderScope::Entity, id);
@@ -61,7 +61,7 @@ auto SetMaterial(BuilderStack &stack, const AssetID material) -> void {
     return;
   auto pool = stack.app.GetEntityPool(id);
   if (!pool) {
-    spdlog::warn("[GameBuilder] '{}' was given a material before a mesh; a material is a pool's, and an entity with no mesh is in no pool", Internal(stack.app).GetEntityName(id));
+    spdlog::warn("[GameBuilder] Entity {} was given a material before a mesh; a material is a pool's, and an entity with no mesh is in no pool", id.ToString());
     return;
   }
   pool.material = material;

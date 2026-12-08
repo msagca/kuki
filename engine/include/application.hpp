@@ -295,8 +295,8 @@ private:
   ///
   /// Unchecked: any mask is taken. `World::Create` is the checked route, and the builder and the
   /// scene loader, which have only a mask, reach these through `ApplicationInternal`.
-  auto CreateEntity(const ComponentMask &, std::string = "") -> EntityID;
-  auto CreateEntity(const ComponentMask &, const PoolKey &, std::string = "") -> EntityID;
+  auto CreateEntity(const ComponentMask &) -> EntityID;
+  auto CreateEntity(const ComponentMask &, const PoolKey &) -> EntityID;
   /// @brief Makes a pool of a drawn archetype in the scene ahead of its entities. Bounds left
   /// unset are the mesh's. See `PoolSettings`.
   auto CreatePool(const ComponentMask &, const PoolKey &, PoolSettings = {}) -> bool;

@@ -35,7 +35,7 @@ auto SetupFrontier(Application &app) -> void {
   if (!app.SetOverlayFont(ResolvePath(FRONTIER_FONT)))
     spdlog::warn("[Frontier] No font, so the settings menu cannot be shown");
   FrontierWorld::Game(app, "Kuki Frontier")
-    .Entity<CameraObject>("Camera")
+    .Entity<CameraObject>()
     .With<Camera>([](Camera &camera) {
       camera.fov = 38.f;
       camera.nearPlane = .3f;
@@ -44,7 +44,7 @@ auto SetupFrontier(Application &app) -> void {
       camera.exposure = .1f;
     })
     .ActiveCamera()
-    .Entity<LightObject>("Sun")
+    .Entity<LightObject>()
     .Facing({-.5f, -.6f, -.4f})
     // A warm afternoon sun, wide in the sky so a shadow's edge blurs as it falls away from what
     // casts it: the soft light of a miniature rather than the hard one of a cel.
@@ -54,7 +54,7 @@ auto SetupFrontier(Application &app) -> void {
       light.intensity = 3.f;
       light.angularDiameter = 4.f;
     })
-    .Entity<Sky>("Sky")
+    .Entity<Sky>()
     .With<AtmosphereSky>([](AtmosphereSky &sky) {
       sky.sunIntensity = 12.f;
       sky.sunDiscIntensity = .6f;
@@ -64,7 +64,7 @@ auto SetupFrontier(Application &app) -> void {
       lighting.skyIntensity = 1.3f;
       lighting.ambientFallback = .2f;
     })
-    .Entity<Look>("Look")
+    .Entity<Look>()
     // Painted, not drawn: the frontier is meant to look apart from the duel's inked cels, soft and
     // calm like a tabletop model in daylight. No ink, since a line round every cell and roof is what
     // made the map read as a drawing; one band, as wide as it can be, so the light wraps round a form
@@ -119,7 +119,7 @@ auto SetupFrontier(Application &app) -> void {
     })
     // A haze that thickens low over the water and gathers in the distance, so the land fades into
     // the sea at the horizon and the sun throws shafts through it.
-    .Entity<VolumetricFogObject>("Air")
+    .Entity<VolumetricFogObject>()
     .With<VolumetricFog>([](VolumetricFog &fog) {
       fog.density = .012f;
       fog.heightFalloff = .45f;
@@ -131,12 +131,12 @@ auto SetupFrontier(Application &app) -> void {
       fog.aerialPerspective = 1.4f;
       fog.kilometresPerUnit = .02f;
     })
-    .Entity<VolumetricCloudsObject>("Clouds")
+    .Entity<VolumetricCloudsObject>()
     .With<VolumetricClouds>([](VolumetricClouds &clouds) {
       clouds.coverage = .42f;
       clouds.density = 9.f;
     })
-    .Entity<WindObject>("Wind")
+    .Entity<WindObject>()
     .With<Wind>([](Wind &) {});
 }
 } // namespace frontier

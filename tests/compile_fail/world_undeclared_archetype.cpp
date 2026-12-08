@@ -3,5 +3,5 @@
 #include <light.hpp>
 #include <world.hpp>
 auto Make(kuki::Application &app) -> kuki::EntityID {
-  return kuki::EngineWorld::Create<kuki::Archetype<kuki::Light>>(app, "lamp");
+  return kuki::EngineWorld::Create<kuki::Archetype<kuki::Light>>(app);
 }

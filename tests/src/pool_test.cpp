@@ -38,17 +38,19 @@ TEST(Pool, KeepsEachMeshAndMaterialsEntitiesTogether) {
     EXPECT_EQ(pool->GetColumn<WorldMatrix>()->components.size(), 3u) << "the world matrices are one block, in the order of the entities";
   }
   EXPECT_EQ(manager.GetPool(rocks[1]), rock);
-  EXPECT_FALSE(manager.Create<MeshObject>("unpooled") && manager.GetPool(manager.GetID("unpooled"))) << "made with no mesh, an entity is in no pool";
+  const auto unpooled = manager.Create<MeshObject>();
+  ASSERT_TRUE(unpooled);
+  EXPECT_FALSE(manager.GetPool(unpooled)) << "made with no mesh, an entity is in no pool";
 }
 TEST(Pool, MovesAnEntityToAnotherPoolAndKeepsItWhole) {
   EntityManager manager;
   Declare(manager);
-  const auto first = manager.Create<MeshObject>(PoolOf("rock", "stone"), "first");
-  const auto second = manager.Create<MeshObject>(PoolOf("rock", "stone"), "second");
+  const auto first = manager.Create<MeshObject>(PoolOf("rock", "stone"));
+  const auto second = manager.Create<MeshObject>(PoolOf("rock", "stone"));
   manager.GetComponent<Transform>(second)->position = {1.f, 2.f, 3.f};
   ASSERT_TRUE(manager.MoveToPool(second, PoolOf("rock", "moss")));
   EXPECT_EQ(manager.GetPool(second), PoolOf("rock", "moss")) << "given another material by moving";
-  EXPECT_EQ(manager.GetName(second), "second") << "the same entity, by id and name";
+  EXPECT_TRUE(manager.IsEntity(second)) << "the same entity, by its id";
   EXPECT_EQ(manager.GetComponent<Transform>(second)->position, glm::vec3(1.f, 2.f, 3.f)) << "and with its components";
   EXPECT_EQ(manager.GetPool(first), PoolOf("rock", "stone"));
   for (const auto *pool : Pools(manager))
