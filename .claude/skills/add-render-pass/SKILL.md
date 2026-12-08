@@ -7,7 +7,10 @@ description: Checklist for adding a render pass to Kuki's render graph -- the en
 
 1. `engine/include/render_pass.hpp` -- the `RenderPass` enumerator. `RENDER_PASS_COUNT` derives
    from the last one, so add it before that if it is not meant to be last.
-2. `engine/include/enum_traits.hpp` -- its name in `EnumTraits<RenderPass>`.
+2. `engine/include/enum_traits.hpp` -- its name in `EnumTraits<RenderPass>`; and in
+   `engine/include/frame_budget.hpp` its share of the GPU in `GPU_SHARES`, from its time run alone
+   (`--serial-passes`) in the game that asks most of it. The shares may not add up to more than
+   `FRAME_BUDGET_MS`: a pass that does not fit takes time from another's share or gets cheaper.
 3. `engine/include/renderer.hpp` -- a pure virtual on `Renderer`.
 4. `engine/src/renderer.cpp` -- the dispatch switch **and** the `BypassPass` switch. A disabled pass
    still runs its bypass rather than leaving the graph, or whatever reads its output reads last

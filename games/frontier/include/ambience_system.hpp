@@ -16,6 +16,8 @@ namespace frontier {
 /// warming and cooling with it -- and T again holds it where it is.
 class AmbienceSystem final : public kuki::System {
 public:
+  /// @brief Its share of the frame's CPU (`FRAME_BUDGET_MS`). The wind, the clouds, the foam and the sun, a few values each.
+  static constexpr float CPU_SHARE = .2f;
   explicit AmbienceSystem(kuki::Application &);
   /// @brief Lists whether the day passes among the game's settings.
   auto PostStart() -> void override;

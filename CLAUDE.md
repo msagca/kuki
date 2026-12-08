@@ -51,6 +51,9 @@ Flags for seeing what a build does:
   vsync off, logs each step's frame times, costliest scopes and GPU pass times, and exits 1 if the
   full load's p95 is over budget (`StressSystem`, listed by every game before `RenderingSystem`). A
   Release game has no console: read the report.
+- `--budget-check <frames>` runs that many frames from a cold start with the passes serialized and
+  exits 1 if the frame, the engine, a system or a pass went over its share, listing each with the
+  frames it did (`BudgetCheck`). CI has no GPU: it is run on the reference machine.
 - The graphics page's Performance choice shows the frame rate or the timings in the corner
   (`EngineConfig::showTimings`): the frame time's mean, p95 and worst, the costliest profiler scopes
   by own CPU time, and the GPU's frame and costliest passes (`GpuTimings`, read back a few frames
@@ -125,9 +128,11 @@ game shows are in `games/CLAUDE.md`.
 - **Every frame fits the budget, from the first.** At most 16 ms of CPU and 16 ms of GPU, so 60 fps
   in a Release build on the reference machine (RTX 3070, i5-3470) -- including the frames that open
   the application, build a scene, load assets or generate a map. The budget is split in shares that
-  add up to no more than the whole: the engine's frame work (input, assets, presenting) and each
-  system's `Tick`, `Update` and `LateUpdate` (one tick a frame) of the CPU, each render pass of the
-  GPU. Work over its share is sliced across frames or moved to a worker thread while the window
+  add up to no more than the whole (`frame_budget.hpp`): the engine's frame work
+  (`ENGINE_CPU_SHARE`: input, assets, presenting) and each system's `Tick`, `Update` and
+  `LateUpdate` at one tick a frame (its `CPU_SHARE`, summed by `SystemApplication`, which refuses a
+  system without one or a total over `FRAME_BUDGET_MS`) of the CPU, each render pass
+  (`GPU_SHARES`) of the GPU. Each system runs in a profile scope of its own name. Work over its share is sliced across frames or moved to a worker thread while the window
   keeps presenting: a pass not ready runs its bypass, a scene being built is drawn as far as it has
   got. Waiting on the OS, driver or display is outside the promise.
 - **Mechanism in the engine, policy in the game.** The engine does what is close to the hardware

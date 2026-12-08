@@ -26,6 +26,8 @@ namespace duel {
 /// and lost.
 class StageSystem final : public kuki::System {
 public:
+  /// @brief Its share of the frame's CPU (`FRAME_BUDGET_MS`). Moving the stage's lights and rain.
+  static constexpr float CPU_SHARE = .3f;
   static constexpr kuki::Flag STAGE_FLAG{"--stage", kuki::FlagKind::Value, "<name>", "the stage to fight on: alley, temple, rooftop or shrine"};
   static constexpr std::array FLAGS{STAGE_FLAG};
   explicit StageSystem(kuki::Application &);

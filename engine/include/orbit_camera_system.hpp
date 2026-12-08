@@ -43,6 +43,8 @@ struct OrbitCameraSettings {
 /// its drags.
 class KUKI_ENGINE_API OrbitCameraSystem final : public System {
 public:
+  /// @brief Its share of the frame's CPU (`FRAME_BUDGET_MS`). A few lines of arithmetic a frame.
+  static constexpr float CPU_SHARE = .1f;
   explicit OrbitCameraSystem(Application &);
   auto Update(const float) -> void override;
   auto Configure(const OrbitCameraSettings &, const OrbitCameraBindings &) -> void;

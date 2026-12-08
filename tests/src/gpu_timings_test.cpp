@@ -71,3 +71,14 @@ TEST(GpuTimings, IsSerializedOnlyWhenEveryFrameInTheWindowWas) {
   EXPECT_TRUE(timings.IsSerialized(2));
   EXPECT_TRUE(timings.IsSerialized(1));
 }
+// `--budget-check` looks at every frame read back, by how long ago it was recorded, so the newest
+// has to be age nought and the order has to survive the window wrapping round.
+TEST(GpuTimings, GetFrameCountsBackFromTheNewest) {
+  GpuTimings timings;
+  for (size_t i = 0; i < GPU_TIMING_WINDOW + 3; ++i)
+    Frame(timings, static_cast<float>(i), static_cast<float>(i));
+  EXPECT_FLOAT_EQ(timings.GetFrame(0).frame, static_cast<float>(GPU_TIMING_WINDOW + 2));
+  EXPECT_FLOAT_EQ(timings.GetFrame(1).frame, static_cast<float>(GPU_TIMING_WINDOW + 1));
+  EXPECT_FLOAT_EQ(timings.GetFrame(GPU_TIMING_WINDOW - 1).frame, 3.f);
+  EXPECT_FLOAT_EQ(timings.GetFrame(0).passes[static_cast<size_t>(RenderPass::Scene)], static_cast<float>(GPU_TIMING_WINDOW + 2));
+}

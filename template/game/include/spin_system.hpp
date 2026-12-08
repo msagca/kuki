@@ -12,6 +12,8 @@ inline constexpr const char *REVERSE = "MyGame.Reverse";
 /// runs at the fixed rate and gives the same result on every machine.
 class SpinSystem final : public kuki::System {
 public:
+  /// @brief Its share of the frame's CPU (`FRAME_BUDGET_MS`). Turning one entity.
+  static constexpr float CPU_SHARE = .1f;
   explicit SpinSystem(kuki::Application &);
   auto Update(const float) -> void override;
   auto Tick() -> void override;

@@ -45,6 +45,8 @@ namespace duel {
 /// a player.
 class DuelSystem final : public kuki::System {
 public:
+  /// @brief Its share of the frame's CPU (`FRAME_BUDGET_MS`). The fight's tick and placing the figures: about a hundredth of a millisecond.
+  static constexpr float CPU_SHARE = .3f;
   /// @brief Leaves the figures as their clips pose them. See `StartFight`.
   static constexpr kuki::Flag NO_IK_FLAG{"--no-ik", kuki::FlagKind::Switch, "", "leave the figures as their clips pose them, without turning their heads to each other"};
   /// @brief Keeps blows from flashing the whole screen. See `ShowImpact`.

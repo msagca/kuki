@@ -46,6 +46,11 @@ building. The steps below are the same there, with `game/` in place of `games/<n
 5. The game's behaviour is its systems, one class each (`kuki::System`, constructed as
    `System(std::in_place_type<S>, app)`), beginning in `PostStart`. Rules go in `Tick`,
    presentation in `Update`. Command-line flags are a system's `static constexpr std::array FLAGS`.
+   Each declares `static constexpr float CPU_SHARE`, the milliseconds of the frame's CPU its `Tick`,
+   `Update` and `LateUpdate` take at one tick a frame, measured in a Release build (its profile
+   scope has its name); the application refuses a system without one, or shares that with the
+   engine's and the renderer's add up to more than `FRAME_BUDGET_MS`. Check a run with
+   `--budget-check 900`.
 6. Rules that decide anything -- the state a tick changes, a map from a seed -- go in a windowless
    file of their own (`terrain.cpp`, `duel_sim.cpp`) with no `Application` in it, and are tested
    beside the game: gtest cases in `games/<name>/tests/`, and in the game's `CMakeLists.txt`

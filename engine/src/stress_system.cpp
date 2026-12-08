@@ -1,9 +1,11 @@
 #include <algorithm>
 #include <application.hpp>
 #include <application_internal.hpp>
+#include <budget_check.hpp>
 #include <cmath>
 #include <engine_archetypes.hpp>
 #include <enum_traits.hpp>
+#include <frame_budget.hpp>
 #include <fstream>
 #include <glm/ext/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -181,6 +183,13 @@ auto StressSystem::LoadAssets() -> void {
 }
 auto StressSystem::PostStart() -> void {
   const auto arguments = GetCommandLineArguments();
+  if (const auto value = GetFlagValue(arguments, BUDGET_CHECK_FLAG)) {
+    const auto frames = static_cast<uint32_t>(std::max(ParseFloat(value, BUDGET_CHECK_FLAG, 900.f), 1.f));
+    budgetCheck = std::make_shared<BudgetCheck>(app, frames);
+    if (auto *rendering = Internal(app).GetRenderingSystem())
+      rendering->SerializePassTiming();
+    spdlog::info("[Budget] Checking {} frames from the start against {:.1f} ms of CPU and of GPU", frames, FRAME_BUDGET_MS);
+  }
   const auto name = GetFlagValue(arguments, STRESS_FLAG);
   if (!name)
     return;
@@ -204,6 +213,11 @@ auto StressSystem::PostStart() -> void {
 }
 auto StressSystem::Update(const float deltaTime) -> void {
   KUKI_PROFILE_SCOPE("Stress");
+  if (budgetCheck && budgetCheck->Frame()) {
+    Internal(app).SetExitCode(budgetCheck->Report() ? 0 : 1);
+    Internal(app).Quit();
+    budgetCheck.reset();
+  }
   const auto millis = deltaTime * 1000.f;
   recent[recentOffset] = millis;
   recentOffset = (recentOffset + 1) % RECENT_FRAMES;

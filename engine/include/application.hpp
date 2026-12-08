@@ -6,6 +6,7 @@
 #include <concepts.hpp>
 #include <engine_archetypes.hpp>
 #include <entity_manager.hpp>
+#include <frame_budget.hpp>
 #include <graphics_context.hpp>
 #include <id.hpp>
 #include <input_manager.hpp>
@@ -19,6 +20,7 @@
 #include <rig.hpp>
 #include <settings_menu.hpp>
 #include <shader_asset.hpp>
+#include <span>
 #include <string_view>
 #include <system.hpp>
 #include <tick_clock.hpp>
@@ -283,6 +285,10 @@ private:
   virtual auto UpdateSystems(const float) -> void {}
   virtual auto TickSystems() -> void {}
   virtual auto ShutdownSystems() -> void {}
+  /// @brief Each system's name and CPU share, in the order they run. See `FRAME_BUDGET_MS`.
+  virtual auto GetSystemShares() const -> std::span<const SystemShare> {
+    return {};
+  }
   /// @brief Makes an entity of an archetype, given as its mask, in the scene, in the pool of
   /// a mesh and a material when one is given, making the pool if it is the first. A pool made this
   /// way is given the mesh's bounds; one made with `CreatePool` first keeps what it was given.

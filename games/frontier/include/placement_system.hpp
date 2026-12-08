@@ -23,6 +23,8 @@ namespace frontier {
 /// in the navigation mesh, and a windmill's sails turn from then on as hard as the wind blows.
 class PlacementSystem final : public kuki::System {
 public:
+  /// @brief Its share of the frame's CPU (`FRAME_BUDGET_MS`). Placing the preview under the cursor.
+  static constexpr float CPU_SHARE = .3f;
   explicit PlacementSystem(kuki::Application &);
   auto Update(const float) -> void override;
   /// @brief Every building standing, for the ambience to smoke and turn.

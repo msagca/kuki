@@ -6,17 +6,20 @@
 #include <filesystem>
 #include <id.hpp>
 #include <kuki_engine_export.h>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <system.hpp>
 #include <vector>
 namespace kuki {
+class BudgetCheck;
 /// @brief Ramps a load up in steps, reports each step's frame times and quits -- with 1 if the full
 /// load misses the budget, so a script can tell. Read by `StressSystem`.
 inline constexpr Flag STRESS_FLAG{"--stress", FlagKind::Value, "<load>", "ramp up a load (draws, rigs, lights, particles or all), log each step's frame times and quit: 1 if the full load is over budget"};
 inline constexpr Flag STRESS_SCALE_FLAG{"--stress-scale", FlagKind::Value, "<factor>", "how many times the --stress load to ramp up to (1)"};
 inline constexpr Flag STRESS_BUDGET_FLAG{"--stress-budget", FlagKind::Value, "<ms>", "the frame time 95 frames in 100 of the full --stress load must keep within (16.7)"};
+inline constexpr Flag BUDGET_CHECK_FLAG{"--budget-check", FlagKind::Value, "<frames>", "run this many frames from the start with the passes one at a time, and quit: 1 if any frame, system or pass went over its share of the budget"};
 inline constexpr Flag STRESS_REPORT_FLAG{"--stress-report", FlagKind::Value, "<file.json>", "also write the --stress steps to this file"};
 /// @brief What a stress test puts into the scene, all of it under one entity of its own.
 ///
@@ -112,7 +115,9 @@ enum class StressPhase : uint8_t {
 /// the figure, under `MakeBuiltInAssetID("stress/...")` ids so a saved scene with a load in it opens.
 class KUKI_ENGINE_API StressSystem final : public System {
 public:
-  static constexpr auto FLAGS = std::array{STRESS_FLAG, STRESS_SCALE_FLAG, STRESS_BUDGET_FLAG, STRESS_REPORT_FLAG};
+  /// @brief Its share of the frame's CPU (`FRAME_BUDGET_MS`). Nothing while no load runs; a load's own cost is what it measures.
+  static constexpr float CPU_SHARE = .2f;
+  static constexpr auto FLAGS = std::array{STRESS_FLAG, STRESS_SCALE_FLAG, STRESS_BUDGET_FLAG, STRESS_REPORT_FLAG, BUDGET_CHECK_FLAG};
   static constexpr uint32_t STRESS_STEPS = 4;
   static constexpr uint32_t SETTLE_FRAMES = 60;
   static constexpr uint32_t MEASURE_FRAMES = 240;
@@ -188,5 +193,9 @@ private:
   std::array<float, RECENT_FRAMES> recent{};
   size_t recentOffset{};
   float clock{};
+  /// @brief The run `--budget-check` asked for, if it did. Shared rather than unique only because
+  /// `BudgetCheck` is the engine's own and incomplete here, and a shared pointer is the one that
+  /// can be destroyed where its type is not known.
+  std::shared_ptr<BudgetCheck> budgetCheck;
 };
 } // namespace kuki

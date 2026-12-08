@@ -43,6 +43,8 @@ inline constexpr int SPOT_SHADOW_MAP_RESOLUTION = 1024;
 class VideoRecorder;
 class KUKI_ENGINE_API RenderingSystem final : public System {
 public:
+  /// @brief Its share of the frame's CPU (`FRAME_BUDGET_MS`). Recording every pass, culling the pools and the overlay: up to four milliseconds on the frontier's map, with room for a scene being built.
+  static constexpr float CPU_SHARE = 8.f;
   RenderingSystem(Application &);
   /// @brief Out of line for the recorder, whose type this header does not show. The move is what
   /// `SystemApplication` builds its systems with, and declaring the one takes the other away.
@@ -121,6 +123,11 @@ public:
   /// @brief What each render pass cost the GPU, or null where there is no renderer or it cannot
   /// time its passes (`RendererCapabilities::gpuTimings`).
   auto GetGpuTimings() const -> const GpuTimings *;
+  /// @brief Runs the passes one at a time from now on, as `--serial-passes` does, so each pass's
+  /// time is its own: what a check of each pass against its share needs (`--budget-check`).
+  auto SerializePassTiming() -> void {
+    serialPassesFlag = true;
+  }
   /// @brief Whether a reader is looking at the GPU's time pass by pass -- the Timings readout -- so
   /// the passes run one at a time and each pass's time is its own (`Renderer::SetSerializedPassTiming`).
   /// `--serial-passes` does the same for a run with nobody at the screen.

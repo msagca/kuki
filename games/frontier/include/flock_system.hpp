@@ -21,6 +21,8 @@ namespace frontier {
 /// Presentation only, so it runs in `Update`, at the frame's own pace.
 class FlockSystem final : public kuki::System {
 public:
+  /// @brief Its share of the frame's CPU (`FRAME_BUDGET_MS`). Four flocks of boids and their birds placed: about 0.16 ms, half a millisecond at worst.
+  static constexpr float CPU_SHARE = .6f;
   explicit FlockSystem(kuki::Application &);
   auto Update(const float) -> void override;
 private:

@@ -26,3 +26,7 @@ the result with the change to it.
 The rules (`duel_sim.cpp`) are windowless and compiled into the game's tests, `tests/duel_sim_test.cpp`.
 `tests/check_fighter.py` holds `fighter.blend` to the roster, bones, clips and recoloured parts the
 code names (`DuelModels.Fighter`, run with Blender).
+
+Its CPU shares (`CPU_SHARE`): `DuelSystem` and `StageSystem` 0.3 ms each, beside the engine's
+`AnimationSystem` and `NetworkSystem` 0.5 ms each; with `RenderingSystem`'s 8, the engine's 2 and
+`StressSystem`'s 0.2, 11.8 of the 16 ms.

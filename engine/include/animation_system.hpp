@@ -26,6 +26,8 @@ KUKI_ENGINE_API auto StepAnimator(Animator &, const AnimatorController &, const 
 KUKI_ENGINE_API auto PoseAnimator(Animator &, Rig &, const AnimatorController &, const ModelAsset &, const int, const float, const ModelLookup & = {}) -> void;
 class KUKI_ENGINE_API AnimationSystem final : public System {
 public:
+  /// @brief Its share of the frame's CPU (`FRAME_BUDGET_MS`). Sampling and crossfading each rig in `Update`; about a tenth of a millisecond for the duel's two figures, with room for a crowd.
+  static constexpr float CPU_SHARE = .5f;
   AnimationSystem(Application &);
   void Start() override;
   /// @brief Steps every animator that has states. Put this system ahead of a game's own in an

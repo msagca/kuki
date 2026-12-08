@@ -54,6 +54,8 @@ inline constexpr std::array LAYER_NAMES{"None", "Cells", "Resources", "Movement"
 /// the ground it rides, and where it opens on each map.
 class MapSystem final : public kuki::System {
 public:
+  /// @brief Its share of the frame's CPU (`FRAME_BUDGET_MS`). Under a tenth of a millisecond once the map stands; building one, a stage a frame, is still over it.
+  static constexpr float CPU_SHARE = 1.f;
   static constexpr kuki::Flag SEED_FLAG{"--seed", kuki::FlagKind::Value, "<number>", "the seed the first map is made from; the same seed makes the same map"};
   static constexpr kuki::Flag LAYER_FLAG{"--layer", kuki::FlagKind::Value, "<name>", "the layer drawn over the ground to begin with: cells, resources, movement or building"};
   /// @brief Lays a path across the map on starting, as a right click at each end would.

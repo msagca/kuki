@@ -46,7 +46,9 @@ own. Its sources define `Setup<Game>(Application &)`, `KUKI_GAME_MODULE(name, se
 
 What is the game's is in its folder and namespace: its components (a struct, `KUKI_COMPONENT` and an
 archetype that has it), its `World<As...>`, its systems, and its rules in files its tests compile.
-Each action is a binding (the `add-binding` skill).
+Each action is a binding (the `add-binding` skill). Each system declares its share of the frame's
+CPU (`CPU_SHARE`), and the game's shares, the engine's and the renderer's fit in `FRAME_BUDGET_MS`;
+`--budget-check` holds a run to them.
 
 The settings menu's game page is the game's:
 `GetSettingsMenu().AddChoice/AddToggle/AddNumber/AddAction(SettingsPage::Game, ...)`;
