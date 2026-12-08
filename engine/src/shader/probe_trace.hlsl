@@ -627,6 +627,11 @@ void CSTrace(uint3 group : SV_GroupID, uint thread : SV_GroupIndex) {
   uint history = g_probes[probe].samples;
   uint estimates = history & 0xFFFF;
   uint traces = history >> 16;
+  // Settled: another estimate would move the mean by less than its noise, so the probe keeps what
+  // it has until a change near it or in the lights winds its count back. `u_field.z`, from
+  // `SettledSamples`. The same for every thread of the group, which all read the one count.
+  if (float(estimates) >= u_field.z)
+    return;
   // How much of the mean survives this estimate: `n / (n + step)`, from this probe's own count. A
   // probe with nothing accumulated takes the estimate whole.
   float keep = float(estimates) / (float(estimates) + u_params.x);

@@ -8,6 +8,7 @@
 #include <glm/gtc/quaternion.hpp>
 #include <map_system.hpp>
 #include <material_handle.hpp>
+#include <mesh_asset.hpp>
 #include <props.hpp>
 #include <transform.hpp>
 #include <wind.hpp>
@@ -82,7 +83,13 @@ auto FlockSystem::Spawn() -> void {
     const auto wing = birds.gulls ? "bird/gull" : "bird/swallow";
     for (size_t i = 0; i < count; ++i) {
       const auto Part = [&](const char *mesh, const char *material, const int side) {
-        const auto id = FrontierWorld::Create<BirdObject>(app, {.mesh = MeshId(mesh), .material = MaterialId(material)});
+        const PoolKey key{.mesh = MeshId(mesh), .material = MaterialId(material)};
+        // Dynamic, so a flock always on the wing never winds the probe field back: what a bird
+        // bounces or blocks of the light is not seen from where the camera is. Made once, with the
+        // mesh's bounds, before the first bird goes in; after that the pool keeps what it was given.
+        if (const auto *asset = app.GetAsset<MeshAsset>(key.mesh))
+          FrontierWorld::CreatePool<BirdObject>(app, key, {.bounds = asset->bounds, .dynamic = true});
+        const auto id = FrontierWorld::Create<BirdObject>(app, key);
         if (auto *tag = app.GetEntityComponent<Wing>(id))
           *tag = {f, static_cast<int>(i), side};
         return id;

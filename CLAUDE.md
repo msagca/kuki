@@ -259,7 +259,9 @@ mesh or a model's mesh by index, and a material) with a table of its own. An arc
 table for entities with no mesh yet and one per pool; queries visit them all. Create in a pool
 with `World::Create<A>(app, key)`, move with `MoveEntityToPool` (the builder's
 `.Mesh()`/`.Material()`), and give a pool bounds by making it with `CreatePool` (empty: never
-culled, and outside the shadow's and probes' fit). A table's `version` rises when a row comes, goes
+culled, and outside the shadow's and probes' fit). A pool that changes all the time (birds, a
+clock's digits, a pulsing overlay) is made `PoolSettings::dynamic`: lit by the probe field but not
+traced into it, so it never winds the field back. A table's `version` rises when a row comes, goes
 or moves.
 
 `Transform` has no dirty bit and no world matrix: after writing `position`/`rotation`/`scale`, call

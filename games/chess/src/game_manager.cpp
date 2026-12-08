@@ -785,7 +785,14 @@ auto GameManager::CreateClock() -> void {
       meshAsset->material = inkId;
       meshAsset->bounds = BoundingBox::Calculate(mesh.vertices);
       meshAsset->mesh = std::move(mesh);
+      const auto bounds = meshAsset->bounds;
+      const auto glyph = meshAsset->id;
       app->AddAsset(std::move(meshAsset), GlyphName(c));
+      // Dynamic, in every ink: a digit changes every second the clock runs, and each change would
+      // otherwise wind back the probes round the clock for light a digit does not visibly bounce.
+      for (const auto *ink : {"clock_ink", "clock_ink_idle", "clock_ink_low", "clock_ink_low_idle"})
+        if (const auto *material = app->GetAsset(ink))
+          ChessWorld::CreatePool<MeshObject>(*app, {.mesh = glyph, .material = material->id}, {.bounds = bounds, .dynamic = true});
     }
   }
   clock = ChessWorld::Game(*app).Entity<EmptyNode>("Clock").At(CLOCK_POSITION).RotateEuler({.0f, CLOCK_YAW, .0f}).Id();

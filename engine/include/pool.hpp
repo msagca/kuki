@@ -35,6 +35,13 @@ struct PoolSettings {
   /// @brief Rows to make room for, so that a pool filled when its scene is built is not grown row by
   /// row. A pool may still grow past it.
   size_t capacity{};
+  /// @brief Whether what the pool draws moves all the time -- birds, a clock's digits -- and so is
+  /// kept out of the probe field: lit by it, but not in the scene its rays are traced against, so
+  /// its moves never wind the field back. It gives up the light it would bounce and the bounce it
+  /// would block, which for a small thing in motion is not seen; its shadows are the shadow maps'
+  /// and its creases the ambient occlusion's, as anything's are. A pool that moves now and then (a
+  /// piece being played) is better left static, and winds back only the probes near it.
+  bool dynamic{};
 };
 /// @brief The tag of an archetype whose entities are drawn, and so live in pools.
 ///

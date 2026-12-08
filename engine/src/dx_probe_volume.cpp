@@ -62,6 +62,18 @@ constexpr auto UnpackHalf(const uint32_t half) -> float {
 auto ReactiveSamples(const IndirectLighting &settings) -> uint32_t {
   return 19u * std::max(settings.meanStep, 1u);
 }
+/// @brief The estimates past which a probe is settled and the trace leaves it alone, until a change
+/// near it or in the lights winds it back to `ReactiveSamples`.
+///
+/// Thirty-two steps' worth: the next estimate would be folded in at under a hundredth, which moves
+/// the mean by less than the ray set's own noise, so tracing it on is work that changes nothing
+/// seen. On a scene and lights that stand still the trace's cost then falls to the probes still
+/// converging -- none, once the field has settled. Not more: the trace reaches each of the
+/// frontier's 36,000 probes once every eighteen frames, so a probe needs thirty-five seconds to get
+/// here and sixty-four steps would have doubled it.
+auto SettledSamples(const IndirectLighting &settings) -> uint32_t {
+  return 32u * std::max(settings.meanStep, 1u);
+}
 /// @brief Hashes the settings the trace itself reads, so a change to one resettles the field.
 ///
 /// Only the ones that reach `DXProbeTraceConstants`. What the shading pass does with the finished
@@ -672,6 +684,7 @@ auto DXProbeVolume::Trace(DXContext &context, DXPipelineCache &pipelines, const 
   constants.relocation[3] = settings.buriedLimit;
   constants.field[0] = settings.probeDepthRange;
   constants.field[1] = settings.opaqueThreshold;
+  constants.field[2] = static_cast<float>(SettledSamples(settings));
   commandList->SetComputeRootSignature(pipeline->rootSignature.Get());
   commandList->SetPipelineState(pipeline->pipelineState.Get());
   commandList->SetComputeRoot32BitConstants(0, sizeof(DXProbeTraceConstants) / sizeof(uint32_t), &constants, 0);

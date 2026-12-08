@@ -3069,7 +3069,9 @@ auto DXRenderer::BuildRayScene(const Camera &camera, std::span<const DXPoolDraw>
     return;
   std::vector<DXRayInstance> instances;
   for (const auto &draw : pools) {
-    if (draw.skinned || !draw.mesh || !*draw.mesh)
+    // Skinned and dynamic pools are lit by the field but not traced against: see
+    // `PoolSettings::dynamic`.
+    if (draw.skinned || draw.table->dynamic || !draw.mesh || !*draw.mesh)
       continue;
     const auto textures = draw.material && draw.material->textureTableGPU ? draw.material->textureTableIndex : DXDescriptorHeap::InvalidIndex;
     const auto fallback = draw.material ? draw.material->fallback : MaterialFallback{};
@@ -3120,7 +3122,8 @@ auto DXRenderer::CollectProbeGeometry(Scene &) -> std::vector<DXProbeGeometry> {
   KUKI_PROFILE_SCOPE("CollectProbeGeometry");
   std::vector<DXProbeGeometry> geometry;
   for (const auto &draw : poolDraws) {
-    if (draw.skinned)
+    // As in `BuildRayScene`: what the field is not traced against does not move it either.
+    if (draw.skinned || draw.table->dynamic)
       continue;
     const auto &pool = draw.table->pool;
     // The mesh as its asset has it, or the placeholder cube's for a mesh still loading.
