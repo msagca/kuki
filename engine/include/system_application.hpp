@@ -5,7 +5,11 @@
 #include <command_line.hpp>
 #include <concepts.hpp>
 #include <cstdlib>
+#include <frame_budget.hpp>
+#include <macros.hpp>
+#include <profiler.hpp>
 #include <rendering_system.hpp>
+#include <span>
 #include <spdlog/spdlog.h>
 #include <system.hpp>
 #include <tuple>
@@ -13,6 +17,15 @@
 #include <utility>
 #include <world.hpp>
 namespace kuki {
+/// @brief A system's `CPU_SHARE`, refusing one that does not declare it.
+template <typename T>
+constexpr auto CpuShareOf() -> float {
+  static_assert(HasCpuShare<T>, "a system has no CPU_SHARE -- declare `static constexpr float CPU_SHARE`, the milliseconds of FRAME_BUDGET_MS its Tick, Update and LateUpdate take at one tick a frame");
+  if constexpr (HasCpuShare<T>)
+    return static_cast<float>(T::CPU_SHARE);
+  else
+    return .0f;
+}
 /// @brief An application made of a world and a list of systems, both fixed at compile time.
 ///
 /// `W` is the game's `World`: the archetypes the scene is given, and so everything its entities
@@ -21,6 +34,10 @@ namespace kuki {
 /// The systems run in the order listed, in each phase: every `Start`, then the application's own
 /// `Start` (where a game builds its scene), then every `PostStart`; each tick every `Tick`; each
 /// frame every `Update`, every `LateUpdate`, and the drawing.
+///
+/// Each system declares its share of the frame's CPU (`CPU_SHARE`), and the shares and the
+/// engine's own (`ENGINE_CPU_SHARE`) may not add up to more than `FRAME_BUDGET_MS`. Each runs in a
+/// profile scope named for it, so a frame that goes over can say which system it was.
 template <IsWorld W, IsSystem... Systems>
 class SystemApplication : public Application {
 public:
@@ -29,6 +46,10 @@ public:
   /// that declares any. See `Flag`.
   static constexpr auto FLAGS = JoinFlags(ENGINE_FLAGS, FlagsOf<Systems>()...);
   static_assert(HasDistinctNames(FLAGS), "two of this application's systems, or a system and the engine, read a command-line flag of the same name -- see each system's FLAGS");
+  /// @brief The CPU the frame is promised to take besides waiting: the engine's share and every
+  /// system's.
+  static constexpr float CPU_SHARE_TOTAL = (ENGINE_CPU_SHARE + ... + CpuShareOf<Systems>());
+  static_assert(CPU_SHARE_TOTAL <= FRAME_BUDGET_MS, "this application's systems' CPU_SHAREs and ENGINE_CPU_SHARE add up to more than FRAME_BUDGET_MS -- take the time from another system's share, or make the system cheaper");
   explicit SystemApplication(ApplicationDescription desc = {})
     : Application(std::move(desc)), systemsTuple(Systems(*this)...), systems{&std::get<Systems>(systemsTuple)...} {
     SetArchetypes(W::Specs());
@@ -57,24 +78,43 @@ protected:
   /// in the list, so that a late update is never too late to be seen. The list puts it last anyway.
   /// The settings menu comes just before it, so that it is laid over everything the systems drew.
   auto UpdateSystems(const float deltaTime) -> void override {
-    auto *rendering = static_cast<System *>(GetRenderingSystem());
-    for (auto *system : systems)
-      if (system != rendering)
-        system->Update(deltaTime);
-    for (auto *system : systems)
-      system->LateUpdate(deltaTime);
+    for (size_t i = 0; i < systems.size(); ++i)
+      if (i != RENDERING_INDEX) {
+        KUKI_PROFILE_SCOPE(SHARES[i].name);
+        systems[i]->Update(deltaTime);
+      }
+    for (size_t i = 0; i < systems.size(); ++i) {
+      KUKI_PROFILE_SCOPE(SHARES[i].name);
+      systems[i]->LateUpdate(deltaTime);
+    }
     UpdateSettingsMenu(deltaTime);
-    rendering->Update(deltaTime);
+    KUKI_PROFILE_SCOPE(SHARES[RENDERING_INDEX].name);
+    systems[RENDERING_INDEX]->Update(deltaTime);
   }
   auto TickSystems() -> void override {
-    for (auto *system : systems)
-      system->Tick();
+    for (size_t i = 0; i < systems.size(); ++i) {
+      KUKI_PROFILE_SCOPE(SHARES[i].name);
+      systems[i]->Tick();
+    }
+  }
+  auto GetSystemShares() const -> std::span<const SystemShare> override {
+    return SHARES;
   }
   auto ShutdownSystems() -> void override {
     for (auto *system : systems)
       system->Shutdown();
   }
 private:
+  /// @brief Where `RenderingSystem` stands in the list, past the end if it is missing (which
+  /// `GetRenderingSystem` refuses).
+  static constexpr size_t RENDERING_INDEX = [] {
+    constexpr std::array<bool, sizeof...(Systems)> isRendering{std::is_same_v<Systems, RenderingSystem>...};
+    size_t index = 0;
+    while (index < isRendering.size() && !isRendering[index])
+      ++index;
+    return index;
+  }();
+  static constexpr std::array<SystemShare, sizeof...(Systems)> SHARES{SystemShare{TypeName<Systems>(), CpuShareOf<Systems>()}...};
   std::tuple<Systems...> systemsTuple;
   /// @brief Answers `--help`, and says which arguments nothing in the application reads.
   ///

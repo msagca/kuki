@@ -29,3 +29,7 @@ surfaces.
 
 `--seed`, `--layer` (cells, resources, movement, building), `--distance` (6 to 70) and `--demo` (a
 path and a few buildings) set up what a `--capture` shows.
+
+Its CPU shares (`CPU_SHARE`): `MapSystem` 1 ms, `FlockSystem` 0.6, `PlacementSystem` 0.3 and
+`AmbienceSystem` 0.2, beside the engine's `StrategyCameraSystem` 0.1; with `RenderingSystem`'s 8, the
+engine's 2 and `StressSystem`'s 0.2, 12.4 of the 16 ms.

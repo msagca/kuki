@@ -7,6 +7,7 @@
 #include <system_application.hpp>
 class Lobby final : public kuki::System {
 public:
+  static constexpr float CPU_SHARE = .5f;
   static constexpr std::array FLAGS{kuki::Flag{"--host", kuki::FlagKind::Value, "<name>", "the name to show in the lobby"}};
   explicit Lobby(kuki::Application &app)
     : System(std::in_place_type<Lobby>, app) {}

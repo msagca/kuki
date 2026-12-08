@@ -29,6 +29,13 @@ class GpuTimings {
 public:
   using PassMillis = std::array<float, RENDER_PASS_COUNT>;
   using PassMask = std::bitset<RENDER_PASS_COUNT>;
+  /// @brief One frame as it was recorded.
+  struct Frame {
+    PassMillis passes{};
+    PassMask timed;
+    float frame{};
+    bool serialized{};
+  };
   /// @brief Adds a frame: each pass's milliseconds, which passes were timed at all, the span from the
   /// first pass's start to the last one's end, and whether the passes were serialized for it.
   ///
@@ -52,7 +59,7 @@ public:
   auto IsSerialized(const size_t frames = GPU_TIMING_WINDOW) const -> bool {
     auto all = true;
     auto any = false;
-    Visit(frames, [&](const Entry &entry) {
+    Visit(frames, [&](const Frame &entry) {
       all = all && entry.serialized;
       any = true;
     });
@@ -67,7 +74,7 @@ public:
   auto GetPassMean(const RenderPass pass, const size_t frames = GPU_TIMING_WINDOW) const -> float {
     auto sum = .0;
     size_t count = 0;
-    Visit(frames, [&](const Entry &entry) {
+    Visit(frames, [&](const Frame &entry) {
       if (!entry.timed[Index(pass)])
         return;
       sum += entry.passes[Index(pass)];
@@ -77,7 +84,7 @@ public:
   }
   auto GetPassWorst(const RenderPass pass, const size_t frames = GPU_TIMING_WINDOW) const -> float {
     auto worst = .0f;
-    Visit(frames, [&](const Entry &entry) {
+    Visit(frames, [&](const Frame &entry) {
       if (entry.timed[Index(pass)])
         worst = std::max(worst, entry.passes[Index(pass)]);
     });
@@ -86,7 +93,7 @@ public:
   auto GetFrameMean(const size_t frames = GPU_TIMING_WINDOW) const -> float {
     auto sum = .0;
     size_t count = 0;
-    Visit(frames, [&](const Entry &entry) {
+    Visit(frames, [&](const Frame &entry) {
       sum += entry.frame;
       ++count;
     });
@@ -94,17 +101,17 @@ public:
   }
   auto GetFrameWorst(const size_t frames = GPU_TIMING_WINDOW) const -> float {
     auto worst = .0f;
-    Visit(frames, [&](const Entry &entry) { worst = std::max(worst, entry.frame); });
+    Visit(frames, [&](const Frame &entry) { worst = std::max(worst, entry.frame); });
     return worst;
   }
+  /// @brief A frame by how long ago it was recorded, nought the newest, for a reader that looks at
+  /// each frame rather than a stretch (`--budget-check`). Only the last `GPU_TIMING_WINDOW` are kept,
+  /// and so `age` is below that and below `GetRecorded()`.
+  auto GetFrame(const size_t age) const -> const Frame & {
+    return window[(next + GPU_TIMING_WINDOW - 1 - age) % GPU_TIMING_WINDOW];
+  }
 private:
-  struct Entry {
-    PassMillis passes{};
-    PassMask timed;
-    float frame{};
-    bool serialized{};
-  };
-  std::array<Entry, GPU_TIMING_WINDOW> window{};
+  std::array<Frame, GPU_TIMING_WINDOW> window{};
   size_t next{};
   uint64_t recorded{};
   static constexpr auto Index(const RenderPass pass) -> size_t {

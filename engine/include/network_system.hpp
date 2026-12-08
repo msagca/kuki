@@ -30,6 +30,8 @@ namespace kuki {
 /// overlay to have a font, which a game sets itself.
 class KUKI_ENGINE_API NetworkSystem final : public System {
 public:
+  /// @brief Its share of the frame's CPU (`FRAME_BUDGET_MS`). Sending and receiving a tick's inputs; a rollback's resimulation is the game's systems' ticks, charged to them.
+  static constexpr float CPU_SHARE = .5f;
   using Seat = std::function<ButtonMask(const int64_t)>;
   using Bot = std::function<ButtonMask(const int, const int64_t)>;
   /// The flags it reads. See `NetworkOptions`.

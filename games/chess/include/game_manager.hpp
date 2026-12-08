@@ -21,6 +21,8 @@ namespace chess {
 /// that entity's.
 class GameManager final : public kuki::System {
 public:
+  /// @brief Its share of the frame's CPU (`FRAME_BUDGET_MS`). Reading the keys and the pointer, and placing the cursor and the pieces: about a fiftieth of a millisecond.
+  static constexpr float CPU_SHARE = .3f;
   explicit GameManager(kuki::Application &);
   /// @brief Draws the board, the clock and the labels, takes the mouse, and puts the game's own
   /// settings in the settings menu. After the scene's skeleton has been built, and the font baked

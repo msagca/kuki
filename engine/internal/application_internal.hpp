@@ -48,6 +48,9 @@ public:
   auto GetGraphicsContext() const -> GraphicsContext * {
     return app.graphicsContext.get();
   }
+  auto GetSystemShares() const -> std::span<const SystemShare> {
+    return app.GetSystemShares();
+  }
   auto GetRenderingSystem() const -> RenderingSystem * {
     return app.GetRenderingSystem();
   }
