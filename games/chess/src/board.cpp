@@ -258,6 +258,20 @@ auto Board::Legal(const int from, const int to) const -> std::optional<Move> {
       return move;
   return std::nullopt;
 }
+auto Board::Only(const int from, const int file, const int rank) const -> std::optional<Move> {
+  std::optional<Move> found;
+  // Every square when the piece is not known, which `LegalMoves` answers with nothing for any that
+  // is not the mover's. Asked on a key press, not every frame, so the lists it makes cost nothing.
+  for (auto square = from >= 0 ? from : 0; square < (from >= 0 ? from + 1 : SquareCount); ++square)
+    for (const auto &move : LegalMoves(square)) {
+      if ((file >= 0 && FileOf(move.to) != file) || (rank >= 0 && RankOf(move.to) != rank))
+        continue;
+      if (found)
+        return std::nullopt;
+      found = move;
+    }
+  return found;
+}
 auto Board::Apply(const Move &move) -> void {
   if (move.from < 0 || move.from >= SquareCount || move.to < 0 || move.to >= SquareCount)
     return;

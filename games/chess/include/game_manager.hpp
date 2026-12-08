@@ -379,6 +379,8 @@ private:
   /// @brief Makes the move to a square, or selects the piece on it, as a click there does.
   /// @return Whether the board had an answer; a click without one turns the camera instead.
   auto Choose(const int) -> bool;
+  /// @brief Makes a legal move: the board, the clock, the move list and the picture.
+  auto Play(const Move &) -> void;
   /// @brief Puts the cursor on a square and shows it there.
   auto MoveCursor(const int) -> void;
   /// @brief Reads the bindings: the cursor, acting on its square, putting a piece back, and a

@@ -12,6 +12,17 @@ kuki_add_game(
   ASSETS "${CMAKE_CURRENT_SOURCE_DIR}/src/material"
   FONTS
 )
+# The rules, which need no window: what is legal, and which move a short one names. See
+# `kuki_add_game_tests`.
+file(
+  GLOB TEST_SOURCES
+  CONFIGURE_DEPENDS
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/*.cpp"
+)
+kuki_add_game_tests(
+  ${PROJECT_NAME}
+  SOURCES ${TEST_SOURCES} "${CMAKE_CURRENT_SOURCE_DIR}/src/board.cpp"
+)
 # Pieces, board and clock, modelled in one .blend and exported to `model/` beside the executable
 # as one glTF a mesh. `Chess::Start` loads them by those names.
 kuki_add_blender_models(
