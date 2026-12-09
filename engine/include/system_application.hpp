@@ -50,7 +50,7 @@ public:
   /// system's.
   static constexpr float CPU_SHARE_TOTAL = (ENGINE_CPU_SHARE + ... + CpuShareOf<Systems>());
   static_assert(CPU_SHARE_TOTAL <= FRAME_BUDGET_MS, "this application's systems' CPU_SHAREs and ENGINE_CPU_SHARE add up to more than FRAME_BUDGET_MS -- take the time from another system's share, or make the system cheaper");
-  explicit SystemApplication(ApplicationDescription desc = {})
+  explicit SystemApplication(ApplicationDescription desc)
     : Application(std::move(desc)), systemsTuple(Systems(*this)...), systems{&std::get<Systems>(systemsTuple)...} {
     SetArchetypes(W::Specs());
     CheckArguments();

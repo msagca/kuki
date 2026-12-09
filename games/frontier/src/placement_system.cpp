@@ -177,7 +177,7 @@ auto PlacementSystem::Update(const float deltaTime) -> void {
   for (size_t i = 0; i < types.size() && i < BUILD_KEYS; ++i)
     if (app.IsBindingPressed(BuildBinding(i)))
       Select(selected == static_cast<int>(i) ? -1 : static_cast<int>(i));
-  // A right click puts the building down again, as its key does. Escape is the settings menu's now.
+  // A right click puts the building down again, as its key does. Escape is the settings menu's, the key the frontier names for it.
   if (selected >= 0 && app.IsMousePressed(MouseButton::Right))
     Select(-1);
   camera->SetTurning(selected < 0);

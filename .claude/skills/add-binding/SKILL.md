@@ -25,7 +25,8 @@ Every action is a binding: rebindable in the settings menu's controls, saved in 
 4. **Where.** Registered once, before any system reads it, in the order the controls page should
    list them: the game's `RegisterControls` from its setup (the frontier), or a system's
    `PostStart` for buttons, whose order is their bits (the duel's `DuelSystem::PostStart`).
-   Settings is registered first, by the engine.
+   Settings and Screenshot are registered by the engine, on the keys the game names in its
+   `ApplicationDescription` (`settingsKey`, required; `screenshotKey`, optional).
 5. **Reading it.** `app.IsBindingPressed(name)` / `app.IsBindingHeld(name)` in `Update`; in `Tick`,
    the button's bit in `app.GetButtons()`, or a `GestureRecognizer` over the masks. Never a key
    directly, and nothing that takes a callback.
