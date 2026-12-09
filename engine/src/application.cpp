@@ -124,10 +124,12 @@ auto Application::PreStart() -> void {
     const auto config = EngineConfig::Load();
     desc.fullscreen = config.fullscreen;
     desc.vsync = config.vsync;
-    // First, so it heads the list on the controls page, and claims Escape before any game can.
-    RegisterBinding(SettingsMenu::BINDING, Key::Escape, "Open or close the settings");
-    // The other the engine answers in every game, after it.
-    RegisterBinding(RenderingSystem::SCREENSHOT_BINDING, Key::F12, "Take a screenshot");
+    // The bindings the engine acts on, on the keys the game named for them. Before any of the
+    // game's, so the settings key is claimed before a game binding could take it. The controls page
+    // lists the settings binding first by its name, not because it came first here.
+    RegisterBinding(SettingsMenu::BINDING, desc.settingsKey.key, "Open or close the settings");
+    if (desc.screenshotKey)
+      RegisterBinding(RenderingSystem::SCREENSHOT_BINDING, *desc.screenshotKey, "Take a screenshot");
   }
   if (!CreateWindow())
     return;

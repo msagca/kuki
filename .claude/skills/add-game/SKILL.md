@@ -37,7 +37,8 @@ building. The steps below are the same there, with `game/` in place of `games/<n
    scope. Forward declarations of the engine's (`namespace kuki { class Application; }`) go above
    the game's namespace, not in it, or they declare a `<name>::kuki` nobody defines.
 4. `games/<name>/src/<name>.cpp` -- the constructor
-   (`SystemApplication(ApplicationDescription{.name = "Kuki <Name>"})`), `Start` calling
+   (`SystemApplication(ApplicationDescription{.name = "Kuki <Name>", .settingsKey = Key::Escape, .screenshotKey = Key::F12})`:
+   the settings menu's key is required, the screenshot's optional), `Start` calling
    `Setup<Name>(*this)` and nothing else, and `Setup<Name>`: register the controls first (the
    `add-binding` skill), load or build the assets, then the scene with
    `<Name>World::Game(app, "<Name>")`, a `CameraObject` included or nothing is drawn.

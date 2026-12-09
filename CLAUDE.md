@@ -217,16 +217,19 @@ that tick. Rigs, crossfades and IK are in `engine/CLAUDE.md`.
 
 ### Settings menu
 
-Every game has a `SettingsMenu` (`settings_menu.hpp`), opened and closed by Escape, the `Settings`
-binding, registered first. Its pages are the game's (`games/CLAUDE.md`), graphics (saved in
+Every game has a `SettingsMenu` (`settings_menu.hpp`), opened and closed by the `Settings` binding,
+listed first on the controls page. The engine acts on it but chooses no key: the game names one in
+its `ApplicationDescription` (`SettingsKey`, refused at compile time if left out), and Escape still
+closes the open menu. Its pages are the game's (`games/CLAUDE.md`), graphics (saved in
 `EngineConfig`, but "Lowest latency", whose best answer differs between games, in `Preferences`,
 defaulting to `ApplicationDescription::lowestLatency`) and controls (every binding's primary key
 and alternate, each rebindable, saved in `Preferences` as `input.<name>` and
 `input.<name>.alternate`). Quitting is the menu's. While it is open the game hears
 no input and held input is released. `--settings <page>` opens it for a capture. The engine's other
-binding, after it, is the screenshot (`RenderingSystem::SCREENSHOT_BINDING`, F12): the frame is
-read back without waiting and written on a worker under `GetUserDataPath()`, keeping the UI or
-not as the graphics page says (`ScreenshotContent`).
+binding is the screenshot (`RenderingSystem::SCREENSHOT_BINDING`), on the game's
+`ApplicationDescription::screenshotKey`, and absent when it names none: the frame is read back
+without waiting and written on a worker under `GetUserDataPath()`, keeping the UI or not as the
+graphics page says (`ScreenshotContent`).
 
 ### ECS
 

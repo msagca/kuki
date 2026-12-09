@@ -45,7 +45,7 @@ constexpr const char *MODELS[]{"pawn", "knight", "bishop", "rook", "queen", "kin
 // Lowest latency, because a frame of chess is cheap enough on the CPU and GPU together to fit one
 // refresh: on the reference machine a click reached the screen in one refresh instead of two.
 Chess::Chess()
-  : SystemApplication(ApplicationDescription{.name = "Kuki Chess", .lowestLatency = true}) {}
+  : SystemApplication(ApplicationDescription{.name = "Kuki Chess", .settingsKey = Key::Escape, .screenshotKey = Key::F12, .lowestLatency = true}) {}
 auto Chess::Start() -> void {
   SetupChess(*this);
 }

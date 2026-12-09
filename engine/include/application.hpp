@@ -53,7 +53,7 @@ enum class PlayState : uint8_t { Playing,
 /// declared; the unchecked versions underneath are private, and `World` is let in.
 class KUKI_ENGINE_API Application {
 public:
-  Application(ApplicationDescription = {});
+  explicit Application(ApplicationDescription);
   virtual ~Application();
   /// @brief Brings the application up, runs frames until `Status` says stop, and takes it down.
   ///

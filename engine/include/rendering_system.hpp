@@ -132,8 +132,10 @@ public:
   /// the passes run one at a time and each pass's time is its own (`Renderer::SetSerializedPassTiming`).
   /// `--serial-passes` does the same for a run with nobody at the screen.
   auto SetTimingsShown(const bool) -> void;
-  /// @brief The binding that takes a screenshot, F12 unless rebound: registered by the engine for
-  /// every game, after the settings menu's, and read here, so a game does nothing for it.
+  /// @brief The binding that takes a screenshot, on the key the game names
+  /// (`ApplicationDescription::screenshotKey`) unless rebound: registered by the engine and read
+  /// here, so a game does nothing more for it. A game that names no key has no binding, and no
+  /// screenshot is taken.
   ///
   /// The frame it is pressed in is copied on the GPU and read back once drawn, a few frames later,
   /// and written as a PNG on a worker (`ScreenshotPath`), so the frame that takes it does not wait.

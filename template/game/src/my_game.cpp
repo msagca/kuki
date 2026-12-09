@@ -33,7 +33,7 @@ auto AddMesh(Application &app, const std::string &name, MeshBuilder &builder) ->
 }
 } // namespace
 MyGame::MyGame()
-  : SystemApplication(ApplicationDescription{.name = "My Game"}) {}
+  : SystemApplication(ApplicationDescription{.name = "My Game", .settingsKey = Key::Escape, .screenshotKey = Key::F12}) {}
 auto MyGame::Start() -> void {
   SetupMyGame(*this);
 }

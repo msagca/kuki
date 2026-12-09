@@ -67,8 +67,11 @@ struct SettingsOption {
 /// preference -- without the menu knowing that it does.
 class KUKI_ENGINE_API SettingsMenu {
 public:
-  /// @brief The binding that opens and closes the menu, Escape unless rebound. It cannot be given
-  /// away: a key it holds is refused to every other binding, or the menu could not be reached again.
+  /// @brief The binding that opens and closes the menu, on the key the game names
+  /// (`ApplicationDescription::settingsKey`) unless rebound, and first on the controls page. It
+  /// cannot be given away: a key it holds is refused to every other binding, or the menu could not
+  /// be reached again. Escape closes the open menu whatever key it is on, as the arrows move in it:
+  /// those are how the menu is used, not bindings.
   static constexpr const char *BINDING = "Settings";
   explicit SettingsMenu(Application &);
   /// @brief A value picked from a list. `get` answers which is in force, `set` is told which was

@@ -24,7 +24,7 @@ namespace duel {
 ///
 /// The game opens on the roster standing in a row. The Left and Right arrows move along it and Enter
 /// starts a match with the one chosen against another; in the match the same arrows change the
-/// player's fighter where they stand. Escape is the settings menu's, as in every game: leaving a
+/// player's fighter where they stand. Escape is the settings menu's, the key the duel names for it: leaving a
 /// match for the row is one of the entries on its game page, and quitting is the menu's own.
 ///
 /// In a match it feeds the rules the buttons and draws what they decide. The rules are in

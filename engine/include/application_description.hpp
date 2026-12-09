@@ -2,11 +2,39 @@
 #include <desktop_size.hpp>
 #include <engine_config.hpp>
 #include <filesystem>
+#include <key.hpp>
+#include <optional>
 #include <rendering_api.hpp>
 #include <string>
+#include <type_traits>
 namespace kuki {
+/// @brief The key that opens and closes the settings menu, until the player rebinds it, which every
+/// game names and none can leave out.
+///
+/// The menu is the one screen every game has, and the only way to quit one, so a game that named no
+/// key for it would be one nobody could leave. The engine acts on the binding (`SettingsMenu::BINDING`)
+/// but chooses no key for it: which key a game gives away depends on what its own keys are.
+///
+/// Made from a `Key` without saying so, so a description writes `.settingsKey = Key::Escape`. Its
+/// default constructor is a template only so that it is never instantiated unless used, and using
+/// it -- leaving the key out of an `ApplicationDescription` -- is refused with a message.
+struct SettingsKey {
+  Key key;
+  constexpr SettingsKey(const Key key)
+    : key(key) {}
+  template <typename Missing = void>
+  constexpr SettingsKey()
+    : key(Key::Unknown) {
+    static_assert(!std::is_void_v<Missing>, "an ApplicationDescription names no settingsKey -- every game names the key that opens its settings menu, as `.settingsKey = Key::Escape`");
+  }
+};
 struct ApplicationDescription {
   std::string name;
+  /// @brief See `SettingsKey`.
+  SettingsKey settingsKey;
+  /// @brief The key that takes a screenshot, until the player rebinds it (`RenderingSystem::SCREENSHOT_BINDING`).
+  /// A game that names none has no screenshot binding, and the graphics page no screenshot choice.
+  std::optional<Key> screenshotKey;
   std::filesystem::path path;
   std::filesystem::path iconPath;
   RenderingAPI api{ConfiguredAPI()};

@@ -218,8 +218,14 @@ auto SettingsMenu::Pages() const -> std::vector<SettingsPage> {
 auto SettingsMenu::BuildRows() const -> std::vector<Row> {
   std::vector<Row> rows;
   if (page == SettingsPage::Controls) {
-    for (const auto &name : app.inputManager.GetBindingNames())
-      rows.push_back({Row::Kind::Binding, 0, name});
+    // The menu's own binding heads the list by its name, whenever it was registered: it is the one
+    // every game has, and the one a player who has lost their way looks for.
+    const auto &names = app.inputManager.GetBindingNames();
+    if (std::ranges::contains(names, BINDING))
+      rows.push_back({Row::Kind::Binding, 0, BINDING});
+    for (const auto &name : names)
+      if (name != BINDING)
+        rows.push_back({Row::Kind::Binding, 0, name});
     rows.push_back({Row::Kind::ResetBindings});
     return rows;
   }
@@ -350,8 +356,9 @@ auto SettingsMenu::AddGraphicsEntries() -> void {
       rendering->SetTimingsShown(graphics.showTimings);
     SaveGraphics(); });
   // What the screenshot binding keeps. Here rather than on the controls page, beside the binding,
-  // because it is how this machine's pictures are made, kept in `EngineConfig` like the rest.
-  if (capabilities.screenshots)
+  // because it is how this machine's pictures are made, kept in `EngineConfig` like the rest. Not
+  // shown in a game that named no screenshot key, which has no screenshots to make.
+  if (capabilities.screenshots && app.desc.screenshotKey)
     AddChoice(SettingsPage::Graphics, "Screenshots", {{"Picture alone"}, {"With the UI"}, {"With the UI and pointer"}}, [this] { return static_cast<size_t>(graphics.screenshot); }, [this](const size_t index) {
       graphics.screenshot = static_cast<ScreenshotContent>(std::min<size_t>(index, 2));
       ApplyGraphics();

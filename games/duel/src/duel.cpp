@@ -60,7 +60,7 @@ auto LoadFighter(Application &app, const Character &character) -> void {
 }
 } // namespace
 Duel::Duel()
-  : SystemApplication(ApplicationDescription{.name = "Kuki Duel"}) {}
+  : SystemApplication(ApplicationDescription{.name = "Kuki Duel", .settingsKey = Key::Escape, .screenshotKey = Key::F12}) {}
 auto Duel::Start() -> void {
   SetupDuel(*this);
 }

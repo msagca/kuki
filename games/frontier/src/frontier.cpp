@@ -24,7 +24,7 @@
 using namespace kuki;
 namespace frontier {
 Frontier::Frontier()
-  : SystemApplication(ApplicationDescription{.name = "Kuki Frontier"}) {}
+  : SystemApplication(ApplicationDescription{.name = "Kuki Frontier", .settingsKey = Key::Escape, .screenshotKey = Key::F12}) {}
 auto Frontier::Start() -> void {
   SetupFrontier(*this);
 }

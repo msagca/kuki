@@ -27,7 +27,7 @@ TEST(InputTrigger, RefusesWhatItDidNotWrite) {
 // The controls page shows these: a key whose character cannot be seen is a word, and one whose
 // character can is that character.
 TEST(InputTrigger, NamesEveryKeySoItCanBeSeen) {
-  kuki::Application app;
+  kuki::Application app(kuki::ApplicationDescription{.settingsKey = kuki::Key::Escape});
   const InputManager input(app);
   EXPECT_EQ(input.GetTriggerName({GLFW_KEY_SPACE, 0}), "Space");
   EXPECT_EQ(input.GetTriggerName({GLFW_KEY_SPACE, GLFW_MOD_SHIFT}), "Shift+Space");
@@ -53,7 +53,7 @@ auto Release(InputManager &input, const int key) -> void {
 }
 } // namespace
 TEST(InputBinding, HoldsThroughTheAlternate) {
-  kuki::Application app;
+  kuki::Application app(kuki::ApplicationDescription{.settingsKey = kuki::Key::Escape});
   InputManager input(app);
   const auto bit = input.RegisterButton("Forward", {W, UP});
   ASSERT_EQ(bit, 0);
@@ -69,7 +69,7 @@ TEST(InputBinding, HoldsThroughTheAlternate) {
 }
 // Struck and let go between two ticks, through the alternate: down for exactly one tick.
 TEST(InputBinding, LatchesATapOnTheAlternate) {
-  kuki::Application app;
+  kuki::Application app(kuki::ApplicationDescription{.settingsKey = kuki::Key::Escape});
   InputManager input(app);
   input.RegisterButton("Forward", {W, UP});
   Press(input, GLFW_KEY_UP);
@@ -82,7 +82,7 @@ TEST(InputBinding, LatchesATapOnTheAlternate) {
 // A saved primary from a file that knew one trigger a binding: it takes the primary, and the
 // alternate, saved nowhere, is its default.
 TEST(InputBinding, LoadsASingleSavedTriggerIntoThePrimary) {
-  kuki::Application app;
+  kuki::Application app(kuki::ApplicationDescription{.settingsKey = kuki::Key::Escape});
   InputManager input(app);
   input.RegisterBinding("Forward", {W, UP}, "", {ParseTrigger(FormatTrigger(J)), std::nullopt});
   EXPECT_EQ(input.GetBinding("Forward", 0), J);
@@ -92,7 +92,7 @@ TEST(InputBinding, LoadsASingleSavedTriggerIntoThePrimary) {
 // A key belongs to one slot of one binding: claimed, it leaves whichever slot had it, and a binding
 // given the same key in both slots keeps it only in the one it was last given to.
 TEST(InputBinding, TakesAKeyFromWhicheverSlotHeldIt) {
-  kuki::Application app;
+  kuki::Application app(kuki::ApplicationDescription{.settingsKey = kuki::Key::Escape});
   InputManager input(app);
   input.RegisterBinding("Forward", {W, UP});
   input.RegisterBinding("Jump", {J});
