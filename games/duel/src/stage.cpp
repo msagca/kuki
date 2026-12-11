@@ -1,5 +1,4 @@
 #include <application.hpp>
-#include <atmosphere_sky.hpp>
 #include <bounding_box.hpp>
 #include <camera.hpp>
 #include <duel_world.hpp>
@@ -18,6 +17,7 @@
 #include <particle_emitter.hpp>
 #include <particle_presets.hpp>
 #include <planar_reflection.hpp>
+#include <sky.hpp>
 #include <spdlog/spdlog.h>
 #include <stage.hpp>
 #include <string>
@@ -251,9 +251,9 @@ namespace {
       stage.sunColour = air.sunColour;
       stage.sunIntensity = air.sunIntensity;
     }
-    if (auto *sky = app.GetSceneSingleton<AtmosphereSky>()) {
-      sky->sunIntensity = air.skyIntensity;
-      sky->sunDiscIntensity = air.sunDisc;
+    if (auto *sky = app.GetSceneSingleton<Sky>()) {
+      sky->atmosphere.sunIntensity = air.skyIntensity;
+      sky->atmosphere.sunDiscIntensity = air.sunDisc;
     }
     if (auto *lighting = app.GetSceneSingleton<IndirectLighting>())
       lighting->ambientFallback = air.ambientFallback;

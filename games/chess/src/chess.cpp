@@ -1,4 +1,3 @@
-#include <atmosphere_sky.hpp>
 #include <bounding_box.hpp>
 #include <camera.hpp>
 #include <chess.hpp>
@@ -16,6 +15,7 @@
 #include <memory>
 #include <mesh_asset.hpp>
 #include <model_asset.hpp>
+#include <sky.hpp>
 #include <spdlog/spdlog.h>
 #include <string>
 #include <transform.hpp>
@@ -107,8 +107,9 @@ auto SetupChess(Application &app) -> void {
     //
     // Everything else is left at Earth's values. The sky is only worth tuning once it is being
     // looked at, and the defaults are a clear afternoon.
-    .With<AtmosphereSky>([](AtmosphereSky &sky) {
-      sky.viewAltitude = 6.f;
+    .With<Sky>([](Sky &sky) {
+      sky.kind = SkyKind::Atmosphere;
+      sky.atmosphere.viewAltitude = 6.f;
     })
     // A cloud deck under the board rather than over it. The board is at six kilometres and the
     // camera looks down at it, so what fills the frame past the board's own edge is whatever is
@@ -162,18 +163,9 @@ auto SetupChess(Application &app) -> void {
       fog.kilometresPerUnit = .01f;
     })
     .With<IndirectLighting>([](IndirectLighting &lighting) {
-      // Both of the settings below now shade nothing, and are kept for the case where the sky above
-      // is removed. The fallback ambient applies only to a scene with no sky, and the background
-      // colour only fills a frame that has nothing behind it -- so with the atmosphere present the
-      // irradiance comes off the sky cubemap and the frame is filled by the sky itself.
-      //
-      // The flat fallback of 0.03 is tuned for a scene that has a sky, and leaves this board's
-      // shadows black without one.
+      // Shades nothing while the sky above lights the board, and is kept for the case where it is
+      // removed: the flat fallback of 0.03 leaves this board's shadows black without a sky.
       lighting.ambientFallback = .18f;
-      // Lighter than the engine's default, so the pieces -- one side near white, one near black --
-      // both have something to stand out against. Darker and Black's disappear into it, lighter and
-      // White's do.
-      lighting.backgroundColor = {.34f, .35f, .4f};
     });
 }
 } // namespace chess

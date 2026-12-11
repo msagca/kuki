@@ -23,6 +23,8 @@ auto Renderer::ExecutePass(const RenderPass pass, std::span<std::string> inputs,
     return CreateSpotShadowMap(inputs, outputs);
   case RenderPass::ProbeTrace:
     return TraceProbes(inputs, outputs);
+  case RenderPass::Sky:
+    return UpdateSky(inputs, outputs);
   case RenderPass::VolumetricClouds:
     return MarchClouds(inputs, outputs);
   case RenderPass::VolumetricFog:
@@ -49,6 +51,10 @@ auto Renderer::BypassPass(const RenderPass pass, std::span<std::string> inputs, 
   // down leaves it exactly where it was -- which is what "off" should mean for a running average:
   // the light stops following the scene, and what it had already gathered stays to be looked at.
   case RenderPass::ProbeTrace:
+    return;
+  // Nothing, for the same reason: the sky's table and harmonics are the backend's, not targets, and
+  // what was last worked out is the sky the scene keeps until the pass runs again.
+  case RenderPass::Sky:
     return;
   // Also nothing, and for a related reason: these two are read by nobody but the composite, which
   // adds the bloom only while both run, so whatever they hold while they are stood down is never

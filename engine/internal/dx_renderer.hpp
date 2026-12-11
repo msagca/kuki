@@ -2,7 +2,6 @@
 #ifdef KUKI_HAS_DIRECTX
 #include <archetype.hpp>
 #include <array>
-#include <atmosphere_sky.hpp>
 #include <bounding_box.hpp>
 #include <camera.hpp>
 #include <cstdint>
@@ -28,6 +27,7 @@
 #include <particle_emitter.hpp>
 #include <pool.hpp>
 #include <renderer.hpp>
+#include <sky.hpp>
 #include <span>
 #include <string>
 #include <texture.hpp>
@@ -183,10 +183,8 @@ struct DXParticleDraw {
 /// with directional, point and spot lights, shadow maps, skinning, the skybox, the post-processing
 /// passes, the outline and asset previews.
 ///
-/// Image-based lighting is precomputed: the environment is projected onto a cubemap, reduced to
-/// spherical harmonics for the diffuse irradiance, prefiltered by roughness for the specular
-/// reflection, and paired with an integrated split-sum lookup table. A scene with no skybox falls
-/// back to an analytic sky when those maps are missing.
+/// The sky lights the scene through nine spherical harmonics, gathered from the sky-view table the
+/// background is drawn from (`RenderPass::Sky`), for the diffuse sky light and a soft reflection.
 class KUKI_ENGINE_API DXRenderer final : public Renderer {
 public:
   DXRenderer(Application &);
@@ -245,6 +243,7 @@ public:
   /// complaint one level down.
   auto GetCapabilities() const -> RendererCapabilities override;
   auto TraceProbes(std::span<std::string>, std::span<std::string>) -> void override;
+  auto UpdateSky(std::span<std::string>, std::span<std::string>) -> void override;
   auto MarchClouds(std::span<std::string>, std::span<std::string>) -> void override;
   auto ApplyVolumetricFog(std::span<std::string>, std::span<std::string>) -> void override;
   auto MarchFog(std::span<std::string>, std::span<std::string>) -> void override;
@@ -355,17 +354,15 @@ private:
   /// table, which lives as long as its scene does; emptied when the scene drawn is another one.
   std::unordered_map<const ArchetypeTable *, DXPoolCache> poolCache;
   const Scene *poolCacheScene{};
-  /// @brief The environment maps the ambient term samples, precomputed once per skybox texture.
-  DXComputeTexture skyboxCubemap;
-  DXComputeTexture irradianceMap;
-  DXComputeTexture prefilterMap;
-  DXComputeTexture brdfLUT;
-  /// @brief The two tables the procedural sky march reads, rebuilt with the sky that reads them.
+  /// @brief The sky as the scene sees it, every direction, which the background is drawn from, the
+  /// clouds are lit by and the harmonics are gathered from. See `RenderPass::Sky`.
   ///
-  /// Not `TargetDescription` render targets and not in the render graph, for the reason the four
-  /// above are not: the graph allocates viewport-sized colour targets and resizes them with the
-  /// window, and every one of these is a fixed-size table whose contents a resize would throw away
-  /// for nothing. See `RenderGraph::AddResource` for the same argument made about the probe field.
+  /// Not a render target in the graph, nor are the tables below: the graph allocates viewport-sized
+  /// targets and resizes them with the window, and these are fixed-size tables whose contents a
+  /// resize would throw away for nothing. Made once, at their one size, and written over in place,
+  /// so a change to the sky never waits on the GPU to finish with the old ones.
+  DXComputeTexture skyViewLUT;
+  /// @brief The two tables the atmosphere's march reads, remade only when the air changes.
   DXComputeTexture transmittanceLUT;
   DXComputeTexture multiscatterLUT;
   /// @brief One texel: what the sun's own colour has become by the time it reaches the scene.
@@ -376,7 +373,7 @@ private:
   DXComputeTexture sunTransmittanceLUT;
   /// @brief The two noise volumes the cloud march samples its medium out of.
   ///
-  /// Built once and kept, unlike the three tables above, which are rebuilt whenever the sky they
+  /// Built once and kept, unlike the tables above, which are written again whenever the sky they
   /// describe changes. Nothing in `VolumetricClouds` can change what is in these: the component's
   /// scales say how large a feature is in kilometres and its coverage says how much of the field
   /// survives, and both of those are applied where the volume is read rather than where it is
@@ -467,49 +464,42 @@ private:
   /// it means a fog pass that runs without a scene pass ahead of it finds nothing and passes the
   /// picture through, rather than shading the air by last frame's lights.
   D3D12_GPU_VIRTUAL_ADDRESS sceneFrameConstantAddress{};
-  /// @brief A one-texel cube standing in wherever a real environment map is absent.
+  /// @brief A one-texel table standing in wherever a dispatch or a draw binds nothing.
   ///
-  /// Serves two purposes: it keeps the scene shader's cube registers pointing at something real
-  /// when a scene has no skybox, and it fills the compute tables' unused slots. A descriptor a
-  /// shader could reach must resolve to a resource even when that shader never reads it.
-  DXComputeTexture dummyCubemap;
+  /// A descriptor a shader could reach must resolve to a resource even when that shader never reads
+  /// it, so the unused slots of the sky's, the clouds' and the background's tables point here.
+  DXComputeTexture dummyTable;
   /// @brief Processor-side heap the compute views are authored in, then copied out of.
   ///
   /// The shader-visible heap cannot be a copy source, so views that need to be placed into a table
   /// on demand are built here first. Nothing binds this heap; it exists only to be copied from.
   DXDescriptorHeap computeStagingHeap;
-  uint32_t dummyEquirectSrv{DXDescriptorHeap::InvalidIndex};
-  /// @brief Nine spherical harmonic coefficients, written by one dispatch and read by the next.
+  /// @brief The sky above the horizon as nine spherical harmonic coefficients, which the scene, the
+  /// probe trace and nothing else read: written by `RenderPass::Sky` and bound by address.
   ComPtr<ID3D12Resource> shBuffer;
   uint32_t shSrvIndex{DXDescriptorHeap::InvalidIndex};
   uint32_t shUavIndex{DXDescriptorHeap::InvalidIndex};
   D3D12_RESOURCE_STATES shState{D3D12_RESOURCE_STATE_COMMON};
-  /// @brief Contiguous irradiance, prefilter and lookup-table views, as the scene pass binds them.
-  uint32_t environmentTableIndex{DXDescriptorHeap::InvalidIndex};
-  D3D12_GPU_DESCRIPTOR_HANDLE environmentTable{};
-  /// @brief The same three views over stand-in resources, bound when no environment was built.
-  uint32_t fallbackEnvironmentIndex{DXDescriptorHeap::InvalidIndex};
-  D3D12_GPU_DESCRIPTOR_HANDLE fallbackEnvironmentTable{};
-  /// @brief The cubemap view the skybox pass samples, and the stand-in cube it falls back to.
-  ///
-  /// Separate from the environment table because the two are bound by different root signatures,
-  /// and a table's descriptors have to be contiguous in the order its own signature declares them.
+  /// @brief The sky-view table and the sun's colour, as the background binds them, and the stand-ins
+  /// it binds before the sky is first worked out.
   uint32_t skyboxTableIndex{DXDescriptorHeap::InvalidIndex};
   D3D12_GPU_DESCRIPTOR_HANDLE skyboxTable{};
   uint32_t fallbackSkyboxIndex{DXDescriptorHeap::InvalidIndex};
   D3D12_GPU_DESCRIPTOR_HANDLE fallbackSkyboxTable{};
-  /// @brief The skybox texture the current environment maps were built from.
+  /// @brief What the sky's tables hold, as keys of what they were worked out from.
   ///
-  /// Zero when they came from an atmosphere instead, which `environmentAtmosphere` then identifies.
-  /// Exactly one of the two is set, and which one decides what a change has to be compared against
-  /// before the maps are rebuilt.
-  /// @brief Hash of the atmosphere and sun the current environment maps were computed from.
-  ///
-  /// A hash rather than a copy of the component because that is all it is ever asked: whether the
-  /// sky still stands for what the scene now says. Everything the march reads goes into it,
-  /// including the sun direction, so moving the light rebuilds the sky and nothing else does.
-  size_t environmentAtmosphere{};
-  bool environmentReady{};
+  /// Hashes rather than copies, because all that is ever asked is whether they still stand for what
+  /// the scene now says. `airKey` covers the atmosphere alone, which is all the transmittance and
+  /// multiple-scattering tables depend on; `skyKey` the whole sky and, for an atmosphere, the sun,
+  /// which is what the sky-view table and the harmonics depend on. Zero is nothing worked out yet.
+  size_t airKey{};
+  size_t skyKey{};
+  /// @brief The sun and the horizon the sky-view table was laid out around, for the background to
+  /// read it back with: the table's, not the frame's, since the pass may not have run since.
+  glm::vec3 skyTableSun{.0f, 1.f, .0f};
+  float skyHorizonZenith{};
+  /// @brief Whether the scene's `Sky` is lighting it: it has one, and the harmonics hold it.
+  bool skyLights{};
   /// @brief Per-frame-in-flight storage for `DXFrameConstants`, mapped for the process's lifetime.
   ///
   /// One region per frame the context keeps in flight. Overwriting a single shared region would
@@ -889,71 +879,30 @@ private:
   /// @brief The overlay's geometry and the runs that colour it, kept so their capacity survives.
   Mesh overlayMesh;
   std::vector<OverlayRun> overlayRuns;
-  /// @brief Creates a texture a compute shader writes, with a view of every mip it will write.
-  ///
-  /// @param arraySize Six for a cubemap, which also selects a cube view for sampling.
-  auto CreateComputeTexture(DXComputeTexture &, const DXGI_FORMAT, const uint32_t, const uint32_t, const uint32_t, const std::string &) -> bool;
   auto ReleaseComputeTexture(DXComputeTexture &) -> void;
-  /// @brief Points the compute root signature's tables at one dispatch's resources.
-  ///
-  /// Allocates a fresh block of descriptors each time rather than rewriting one block, because the
-  /// dispatches are only recorded here: the GPU reads these descriptors later, so overwriting a
-  /// block still referenced by an earlier dispatch would corrupt it. The blocks are released once
-  /// the whole chain has been waited on.
-  ///
-  /// @param sources Views for `t0` to `t3`; null entries fall back to the stand-in resources.
-  /// @param destination The mip this dispatch writes, as an index into the target's `mipUavIndices`.
-  auto BindComputeResources(const std::array<uint32_t, COMPUTE_SRV_SLOTS> &, const uint32_t) -> bool;
-  /// @brief Moves every array slice of one mip between resource states.
-  ///
-  /// The mip chain is built level by level, reading the level above while writing the level below,
-  /// which are contradictory states for one resource. Barriers are per subresource for exactly this
-  /// reason, so the levels can disagree while the build is in flight.
-  auto TransitionMip(ID3D12Resource *, const uint32_t, const uint32_t, const uint32_t, const D3D12_RESOURCE_STATES, const D3D12_RESOURCE_STATES) -> void;
-  /// @brief Builds the environment maps the ambient term samples, from the computed sky.
-  ///
-  /// Marches the atmosphere into a cube, filters its mip chain, reduces it to nine
-  /// spherical harmonic coefficients for the diffuse irradiance, prefilters it by roughness for the
-  /// specular reflection, and integrates the split-sum lookup table.
-  ///
-  /// Dispatches are recorded and then waited on in one go, so this stalls the pipeline. It happens
-  /// each time the sky or the sun changes.
-  ///
-  /// @return False when anything failed, leaving the ambient term on its analytic fallback.
-  /// @param sunDirection Direction towards the sun, unit length.
-  auto BuildEnvironmentMaps(const AtmosphereSky &, const glm::vec3 &) -> bool;
-  /// @brief Asks for every pipeline `BuildEnvironmentMaps` dispatches, and says whether all of them
-  /// are there yet.
-  ///
-  /// Asked first, because the chain is a dozen dispatches with textures made and the GPU waited on
-  /// before the first: started without them, it would stop at whichever pipeline was still being
-  /// made, every frame until the last arrived, and ask for each one only once the one before it
-  /// had come. Until they are all there the scene keeps the sky it has -- the analytic one on the
-  /// first frames.
-  auto EnvironmentPipelinesReady() -> bool;
   /// @brief Creates a plain non-square table a compute shader writes and another samples.
   ///
-  /// `CreateComputeTexture` cannot: it takes one extent for both axes and gives every mip its own
-  /// views, which is right for a cube being filtered and wrong for a lookup table. These have one
-  /// level, two different extents and no array, so the dimensions live in the constants that are
-  /// passed to the shader rather than on the texture -- they are compile-time constants here, not
-  /// data that could disagree.
+  /// One level, two extents and no array; the dimensions live in the constants that are passed to
+  /// the shader rather than on the texture -- they are compile-time constants here, not data that
+  /// could disagree.
   auto CreateComputeTable(DXComputeTexture &, const DXGI_FORMAT, const uint32_t, const uint32_t, const std::string &) -> bool;
-  /// @brief Points the atmosphere root signature's tables at one dispatch's resources.
+  /// @brief Points the sky's root signature tables at one dispatch's resources.
   ///
-  /// Allocates a fresh descriptor block per dispatch for the reason `BindComputeResources` does:
-  /// the GPU reads these later, so rewriting one block would corrupt a dispatch already recorded.
+  /// Allocates a fresh descriptor block per dispatch: the GPU reads these later, so rewriting one
+  /// block would corrupt a dispatch already recorded.
   ///
-  /// @param sources Views for `t0` and `t1`; null entries fall back to the stand-in cube's own.
-  /// @param table The `u0` plain table this dispatch writes, or null when it writes the cubemap.
-  /// @param cubemap The `u1` cube face array this dispatch writes, or null when it writes a table.
-  auto BindAtmosphereResources(const std::array<uint32_t, ATMOSPHERE_SRV_SLOTS> &, const uint32_t, const uint32_t) -> bool;
-  /// @brief Fills the sky cubemap by marching the atmosphere.
+  /// @param sources Views for `t0` to `t2`; null entries fall back to the stand-in table.
+  /// @param table The `u0` table this dispatch writes, or null when it writes only the harmonics,
+  ///        which are always bound at `u1`.
+  auto BindAtmosphereResources(const std::array<uint32_t, ATMOSPHERE_SRV_SLOTS> &, const uint32_t) -> bool;
+  /// @brief Asks for every pipeline the sky pass dispatches, and says whether all of them are there.
   ///
-  /// Records three dispatches against the open command list and nothing else: the transmittance
-  /// table, the multiple-scattering estimate that samples it, and the sky that samples both. The
-  /// caller owns everything after, because everything after is the same as for a photograph.
-  auto DispatchAtmosphere(const AtmosphereSky &, const glm::vec3 &) -> bool;
+  /// Asked for all at once, so they are made at once rather than one a frame as each is reached.
+  auto SkyPipelinesReady() -> bool;
+  /// @brief The scene's atmosphere, where its `Sky` is one and the tables hold it; null otherwise.
+  ///
+  /// What the clouds and the fog ask before they read the transmittance tables.
+  auto SceneAtmosphere() const -> const Atmosphere *;
   /// @brief Creates a three-dimensional compute texture, which only the cloud noise wants.
   ///
   /// Separate from `CreateComputeTable` rather than a flag on it, because a volume differs in the
@@ -974,16 +923,16 @@ private:
   /// about where the layer is down to the kilometre: the texel says how much light reaches the
   /// scene and the march says what the cloud that took it looks like, and a disagreement shows as
   /// shafts that are not broken by the cloud standing in front of them.
-  auto FillCloudConstants(const VolumetricClouds &, const AtmosphereSky &, const glm::vec3 &, DXCloudConstants &) const -> void;
+  auto FillCloudConstants(const VolumetricClouds &, const Atmosphere &, const glm::vec3 &, DXCloudConstants &) const -> void;
   /// @brief What the march and the composite share of the fog's constants: the camera, the medium,
   /// and the atmosphere's haze. Each pass sets what is its own afterwards.
-  auto FillVolumetricConstants(const VolumetricFog &, const Camera &, const AtmosphereSky *, const bool hasAtmosphere, const bool hasClouds, DXVolumetricConstants &) const -> void;
+  auto FillVolumetricConstants(const VolumetricFog &, const Camera &, const Atmosphere *, const bool hasClouds, DXVolumetricConstants &) const -> void;
   /// @brief One of the fog's two full-screen draws over `width` by `height` of `destination`, its
   /// inputs by `VOLUMETRIC_*_SLOT`; a slot left null is filled with the stand-in texture.
   auto DrawVolumetric(const DXPipeline &, const DXVolumetricConstants &, const D3D12_GPU_VIRTUAL_ADDRESS frameConstantAddress, DXRenderTarget &destination, const std::array<DXRenderTarget *, VOLUMETRIC_SRV_SLOTS> &sources, const uint32_t width, const uint32_t height) -> bool;
   /// @brief Marches the sun ray through the cloud layer into `cloudSunTransmittanceLUT`.
   auto DispatchCloudSunTransmittance(const DXCloudConstants &) -> bool;
-  /// @brief Creates the one-texel cube and the coefficient buffer the compute tables always bind.
+  /// @brief Creates the stand-in table and the coefficient buffer the sky's tables always bind.
   auto EnsureComputeFallbacks() -> bool;
   /// @brief Builds the view and projection one spot light's shadow map is rendered with.
   ///
@@ -997,11 +946,9 @@ private:
   /// only the sky that shows is shaded; the see-through pools, which blend over it, come after.
   /// It binds its own root signature, so the scene pass binds its own again after it.
   ///
-  /// Samples the cubemap the compute path builds, so the background and the ambient light
-  /// reflecting off the scene can only ever come from the same texels.
-  ///
-  /// Falls back to the procedural gradient while a scene's `AtmosphereSky` has no environment map
-  /// yet, and to `IndirectLighting::backgroundColor` when the scene has no sky at all.
+  /// Samples the sky-view table, which the harmonics the scene is lit by are gathered from, so the
+  /// background and the light can only ever come from the same sky. The sky's flat colour until the
+  /// table first holds it.
   auto DrawSkybox(const Camera &, const DXRenderTarget &) -> void;
   /// @brief Builds the light-space view-projection the shadow pass renders with.
   ///

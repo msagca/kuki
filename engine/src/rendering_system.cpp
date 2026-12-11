@@ -4,7 +4,6 @@
 #include <application_internal.hpp>
 #include <array>
 #include <asset_type.hpp>
-#include <atmosphere_sky.hpp>
 #include <camera.hpp>
 #include <chrono>
 #include <cmath>
@@ -105,6 +104,12 @@ auto RenderingSystem::Start() -> void {
   const auto bloomHeight = std::max(1, screenHeight / 2);
   renderGraph = graphBuilder
                   .BeginGraph()
+                  // The sky, where it has changed: a table of it and its harmonics, which the
+                  // backend keeps rather than the graph allocates. Read, by name, by every pass that
+                  // draws or is lit by the sky, so it runs ahead of all of them.
+                  .BeginPass(RenderPass::Sky)
+                  .AddResource("Sky")
+                  .EndPass()
                   .BeginPass(RenderPass::ShadowMap)
                   .AddOutput("ShadowMap", {.format = TargetFormat::DEPTH, .width = SHADOW_MAP_RESOLUTION, .height = SHADOW_MAP_RESOLUTION}, TargetSizing::Fixed)
                   .EndPass()
@@ -136,6 +141,7 @@ auto RenderingSystem::Start() -> void {
                   .AddInput("ShadowMap")
                   .AddInput("SpotShadowMap")
                   .AddInput("AmbientOcclusion")
+                  .AddInput("Sky")
                   .AddOutput("SceneMulti", {.type = TargetType::Texture2DMulti, .width = screenWidth, .height = screenHeight, .samples = 4})
                   .EndPass()
                   // Half the viewport on each axis, which is the one place a resolution is chosen
@@ -145,6 +151,7 @@ auto RenderingSystem::Start() -> void {
                   // it back up against the depth buffer so it does not bleed across a silhouette.
                   .BeginPass(RenderPass::VolumetricClouds)
                   .AddInput("SceneDepth")
+                  .AddInput("Sky")
                   .AddOutput("Clouds", {.width = bloomWidth, .height = bloomHeight, .samples = 1}, TargetSizing::ViewportHalf)
                   .EndPass()
                   // The resolved picture and the depth it is tested against, in that order: the pass
@@ -197,6 +204,7 @@ auto RenderingSystem::Start() -> void {
                   .AddInput("SceneDepth")
                   .AddInput("ShadowMap")
                   .AddInput("SpotShadowMap")
+                  .AddInput("Sky")
                   .AddOutput("Fog", {.width = bloomWidth, .height = bloomHeight, .samples = 1}, TargetSizing::ViewportHalf)
                   .EndPass()
                   // Everything the air needs laid over the picture at once, in this order: the
@@ -212,6 +220,7 @@ auto RenderingSystem::Start() -> void {
                   .AddInput("SceneDepth")
                   .AddInput("Clouds")
                   .AddInput("Fog")
+                  .AddInput("Sky")
                   .AddOutput("SceneVolumetric", {.width = screenWidth, .height = screenHeight, .samples = 1})
                   .EndPass()
                   // The shallow focus, on the picture with its air in it, so the haze over a far

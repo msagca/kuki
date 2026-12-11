@@ -17,7 +17,7 @@ using LightObject = Archetype<Transform, Light>;
 using ParticleObject = Archetype<Transform, ParticleEmitter>;
 /// @brief The settings a scene has one of, each on an entity of its own. A game that wants several
 /// on one entity -- a "sky" that is both the atmosphere and the lighting -- declares that archetype.
-using AtmosphereSkyObject = Archetype<Transform, AtmosphereSky>;
+using SkyObject = Archetype<Transform, Sky>;
 using IndirectLightingObject = Archetype<Transform, IndirectLighting>;
 using VolumetricCloudsObject = Archetype<Transform, VolumetricClouds>;
 using VolumetricFogObject = Archetype<Transform, VolumetricFog>;
@@ -41,5 +41,5 @@ using ModelRoot = Archetype<Transform, BoundingBox, Animated>;
 ///
 /// What the engine itself makes: the models and meshes it places, the entities the builder's
 /// conveniences make, and the settings. A game's `World` adds its own to these.
-using EngineArchetypes = TypeList<EmptyNode, MeshObject, CameraObject, LightObject, ParticleObject, AtmosphereSkyObject, IndirectLightingObject, VolumetricCloudsObject, VolumetricFogObject, AntiAliasingObject, StylizationObject, PlanarReflectionObject, AmbientOcclusionObject, DepthOfFieldObject, WindObject, ModelNodeObject, ModelRoot>;
+using EngineArchetypes = TypeList<EmptyNode, MeshObject, CameraObject, LightObject, ParticleObject, SkyObject, IndirectLightingObject, VolumetricCloudsObject, VolumetricFogObject, AntiAliasingObject, StylizationObject, PlanarReflectionObject, AmbientOcclusionObject, DepthOfFieldObject, WindObject, ModelNodeObject, ModelRoot>;
 } // namespace kuki

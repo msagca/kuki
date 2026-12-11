@@ -2,7 +2,7 @@
 #include <cstdint>
 #include <glm/ext/vector_float3.hpp>
 namespace kuki {
-/// @brief A sky computed from the air it passes through, rather than sampled from a photograph.
+/// @brief An atmosphere the sky is computed from: what `SkyKind::Atmosphere` draws.
 ///
 /// Every value here is a property of an atmosphere, and the defaults are Earth's. They are in
 /// kilometres and reciprocal kilometres, which is the only place in this engine that is true and is
@@ -11,16 +11,9 @@ namespace kuki {
 /// field that relates the two is `viewAltitude` -- how high up the scene is meant to be, stated in
 /// the atmosphere's units because there is no conversion factor to read anywhere.
 ///
-/// A scene singleton, as `IndirectLighting` is: "this scene is at eight kilometres under a setting
-/// sun" describes the scene, not the entity that holds it.
-///
-/// Present is what switches the computed sky on; a scene without one has the flat background of
-/// `IndirectLighting::backgroundColor`.
-///
-/// The sun is not here. It is the scene's first directional `Light`, because a scene that has a sun
-/// already has one of those and two places to set its direction is one place to get them out of
-/// step. What this means in practice is that rotating the light moves the sky.
-struct AtmosphereSky {
+/// Plain data held by `Sky`, not a component of its own: a scene has one sky, and which kind it is
+/// is one of the sky's fields rather than which of several components happens to be present.
+struct Atmosphere {
   /// @brief Radius of the planet, which is where the ground is and what casts the night side.
   ///
   /// Earth's, near enough. It mostly decides how sharply the horizon curves away, which at these
@@ -76,10 +69,10 @@ struct AtmosphereSky {
   /// @brief What the whole sky is multiplied by before anything else sees it.
   ///
   /// Not a physical quantity, and it cannot be: this engine's lights carry bare multipliers rather
-  /// than photometric units -- see `Camera::exposure` -- so there is no illuminance for the
-  /// sun that would make the sky come out at a defensible absolute brightness. The default is
-  /// chosen to land the sky in the same range the analytic gradient it replaces occupied, so a
-  /// scene's exposure does not have to move when this component is added.
+  /// than photometric units -- see `Camera::exposure` -- so there is no illuminance for the sun that
+  /// would make the sky come out at a defensible absolute brightness. The default lands the sky in
+  /// the range of the gradient `Sky` defaults to, so a scene's exposure does not have to move when
+  /// its sky becomes an atmosphere.
   float sunIntensity{10.f};
   /// @brief Angular radius of the sun's disc, in degrees.
   ///
@@ -106,18 +99,67 @@ struct AtmosphereSky {
   /// horizon, and with no blue hour at all once the sun is down. Turning it off and on is the
   /// fastest way to confirm the estimate is doing what it should.
   float multiscatterStrength{1.f};
-  /// @brief How much light the ground bounces back up, as a grey Lambertian albedo.
+  /// @brief How much light the planet's ground bounces back up, as a grey Lambertian albedo.
   ///
-  /// Most of the lower half of the sky cubemap is ground, and that cubemap is where the diffuse
-  /// irradiance and the reflections are gathered from -- so this is not a detail of the background.
-  /// It is most of the fill light arriving from below.
+  /// What the background shows below the horizon, the far ground lit by the sun through the air. It
+  /// lights nothing in the scene: the light from below is the ground's under the scene
+  /// (`IndirectLighting::groundAlbedo`), which is the near ground rather than the planet's.
   float groundAlbedo{.3f};
   /// @brief Steps the sky march takes along each view ray.
   ///
-  /// The cost control. The march runs once per cubemap texel and only when something here changes,
-  /// so this buys smoothness in the gradient rather than frame time. Below about sixteen the
-  /// banding shows in the sky near the horizon, where the medium changes fastest along a ray.
+  /// The march runs once per texel of a small table, and only when the sky or the sun changes, so
+  /// this buys smoothness in the gradient rather than frame time. Below about sixteen the banding
+  /// shows in the sky near the horizon, where the medium changes fastest along a ray.
   uint32_t marchSteps{32};
-  auto operator==(const AtmosphereSky &) const -> bool = default;
+  auto operator==(const Atmosphere &) const -> bool = default;
+};
+/// @brief What a `Sky` is made of.
+///
+/// Four bytes rather than one, so that a `Sky` has no padding in it: the renderer keys the work it
+/// keeps on the sky's bytes, and padding bytes hold whatever was there before.
+enum class SkyKind : uint32_t {
+  /// @brief One colour everywhere, `Sky::color`.
+  Flat,
+  /// @brief `Sky::zenith` overhead, `Sky::horizon` at the horizon and `Sky::ground` below it.
+  Gradient,
+  /// @brief Computed from the air the light passes through, `Sky::atmosphere`.
+  Atmosphere
+};
+/// @brief What surrounds the scene: what is drawn behind everything, and the light it sends in.
+///
+/// A scene singleton: "the scene is under a clear evening sky" describes the scene, not the entity
+/// that holds it. One sky, of one `kind`, and every kind lights the scene the same way: the sky
+/// above the horizon is reduced to second-order spherical harmonics, which are the diffuse light
+/// from the sky (scaled by `IndirectLighting::skyIntensity`), the light the ground bounces back up,
+/// and a soft reflection of the sky in what shines. Below the horizon the light is the ground's
+/// (`IndirectLighting::groundAlbedo`), so `ground` and the atmosphere's own ground are only drawn.
+///
+/// The sun is not here. It is the scene's first directional `Light`, because a scene that has a sun
+/// already has one of those and two places to set its direction is one place to get them out of
+/// step. Rotating the light moves an atmosphere's sun; a flat or graded sky does not depend on it.
+///
+/// A scene without one has the default `color` behind it, flat, and is lit by its sun's
+/// `Light::ambient` or `IndirectLighting::ambientFallback` instead of by a sky.
+///
+/// The sky is worked out on the GPU by `RenderPass::Sky`, ahead of everything that reads it, and
+/// only when it changes: a sun moving every frame costs a small table and nine numbers a frame.
+struct Sky {
+  SkyKind kind{SkyKind::Gradient};
+  /// @brief The colour of a `SkyKind::Flat` sky, as radiance.
+  ///
+  /// Also what is behind a scene that has no `Sky`, and what is drawn for the frames before the sky
+  /// is first worked out.
+  glm::vec3 color{.1f, .1f, .1f};
+  /// @brief A `SkyKind::Gradient` sky straight up, at the horizon and below it, as radiance.
+  ///
+  /// From the horizon up the colour moves to `zenith` fastest near the horizon, as a clear sky's
+  /// does; below the horizon it falls to `ground` the same way.
+  glm::vec3 zenith{.05f, .2f, .5f};
+  glm::vec3 horizon{.6f, .7f, .9f};
+  glm::vec3 ground{.3f, .3f, .32f};
+  /// @brief The air a `SkyKind::Atmosphere` sky is computed from. Read by `VolumetricClouds` and
+  /// `VolumetricFog` too, which need a sky of that kind to light them.
+  Atmosphere atmosphere{};
+  auto operator==(const Sky &) const -> bool = default;
 };
 } // namespace kuki

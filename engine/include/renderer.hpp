@@ -69,6 +69,9 @@ public:
   /// that is worth stating once as a dependency instead of arranging by hand at every call site.
   /// Backends without a probe volume do nothing here.
   virtual auto TraceProbes(std::span<std::string>, std::span<std::string>) -> void = 0;
+  /// @brief Works out the scene's sky where it has changed: the table the background is drawn from
+  /// and the harmonics the scene is lit by. See `RenderPass::Sky`.
+  virtual auto UpdateSky(std::span<std::string>, std::span<std::string>) -> void = 0;
   /// @brief Marches the scene's cloud layer, where it has one, into a buffer of its own.
   ///
   /// Premultiplied: the colour channels carry scattered light already scaled by how much of the
@@ -76,8 +79,7 @@ public:
   /// `behind * (1 - alpha) + rgb`, and a buffer of zeroes is a clear sky rather than a black one --
   /// which is what makes an empty run of this pass cost a clear and nothing else.
   ///
-  /// Backends without a procedural sky do nothing here. There is no cloud without an atmosphere to
-  /// put it in, and `RendererCapabilities::proceduralSky` is what says whether there is one.
+  /// Nothing where the scene's `Sky` is not an atmosphere: there is no cloud without air to put it in.
   virtual auto MarchClouds(std::span<std::string>, std::span<std::string>) -> void = 0;
   /// @brief Scatters the scene's lights out of the air between the camera and the geometry.
   ///

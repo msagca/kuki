@@ -20,3 +20,7 @@ and the build fails.
 
 `Displace` (wind sway and waves) is kept word for word in `scene.hlsl` and `shadow.hlsl`: change
 both, or shadows and the prepass (and so the ink) stop moving with the surface.
+
+`SkyViewUV` (where a direction falls in the sky-view table) is kept word for word in
+`atmosphere.hlsl` and `skybox.hlsl`: change both, or the background is drawn from the wrong
+texels.

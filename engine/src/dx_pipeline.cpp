@@ -111,8 +111,6 @@ auto DXPipelineCache::GetSceneRootSignature(ID3D12Device *device) -> ID3D12RootS
   shadowRange.Init(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, MATERIAL_TEXTURE_SLOTS);
   CD3DX12_DESCRIPTOR_RANGE spotShadowRange{};
   spotShadowRange.Init(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, MATERIAL_TEXTURE_SLOTS + 1);
-  CD3DX12_DESCRIPTOR_RANGE environmentRange{};
-  environmentRange.Init(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 3, MATERIAL_TEXTURE_SLOTS + 4);
   CD3DX12_DESCRIPTOR_RANGE sceneColorRange{};
   sceneColorRange.Init(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, MATERIAL_TEXTURE_SLOTS + 10);
   CD3DX12_DESCRIPTOR_RANGE occlusionRange{};
@@ -126,7 +124,8 @@ auto DXPipelineCache::GetSceneRootSignature(ID3D12Device *device) -> ID3D12RootS
   parameters[4].InitAsDescriptorTable(1, &spotShadowRange, D3D12_SHADER_VISIBILITY_PIXEL);
   parameters[5].InitAsShaderResourceView(MATERIAL_TEXTURE_SLOTS + 2, 0, D3D12_SHADER_VISIBILITY_VERTEX);
   parameters[6].InitAsShaderResourceView(MATERIAL_TEXTURE_SLOTS + 3, 0, D3D12_SHADER_VISIBILITY_VERTEX);
-  parameters[7].InitAsDescriptorTable(1, &environmentRange, D3D12_SHADER_VISIBILITY_PIXEL);
+  // The sky's nine harmonics, a buffer the sky pass writes, bound straight from its address.
+  parameters[7].InitAsShaderResourceView(MATERIAL_TEXTURE_SLOTS + 4, 0, D3D12_SHADER_VISIBILITY_PIXEL);
   parameters[8].InitAsShaderResourceView(MATERIAL_TEXTURE_SLOTS + 7, 0, D3D12_SHADER_VISIBILITY_PIXEL);
   parameters[9].InitAsShaderResourceView(MATERIAL_TEXTURE_SLOTS + 8, 0, D3D12_SHADER_VISIBILITY_PIXEL);
   parameters[10].InitAsShaderResourceView(MATERIAL_TEXTURE_SLOTS + 9, 0, D3D12_SHADER_VISIBILITY_PIXEL);
@@ -592,12 +591,14 @@ auto DXPipelineCache::GetSkyboxRootSignature(ID3D12Device *device) -> ID3D12Root
     return skyboxRootSignature.Get();
   // Two: the sky cubemap, and the one texel holding what the sun's own colour has become on its
   // way down to the viewer.
-  CD3DX12_DESCRIPTOR_RANGE equirectRange{};
-  equirectRange.Init(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, SKYBOX_SRV_SLOTS, 0);
+  CD3DX12_DESCRIPTOR_RANGE skyRange{};
+  skyRange.Init(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, SKYBOX_SRV_SLOTS, 0);
   CD3DX12_ROOT_PARAMETER parameters[2]{};
   parameters[0].InitAsConstants(sizeof(DXSkyboxConstants) / sizeof(uint32_t), 0, 0, D3D12_SHADER_VISIBILITY_PIXEL);
-  parameters[1].InitAsDescriptorTable(1, &equirectRange, D3D12_SHADER_VISIBILITY_PIXEL);
-  CD3DX12_STATIC_SAMPLER_DESC sampler(0, D3D12_FILTER_MIN_MAG_MIP_LINEAR, D3D12_TEXTURE_ADDRESS_MODE_WRAP, D3D12_TEXTURE_ADDRESS_MODE_CLAMP, D3D12_TEXTURE_ADDRESS_MODE_CLAMP);
+  parameters[1].InitAsDescriptorTable(1, &skyRange, D3D12_SHADER_VISIBILITY_PIXEL);
+  // Clamped across too: the sky-view table's columns run from the sun to the opposite side of the
+  // sky, and wrapping would blend one edge into the other.
+  CD3DX12_STATIC_SAMPLER_DESC sampler(0, D3D12_FILTER_MIN_MAG_MIP_LINEAR, D3D12_TEXTURE_ADDRESS_MODE_CLAMP, D3D12_TEXTURE_ADDRESS_MODE_CLAMP, D3D12_TEXTURE_ADDRESS_MODE_CLAMP);
   sampler.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
   CD3DX12_ROOT_SIGNATURE_DESC desc{};
   desc.Init(2, parameters, 1, &sampler, D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT);
@@ -650,31 +651,6 @@ auto DXPipelineCache::GetSkyboxPipeline(ID3D12Device *device, const DXGI_FORMAT 
   desc.RTVFormats[0] = format;
   desc.SampleDesc.Count = samples > 0 ? samples : 1;
   return Submit(device, key, pipeline, desc, std::format("skybox pipeline (format {}, {}x MSAA)", static_cast<int>(format), samples));
-}
-auto DXPipelineCache::GetComputeRootSignature(ID3D12Device *device) -> ID3D12RootSignature * {
-  if (computeRootSignature)
-    return computeRootSignature.Get();
-  CD3DX12_DESCRIPTOR_RANGE srvRange{};
-  srvRange.Init(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, COMPUTE_SRV_SLOTS, 0);
-  CD3DX12_DESCRIPTOR_RANGE uavRange{};
-  uavRange.Init(D3D12_DESCRIPTOR_RANGE_TYPE_UAV, COMPUTE_UAV_SLOTS, 0);
-  CD3DX12_ROOT_PARAMETER parameters[3]{};
-  parameters[0].InitAsConstants(sizeof(DXIBLConstants) / sizeof(uint32_t), 0);
-  parameters[1].InitAsDescriptorTable(1, &srvRange);
-  parameters[2].InitAsDescriptorTable(1, &uavRange);
-  CD3DX12_STATIC_SAMPLER_DESC sampler(0, D3D12_FILTER_MIN_MAG_MIP_LINEAR, D3D12_TEXTURE_ADDRESS_MODE_CLAMP, D3D12_TEXTURE_ADDRESS_MODE_CLAMP, D3D12_TEXTURE_ADDRESS_MODE_CLAMP);
-  CD3DX12_ROOT_SIGNATURE_DESC desc{};
-  desc.Init(3, parameters, 1, &sampler);
-  ComPtr<ID3DBlob> serialized;
-  ComPtr<ID3DBlob> errors;
-  if (FAILED(D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, &serialized, &errors))) {
-    const auto log = errors ? std::string(static_cast<const char *>(errors->GetBufferPointer()), errors->GetBufferSize()) : std::string("no output");
-    spdlog::error("[DX12] Failed to serialise the compute root signature: {}", log);
-    return nullptr;
-  }
-  if (DXFailed(device->CreateRootSignature(0, serialized->GetBufferPointer(), serialized->GetBufferSize(), IID_PPV_ARGS(&computeRootSignature)), "CreateRootSignature"))
-    return nullptr;
-  return computeRootSignature.Get();
 }
 auto DXPipelineCache::GetAtmosphereRootSignature(ID3D12Device *device) -> ID3D12RootSignature * {
   if (atmosphereRootSignature)
@@ -995,25 +971,6 @@ auto DXPipelineCache::GetParticleDrawPipeline(ID3D12Device *device, const DXGI_F
   desc.SampleDesc.Count = 1;
   return Submit(device, key, pipeline, desc, std::format("{} particle draw pipeline", opaque ? "opaque" : veil ? "alpha"
                                                                                                                : "additive"));
-}
-auto DXPipelineCache::GetComputePipeline(ID3D12Device *device, const char *entryPoint) -> const DXPipeline * {
-  if (!device || !entryPoint)
-    return nullptr;
-  const auto key = std::hash<std::string>{}(std::string("compute:") + entryPoint);
-  if (auto it = pipelines.find(key); it != pipelines.end())
-    return Poll(key, it->second);
-  auto &pipeline = pipelines[key];
-  auto *rootSignature = GetComputeRootSignature(device);
-  if (!rootSignature)
-    return nullptr;
-  pipeline.rootSignature = computeRootSignature;
-  const auto computeShader = FindShader("ibl", entryPoint);
-  if (!computeShader.BytecodeLength)
-    return nullptr;
-  D3D12_COMPUTE_PIPELINE_STATE_DESC desc{};
-  desc.pRootSignature = rootSignature;
-  desc.CS = computeShader;
-  return Submit(device, key, pipeline, desc, std::format("compute pipeline: {}", entryPoint));
 }
 auto DXPipelineCache::GetRayProbeRootSignature(ID3D12Device *device) -> ID3D12RootSignature * {
   if (rayProbeRootSignature)
@@ -1444,7 +1401,6 @@ auto DXPipelineCache::Clear() -> void {
   postRootSignature.Reset();
   shadowRootSignature.Reset();
   skyboxRootSignature.Reset();
-  computeRootSignature.Reset();
   // These four were missing, and a root signature that outlives a `Clear` is one the next pipeline
   // built against it silently shares with a device that may no longer be the same one.
   overlayRootSignature.Reset();

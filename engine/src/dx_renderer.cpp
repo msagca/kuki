@@ -32,6 +32,7 @@
 #include <scene.hpp>
 #include <screen_effects.hpp>
 #include <screenshot.hpp>
+#include <shader_definitions.hpp>
 #include <skeleton.hpp>
 #include <spdlog/spdlog.h>
 #include <string>
@@ -39,6 +40,7 @@
 #include <texture.hpp>
 #include <texture_asset.hpp>
 #include <transform.hpp>
+#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -71,8 +73,6 @@ namespace {
 constexpr float TARGET_CLEAR_COLOR[4]{.05f, .05f, .06f, 1.f};
 constexpr uint32_t COMPUTE_STAGING_CAPACITY = 256;
 constexpr uint32_t COMPUTE_GROUP_SIZE = 8;
-constexpr uint32_t SKYBOX_CUBE_SIZE = 1024;
-constexpr uint32_t SKYBOX_CUBE_MIPS = 11;
 /// @brief Edge of the cloud shape volume, which says where there is cloud at all.
 ///
 /// A hundred and twenty-eight cubed of four channels is eight megabytes, built once and kept. The
@@ -81,11 +81,6 @@ constexpr uint32_t SKYBOX_CUBE_MIPS = 11;
 constexpr uint32_t CLOUD_SHAPE_NOISE_SIZE = 128;
 /// @brief Edge of the detail volume, which only ever erodes an edge and needs far less of one.
 constexpr uint32_t CLOUD_DETAIL_NOISE_SIZE = 32;
-constexpr uint32_t IRRADIANCE_SIZE = 64;
-constexpr uint32_t PREFILTER_SIZE = 256;
-constexpr uint32_t PREFILTER_MIPS = 7;
-constexpr uint32_t BRDF_SIZE = 512;
-constexpr uint32_t SH_FACE_SIZE = 32;
 /// @brief Extents of the two tables the sky march reads.
 ///
 /// Bruneton's own figures for the transmittance table, and Hillaire's for the multiple-scattering
@@ -98,7 +93,7 @@ constexpr uint32_t MULTISCATTER_WIDTH = 32;
 constexpr uint32_t MULTISCATTER_HEIGHT = 32;
 /// @brief Steps the transmittance table's own integration takes, which is not the sky's step count.
 ///
-/// Independent of `AtmosphereSky::marchSteps` because it is a different integral with a different
+/// Independent of `Atmosphere::marchSteps` because it is a different integral with a different
 /// error: the table is built once and read many times, so it is worth over-integrating, and it has
 /// no phase function to resolve. Forty is past the point where the result stops moving.
 constexpr uint32_t TRANSMITTANCE_STEPS = 40;
@@ -225,23 +220,31 @@ auto HashWords(size_t &hash, const void *data, const size_t bytes) -> void {
     hash_combine(hash, word);
   }
 }
-/// @brief Identifies the sky the environment maps were built from, so an unchanged one is not redone.
+// Hashed over their bytes, which is safe here for the reason it is not in general: every member of
+// both is a float, a uint or a `SkyKind` four bytes wide, so neither has a padding hole in it.
+static_assert(sizeof(Atmosphere) == 22 * sizeof(float), "Atmosphere gained a member, or a hole: check that the sky's keys still cover every byte");
+static_assert(sizeof(Sky) == sizeof(SkyKind) + 4 * sizeof(glm::vec3) + sizeof(Atmosphere), "Sky gained a member, or a hole: check that the sky's keys still cover every byte");
+/// @brief Identifies the air the transmittance and multiple-scattering tables were made from.
+auto HashAir(const Atmosphere &atmosphere) -> size_t {
+  size_t hash = 0x9e3779b97f4a7c15ull;
+  HashWords(hash, &atmosphere, sizeof(atmosphere));
+  // Never zero, which is what the key holds before anything was worked out.
+  return hash ? hash : 1;
+}
+/// @brief Identifies the sky the sky-view table and the harmonics were worked out from.
 ///
-/// Covers the sun as well as the atmosphere, because the sun is what usually moves and the whole
-/// point of the hash is to notice. Hashed over the bytes of both, which is safe here for the reason
-/// it is not in general: every member of `AtmosphereSky` is a float or a uint, there are no padding
-/// holes in it under any alignment these fields could have, and the direction is three more floats.
-auto HashAtmosphere(const AtmosphereSky &sky, const glm::vec3 &sunDirection) -> size_t {
+/// The sun only for an atmosphere, which is the only kind it changes: a graded sky under a moving
+/// sun is worked out once.
+auto HashSky(const Sky &sky, const glm::vec3 &sunDirection) -> size_t {
   size_t hash = 0x9e3779b97f4a7c15ull;
   HashWords(hash, &sky, sizeof(sky));
-  HashWords(hash, &sunDirection, sizeof(sunDirection));
-  // Never zero, because zero is what `environmentAtmosphere` holds when the environment came from a
-  // photograph instead. A sky that hashed to it would be taken for one that was never built.
+  if (sky.kind == SkyKind::Atmosphere)
+    HashWords(hash, &sunDirection, sizeof(sunDirection));
   return hash ? hash : 1;
 }
 /// @brief Direction towards the sun, taken from the scene's first directional light.
 ///
-/// The sun is not a field on `AtmosphereSky` deliberately: a scene with a sun already has a
+/// The sun is not a field on `Sky` deliberately: a scene with a sun already has a
 /// directional light, and two places to set its direction is two things to get out of step. So the
 /// light is the sun, and rotating it moves the sky.
 ///
@@ -886,91 +889,14 @@ auto DXRenderer::ApplyFullscreenEffect(std::span<std::string> inputs, std::span<
   commandList->IASetVertexBuffers(0, 0, nullptr);
   commandList->DrawInstanced(3, 1, 0, 0);
 }
-auto DXRenderer::CreateComputeTexture(DXComputeTexture &texture, const DXGI_FORMAT format, const uint32_t size, const uint32_t mipLevels, const uint32_t arraySize, const std::string &name) -> bool {
-  auto context = GetContext();
-  if (!context || !context->GetDevice())
-    return false;
-  ReleaseComputeTexture(texture);
-  auto *device = context->GetDevice();
-  auto resourceDesc = CD3DX12_RESOURCE_DESC::Tex2D(format, size, size, static_cast<UINT16>(arraySize), static_cast<UINT16>(mipLevels), 1, 0, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
-  const auto heapProperties = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_DEFAULT);
-  if (DXFailed(device->CreateCommittedResource(&heapProperties, D3D12_HEAP_FLAG_NONE, &resourceDesc, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr, IID_PPV_ARGS(&texture.resource)), "CreateCommittedResource for " + name))
-    return false;
-  texture.state = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
-  texture.size = size;
-  texture.mipLevels = mipLevels;
-  texture.arraySize = arraySize;
-  auto &srvHeap = computeStagingHeap;
-  texture.srvIndex = srvHeap.Allocate();
-  if (texture.srvIndex == DXDescriptorHeap::InvalidIndex)
-    return false;
-  D3D12_SHADER_RESOURCE_VIEW_DESC srvDesc{};
-  srvDesc.Format = format;
-  srvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-  if (arraySize == 6) {
-    srvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURECUBE;
-    srvDesc.TextureCube.MipLevels = mipLevels;
-  } else {
-    srvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
-    srvDesc.Texture2D.MipLevels = mipLevels;
-  }
-  device->CreateShaderResourceView(texture.resource.Get(), &srvDesc, srvHeap.GetCPUHandle(texture.srvIndex));
-  for (uint32_t mip = 0; mip < mipLevels; ++mip) {
-    const auto uavIndex = srvHeap.Allocate();
-    if (uavIndex == DXDescriptorHeap::InvalidIndex)
-      return false;
-    D3D12_UNORDERED_ACCESS_VIEW_DESC uavDesc{};
-    uavDesc.Format = format;
-    if (arraySize > 1) {
-      uavDesc.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2DARRAY;
-      uavDesc.Texture2DArray.MipSlice = mip;
-      uavDesc.Texture2DArray.ArraySize = arraySize;
-    } else {
-      uavDesc.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
-      uavDesc.Texture2D.MipSlice = mip;
-    }
-    device->CreateUnorderedAccessView(texture.resource.Get(), nullptr, &uavDesc, srvHeap.GetCPUHandle(uavIndex));
-    texture.mipUavIndices.push_back(uavIndex);
-    const auto mipSrvIndex = srvHeap.Allocate();
-    if (mipSrvIndex == DXDescriptorHeap::InvalidIndex)
-      return false;
-    D3D12_SHADER_RESOURCE_VIEW_DESC mipSrvDesc{};
-    mipSrvDesc.Format = format;
-    mipSrvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-    mipSrvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DARRAY;
-    mipSrvDesc.Texture2DArray.MostDetailedMip = mip;
-    mipSrvDesc.Texture2DArray.MipLevels = 1;
-    mipSrvDesc.Texture2DArray.ArraySize = arraySize;
-    device->CreateShaderResourceView(texture.resource.Get(), &mipSrvDesc, srvHeap.GetCPUHandle(mipSrvIndex));
-    texture.mipSrvIndices.push_back(mipSrvIndex);
-  }
-  spdlog::debug("[DXRenderer] Created compute texture: {} ({}x{}, {} mips, {} slices)", name, size, size, mipLevels, arraySize);
-  return true;
-}
 auto DXRenderer::ReleaseComputeTexture(DXComputeTexture &texture) -> void {
   computeStagingHeap.Free(texture.srvIndex);
   for (const auto index : texture.mipUavIndices)
     computeStagingHeap.Free(index);
-  for (const auto index : texture.mipSrvIndices)
-    computeStagingHeap.Free(index);
   texture.srvIndex = DXDescriptorHeap::InvalidIndex;
   texture.mipUavIndices.clear();
-  texture.mipSrvIndices.clear();
   texture.resource.Reset();
   texture.state = D3D12_RESOURCE_STATE_COMMON;
-}
-auto DXRenderer::TransitionMip(ID3D12Resource *resource, const uint32_t mip, const uint32_t mipLevels, const uint32_t arraySize, const D3D12_RESOURCE_STATES before, const D3D12_RESOURCE_STATES after) -> void {
-  auto context = GetContext();
-  if (!context || !resource || before == after)
-    return;
-  auto *commandList = context->GetCommandList();
-  if (!commandList)
-    return;
-  std::vector<D3D12_RESOURCE_BARRIER> barriers;
-  barriers.reserve(arraySize);
-  for (uint32_t slice = 0; slice < arraySize; ++slice)
-    barriers.push_back(CD3DX12_RESOURCE_BARRIER::Transition(resource, before, after, D3D12CalcSubresource(mip, slice, 0, mipLevels, arraySize)));
-  commandList->ResourceBarrier(static_cast<UINT>(barriers.size()), barriers.data());
 }
 auto DXRenderer::EnsureComputeFallbacks() -> bool {
   auto context = GetContext();
@@ -980,59 +906,35 @@ auto DXRenderer::EnsureComputeFallbacks() -> bool {
   if (!computeStagingHeap.Get())
     if (!computeStagingHeap.Initialize(device, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, COMPUTE_STAGING_CAPACITY))
       return false;
-  if (!dummyCubemap)
-    if (!CreateComputeTexture(dummyCubemap, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, 1, 6, "DummyCubemap"))
+  if (!dummyTable)
+    if (!CreateComputeTable(dummyTable, DXGI_FORMAT_R16G16B16A16_FLOAT, 1, 1, "DummyTable"))
       return false;
-  if (dummyEquirectSrv == DXDescriptorHeap::InvalidIndex) {
-    auto fallback = EnsureDummyTexture();
-    if (!fallback)
+  if (!shBuffer) {
+    constexpr uint32_t COEFFICIENTS = 9;
+    const auto bytes = COEFFICIENTS * sizeof(float) * 4;
+    auto bufferDesc = CD3DX12_RESOURCE_DESC::Buffer(bytes, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+    const auto heapProperties = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_DEFAULT);
+    // In the common state, which is where a buffer always starts whatever it is asked for.
+    if (DXFailed(device->CreateCommittedResource(&heapProperties, D3D12_HEAP_FLAG_NONE, &bufferDesc, D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&shBuffer)), "CreateCommittedResource for spherical harmonics"))
       return false;
-    dummyEquirectSrv = computeStagingHeap.Allocate();
-    if (dummyEquirectSrv == DXDescriptorHeap::InvalidIndex)
+    shState = D3D12_RESOURCE_STATE_COMMON;
+    shUavIndex = computeStagingHeap.Allocate();
+    shSrvIndex = computeStagingHeap.Allocate();
+    if (shUavIndex == DXDescriptorHeap::InvalidIndex || shSrvIndex == DXDescriptorHeap::InvalidIndex)
       return false;
+    D3D12_UNORDERED_ACCESS_VIEW_DESC uavDesc{};
+    uavDesc.Format = DXGI_FORMAT_UNKNOWN;
+    uavDesc.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
+    uavDesc.Buffer.NumElements = COEFFICIENTS;
+    uavDesc.Buffer.StructureByteStride = sizeof(float) * 4;
+    device->CreateUnorderedAccessView(shBuffer.Get(), nullptr, &uavDesc, computeStagingHeap.GetCPUHandle(shUavIndex));
     D3D12_SHADER_RESOURCE_VIEW_DESC srvDesc{};
-    srvDesc.Format = fallback->format;
+    srvDesc.Format = DXGI_FORMAT_UNKNOWN;
     srvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-    srvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
-    srvDesc.Texture2D.MipLevels = 1;
-    device->CreateShaderResourceView(fallback->resource.Get(), &srvDesc, computeStagingHeap.GetCPUHandle(dummyEquirectSrv));
-  }
-  if (shBuffer)
-    return true;
-  constexpr uint32_t COEFFICIENTS = 9;
-  const auto bytes = COEFFICIENTS * sizeof(float) * 4;
-  auto bufferDesc = CD3DX12_RESOURCE_DESC::Buffer(bytes, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
-  const auto heapProperties = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_DEFAULT);
-  if (DXFailed(device->CreateCommittedResource(&heapProperties, D3D12_HEAP_FLAG_NONE, &bufferDesc, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr, IID_PPV_ARGS(&shBuffer)), "CreateCommittedResource for spherical harmonics"))
-    return false;
-  shState = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
-  auto &srvHeap = computeStagingHeap;
-  shUavIndex = srvHeap.Allocate();
-  shSrvIndex = srvHeap.Allocate();
-  if (shUavIndex == DXDescriptorHeap::InvalidIndex || shSrvIndex == DXDescriptorHeap::InvalidIndex)
-    return false;
-  D3D12_UNORDERED_ACCESS_VIEW_DESC uavDesc{};
-  uavDesc.Format = DXGI_FORMAT_UNKNOWN;
-  uavDesc.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
-  uavDesc.Buffer.NumElements = COEFFICIENTS;
-  uavDesc.Buffer.StructureByteStride = sizeof(float) * 4;
-  device->CreateUnorderedAccessView(shBuffer.Get(), nullptr, &uavDesc, srvHeap.GetCPUHandle(shUavIndex));
-  D3D12_SHADER_RESOURCE_VIEW_DESC srvDesc{};
-  srvDesc.Format = DXGI_FORMAT_UNKNOWN;
-  srvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-  srvDesc.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
-  srvDesc.Buffer.NumElements = COEFFICIENTS;
-  srvDesc.Buffer.StructureByteStride = sizeof(float) * 4;
-  device->CreateShaderResourceView(shBuffer.Get(), &srvDesc, srvHeap.GetCPUHandle(shSrvIndex));
-  if (fallbackEnvironmentIndex == DXDescriptorHeap::InvalidIndex) {
-    auto &visibleHeap = context->GetSRVHeap();
-    fallbackEnvironmentIndex = visibleHeap.AllocateRange(3);
-    if (fallbackEnvironmentIndex == DXDescriptorHeap::InvalidIndex)
-      return false;
-    fallbackEnvironmentTable = visibleHeap.GetGPUHandle(fallbackEnvironmentIndex);
-    const uint32_t views[3]{dummyCubemap.srvIndex, dummyCubemap.srvIndex, dummyEquirectSrv};
-    for (uint32_t slot = 0; slot < 3; ++slot)
-      device->CopyDescriptorsSimple(1, visibleHeap.GetCPUHandle(fallbackEnvironmentIndex + slot), computeStagingHeap.GetCPUHandle(views[slot]), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+    srvDesc.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
+    srvDesc.Buffer.NumElements = COEFFICIENTS;
+    srvDesc.Buffer.StructureByteStride = sizeof(float) * 4;
+    device->CreateShaderResourceView(shBuffer.Get(), &srvDesc, computeStagingHeap.GetCPUHandle(shSrvIndex));
   }
   if (fallbackSkyboxIndex == DXDescriptorHeap::InvalidIndex) {
     auto &visibleHeap = context->GetSRVHeap();
@@ -1040,39 +942,9 @@ auto DXRenderer::EnsureComputeFallbacks() -> bool {
     if (fallbackSkyboxIndex == DXDescriptorHeap::InvalidIndex)
       return false;
     fallbackSkyboxTable = visibleHeap.GetGPUHandle(fallbackSkyboxIndex);
-    device->CopyDescriptorsSimple(1, visibleHeap.GetCPUHandle(fallbackSkyboxIndex), computeStagingHeap.GetCPUHandle(dummyCubemap.srvIndex), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-    device->CopyDescriptorsSimple(1, visibleHeap.GetCPUHandle(fallbackSkyboxIndex + 1), computeStagingHeap.GetCPUHandle(dummyEquirectSrv), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+    for (uint32_t slot = 0; slot < SKYBOX_SRV_SLOTS; ++slot)
+      device->CopyDescriptorsSimple(1, visibleHeap.GetCPUHandle(fallbackSkyboxIndex + slot), computeStagingHeap.GetCPUHandle(dummyTable.srvIndex), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
   }
-  return true;
-}
-auto DXRenderer::BindComputeResources(const std::array<uint32_t, COMPUTE_SRV_SLOTS> &sources, const uint32_t destination) -> bool {
-  auto context = GetContext();
-  if (!context)
-    return false;
-  auto *commandList = context->GetCommandList();
-  auto *device = context->GetDevice();
-  if (!commandList || !device)
-    return false;
-  auto &srvHeap = context->GetSRVHeap();
-  const auto block = srvHeap.AllocateRange(COMPUTE_SRV_SLOTS + COMPUTE_UAV_SLOTS);
-  if (block == DXDescriptorHeap::InvalidIndex)
-    return false;
-  const uint32_t fallbacks[COMPUTE_SRV_SLOTS]{dummyEquirectSrv, dummyCubemap.srvIndex, dummyCubemap.mipSrvIndices.front(), shSrvIndex};
-  for (uint32_t slot = 0; slot < COMPUTE_SRV_SLOTS; ++slot) {
-    const auto source = sources[slot] != DXDescriptorHeap::InvalidIndex ? sources[slot] : fallbacks[slot];
-    device->CopyDescriptorsSimple(1, srvHeap.GetCPUHandle(block + slot), computeStagingHeap.GetCPUHandle(source), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-  }
-  const uint32_t destinations[COMPUTE_UAV_SLOTS]{destination != DXDescriptorHeap::InvalidIndex ? destination : dummyCubemap.mipUavIndices.front(), brdfLUT ? brdfLUT.mipUavIndices.front() : dummyCubemap.mipUavIndices.front(), shUavIndex};
-  for (uint32_t slot = 0; slot < COMPUTE_UAV_SLOTS; ++slot)
-    device->CopyDescriptorsSimple(1, srvHeap.GetCPUHandle(block + COMPUTE_SRV_SLOTS + slot), computeStagingHeap.GetCPUHandle(destinations[slot]), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-  commandList->SetComputeRootDescriptorTable(1, srvHeap.GetGPUHandle(block));
-  commandList->SetComputeRootDescriptorTable(2, srvHeap.GetGPUHandle(block + COMPUTE_SRV_SLOTS));
-  // Retired here, which is the whole point of retiring rather than freeing. This runs once per
-  // dispatch, and preparing one skybox is twenty-one of them: a cubemap, ten downsamples, the
-  // harmonics, the irradiance, seven prefiltered roughness levels and the lookup table. Taken from
-  // fresh capacity and never given back, that was a hundred and forty-seven descriptors per skybox
-  // out of four thousand, so a session that tried a few dozen skyboxes ran the heap dry.
-  RetireDescriptorRange(block, COMPUTE_SRV_SLOTS + COMPUTE_UAV_SLOTS);
   return true;
 }
 auto DXRenderer::CreateComputeTable(DXComputeTexture &texture, const DXGI_FORMAT format, const uint32_t width, const uint32_t height, const std::string &name) -> bool {
@@ -1159,11 +1031,11 @@ auto DXRenderer::BindCloudResources(const std::array<uint32_t, CLOUD_SRV_SLOTS> 
   const auto block = srvHeap.AllocateRange(CLOUD_SRV_SLOTS + CLOUD_UAV_SLOTS);
   if (block == DXDescriptorHeap::InvalidIndex)
     return false;
-  // The stand-in cube fills whatever a given dispatch neither reads nor writes, exactly as it does
+  // The stand-in table fills whatever a given dispatch neither reads nor writes, exactly as it does
   // for the atmosphere: every descriptor a bound table covers has to resolve to a resource even
   // where the shader never touches it.
-  const uint32_t fallbackSrv = dummyCubemap.srvIndex;
-  const uint32_t fallbackUav = dummyCubemap.mipUavIndices.front();
+  const uint32_t fallbackSrv = dummyTable.srvIndex;
+  const uint32_t fallbackUav = dummyTable.mipUavIndices.front();
   for (uint32_t slot = 0; slot < CLOUD_SRV_SLOTS; ++slot) {
     const auto index = sources[slot] != DXDescriptorHeap::InvalidIndex ? sources[slot] : fallbackSrv;
     device->CopyDescriptorsSimple(1, srvHeap.GetCPUHandle(block + slot), computeStagingHeap.GetCPUHandle(index), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
@@ -1255,15 +1127,15 @@ auto DXRenderer::EnsureCloudNoise() -> bool {
   spdlog::info("[DXRenderer] Built the cloud noise volumes");
   return true;
 }
-auto DXRenderer::FillCloudConstants(const VolumetricClouds &clouds, const AtmosphereSky &sky, const glm::vec3 &sunDirection, DXCloudConstants &constants) const -> void {
-  // The same change of units `DispatchAtmosphere` makes and for the same reason: every length is
+auto DXRenderer::FillCloudConstants(const VolumetricClouds &clouds, const Atmosphere &air, const glm::vec3 &sunDirection, DXCloudConstants &constants) const -> void {
+  // The same change of units `UpdateSky` makes and for the same reason: every length is
   // divided through by the planet's radius so that the march works in single precision. See the
   // long note there -- the short of it is that a squared radius of six thousand needs twenty-six
   // bits of mantissa and a float carries twenty-four.
-  const auto scale = std::max(1.f, sky.bottomRadius);
+  const auto scale = std::max(1.f, air.bottomRadius);
   constants.bottomRadius = 1.f;
-  constants.topRadius = 1.f + std::max(1.f, sky.atmosphereHeight) / scale;
-  constants.viewAltitude = std::clamp(sky.viewAltitude, .0f, std::max(1.f, sky.atmosphereHeight) - .001f) / scale;
+  constants.topRadius = 1.f + std::max(1.f, air.atmosphereHeight) / scale;
+  constants.viewAltitude = std::clamp(air.viewAltitude, .0f, std::max(1.f, air.atmosphereHeight) - .001f) / scale;
   constants.kilometres = scale;
   const auto bottom = std::max(.0f, clouds.bottomAltitude);
   // A layer with no thickness has no inside, and the shell intersection would return a span of zero
@@ -1290,7 +1162,7 @@ auto DXRenderer::FillCloudConstants(const VolumetricClouds &clouds, const Atmosp
   constants.steps = std::max(8u, clouds.steps);
   constants.lightSteps = std::max(1u, clouds.lightSteps);
   memcpy(constants.sunDirection, glm::value_ptr(sunDirection), sizeof(constants.sunDirection));
-  constants.sunIntensity = sky.sunIntensity;
+  constants.sunIntensity = air.sunIntensity;
   const auto offset = glm::vec3(cloudWindOffset);
   memcpy(constants.windOffset, glm::value_ptr(offset), sizeof(constants.windOffset));
   // The transmittance table's extents, not the cloud buffer's. `TransmittanceUV` addresses that
@@ -1349,11 +1221,11 @@ auto DXRenderer::MarchClouds(std::span<std::string> inputs, std::span<std::strin
   const auto *clouds = scene->Entities().GetAny<VolumetricClouds>();
   if (!clouds)
     return;
-  // An atmosphere and a sky built from it. Both are required rather than worked around: the cloud
-  // reads its sunlight out of that atmosphere's transmittance table and its ambient out of that
-  // sky's cubemap, and inventing either would give a cloud that does not belong to the sky it is in.
-  const auto *sky = scene->Entities().GetAny<AtmosphereSky>();
-  if (!sky || !environmentReady || !environmentAtmosphere || !transmittanceLUT || !skyboxCubemap)
+  // An atmosphere, and the sky worked out from it. Both are required rather than worked around: the
+  // cloud reads its sunlight out of that atmosphere's transmittance table and its ambient out of the
+  // sky-view table, and inventing either would give a cloud that does not belong to its sky.
+  const auto *atmosphere = SceneAtmosphere();
+  if (!atmosphere)
     return;
   auto camera = scene->GetActiveCamera();
   if (!camera)
@@ -1376,21 +1248,13 @@ auto DXRenderer::MarchClouds(std::span<std::string> inputs, std::span<std::strin
   const auto unit = lengthSquared > 1.0e-12f ? direction / std::sqrt(lengthSquared) : glm::vec2(1.f, .0f);
   cloudWindOffset += glm::dvec3(unit.x, .0, unit.y) * (static_cast<double>(std::max(.0f, clouds->windSpeed)) * static_cast<double>(app.DeltaTime()));
   DXCloudConstants constants{};
-  FillCloudConstants(*clouds, *sky, SunDirection(*scene), constants);
+  FillCloudConstants(*clouds, *atmosphere, SunDirection(*scene), constants);
   // The sun through the layer, before the layer is drawn. Ordered this way because the texel is
   // read by the pass after this one and written by a dispatch that would otherwise be recorded
   // after the draw that shares its root signature -- and a compute dispatch between two graphics
   // states is a state change the driver pays for whichever side of the draw it lands on.
   if (!DispatchCloudSunTransmittance(constants))
     return;
-  // The one table the march samples that is left where a compute shader reads from. The sky cubemap
-  // and the sun texel were both put into a pixel-readable state by `BuildEnvironmentMaps`; this one
-  // was not, because until now nothing but compute read it.
-  if (transmittanceLUT.state != D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE) {
-    const auto toPixel = CD3DX12_RESOURCE_BARRIER::Transition(transmittanceLUT.resource.Get(), transmittanceLUT.state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-    commandList->ResourceBarrier(1, &toPixel);
-    transmittanceLUT.state = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-  }
   ID3D12Resource *depthResource{};
   for (const auto &name : inputs)
     if (auto it = nameToTarget.find(name); it != nameToTarget.end() && it->second.resource && IsDepthFormat(it->second.desc.format) && it->second.desc.type != TargetType::Texture2DArray) {
@@ -1420,14 +1284,15 @@ auto DXRenderer::MarchClouds(std::span<std::string> inputs, std::span<std::strin
   commandList->SetPipelineState(pipeline->pipelineState.Get());
   commandList->SetGraphicsRoot32BitConstants(0, sizeof(DXCloudConstants) / sizeof(uint32_t), &constants, 0);
   constexpr auto INVALID = DXDescriptorHeap::InvalidIndex;
-  if (!BindCloudResources({cloudShapeNoise.srvIndex, cloudDetailNoise.srvIndex, transmittanceLUT.srvIndex, skyboxCubemap.srvIndex, INVALID}, depthResource, {INVALID, INVALID}, true))
+  if (!BindCloudResources({cloudShapeNoise.srvIndex, cloudDetailNoise.srvIndex, transmittanceLUT.srvIndex, skyViewLUT.srvIndex, INVALID}, depthResource, {INVALID, INVALID}, true))
     return;
   commandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
   commandList->IASetVertexBuffers(0, 0, nullptr);
   commandList->DrawInstanced(3, 1, 0, 0);
   cloudsReady = true;
 }
-auto DXRenderer::FillVolumetricConstants(const VolumetricFog &fog, const Camera &camera, const AtmosphereSky *sky, const bool hasAtmosphere, const bool hasClouds, DXVolumetricConstants &constants) const -> void {
+auto DXRenderer::FillVolumetricConstants(const VolumetricFog &fog, const Camera &camera, const Atmosphere *air, const bool hasClouds, DXVolumetricConstants &constants) const -> void {
+  const auto hasAtmosphere = air != nullptr;
   const auto inverseViewProjection = glm::inverse(camera.transform.projection * camera.transform.view);
   memcpy(constants.inverseViewProjection, glm::value_ptr(inverseViewProjection), sizeof(constants.inverseViewProjection));
   memcpy(constants.cameraPosition, glm::value_ptr(camera.transform.position), sizeof(constants.cameraPosition));
@@ -1452,25 +1317,25 @@ auto DXRenderer::FillVolumetricConstants(const VolumetricFog &fog, const Camera 
   constants.depthUnproject[1] = inverseProjection[3][2];
   constants.depthUnproject[2] = inverseProjection[2][3];
   constants.depthUnproject[3] = inverseProjection[3][3];
-  if (hasAtmosphere && sky) {
+  if (air) {
     // The atmosphere's medium evaluated once, at the altitude the scene sits at. A scene is tens of
     // units across where the Rayleigh scale height is eight kilometres, so the profile does not
     // measurably change across it -- which is what lets the haze be an expression rather than a
     // march. The density profile is `atmosphere.hlsl`'s `SampleMedium`, read at one point.
-    const auto altitude = std::max(.0f, sky->viewAltitude);
-    const auto rayleighDensity = std::exp(-altitude / std::max(.001f, sky->rayleighScaleHeight));
-    const auto mieDensity = std::exp(-altitude / std::max(.001f, sky->mieScaleHeight));
-    const auto ozoneDensity = std::max(.0f, 1.f - std::abs(altitude - sky->ozoneCenter) / std::max(.001f, sky->ozoneWidth));
-    const auto rayleigh = sky->rayleighScattering * rayleighDensity;
-    const auto mie = sky->mieScattering * mieDensity;
+    const auto altitude = std::max(.0f, air->viewAltitude);
+    const auto rayleighDensity = std::exp(-altitude / std::max(.001f, air->rayleighScaleHeight));
+    const auto mieDensity = std::exp(-altitude / std::max(.001f, air->mieScaleHeight));
+    const auto ozoneDensity = std::max(.0f, 1.f - std::abs(altitude - air->ozoneCenter) / std::max(.001f, air->ozoneWidth));
+    const auto rayleigh = air->rayleighScattering * rayleighDensity;
+    const auto mie = air->mieScattering * mieDensity;
     // Extinction is everything the medium removes: what the air scatters, what the aerosols scatter
     // and absorb, and what the ozone absorbs without scattering at all.
-    const auto extinction = rayleigh + (sky->mieScattering + std::max(.0f, sky->mieAbsorption)) * mieDensity + sky->ozoneAbsorption * ozoneDensity;
+    const auto extinction = rayleigh + (air->mieScattering + std::max(.0f, air->mieAbsorption)) * mieDensity + air->ozoneAbsorption * ozoneDensity;
     memcpy(constants.rayleighScattering, glm::value_ptr(rayleigh), sizeof(constants.rayleighScattering));
     constants.mieScattering = mie;
     memcpy(constants.extinction, glm::value_ptr(extinction), sizeof(constants.extinction));
-    constants.mieAnisotropy = std::clamp(sky->mieAnisotropy, -.95f, .95f);
-    constants.sunIntensity = sky->sunIntensity;
+    constants.mieAnisotropy = std::clamp(air->mieAnisotropy, -.95f, .95f);
+    constants.sunIntensity = air->sunIntensity;
   }
 }
 auto DXRenderer::DrawVolumetric(const DXPipeline &pipeline, const DXVolumetricConstants &constants, const D3D12_GPU_VIRTUAL_ADDRESS frameConstantAddress, DXRenderTarget &destination, const std::array<DXRenderTarget *, VOLUMETRIC_SRV_SLOTS> &sources, const uint32_t width, const uint32_t height) -> bool {
@@ -1587,10 +1452,8 @@ auto DXRenderer::MarchFog(std::span<std::string> inputs, std::span<std::string> 
   const auto pipeline = pipelines.GetVolumetricPipeline(device, TargetFormatToRTVDXGI(destination.desc.format), "PSScatter");
   if (!pipeline || !*pipeline)
     return;
-  const auto *sky = scene->Entities().GetAny<AtmosphereSky>();
-  const auto hasAtmosphere = sky && environmentReady && environmentAtmosphere && sunTransmittanceLUT;
   DXVolumetricConstants constants{};
-  FillVolumetricConstants(*fog, *camera, sky, hasAtmosphere, cloudsReady, constants);
+  FillVolumetricConstants(*fog, *camera, SceneAtmosphere(), cloudsReady, constants);
   // What each level trades, in the order `FogQuality` lists them: the share of the buffer marched,
   // the share of the scene's steps, and where a lamp's reach ends.
   const auto quality = GetFogQuality();
@@ -1670,11 +1533,9 @@ auto DXRenderer::ApplyVolumetricFog(std::span<std::string> inputs, std::span<std
     BypassCopy(inputs, outputs);
     return;
   }
-  const auto *sky = scene->Entities().GetAny<AtmosphereSky>();
-  const auto hasAtmosphere = sky && environmentReady && environmentAtmosphere && sunTransmittanceLUT;
   const auto hasClouds = cloudsReady && cloudSource;
   DXVolumetricConstants constants{};
-  FillVolumetricConstants(*fog, *camera, sky, hasAtmosphere, hasClouds, constants);
+  FillVolumetricConstants(*fog, *camera, SceneAtmosphere(), hasClouds, constants);
   constants.hasFog = scattered && fogSource ? 1u : 0u;
   constants.marchSize[0] = fogMarchSize.x;
   constants.marchSize[1] = fogMarchSize.y;
@@ -2286,7 +2147,7 @@ auto DXRenderer::ApplyDepthOfField(std::span<std::string> inputs, std::span<std:
   commandList->IASetVertexBuffers(0, 0, nullptr);
   commandList->DrawInstanced(3, 1, 0, 0);
 }
-auto DXRenderer::BindAtmosphereResources(const std::array<uint32_t, ATMOSPHERE_SRV_SLOTS> &sources, const uint32_t table, const uint32_t cubemap) -> bool {
+auto DXRenderer::BindAtmosphereResources(const std::array<uint32_t, ATMOSPHERE_SRV_SLOTS> &sources, const uint32_t table) -> bool {
   auto context = GetContext();
   if (!context)
     return false;
@@ -2298,16 +2159,15 @@ auto DXRenderer::BindAtmosphereResources(const std::array<uint32_t, ATMOSPHERE_S
   const auto block = srvHeap.AllocateRange(ATMOSPHERE_SRV_SLOTS + ATMOSPHERE_UAV_SLOTS);
   if (block == DXDescriptorHeap::InvalidIndex)
     return false;
-  // The stand-in cube fills whatever this dispatch does not read or write. Every descriptor a bound
-  // table covers has to resolve to a resource even where the shader never touches it, which is the
-  // same reason `BindComputeResources` carries fallbacks.
-  const uint32_t fallbackSrv = dummyCubemap.srvIndex;
-  const uint32_t fallbackUav = dummyCubemap.mipUavIndices.front();
+  // The stand-in table fills whatever this dispatch does not read or write: every descriptor a bound
+  // table covers has to resolve to a resource even where the shader never touches it.
+  const uint32_t fallbackSrv = dummyTable.srvIndex;
   const uint32_t views[ATMOSPHERE_SRV_SLOTS + ATMOSPHERE_UAV_SLOTS]{
     sources[0] != DXDescriptorHeap::InvalidIndex ? sources[0] : fallbackSrv,
     sources[1] != DXDescriptorHeap::InvalidIndex ? sources[1] : fallbackSrv,
-    table != DXDescriptorHeap::InvalidIndex ? table : fallbackUav,
-    cubemap != DXDescriptorHeap::InvalidIndex ? cubemap : fallbackUav};
+    sources[2] != DXDescriptorHeap::InvalidIndex ? sources[2] : fallbackSrv,
+    table != DXDescriptorHeap::InvalidIndex ? table : dummyTable.mipUavIndices.front(),
+    shUavIndex};
   for (uint32_t slot = 0; slot < ATMOSPHERE_SRV_SLOTS + ATMOSPHERE_UAV_SLOTS; ++slot)
     device->CopyDescriptorsSimple(1, srvHeap.GetCPUHandle(block + slot), computeStagingHeap.GetCPUHandle(views[slot]), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
   commandList->SetComputeRootDescriptorTable(1, srvHeap.GetGPUHandle(block));
@@ -2315,18 +2175,61 @@ auto DXRenderer::BindAtmosphereResources(const std::array<uint32_t, ATMOSPHERE_S
   RetireDescriptorRange(block, ATMOSPHERE_SRV_SLOTS + ATMOSPHERE_UAV_SLOTS);
   return true;
 }
-auto DXRenderer::DispatchAtmosphere(const AtmosphereSky &sky, const glm::vec3 &sunDirection) -> bool {
+auto DXRenderer::SkyPipelinesReady() -> bool {
+  auto context = GetContext();
+  auto *device = context ? context->GetDevice() : nullptr;
+  if (!device)
+    return false;
+  // Every one asked for before any is checked, so they are all made at once.
+  auto ready = true;
+  for (const auto *entryPoint : {"CSTransmittance", "CSMultiscatter", "CSSunTransmittance", "CSSkyView", "CSSkyHarmonics"})
+    ready &= static_cast<bool>(pipelines.GetAtmospherePipeline(device, entryPoint));
+  return ready;
+}
+auto DXRenderer::SceneAtmosphere() const -> const Atmosphere * {
+  auto scene = Internal(app).GetScene();
+  if (!scene || !airKey)
+    return nullptr;
+  const auto *sky = scene->Entities().GetAny<Sky>();
+  return sky && sky->kind == SkyKind::Atmosphere ? &sky->atmosphere : nullptr;
+}
+auto DXRenderer::UpdateSky(std::span<std::string>, std::span<std::string>) -> void {
   auto context = GetContext();
   auto *commandList = context ? context->GetCommandList() : nullptr;
   auto *device = context ? context->GetDevice() : nullptr;
-  if (!commandList || !device)
-    return false;
-  if (!CreateComputeTable(transmittanceLUT, DXGI_FORMAT_R16G16B16A16_FLOAT, TRANSMITTANCE_WIDTH, TRANSMITTANCE_HEIGHT, "TransmittanceLUT"))
-    return false;
-  if (!CreateComputeTable(multiscatterLUT, DXGI_FORMAT_R16G16B16A16_FLOAT, MULTISCATTER_WIDTH, MULTISCATTER_HEIGHT, "MultiscatterLUT"))
-    return false;
-  if (!CreateComputeTable(sunTransmittanceLUT, DXGI_FORMAT_R16G16B16A16_FLOAT, 1, 1, "SunTransmittanceLUT"))
-    return false;
+  auto scene = Internal(app).GetScene();
+  if (!commandList || !device || !scene || !EnsureComputeFallbacks())
+    return;
+  // A scene with no sky has the default one's flat colour behind it, worked out like any other so
+  // the background has one way to be drawn, and is not lit by it.
+  const auto *found = scene->Entities().GetAny<Sky>();
+  const auto sky = found ? *found : Sky{.kind = SkyKind::Flat};
+  skyLights = found && skyKey;
+  const auto sunDirection = SunDirection(*scene);
+  const auto atmosphere = sky.kind == SkyKind::Atmosphere;
+  const auto wantedAir = atmosphere ? HashAir(sky.atmosphere) : airKey;
+  const auto wantedSky = HashSky(sky, sunDirection);
+  // Most frames: nothing has changed, and the pass costs this comparison.
+  if (wantedAir == airKey && wantedSky == skyKey)
+    return;
+  if (!SkyPipelinesReady())
+    return;
+  // Made once, at their one size, and never again: a change is written over them in this frame's
+  // command list, behind barriers that wait for whatever read them last, so nothing ever waits on
+  // the GPU to be done with an old table before a new one can be made.
+  for (auto [table, format, width, height, name] : {std::tuple{&transmittanceLUT, DXGI_FORMAT_R16G16B16A16_FLOAT, TRANSMITTANCE_WIDTH, TRANSMITTANCE_HEIGHT, "TransmittanceLUT"}, std::tuple{&multiscatterLUT, DXGI_FORMAT_R16G16B16A16_FLOAT, MULTISCATTER_WIDTH, MULTISCATTER_HEIGHT, "MultiscatterLUT"}, std::tuple{&sunTransmittanceLUT, DXGI_FORMAT_R16G16B16A16_FLOAT, 1u, 1u, "SunTransmittanceLUT"}, std::tuple{&skyViewLUT, DXGI_FORMAT_R16G16B16A16_FLOAT, SKY_VIEW_WIDTH, SKY_VIEW_HEIGHT, "SkyViewLUT"}})
+    if (!*table && !CreateComputeTable(*table, format, width, height, name))
+      return;
+  if (skyboxTableIndex == DXDescriptorHeap::InvalidIndex) {
+    auto &srvHeap = context->GetSRVHeap();
+    skyboxTableIndex = srvHeap.AllocateRange(SKYBOX_SRV_SLOTS);
+    if (skyboxTableIndex == DXDescriptorHeap::InvalidIndex)
+      return;
+    skyboxTable = srvHeap.GetGPUHandle(skyboxTableIndex);
+    device->CopyDescriptorsSimple(1, srvHeap.GetCPUHandle(skyboxTableIndex), computeStagingHeap.GetCPUHandle(skyViewLUT.srvIndex), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+    device->CopyDescriptorsSimple(1, srvHeap.GetCPUHandle(skyboxTableIndex + 1), computeStagingHeap.GetCPUHandle(sunTransmittanceLUT.srvIndex), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+  }
+  const auto &medium = sky.atmosphere;
   DXAtmosphereConstants constants{};
   // Everything below is scaled into units of the planet's radius, and this is not cosmetic: it is
   // what makes the march work in single precision at all.
@@ -2347,224 +2250,118 @@ auto DXRenderer::DispatchAtmosphere(const AtmosphereSky &sky, const glm::vec3 &s
   // albedo and anisotropy are dimensionless and pass through as they are, and the sky comes out in
   // the same radiance either way -- which is the test that this is a change of units and not of
   // the model.
-  const auto scale = std::max(1.f, sky.bottomRadius);
+  const auto scale = std::max(1.f, medium.bottomRadius);
   constants.bottomRadius = 1.f;
-  constants.topRadius = 1.f + std::max(1.f, sky.atmosphereHeight) / scale;
-  constants.rayleighScaleHeight = std::max(.001f, sky.rayleighScaleHeight) / scale;
-  constants.mieScaleHeight = std::max(.001f, sky.mieScaleHeight) / scale;
-  const auto rayleigh = sky.rayleighScattering * scale;
+  constants.topRadius = 1.f + std::max(1.f, medium.atmosphereHeight) / scale;
+  constants.rayleighScaleHeight = std::max(.001f, medium.rayleighScaleHeight) / scale;
+  constants.mieScaleHeight = std::max(.001f, medium.mieScaleHeight) / scale;
+  const auto rayleigh = medium.rayleighScattering * scale;
   memcpy(constants.rayleighScattering, glm::value_ptr(rayleigh), sizeof(constants.rayleighScattering));
-  constants.mieScattering = sky.mieScattering * scale;
+  constants.mieScattering = medium.mieScattering * scale;
   // Extinction is what the medium removes, so it can never be below what the medium scatters.
-  // Clamped here rather than trusted: the panel offers absorption as a number of its own, and a
-  // scene that set it negative would get haze that brightens whatever is behind it.
-  constants.mieExtinction = (sky.mieScattering + std::max(.0f, sky.mieAbsorption)) * scale;
-  constants.mieAnisotropy = std::clamp(sky.mieAnisotropy, -.95f, .95f);
-  constants.groundAlbedo = std::max(.0f, sky.groundAlbedo);
-  constants.multiscatterStrength = std::max(.0f, sky.multiscatterStrength);
-  const auto ozone = sky.ozoneAbsorption * scale;
+  // Clamped here rather than trusted: a scene that set the absorption negative would get haze that
+  // brightens whatever is behind it.
+  constants.mieExtinction = (medium.mieScattering + std::max(.0f, medium.mieAbsorption)) * scale;
+  constants.mieAnisotropy = std::clamp(medium.mieAnisotropy, -.95f, .95f);
+  constants.groundAlbedo = std::max(.0f, medium.groundAlbedo);
+  constants.multiscatterStrength = std::max(.0f, medium.multiscatterStrength);
+  const auto ozone = medium.ozoneAbsorption * scale;
   memcpy(constants.ozoneAbsorption, glm::value_ptr(ozone), sizeof(constants.ozoneAbsorption));
-  constants.ozoneCenter = sky.ozoneCenter / scale;
-  constants.ozoneWidth = std::max(.001f, sky.ozoneWidth) / scale;
+  constants.ozoneCenter = medium.ozoneCenter / scale;
+  constants.ozoneWidth = std::max(.001f, medium.ozoneWidth) / scale;
   memcpy(constants.sunDirection, glm::value_ptr(sunDirection), sizeof(constants.sunDirection));
-  constants.sunIntensity = sky.sunIntensity;
+  constants.sunIntensity = medium.sunIntensity;
   // Kept inside the atmosphere. Above it there is no air left to scatter and the march returns
   // black, which is correct and indistinguishable from the sky having failed to build.
-  constants.viewAltitude = std::clamp(sky.viewAltitude, .0f, std::max(1.f, sky.atmosphereHeight) - .001f) / scale;
-  constants.marchSteps = std::max(8u, sky.marchSteps);
+  constants.viewAltitude = std::clamp(medium.viewAltitude, .0f, std::max(1.f, medium.atmosphereHeight) - .001f) / scale;
+  constants.marchSteps = std::max(8u, medium.marchSteps);
+  constants.kind = static_cast<uint32_t>(sky.kind);
+  // The atmosphere's horizon is below level by the angle whose cosine is the ground's radius over
+  // the viewer's, a degree or two from a few kilometres up; the other kinds' is level.
+  constexpr auto HALF_PI = glm::half_pi<float>();
+  constants.horizonZenith = atmosphere ? HALF_PI + std::acos(std::clamp(1.f / (1.f + constants.viewAltitude), .0f, 1.f)) : HALF_PI;
+  memcpy(constants.color, glm::value_ptr(sky.color), sizeof(constants.color));
+  memcpy(constants.zenith, glm::value_ptr(sky.zenith), sizeof(constants.zenith));
+  memcpy(constants.horizon, glm::value_ptr(sky.horizon), sizeof(constants.horizon));
+  memcpy(constants.ground, glm::value_ptr(sky.ground), sizeof(constants.ground));
+  // Every dispatch below that reads the transmittance table carries its extents, and not as a
+  // leftover: `TransmittanceUV` addresses the table with them, so a dispatch carrying another
+  // table's extents would sample it through the wrong half-texel inset and print a seam along the
+  // horizon.
+  constants.width = TRANSMITTANCE_WIDTH;
+  constants.height = TRANSMITTANCE_HEIGHT;
   ID3D12DescriptorHeap *heaps[]{context->GetSRVHeap().Get()};
   commandList->SetDescriptorHeaps(1, heaps);
   constexpr auto INVALID = DXDescriptorHeap::InvalidIndex;
-  const auto Dispatch = [&](const char *entryPoint, const DXAtmosphereConstants &values, const std::array<uint32_t, ATMOSPHERE_SRV_SLOTS> &sources, const uint32_t table, const uint32_t cubemap, const UINT x, const UINT y, const UINT z) -> bool {
+  constexpr auto READ = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+  const auto Dispatch = [&](const char *entryPoint, const DXAtmosphereConstants &values, const std::array<uint32_t, ATMOSPHERE_SRV_SLOTS> &sources, const uint32_t table, const UINT x, const UINT y) -> bool {
     const auto pipeline = pipelines.GetAtmospherePipeline(device, entryPoint);
     if (!pipeline || !*pipeline)
       return false;
     commandList->SetComputeRootSignature(pipeline->rootSignature.Get());
     commandList->SetPipelineState(pipeline->pipelineState.Get());
     commandList->SetComputeRoot32BitConstants(0, sizeof(DXAtmosphereConstants) / sizeof(uint32_t), &values, 0);
-    if (!BindAtmosphereResources(sources, table, cubemap))
+    if (!BindAtmosphereResources(sources, table))
       return false;
-    commandList->Dispatch(x, y, z);
+    commandList->Dispatch(x, y, 1);
     return true;
   };
-  const auto ToRead = [&](DXComputeTexture &texture) {
-    const auto barrier = CD3DX12_RESOURCE_BARRIER::Transition(texture.resource.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+  // Written and then read, every table, so each waits on the dispatch before it and on whatever
+  // read it in an earlier frame. Read in one state by everything that reads it -- the background,
+  // the scene, the clouds' march and their compute -- so no later pass moves it out of that.
+  const auto Move = [&](DXComputeTexture &texture, const D3D12_RESOURCE_STATES state) {
+    if (texture.state == state)
+      return;
+    const auto barrier = CD3DX12_RESOURCE_BARRIER::Transition(texture.resource.Get(), texture.state, state);
     commandList->ResourceBarrier(1, &barrier);
-    texture.state = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+    texture.state = state;
   };
-  // Strictly in this order, each waiting on the last: the multiple-scattering estimate samples the
-  // transmittance table, and the sky samples both of them. The barriers are what say so.
-  auto transmittanceConstants = constants;
-  transmittanceConstants.width = TRANSMITTANCE_WIDTH;
-  transmittanceConstants.height = TRANSMITTANCE_HEIGHT;
-  transmittanceConstants.marchSteps = TRANSMITTANCE_STEPS;
-  if (!Dispatch("CSTransmittance", transmittanceConstants, {INVALID, INVALID}, transmittanceLUT.mipUavIndices.front(), INVALID, GroupCount(TRANSMITTANCE_WIDTH), GroupCount(TRANSMITTANCE_HEIGHT), 1))
-    return false;
-  ToRead(transmittanceLUT);
-  auto multiscatterConstants = constants;
-  multiscatterConstants.width = MULTISCATTER_WIDTH;
-  multiscatterConstants.height = MULTISCATTER_HEIGHT;
-  if (!Dispatch("CSMultiscatter", multiscatterConstants, {transmittanceLUT.srvIndex, INVALID}, multiscatterLUT.mipUavIndices.front(), INVALID, GroupCount(MULTISCATTER_WIDTH), GroupCount(MULTISCATTER_HEIGHT), 1))
-    return false;
-  ToRead(multiscatterLUT);
-  // Reads the transmittance table like the sky does, so it carries that table's extents too.
-  auto sunConstants = constants;
-  sunConstants.width = TRANSMITTANCE_WIDTH;
-  sunConstants.height = TRANSMITTANCE_HEIGHT;
-  if (!Dispatch("CSSunTransmittance", sunConstants, {transmittanceLUT.srvIndex, INVALID}, sunTransmittanceLUT.mipUavIndices.front(), INVALID, 1, 1, 1))
-    return false;
-  ToRead(sunTransmittanceLUT);
-  // The transmittance extents ride along with the sky dispatch too, and not as a leftover:
-  // `TransmittanceUV` addresses the table with them, so a sky dispatch carrying the cubemap extent
-  // in `width` would sample the table through the wrong half-texel inset and print a seam along the
-  // horizon. `size` is what tells this dispatch how big a cube face is.
-  auto skyConstants = constants;
-  skyConstants.width = TRANSMITTANCE_WIDTH;
-  skyConstants.height = TRANSMITTANCE_HEIGHT;
-  skyConstants.size = SKYBOX_CUBE_SIZE;
-  return Dispatch("CSSkyToCubemap", skyConstants, {transmittanceLUT.srvIndex, multiscatterLUT.srvIndex}, INVALID, skyboxCubemap.mipUavIndices[0], GroupCount(SKYBOX_CUBE_SIZE), GroupCount(SKYBOX_CUBE_SIZE), 6);
-}
-auto DXRenderer::EnvironmentPipelinesReady() -> bool {
-  auto context = GetContext();
-  auto *device = context ? context->GetDevice() : nullptr;
-  if (!device)
-    return false;
-  // Every one asked for before any is checked, so they are all made at once.
-  auto ready = true;
-  for (const auto *entryPoint : {"CSDownsampleCubemap", "CSIrradiance", "CSPrefilter", "CSBRDF", "CSSHProject"})
-    ready &= static_cast<bool>(pipelines.GetComputePipeline(device, entryPoint));
-  for (const auto *entryPoint : {"CSTransmittance", "CSMultiscatter", "CSSunTransmittance", "CSSkyToCubemap"})
-    ready &= static_cast<bool>(pipelines.GetAtmospherePipeline(device, entryPoint));
-  return ready;
-}
-auto DXRenderer::BuildEnvironmentMaps(const AtmosphereSky &atmosphere, const glm::vec3 &sunDirection) -> bool {
-  auto context = GetContext();
-  if (!context)
-    return false;
-  auto *commandList = context->GetCommandList();
-  auto *device = context->GetDevice();
-  if (!commandList || !device || !EnsureComputeFallbacks())
-    return false;
-  environmentReady = false;
-  if (skyboxCubemap)
-    context->WaitForGPU();
-  if (!CreateComputeTexture(skyboxCubemap, DXGI_FORMAT_R32G32B32A32_FLOAT, SKYBOX_CUBE_SIZE, SKYBOX_CUBE_MIPS, 6, "SkyboxCubemap"))
-    return false;
-  if (!CreateComputeTexture(irradianceMap, DXGI_FORMAT_R32G32B32A32_FLOAT, IRRADIANCE_SIZE, 1, 6, "IrradianceMap"))
-    return false;
-  if (!CreateComputeTexture(prefilterMap, DXGI_FORMAT_R32G32B32A32_FLOAT, PREFILTER_SIZE, PREFILTER_MIPS, 6, "PrefilterMap"))
-    return false;
-  if (!CreateComputeTexture(brdfLUT, DXGI_FORMAT_R16G16_FLOAT, BRDF_SIZE, 1, 1, "BRDF_LUT"))
-    return false;
-  ID3D12DescriptorHeap *heaps[]{context->GetSRVHeap().Get()};
-  commandList->SetDescriptorHeaps(1, heaps);
-  const auto Dispatch = [&](const char *entryPoint, const DXIBLConstants &constants, const std::array<uint32_t, COMPUTE_SRV_SLOTS> &sources, const uint32_t destination, const UINT x, const UINT y, const UINT z) -> bool {
-    const auto pipeline = pipelines.GetComputePipeline(device, entryPoint);
-    if (!pipeline || !*pipeline)
-      return false;
-    commandList->SetComputeRootSignature(pipeline->rootSignature.Get());
-    commandList->SetPipelineState(pipeline->pipelineState.Get());
-    commandList->SetComputeRoot32BitConstants(0, sizeof(DXIBLConstants) / sizeof(uint32_t), &constants, 0);
-    if (!BindComputeResources(sources, destination))
-      return false;
-    commandList->Dispatch(x, y, z);
-    return true;
-  };
-  const auto Barrier = [&](ID3D12Resource *resource) {
-    const auto barrier = CD3DX12_RESOURCE_BARRIER::UAV(resource);
-    commandList->ResourceBarrier(1, &barrier);
-  };
-  constexpr auto INVALID = DXDescriptorHeap::InvalidIndex;
-  // Mip zero of the cubemap, radiance from the computed sky.
-  if (!DispatchAtmosphere(atmosphere, sunDirection))
-    return false;
-  Barrier(skyboxCubemap.resource.Get());
-  for (uint32_t mip = 1; mip < SKYBOX_CUBE_MIPS; ++mip) {
-    TransitionMip(skyboxCubemap.resource.Get(), mip - 1, SKYBOX_CUBE_MIPS, 6, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-    DXIBLConstants mipConstants{};
-    mipConstants.size = std::max(SKYBOX_CUBE_SIZE >> mip, 1u);
-    if (!Dispatch("CSDownsampleCubemap", mipConstants, {INVALID, INVALID, skyboxCubemap.mipSrvIndices[mip - 1], INVALID}, skyboxCubemap.mipUavIndices[mip], GroupCount(mipConstants.size), GroupCount(mipConstants.size), 6))
-      return false;
-    Barrier(skyboxCubemap.resource.Get());
+  // The air, which the sun does not change, in this order: the multiple-scattering estimate samples
+  // the transmittance table.
+  if (atmosphere && wantedAir != airKey) {
+    auto transmittanceConstants = constants;
+    transmittanceConstants.marchSteps = TRANSMITTANCE_STEPS;
+    Move(transmittanceLUT, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    if (!Dispatch("CSTransmittance", transmittanceConstants, {INVALID, INVALID, INVALID}, transmittanceLUT.mipUavIndices.front(), GroupCount(TRANSMITTANCE_WIDTH), GroupCount(TRANSMITTANCE_HEIGHT)))
+      return;
+    Move(transmittanceLUT, READ);
+    auto multiscatterConstants = constants;
+    multiscatterConstants.width = MULTISCATTER_WIDTH;
+    multiscatterConstants.height = MULTISCATTER_HEIGHT;
+    Move(multiscatterLUT, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    if (!Dispatch("CSMultiscatter", multiscatterConstants, {transmittanceLUT.srvIndex, INVALID, INVALID}, multiscatterLUT.mipUavIndices.front(), GroupCount(MULTISCATTER_WIDTH), GroupCount(MULTISCATTER_HEIGHT)))
+      return;
+    Move(multiscatterLUT, READ);
+    airKey = wantedAir;
   }
-  TransitionMip(skyboxCubemap.resource.Get(), SKYBOX_CUBE_MIPS - 1, SKYBOX_CUBE_MIPS, 6, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-  skyboxCubemap.state = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
-  DXIBLConstants shConstants{};
-  shConstants.faceSize = SH_FACE_SIZE;
-  shConstants.mipLevel = std::log2(static_cast<float>(SKYBOX_CUBE_SIZE) / static_cast<float>(SH_FACE_SIZE));
-  if (!Dispatch("CSSHProject", shConstants, {INVALID, skyboxCubemap.srvIndex, INVALID, INVALID}, INVALID, 1, 1, 1))
-    return false;
-  Barrier(shBuffer.Get());
-  const auto shToRead = CD3DX12_RESOURCE_BARRIER::Transition(shBuffer.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-  commandList->ResourceBarrier(1, &shToRead);
-  DXIBLConstants irradianceConstants{};
-  irradianceConstants.size = IRRADIANCE_SIZE;
-  if (!Dispatch("CSIrradiance", irradianceConstants, {INVALID, INVALID, INVALID, shSrvIndex}, irradianceMap.mipUavIndices[0], GroupCount(IRRADIANCE_SIZE), GroupCount(IRRADIANCE_SIZE), 6))
-    return false;
-  for (uint32_t mip = 0; mip < PREFILTER_MIPS; ++mip) {
-    DXIBLConstants prefilterConstants{};
-    prefilterConstants.size = std::max(PREFILTER_SIZE >> mip, 1u);
-    prefilterConstants.mipLevels = SKYBOX_CUBE_MIPS;
-    prefilterConstants.sourceSize = SKYBOX_CUBE_SIZE;
-    prefilterConstants.roughness = static_cast<float>(mip) / static_cast<float>(PREFILTER_MIPS - 1);
-    if (!Dispatch("CSPrefilter", prefilterConstants, {INVALID, skyboxCubemap.srvIndex, INVALID, INVALID}, prefilterMap.mipUavIndices[mip], GroupCount(prefilterConstants.size), GroupCount(prefilterConstants.size), 6))
-      return false;
+  // The sky, which follows the sun: its colour as the scene sees it, the table, and the harmonics
+  // gathered from the table.
+  if (atmosphere) {
+    Move(sunTransmittanceLUT, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    if (!Dispatch("CSSunTransmittance", constants, {transmittanceLUT.srvIndex, INVALID, INVALID}, sunTransmittanceLUT.mipUavIndices.front(), 1, 1))
+      return;
+    Move(sunTransmittanceLUT, READ);
   }
-  DXIBLConstants brdfConstants{};
-  brdfConstants.size = BRDF_SIZE;
-  if (!Dispatch("CSBRDF", brdfConstants, {INVALID, INVALID, INVALID, INVALID}, INVALID, GroupCount(BRDF_SIZE), GroupCount(BRDF_SIZE), 1))
-    return false;
-  Barrier(irradianceMap.resource.Get());
-  Barrier(prefilterMap.resource.Get());
-  Barrier(brdfLUT.resource.Get());
-  std::vector<D3D12_RESOURCE_BARRIER> finalBarriers{
-    CD3DX12_RESOURCE_BARRIER::Transition(skyboxCubemap.resource.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
-    CD3DX12_RESOURCE_BARRIER::Transition(irradianceMap.resource.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
-    CD3DX12_RESOURCE_BARRIER::Transition(prefilterMap.resource.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE),
-    CD3DX12_RESOURCE_BARRIER::Transition(brdfLUT.resource.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE)};
-  // The sun's own colour is the one table a pixel shader reads: the background pass samples it to
-  // tint the disc. `DispatchAtmosphere` leaves it in the state a compute shader reads from, which
-  // is a different state, and a resource read outside the one it is in is a silent wrong answer
-  // rather than an error -- what it looked like was no disc at all.
-  //
-  // The other two stay where they were left. Nothing but compute ever reads them, and the next
-  // rebuild reallocates them outright rather than writing over what is there, since the sun having
-  // moved changes every texel of both.
-  if (sunTransmittanceLUT)
-    finalBarriers.push_back(CD3DX12_RESOURCE_BARRIER::Transition(sunTransmittanceLUT.resource.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE));
-  commandList->ResourceBarrier(static_cast<UINT>(finalBarriers.size()), finalBarriers.data());
-  skyboxCubemap.state = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-  if (sunTransmittanceLUT)
-    sunTransmittanceLUT.state = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-  irradianceMap.state = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-  prefilterMap.state = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-  brdfLUT.state = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-  context->FlushCommandList();
-  auto &srvHeap = context->GetSRVHeap();
-  if (environmentTableIndex == DXDescriptorHeap::InvalidIndex) {
-    environmentTableIndex = srvHeap.AllocateRange(3);
-    if (environmentTableIndex == DXDescriptorHeap::InvalidIndex)
-      return false;
-    environmentTable = srvHeap.GetGPUHandle(environmentTableIndex);
+  Move(skyViewLUT, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+  // The air's tables only for an atmosphere: for another kind they may never have been written.
+  const std::array<uint32_t, ATMOSPHERE_SRV_SLOTS> air = atmosphere ? std::array{transmittanceLUT.srvIndex, multiscatterLUT.srvIndex, INVALID} : std::array{INVALID, INVALID, INVALID};
+  if (!Dispatch("CSSkyView", constants, air, skyViewLUT.mipUavIndices.front(), GroupCount(SKY_VIEW_WIDTH), GroupCount(SKY_VIEW_HEIGHT)))
+    return;
+  Move(skyViewLUT, READ);
+  if (shState != D3D12_RESOURCE_STATE_UNORDERED_ACCESS) {
+    const auto toWrite = CD3DX12_RESOURCE_BARRIER::Transition(shBuffer.Get(), shState, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    commandList->ResourceBarrier(1, &toWrite);
+    shState = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
   }
-  const uint32_t environmentViews[3]{irradianceMap.srvIndex, prefilterMap.srvIndex, brdfLUT.srvIndex};
-  for (uint32_t slot = 0; slot < 3; ++slot)
-    device->CopyDescriptorsSimple(1, srvHeap.GetCPUHandle(environmentTableIndex + slot), computeStagingHeap.GetCPUHandle(environmentViews[slot]), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-  if (skyboxTableIndex == DXDescriptorHeap::InvalidIndex) {
-    skyboxTableIndex = srvHeap.AllocateRange(SKYBOX_SRV_SLOTS);
-    if (skyboxTableIndex == DXDescriptorHeap::InvalidIndex)
-      return false;
-    skyboxTable = srvHeap.GetGPUHandle(skyboxTableIndex);
-  }
-  device->CopyDescriptorsSimple(1, srvHeap.GetCPUHandle(skyboxTableIndex), computeStagingHeap.GetCPUHandle(skyboxCubemap.srvIndex), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-  // The second slot has to resolve to a real two-dimensional texture whether or not a sun is drawn
-  // through it, so without a sun table it points at the stand-in the compute tables use. The
-  // constants are what actually decide, and they leave the disc off in that case.
-  device->CopyDescriptorsSimple(1, srvHeap.GetCPUHandle(skyboxTableIndex + 1), computeStagingHeap.GetCPUHandle(sunTransmittanceLUT ? sunTransmittanceLUT.srvIndex : dummyEquirectSrv), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-  environmentAtmosphere = HashAtmosphere(atmosphere, sunDirection);
-  environmentReady = true;
-  spdlog::info("[DXRenderer] Precomputed image-based lighting from the atmosphere");
-  return true;
+  if (!Dispatch("CSSkyHarmonics", constants, {INVALID, INVALID, skyViewLUT.srvIndex}, INVALID, 1, 1))
+    return;
+  const auto toRead = CD3DX12_RESOURCE_BARRIER::Transition(shBuffer.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, READ);
+  commandList->ResourceBarrier(1, &toRead);
+  shState = READ;
+  skyKey = wantedSky;
+  skyTableSun = sunDirection;
+  skyHorizonZenith = constants.horizonZenith;
+  skyLights = found != nullptr;
 }
 auto DXRenderer::EnsureInstanceCapacity(const uint64_t bytes) -> bool {
   auto context = GetContext();
@@ -3094,11 +2891,9 @@ auto DXRenderer::BuildFrameConstants(Scene &scene, const Camera &camera, const b
   constants.counts[1] = spotCount;
   constants.counts[2] = directional ? 1u : 0u;
   constants.counts[3] = hasShadowMap ? 1u : 0u;
-  // Whether the sky's maps light surfaces. They did for a sky photographed into a texture, which is
-  // gone; a computed sky draws the background and fills the maps, but lights nothing by them.
-  constants.flags[0] = 0u;
+  // Whether the scene's sky lights it, through the harmonics `RenderPass::Sky` gathered.
+  constants.flags[0] = skyLights ? 1u : 0u;
   constants.flags[1] = spotShadowCount;
-  constants.flags[2] = environmentReady ? 1u : 0u;
   // Set before the early return below, not after it. A volume that is not ready is exactly when the
   // views asking about the volume are worth having, and one of them says so in as many words -- the
   // fallback view is blue over every pixel when there is nothing to sample.
@@ -3171,33 +2966,34 @@ auto DXRenderer::DrawSkybox(const Camera &camera, const DXRenderTarget &target) 
   const auto rotation = glm::mat4(glm::mat3(camera.transform.view));
   const auto inverseViewProjection = glm::inverse(camera.transform.projection * rotation);
   memcpy(constants.inverseViewProjection, glm::value_ptr(inverseViewProjection), sizeof(constants.inverseViewProjection));
-  memcpy(constants.background, glm::value_ptr(indirect.backgroundColor), sizeof(float) * 3);
+  const auto *found = scene->Entities().GetAny<Sky>();
+  const auto sky = found ? *found : Sky{.kind = SkyKind::Flat};
+  memcpy(constants.background, glm::value_ptr(sky.color), sizeof(float) * 3);
   auto table = fallbackSkyboxTable;
-  // What is checked is that the cubemap currently holds the sky this scene is asking for, which
-  // `environmentAtmosphere` being non-zero and unchanged is exactly the statement of.
-  const auto *sky = scene->Entities().GetAny<AtmosphereSky>();
-  const auto built = environmentReady && skyboxTableIndex != DXDescriptorHeap::InvalidIndex;
-  if (sky) {
-    constants.useGradient = 1u;
-    const auto sunDirection = SunDirection(*scene);
-    if (built && environmentAtmosphere && environmentAtmosphere == HashAtmosphere(*sky, sunDirection)) {
-      table = skyboxTable;
-      constants.useTexture = 1u;
-      if (sky->sunDiscIntensity > .0f && sky->sunAngularRadius > .0f) {
-        const auto radius = glm::radians(std::clamp(sky->sunAngularRadius, .01f, 45.f));
-        memcpy(constants.sunDirection, glm::value_ptr(sunDirection), sizeof(constants.sunDirection));
-        constants.sunCosRadius = std::cos(radius);
-        // Radiance, which is what a pixel wants, from the irradiance the sky march was integrated
-        // against. The march treats the sun as delivering one unit and scales the result by
-        // `sunIntensity`; spread that same unit over the solid angle the disc actually covers and
-        // the two are in the same currency, so the disc brightens and dims with the sky rather
-        // than drifting away from it whenever the intensity is touched.
-        const auto solidAngle = 2.f * glm::pi<float>() * (1.f - constants.sunCosRadius);
-        const auto radiance = sky->sunIntensity / std::max(1e-9f, solidAngle) * sky->sunDiscIntensity;
-        for (auto channel = 0; channel < 3; ++channel)
-          constants.sunRadiance[channel] = radiance;
-        constants.useSunDisc = 1u;
-      }
+  // Whatever the table last held, even where the sky has changed since: the pass that writes it ran
+  // earlier in this frame, unless it was stood down, and then the sky stays as it was left.
+  if (skyKey && skyboxTableIndex != DXDescriptorHeap::InvalidIndex) {
+    table = skyboxTable;
+    constants.ready = 1u;
+    constants.horizonZenith = skyHorizonZenith;
+    memcpy(constants.tableSun, glm::value_ptr(skyTableSun), sizeof(constants.tableSun));
+    const auto &air = sky.atmosphere;
+    if (sky.kind == SkyKind::Atmosphere && airKey && air.sunDiscIntensity > .0f && air.sunAngularRadius > .0f) {
+      // The light's direction this frame, not the table's, so the disc never lags the light.
+      const auto sunDirection = SunDirection(*scene);
+      const auto radius = glm::radians(std::clamp(air.sunAngularRadius, .01f, 45.f));
+      memcpy(constants.sunDirection, glm::value_ptr(sunDirection), sizeof(constants.sunDirection));
+      constants.sunCosRadius = std::cos(radius);
+      // Radiance, which is what a pixel wants, from the irradiance the sky march was integrated
+      // against. The march treats the sun as delivering one unit and scales the result by
+      // `sunIntensity`; spread that same unit over the solid angle the disc actually covers and
+      // the two are in the same currency, so the disc brightens and dims with the sky rather
+      // than drifting away from it whenever the intensity is touched.
+      const auto solidAngle = 2.f * glm::pi<float>() * (1.f - constants.sunCosRadius);
+      const auto radiance = air.sunIntensity / std::max(1e-9f, solidAngle) * air.sunDiscIntensity;
+      for (auto channel = 0; channel < 3; ++channel)
+        constants.sunRadiance[channel] = radiance;
+      constants.useSunDisc = 1u;
     }
   }
   commandList->SetGraphicsRootSignature(pipeline->rootSignature.Get());
@@ -3319,7 +3115,7 @@ auto DXRenderer::GetCapabilities() const -> RendererCapabilities {
   // The debug views are not conditional on the same thing. They are branches in `scene.hlsl`, which
   // compiles and runs whatever the hardware can trace, and a field that never filled is worth
   // looking at through them more than a full one is.
-  return {.probeVolume = traces, .lightingDebugViews = true, .proceduralSky = true, .volumetrics = true, .particles = true, .stylization = true, .wind = true, .ambientOcclusion = true, .depthOfField = true, .gpuTimings = context != nullptr, .screenshots = context != nullptr};
+  return {.probeVolume = traces, .lightingDebugViews = true, .volumetrics = true, .particles = true, .stylization = true, .wind = true, .ambientOcclusion = true, .depthOfField = true, .gpuTimings = context != nullptr, .screenshots = context != nullptr};
 }
 auto DXRenderer::EnsureTimestamps() -> bool {
   if (timestampHeap && timestampReadback)
@@ -3587,7 +3383,7 @@ auto DXRenderer::RenderScene(std::span<std::string> inputs, std::span<std::strin
     commandList->SetGraphicsRootConstantBufferView(1, frameConstantAddress);
     commandList->SetGraphicsRootDescriptorTable(3, shadowSrv);
     commandList->SetGraphicsRootDescriptorTable(4, spotShadowSrv);
-    commandList->SetGraphicsRootDescriptorTable(7, environmentReady ? environmentTable : fallbackEnvironmentTable);
+    commandList->SetGraphicsRootShaderResourceView(7, shBuffer ? shBuffer->GetGPUVirtualAddress() : 0);
     commandList->SetGraphicsRootDescriptorTable(11, fallbackTexture->srvGPU);
     commandList->SetGraphicsRootDescriptorTable(12, occlusion ? occlusion->srvGPU : fallbackTexture->srvGPU);
     BindProbeVolume(frameConstantAddress);
@@ -4106,30 +3902,22 @@ auto DXRenderer::Clear() -> void {
     for (auto &[index, material] : byIndex)
       ReleaseMaterialTable(material);
   materialTables.clear();
-  ReleaseComputeTexture(skyboxCubemap);
+  ReleaseComputeTexture(skyViewLUT);
   ReleaseComputeTexture(transmittanceLUT);
   ReleaseComputeTexture(multiscatterLUT);
   ReleaseComputeTexture(sunTransmittanceLUT);
-  ReleaseComputeTexture(irradianceMap);
-  ReleaseComputeTexture(prefilterMap);
-  ReleaseComputeTexture(brdfLUT);
-  ReleaseComputeTexture(dummyCubemap);
+  ReleaseComputeTexture(dummyTable);
   // A heap of its own rather than a share of the visible one, so resetting it releases every
   // descriptor in it at once and the compute textures above need no individual accounting.
   computeStagingHeap.Reset();
-  dummyEquirectSrv = DXDescriptorHeap::InvalidIndex;
   shBuffer.Reset();
   FreeSlot(shSrvIndex);
   FreeSlot(shUavIndex);
   // Allocated once and reused for the life of the backend, so these never grew -- but forgetting
   // them here left them out of reach of the next one, for the same reason as the material tables.
-  FreeSlots(environmentTableIndex, 3);
-  environmentTable = {};
-  FreeSlots(fallbackEnvironmentIndex, 3);
-  fallbackEnvironmentTable = {};
-  FreeSlot(skyboxTableIndex);
+  FreeSlots(skyboxTableIndex, SKYBOX_SRV_SLOTS);
   skyboxTable = {};
-  FreeSlot(fallbackSkyboxIndex);
+  FreeSlots(fallbackSkyboxIndex, SKYBOX_SRV_SLOTS);
   fallbackSkyboxTable = {};
   // The refraction copy, which nothing else releases: it is remade only when the viewport changes
   // size, so without this it would outlive the backend that made it.
@@ -4140,8 +3928,9 @@ auto DXRenderer::Clear() -> void {
   sceneColorWidth = 0;
   sceneColorHeight = 0;
   sceneColorFormat = DXGI_FORMAT_UNKNOWN;
-  environmentAtmosphere = 0;
-  environmentReady = false;
+  airKey = 0;
+  skyKey = 0;
+  skyLights = false;
   instanceBuffer.Reset();
   instanceData = nullptr;
   instanceCapacity = 0;
@@ -4183,15 +3972,6 @@ auto DXRenderer::EnsureSceneResources(Scene &scene) -> void {
   // taking that risk on.
   if (const auto atlas = app.GetOverlay().GetAtlasAssetId(); atlas)
     EnsureTexture(atlas);
-  if (const auto *sky = scene.Entities().GetAny<AtmosphereSky>()) {
-    const auto sunDirection = SunDirection(scene);
-    if (const auto key = HashAtmosphere(*sky, sunDirection); key != environmentAtmosphere && EnvironmentPipelinesReady())
-      if (!BuildEnvironmentMaps(*sky, sunDirection)) {
-        environmentReady = false;
-        environmentAtmosphere = 0;
-        spdlog::warn("[DXRenderer] Could not compute the atmosphere, falling back to the analytic sky");
-      }
-  }
 }
 auto DXRenderer::LoadScene(Scene &scene) -> void {
   // Picked up once a frame here rather than read in the pass that needs it, because the post chain

@@ -30,8 +30,8 @@ namespace kuki {
 ///   is the same treatment a light moving gets, and it happens on its own: the trace hash covers
 ///   this group.
 ///
-/// `bounceIntensity`, `groundAlbedo`, `skyIntensity`, `ambientFallback` and `backgroundColor` are
-/// read by every scene. Everything from `probeSurfaceBias` down describes a probe field, which the
+/// `bounceIntensity`, `groundAlbedo`, `skyIntensity` and `ambientFallback` are read by every
+/// scene. Everything from `probeSurfaceBias` down describes a probe field, which the
 /// graph `RenderingSystem` builds does not trace (it has no `RenderPass::ProbeTrace`), and is read
 /// only where a graph does. The settings menu hides what nothing reads rather than listing the row
 /// anyway; see `RendererCapabilities::probeVolume`.
@@ -57,33 +57,20 @@ struct IndirectLighting {
   /// never flickers and never leaks through a wall. A game sets it to what most of its ground is;
   /// black turns the bounce off.
   glm::vec3 groundAlbedo{.25f, .25f, .25f};
-  /// @brief What the sky's diffuse contribution is multiplied by, on the same footing.
+  /// @brief What the light from the scene's `Sky` is multiplied by, on the same footing: its diffuse
+  /// light and its reflection.
   ///
   /// Separate from the bounce because the two arrive by different routes and a scene can easily
   /// want more of one and less of the other. Having both is also how the balance between them is
   /// found, which no single overall indirect scale would let you do.
   float skyIntensity{1.f};
-  /// @brief The flat ambient a scene falls back on with no sky, no ambient light and no volume.
+  /// @brief The flat ambient a scene falls back on with no `Sky`, no sun's ambient and no volume.
   ///
   /// Replaces the bare `0.03` that both scene shaders had written into them. It shades nothing in
   /// a scene that has any of the three, so it is last in the group and mostly of interest while
   /// setting one of them up. One of the two values every backend reads, being the one case that
   /// needs no probe field and no sky to arrive by.
   float ambientFallback{.03f};
-  /// @brief What fills the frame behind everything when the scene has no skybox.
-  ///
-  /// Here rather than on the camera because it is the other half of `ambientFallback`: with no sky
-  /// to sample, this is what a scene is standing in front of and that is the light it gets from
-  /// standing there. Two answers to the same absence, and a scene that changes one usually wants
-  /// to change the other.
-  ///
-  /// Linear, and it goes through the tone mapping curve like everything else in the frame -- so
-  /// the value set here is not the value that reaches the display, and a background is worth
-  /// picking by looking at it rather than by naming a colour.
-  ///
-  /// The default is the grey this was hard-coded to before it could be set at all, so a scene that
-  /// never touches it renders exactly what it rendered.
-  glm::vec3 backgroundColor{.1f, .1f, .1f};
   /// @brief A step off the surface before the field is sampled, as a fraction of the leaf spacing.
   ///
   /// `PROBE_SURFACE_BIAS`. Read both by the shading pass and by the trace's own sampling of the

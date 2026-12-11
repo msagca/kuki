@@ -144,7 +144,7 @@ public:
   auto GetCamera() const -> const Camera *;
   /// @brief The entity of the camera `GetCamera` returns, which places it. Invalid when there is none.
   auto GetCameraEntity() const -> EntityID;
-  /// @brief One of the scene's singletons -- `Wind`, `ScreenEffects`, `AtmosphereSky` and
+  /// @brief One of the scene's singletons -- `Wind`, `ScreenEffects`, `Sky` and
   /// the rest of what `Component::IsSceneSingleton` names -- or null when the scene has none.
   ///
   /// The whole of what a game wanted a scene for, besides its camera. A component that is not a

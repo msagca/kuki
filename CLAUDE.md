@@ -282,7 +282,7 @@ or moves.
 -Z, aimed with `LookRotation` or the builder's `Facing`. `RenderingSystem` works out a camera's
 view, projection and frustum (`Camera::transform`) after the transform update; a game moves its
 camera through `GetCameraEntity` and reads it with `GetCamera()`. Scene singletons
-(`Component::IsSceneSingleton`, e.g. `IndirectLighting`, `AtmosphereSky`) describe the scene, not
+(`Component::IsSceneSingleton`, e.g. `IndirectLighting`, `Sky`) describe the scene, not
 their entity; a game reads one with `GetSceneSingleton<T>()`, which refuses a component that is not
 one, and never holds the `Scene` itself.
 
@@ -291,7 +291,8 @@ one, and never holds the `Scene` itself.
 Direct3D 12 (`DXRenderer`) sits behind `GraphicsContext` and `Renderer`, its passes ordered by a
 `RenderGraph` that `RenderingSystem` builds (`engine/CLAUDE.md`; shaders in
 `engine/src/shader/CLAUDE.md`). A game reaches it only through components and scene singletons: a
-material's `toon` and `Stylization` for the cel look, `Wind`, `ScreenEffects` (written every
+material's `toon` and `Stylization` for the cel look, `Sky` (a flat colour, a gradient or an
+atmosphere, behind the scene and lighting it), `Wind`, `ScreenEffects` (written every
 frame for flashes, impact frames, speed lines and smears, never saved), `IndirectLighting` (the
 sky's share, and the ground's albedo the sun and sky bounce off), and a light's `pulse`: a flicker
 or a flash a probe field does not follow, where a graph traces one (`RenderPass::ProbeTrace`; the

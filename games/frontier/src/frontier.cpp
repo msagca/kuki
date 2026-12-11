@@ -1,5 +1,4 @@
 #include <ambient_occlusion.hpp>
-#include <atmosphere_sky.hpp>
 #include <camera.hpp>
 #include <controls.hpp>
 #include <depth_of_field.hpp>
@@ -15,6 +14,7 @@
 #include <planar_reflection.hpp>
 #include <props.hpp>
 #include <screen_effects.hpp>
+#include <sky.hpp>
 #include <spdlog/spdlog.h>
 #include <stylization.hpp>
 #include <transform.hpp>
@@ -54,14 +54,16 @@ auto SetupFrontier(Application &app) -> void {
       light.intensity = 3.f;
       light.angularDiameter = 4.f;
     })
-    .Entity<Sky>()
-    .With<AtmosphereSky>([](AtmosphereSky &sky) {
-      sky.sunIntensity = 12.f;
-      sky.sunDiscIntensity = .6f;
+    .Entity<Lighting>()
+    .With<Sky>([](Sky &sky) {
+      sky.kind = SkyKind::Atmosphere;
+      sky.atmosphere.sunIntensity = 12.f;
+      sky.atmosphere.sunDiscIntensity = .6f;
     })
-    // More of the sky into the shade, so a shadow is a gentle blue rather than a dark.
+    // Half the sky into the shade, so a shadow is a gentle blue rather than a dark. At the whole of
+    // it the map went cold, the grass grey-green and the rocks blue, under a sky this bright.
     .With<IndirectLighting>([](IndirectLighting &lighting) {
-      lighting.skyIntensity = 1.3f;
+      lighting.skyIntensity = .5f;
       lighting.ambientFallback = .2f;
       // The bounce off the grass most of the island is (`ground/grass` in props.cpp), so the eaves
       // and the birds' bellies are lifted green rather than grey.

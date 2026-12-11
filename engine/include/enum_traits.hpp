@@ -94,7 +94,7 @@ struct EnumTraits<ParticleSprite> {
 template <>
 struct EnumTraits<RenderPass> {
   static const std::vector<const char *> &GetNames() {
-    static const std::vector<const char *> names = {"Ambient Occlusion", "BlurEffect", "BrightPassFilter", "Composite", "Depth of Field", "DepthPrepass", "Ink", "Overlay", "Particles", "PlanarReflection", "ProbeTrace", "Scene", "ShadowMap", "SpotShadowMap", "Volumetric Clouds", "Volumetric Fog", "Volumetric Scatter"};
+    static const std::vector<const char *> names = {"Ambient Occlusion", "BlurEffect", "BrightPassFilter", "Composite", "Depth of Field", "DepthPrepass", "Ink", "Overlay", "Particles", "PlanarReflection", "ProbeTrace", "Scene", "ShadowMap", "Sky", "SpotShadowMap", "Volumetric Clouds", "Volumetric Fog", "Volumetric Scatter"};
     return names;
   }
 };

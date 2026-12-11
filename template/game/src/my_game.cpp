@@ -68,7 +68,7 @@ auto SetupMyGame(Application &app) -> void {
       light.type = LightType::Directional;
       light.intensity = 3.f;
     })
-    .Entity<Sky>()
+    .Entity<Lighting>()
     .Entity<MeshObject>()
     .Mesh("Ground")
     .Material("Painted")
