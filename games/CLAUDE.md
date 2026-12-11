@@ -53,7 +53,8 @@ CPU (`CPU_SHARE`), and the game's shares, the engine's and the renderer's fit in
 
 The settings menu's game page is the game's:
 `GetSettingsMenu().AddChoice/AddToggle/AddNumber/AddAction(SettingsPage::Game, ...)`;
-`AddLightingEntries` lists the scene's `IndirectLighting` and the shading and probe views there,
+`AddLightingEntries` lists the scene's `IndirectLighting` and the shading views there (and a probe
+field's values and views where a graph traces one),
 for a game that studies the lighting. A game does not quit on the key it gives the settings menu (`settingsKey`, Escape in every game
 here). A game is `Playing` but while
 the open menu has paused it, when not online (`Paused`, a `PlayState`): a clock in `Update` checks

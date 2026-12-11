@@ -166,6 +166,8 @@ cbuffer FrameConstants : register(b1) {
   float4 u_wind;
   float4 u_gust;
   float4 u_waves;
+  // The ground's albedo. See `GroundBounce`.
+  float4 u_ground;
 };
 Texture2D g_albedo : register(t0);
 Texture2D g_normal : register(t1);
@@ -336,6 +338,17 @@ float3 FallbackSky(float3 direction) {
 }
 float3 FallbackIrradiance(float3 direction) {
   return FallbackSky(direction) / PI;
+}
+// The light the ground throws back up, for a scene with no probe field bound: the ground taken as
+// an endless plane of the scene's albedo (`IndirectLighting::groundAlbedo`), lit by the sun and by
+// what the sky sends straight down, and seen by a surface over the share of its hemisphere that
+// faces down. A cel look wants the underside of a figure or an eave lifted off black by the colour
+// of what it stands over, not the exact light of each nearby wall, so the plane is enough, costs
+// two multiplies, and never flickers or leaks. `skyAbove` is in the units the sky irradiance is
+// added in, and the sun's term is put in them by the `1 / PI` the direct diffuse divides by.
+float3 GroundBounce(float3 N, float3 skyAbove) {
+  float3 sun = u_counts.z != 0 ? u_directionalDiffuse.rgb * u_directionalIntensity.x * saturate(-u_directionalDirection.y) / PI : 0.0;
+  return u_ground.rgb * (sun + skyAbove) * saturate(0.5 - 0.5 * N.y);
 }
 float3 EvaluateProbe(uint probe, float3 n) {
   const float c1 = 0.429043;
@@ -1066,11 +1079,18 @@ PSOutput Shade(PSInput input, bool views) {
   float diffuseScale = 1.0 - transmissionWeight;
   float3 transmitted = transmissionWeight > 0.0 ? kD * transmissionWeight * SampleTransmission(input.worldPosition, N, V, A.rgb) : 0.0;
   ProbeSample probes = SampleProbeVolume(input.worldPosition, N, uint2(input.position.xy), u_alphaMode != ALPHA_MODE_MASK);
+  // What the sky sends straight down, for the ground's bounce: the sky's irradiance where there is
+  // a sky, the sun's flat ambient where there is only a sun, and the fallback where there is neither.
+  float3 up = float3(0.0, 1.0, 0.0);
+  float3 skyAbove = u_flags.x != 0 ? (u_flags.z != 0 ? g_irradiance.SampleLevel(g_sampler, up, 0).rgb : FallbackIrradiance(up)) * u_indirectScale.y : (u_counts.z != 0 ? u_directionalAmbient.rgb : u_indirectScale.zzz);
+  // The field's bounce where a graph traces one, the ground's otherwise. A branch on a constant, so
+  // the ground costs nothing where there is a field and the field nothing where there is not.
+  float3 bounce = u_probeCounts.w != 0 ? probes.irradiance : GroundBounce(N, skyAbove);
   // Scaled here rather than inside the reconstruction, so the debug view above still reports what
   // the field actually holds. A view that moved with the slider could not answer the question it is
   // for -- whether the bounce is too dim because the field is dark or because it is being turned
   // down -- since both would look identical.
-  float3 bounced = kD * diffuseScale * probes.irradiance * u_indirectScale.x;
+  float3 bounced = kD * diffuseScale * bounce * u_indirectScale.x;
   float3 ambient;
   // The reflection of the sky alone, kept apart so the cel half can take most of it away: a drawn
   // surface does not mirror its surroundings, and a cel band with the sky's gradient across it reads
@@ -1158,7 +1178,7 @@ PSOutput Shade(PSInput input, bool views) {
     float3 shown = 0.0;
     switch (u_debug.x) {
     case DEBUG_VIEW_INDIRECT_DIFFUSE:
-      shown = probes.irradiance;
+      shown = bounce;
       break;
     case DEBUG_VIEW_SKY_IRRADIANCE:
       shown = skyIrradiance;

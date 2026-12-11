@@ -176,7 +176,7 @@ game shows are in `games/CLAUDE.md`.
   are sized at start and reused.
 - **One world, which may be larger than memory.** A game has one scene, never switched, loaded or
   unloaded. What grows is the world, up to an open map streamed in chunks around the camera:
-  whatever scales with the map (meshes, generation, culling, the probe volume) is split so only
+  whatever scales with the map (meshes, generation, culling) is split so only
   what is near is made, drawn and lit, and a chunk can be made again from the seed and its
   coordinates.
 
@@ -271,8 +271,8 @@ table for entities with no mesh yet and one per pool; queries visit them all. Cr
 with `World::Create<A>(app, key)`, move with `MoveEntityToPool` (the builder's
 `.Mesh()`/`.Material()`), and give a pool bounds by making it with `CreatePool` (empty: never
 culled, and outside the shadow's and probes' fit). A pool that changes all the time (birds, a
-clock's digits, a pulsing overlay) is made `PoolSettings::dynamic`: lit by the probe field but not
-traced into it, so it never winds the field back. A table's `version` rises when a row comes, goes
+clock's digits, a pulsing overlay) is made `PoolSettings::dynamic`: where a graph traces a probe
+field, lit by it but not traced into it, so it never winds the field back. A table's `version` rises when a row comes, goes
 or moves.
 
 `Transform` has no dirty bit and no world matrix: after writing `position`/`rotation`/`scale`, call
@@ -292,10 +292,12 @@ Direct3D 12 (`DXRenderer`) sits behind `GraphicsContext` and `Renderer`, its pas
 `RenderGraph` that `RenderingSystem` builds (`engine/CLAUDE.md`; shaders in
 `engine/src/shader/CLAUDE.md`). A game reaches it only through components and scene singletons: a
 material's `toon` and `Stylization` for the cel look, `Wind`, `ScreenEffects` (written every
-frame for flashes, impact frames, speed lines and smears, never saved), and a light's `pulse`: a
-flicker or a flash of it the probe field does not follow. A light's own colour and intensity are
-what the field holds, and any change to them winds back every probe, so a light that swings keeps
-its mean there and the swing in `pulse`.
+frame for flashes, impact frames, speed lines and smears, never saved), `IndirectLighting` (the
+sky's share, and the ground's albedo the sun and sky bounce off), and a light's `pulse`: a flicker
+or a flash a probe field does not follow, where a graph traces one (`RenderPass::ProbeTrace`; the
+graph `RenderingSystem` builds does not, and its bounce is the ground's). A light's own colour and
+intensity are what a field holds, and any change to them winds back every probe, so a light that
+swings keeps its mean there and the swing in `pulse`.
 
 Procedural generation is windowless and deterministic, so a map is shared by its seed: `Random`
 (never `<random>`), `noise.hpp`, `IrregularGrid`, `WaveFunctionCollapse`, `NavMesh`, `Flock` and

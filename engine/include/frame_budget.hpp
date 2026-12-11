@@ -38,7 +38,8 @@ struct SystemShare {
 /// Set from each pass's time run alone (`--serial-passes`) at 2560×1377 on the reference machine,
 /// the most any of the games asks of it, with room above. What the table leaves of the budget is
 /// headroom: passes timed one at a time lose the overlap the GPU finds between them, and a frame
-/// that keeps to the shares that way keeps to them with room when they overlap.
+/// that keeps to the shares that way keeps to them with room when they overlap. A pass the graph
+/// does not run (`ProbeTrace`) has no share.
 inline constexpr std::array<float, RENDER_PASS_COUNT> GPU_SHARES = [] {
   std::array<float, RENDER_PASS_COUNT> shares{};
   const auto Set = [&](const RenderPass pass, const float millis) { shares[static_cast<size_t>(pass)] = millis; };
@@ -52,7 +53,6 @@ inline constexpr std::array<float, RENDER_PASS_COUNT> GPU_SHARES = [] {
   Set(RenderPass::Overlay, .1f);
   Set(RenderPass::Particles, .5f);
   Set(RenderPass::PlanarReflection, 2.2f);
-  Set(RenderPass::ProbeTrace, 1.2f);
   Set(RenderPass::Scene, 4.f);
   Set(RenderPass::ShadowMap, .3f);
   Set(RenderPass::SpotShadowMap, .1f);

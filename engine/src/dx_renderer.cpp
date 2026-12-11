@@ -3328,9 +3328,10 @@ auto DXRenderer::BuildFrameConstants(Scene &scene, const Camera &camera, const b
   // fallback view is blue over every pixel when there is nothing to sample.
   constants.debug[0] = static_cast<uint32_t>(lightingDebugView);
   // Set before the early return for the same reason as the line above: a scene with no volume still
-  // has a sky and a fallback ambient, and both are scaled from here.
-  // Nothing at `Low`, where the trace is stood down and the field it leaves is not to be shown.
-  constants.indirectScale[0] = GetLightingQuality() == LightingQuality::Low ? .0f : indirect.bounceIntensity;
+  // has a sky, a ground and a fallback ambient, and all three are scaled from here.
+  // Nothing at `Low` where there is a field, since the trace is stood down and the field it leaves
+  // is not to be shown. The ground's bounce is not the trace's, so `Low` leaves it alone.
+  constants.indirectScale[0] = GetLightingQuality() == LightingQuality::Low && probeVolume.IsReady() ? .0f : indirect.bounceIntensity;
   constants.indirectScale[1] = indirect.skyIntensity;
   constants.indirectScale[2] = indirect.ambientFallback;
   constants.probeTuning[0] = indirect.probeSurfaceBias;
@@ -3352,6 +3353,7 @@ auto DXRenderer::BuildFrameConstants(Scene &scene, const Camera &camera, const b
   }
   // Before the early return as well: a field of grass moves whether or not there are probes.
   PackWind(scene, windTime, constants.wind, constants.gust, constants.waves);
+  memcpy(constants.ground, glm::value_ptr(indirect.groundAlbedo), sizeof(float) * 3);
   // How much of the creases' shade the direct light takes, in the spare fourth of the indirect
   // scales; whether there is any shade to take is said by the scene pass, which knows if it ran.
   if (const auto *occlusion = scene.Entities().GetAny<AmbientOcclusion>())
@@ -3788,9 +3790,10 @@ auto DXRenderer::RenderScene(std::span<std::string> inputs, std::span<std::strin
       hasShadowMap = true;
     }
   }
-  // The field this shades out of was filled by the `ProbeTrace` pass, which the graph puts ahead of
-  // this one because this one names `ProbeField` among its inputs. That ordering is also what makes
-  // the probe bounds gathered below current: the volume is rebuilt there, before they are read.
+  // A probe field, where a graph traces one, was filled by the `ProbeTrace` pass, which has to be put
+  // ahead of this one by naming `ProbeField` among this pass's inputs. That ordering is also what
+  // makes the probe bounds gathered below current: the volume is rebuilt there, before they are read.
+  // Without one the bounds stay empty and the scene shader takes its bounce from the ground.
   BuildFrameConstants(*scene, *camera, hasShadowMap, true, frameConstants);
   // Past `HashLighting`'s range, beside the view: the shade in the creases changes as the camera
   // moves, and is applied after the field is sampled rather than gathered into it.

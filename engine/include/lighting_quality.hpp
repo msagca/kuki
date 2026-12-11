@@ -1,11 +1,12 @@
 #pragma once
 #include <cstdint>
 namespace kuki {
-/// @brief How much of the indirect lighting a machine can afford, chosen in the settings menu.
+/// @brief How much of a probe field's tracing a machine can afford, chosen in the settings menu
+/// where a graph traces one (`RenderPass::ProbeTrace`; the menu hides it otherwise).
 ///
-/// The light that bounces off surfaces comes from the probe field, which is traced a budget of
-/// probes a frame (`PROBE_TRACE_BUDGET`) and was the largest single cost in the frontier's frame.
-/// The sky's own light and the sun do not depend on it, so every level keeps those.
+/// A field is traced a budget of probes a frame (`PROBE_TRACE_BUDGET`), and was the largest single
+/// cost in the frontier's frame when its graph traced one. The sky's own light, the sun and the
+/// ground's bounce do not depend on it, so every level keeps those.
 ///
 /// - `Low` stands the trace down and draws no bounce at all: surfaces are lit by the sun and the sky
 ///   alone. Standing the trace down by itself would not be enough -- a bypassed trace leaves the

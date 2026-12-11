@@ -23,19 +23,20 @@ namespace kuki {
 enum class LightingDebugView : uint8_t {
   /// @brief The finished image. Every other entry replaces it.
   None,
-  /// @brief What the probe volume answers with, before the surface it lights is applied.
+  /// @brief The bounce, before the surface it lights is applied: the ground's (`GroundBounce` in
+  /// scene.hlsl), or what a probe volume answers with where a graph traces one.
   ///
   /// The bounce alone: no albedo, no Fresnel, no occlusion. Those are what the beauty pass does with
   /// this value, and they are also what hides its faults, since a dark wall scales an error down and
   /// a bright one scales it up. Read on its own it is the field itself, and the artefacts that
-  /// belong to the field -- leakage through a wall, the lattice printing itself onto a floor, a
+  /// belong to a field -- leakage through a wall, the lattice printing itself onto a floor, a
   /// pocket of black where nothing could be seen -- appear here at full strength or not at all.
   IndirectDiffuse,
   /// @brief The diffuse irradiance the sky contributes, from the precomputed environment.
   ///
   /// Separate from the bounce because it arrives by a different route and fails in a different way.
-  /// This is the first-order term straight off the irradiance cubemap; the bounce is what the probes
-  /// gathered, sky included. Seeing them apart is what tells a scene that is too dark outdoors from
+  /// This is the first-order term straight off the irradiance cubemap; the bounce is the ground's,
+  /// or what the probes gathered, sky included. Seeing them apart is what tells a scene that is too dark outdoors from
   /// one whose skybox never finished loading.
   SkyIrradiance,
   /// @brief Everything reaching the surface straight from a light, shadow applied.

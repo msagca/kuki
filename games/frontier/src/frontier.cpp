@@ -63,6 +63,9 @@ auto SetupFrontier(Application &app) -> void {
     .With<IndirectLighting>([](IndirectLighting &lighting) {
       lighting.skyIntensity = 1.3f;
       lighting.ambientFallback = .2f;
+      // The bounce off the grass most of the island is (`ground/grass` in props.cpp), so the eaves
+      // and the birds' bellies are lifted green rather than grey.
+      lighting.groundAlbedo = {.34f, .58f, .2f};
     })
     .Entity<Look>()
     // Painted, not drawn: the frontier is meant to look apart from the duel's inked cels, soft and

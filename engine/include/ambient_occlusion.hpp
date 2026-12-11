@@ -2,7 +2,7 @@
 namespace kuki {
 /// @brief How much the creases of a scene darken: where a house meets the ground, between trees, in
 /// the steps of a terrace. Estimated from the depth prepass and taken out of the indirect light, so a
-/// prop settles onto what it stands on where the probe field is too coarse to say it touches it.
+/// prop settles onto what it stands on, which the sky's and the ground's light cannot say it does.
 ///
 /// Measured in scene units rather than pixels, so a crease is the same width of shade at any
 /// distance: the reach is projected onto the screen per pixel. Where it projects to under a pixel or

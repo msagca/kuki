@@ -30,24 +30,33 @@ namespace kuki {
 ///   is the same treatment a light moving gets, and it happens on its own: the trace hash covers
 ///   this group.
 ///
-/// `skyIntensity` and `ambientFallback` describe light arriving by a route any backend can have --
-/// an irradiance cubemap, and the flat term for a scene with no sky at all -- while everything from
-/// `bounceIntensity` down describes a probe field, which a backend may not have (OpenGL's did not).
-/// The settings menu hides what the backend cannot reach rather than listing the row anyway; see
-/// `RendererCapabilities::probeVolume`.
+/// `bounceIntensity`, `groundAlbedo`, `skyIntensity`, `ambientFallback` and `backgroundColor` are
+/// read by every scene. Everything from `probeSurfaceBias` down describes a probe field, which the
+/// graph `RenderingSystem` builds does not trace (it has no `RenderPass::ProbeTrace`), and is read
+/// only where a graph does. The settings menu hides what nothing reads rather than listing the row
+/// anyway; see `RendererCapabilities::probeVolume`.
 ///
 /// Not saved to `EngineConfig` either, for the reason the debug views are not: a session that comes
 /// back with the bounce turned down to a tenth and no memory of having done it is a renderer that
 /// looks broken. The menu's "Reset lighting" is the way back to the scene's values, and restarting
 /// is another.
 struct IndirectLighting {
-  /// @brief What the probe volume's bounce is multiplied by before it is added to the ambient term.
+  /// @brief What the bounce is multiplied by before it is added to the ambient term: the ground's
+  /// (`groundAlbedo`), or the probe field's where a graph traces one.
   ///
-  /// The one field here with no constant behind it: the bounce used to be added at unity with no
-  /// way to say otherwise. It is first because it is the one to reach for first -- most of the
-  /// time the question is whether there is too much indirect light or too little, and that is a
-  /// question about this rather than about how the field was gathered.
+  /// First because it is the one to reach for first -- most of the time the question is whether
+  /// there is too much indirect light or too little, and that is a question about this rather than
+  /// about where the bounce came from.
   float bounceIntensity{1.f};
+  /// @brief The colour of the ground the scene stands on, as far as the light it throws back up.
+  ///
+  /// The default pipeline traces no probe field. Its bounce is the sun and the sky reflected off an
+  /// endless plane of this albedo, lighting each surface by how far it faces down: the underside of
+  /// a figure or an eave takes the colour of the grass or the stone below it. A plane rather than
+  /// the scene because a cel look bands most of the difference away, and the plane costs nothing,
+  /// never flickers and never leaks through a wall. A game sets it to what most of its ground is;
+  /// black turns the bounce off.
+  glm::vec3 groundAlbedo{.25f, .25f, .25f};
   /// @brief What the sky's diffuse contribution is multiplied by, on the same footing.
   ///
   /// Separate from the bounce because the two arrive by different routes and a scene can easily
