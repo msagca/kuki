@@ -52,7 +52,8 @@ install_manifest.txt
 assets/models/
 # Claude Code settings one person keeps for themselves; the shared ones are .claude/settings.json
 .claude/settings.local.json
-# The API reference's pages, written from the headers by docs/make_api.py
+# The API reference's pages, written from the headers by docs/make_api.py, and the icons it copies in
 docs/pages/api/
+docs/pages/images/
 docs/zensical.generated.toml
 docs/site/

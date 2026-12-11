@@ -26,7 +26,8 @@ zensical build -f docs/zensical.generated.toml --strict
 Or `zensical serve -f docs/zensical.generated.toml` to see it at http://localhost:8000/kuki/. The
 generated configuration is `zensical.toml` with the API pages listed in the navigation; Zensical
 builds only under its configuration's folder, so it and the built site (its site folder) are written into `docs/`,
-ignored by git. A new manual page is added to `zensical.toml`'s `nav`.
+ignored by git. A new manual page is added to `zensical.toml`'s `nav`. The favicon and the logo
+are Kuki's icon, which `make_api.py` copies in from `assets/icon/` to the pages' images folder.
 
 ## Rules
 

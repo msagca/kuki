@@ -28,6 +28,9 @@ nav = [
 
 [project.theme]
 language = "en"
+# Kuki's icon, copied in from assets/icon by make_api.py.
+favicon = "images/favicon.ico"
+logo = "images/logo.svg"
 features = [
   "content.code.copy",
   "navigation.footer",

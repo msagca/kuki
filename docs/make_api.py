@@ -1,4 +1,4 @@
-"""Writes the site's API reference from the engine's public headers, and the site's configuration.
+"""Writes the site's API reference from the engine's public headers, its configuration and icons.
 
 Doxygen reads `engine/include/` (`Doxyfile`) into XML, and this turns the XML into one Markdown page
 per header under `pages/api/`, with an index of every type. The site generator then builds them
@@ -11,6 +11,10 @@ A page is a header, not a type, because a game includes headers: `gesture.hpp` g
 `GestureRecognizer`, `Gesture`, `GestureStep` and `ParseGesture` together, and a page shows them as
 they arrive. Declarations keep the header's order, and functions are shown in the engine's
 trailing-return style (`auto Add(Gesture) -> GestureID`), as they are written.
+
+The favicon and the header's logo are Kuki's icon, copied in from `assets/icon/`, where
+`tools/icon/make_icon.py` writes it, to `pages/images/`, which git ignores: Zensical reads only what
+is under `pages/`, and the icon is kept once.
 
 The configuration is `zensical.toml` with the API pages added to its navigation, written to
 `zensical.generated.toml` beside it, which git ignores, so the generated list is never committed.
@@ -35,6 +39,8 @@ REPO = DOCS.parent
 OUTPUT = REPO / "build" / "docs"
 XML = OUTPUT / "xml"
 API = DOCS / "pages" / "api"
+IMAGES = DOCS / "pages" / "images"
+ICONS = {REPO / "assets" / "icon" / "favicon.ico": "favicon.ico", REPO / "assets" / "icon" / "kuki-head.svg": "logo.svg"}
 CONFIG = DOCS / "zensical.toml"
 # Beside the configuration it is written from, and ignored by git: Zensical builds only pages under
 # the folder its configuration is in.
@@ -660,7 +666,14 @@ def write_config(headers: list[str]) -> None:
     GENERATED_CONFIG.write_text(text, encoding="utf-8")
 
 
+def copy_icons() -> None:
+    IMAGES.mkdir(parents=True, exist_ok=True)
+    for source, name in ICONS.items():
+        shutil.copyfile(source, IMAGES / name)
+
+
 def main() -> int:
+    copy_icons()
     run_doxygen()
     reference = Reference()
     headers = reference.write()
