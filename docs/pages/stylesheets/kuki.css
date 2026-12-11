@@ -1,0 +1,14 @@
+/* The kind of a declaration in the API reference (struct, class, function, ...), under its name. */
+.kuki-kind {
+  display: inline-block;
+  padding: 0 0.5em;
+  border-radius: 0.2rem;
+  background-color: var(--md-code-bg-color);
+  color: var(--md-default-fg-color--light);
+  font-family: var(--md-code-font-family);
+  font-size: 0.75em;
+}
+/* The API's tables hold code in their first columns: keep a name or type on one line. */
+.md-typeset table:not([class]) td:first-child code {
+  white-space: nowrap;
+}

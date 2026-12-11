@@ -1,0 +1,41 @@
+# Reads the engine's public headers for the API reference. Only the XML is written: make_api.py
+# turns it into the site's Markdown, so the reference looks like the rest of the site and is
+# searched with it, which Doxygen's own HTML would not be. Paths are relative to this file's folder,
+# where make_api.py runs Doxygen.
+PROJECT_NAME           = Kuki
+OUTPUT_DIRECTORY       = ../build/docs
+# Only `include/`: it is what a game is given and what a release installs. `internal/` is the
+# engine's own and is not documented for games.
+INPUT                  = ../engine/include
+FILE_PATTERNS          = *.hpp
+RECURSIVE              = NO
+# Every public declaration, documented or not, as a reference lists a type's whole surface.
+EXTRACT_ALL            = YES
+EXTRACT_PRIVATE        = NO
+EXTRACT_STATIC         = YES
+EXTRACT_ANON_NSPACES   = NO
+EXTRACT_LOCAL_CLASSES  = NO
+# A header's helpers that a game never names.
+EXCLUDE_SYMBOLS        = detail detail::* *::detail *::detail::*
+MARKDOWN_SUPPORT       = YES
+AUTOLINK_SUPPORT       = NO
+JAVADOC_AUTOBRIEF      = NO
+QT_AUTOBRIEF           = NO
+# Without these the export macro reads as the declaration's name or type.
+ENABLE_PREPROCESSING   = YES
+MACRO_EXPANSION        = YES
+EXPAND_ONLY_PREDEF     = YES
+PREDEFINED             = KUKI_ENGINE_API= KUKI_MODULE_EXPORT=
+SEARCH_INCLUDES        = NO
+GENERATE_HTML          = NO
+GENERATE_LATEX         = NO
+GENERATE_XML           = YES
+XML_OUTPUT             = xml
+XML_PROGRAMLISTING     = NO
+QUIET                  = YES
+WARNINGS               = NO
+WARN_IF_UNDOCUMENTED   = NO
+# The include graphs are not shown, and stale `@param` names are the headers' to fix, not the site's.
+INCLUDE_GRAPH          = NO
+INCLUDED_BY_GRAPH      = NO
+WARN_IF_DOC_ERROR      = NO

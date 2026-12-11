@@ -1,0 +1,7 @@
+# Manual
+
+How to make a game with Kuki: start with [Getting started](getting-started.md), then read
+[Making a game](making-a-game.md), which walks through the game every new repository starts with.
+[Building Kuki](building.md) is for building the engine itself.
+
+For a type or function, see the [API reference](../api/index.md).
