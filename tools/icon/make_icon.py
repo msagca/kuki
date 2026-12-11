@@ -33,7 +33,9 @@ import resvg_py
 from PIL import Image
 
 # The photo is 512 px square; these are its pixels.
-CROP = (84, 70, 484, 470)  # the head and chest, ears near the top
+# The head and chest, ears near the top, wide enough that the whiskers end inside the tile on both
+# sides: the long ones on the left, where the head turns, reach further than those on the right.
+CROP = (44, 62, 474, 492)
 HEAD_CROP = (110, 74, 456, 420)  # the head alone, for 32 px and below
 # Measured on the photo: centre, half width and half height of each eye, and the pupil's.
 EYES = (
@@ -77,6 +79,8 @@ def cat_masks(photo: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     mask[:250, 470:] = cv2.GC_BGD
     cv2.rectangle(mask, (120, 90), (450, 512), cv2.GC_PR_FGD, -1)
     mask[200:470, 170:400] = cv2.GC_FGD
+    # GrabCut starts from a random clustering: seeded, so running this again writes the same files.
+    cv2.setRNGSeed(0)
     cv2.grabCut(smooth, mask, None, np.zeros((1, 65)), np.zeros((1, 65)), 8, cv2.GC_INIT_WITH_MASK)
     cat = np.where((mask == cv2.GC_FGD) | (mask == cv2.GC_PR_FGD), 255, 0).astype(np.uint8)
     cat = cv2.morphologyEx(cat, cv2.MORPH_OPEN, np.ones((9, 9), np.uint8))
@@ -85,9 +89,11 @@ def cat_masks(photo: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     cat = np.where(labels == 1 + np.argmax(stats[1:, cv2.CC_STAT_AREA]), 255, 0).astype(np.uint8)
     # The shoulder, bottom left, is lost in the sofa's dark: it goes on to the frame's edge. The
     # blanket under the chin, bottom right, is not the cat: the white chest goes on in its place.
+    # Both run off the frame, as a bust does, rather than ending in the edge the sofa or blanket cut.
     cv2.fillPoly(cat, [np.array([[0, 392], [118, 338], [175, 400], [300, 470], [512, 470], [512, 512], [0, 512]], np.int32)], 255)
+    cv2.fillPoly(cat, [np.array([[440, 410], [470, 396], [512, 390], [512, 512], [420, 512]], np.int32)], 255)
     chest = np.zeros_like(cat)
-    cv2.fillPoly(chest, [np.array([[300, 430], [450, 420], [470, 512], [290, 512]], np.int32)], 255)
+    cv2.fillPoly(chest, [np.array([[300, 430], [440, 410], [470, 396], [512, 390], [512, 512], [290, 512]], np.int32)], 255)
     gray[chest > 0] = 175
     shoulder = np.zeros_like(cat)
     cv2.fillPoly(shoulder, [np.array([[0, 392], [118, 338], [180, 420], [230, 470], [260, 512], [0, 512]], np.int32)], 255)
@@ -180,9 +186,10 @@ def whiskers() -> str:
     return "".join(f'<path d="{d}" stroke="{PALETTE["whisker"]}" stroke-width="1.7" stroke-linecap="round" fill="none" opacity="0.85"/>' for d in lines)
 
 
-def svg(layers: dict[str, str], detailed: bool, crop: tuple[int, int, int, int] = CROP) -> str:
-    """The icon, detailed or plain, framed on `crop` of the photo."""
+def svg(layers: dict[str, str], detailed: bool, crop: tuple[int, int, int, int] | None = None) -> str:
+    """The icon, detailed or plain, framed on `crop` of the photo, CROP if none."""
     p = PALETTE
+    crop = crop or CROP
     # The traced paths are in CROP's square; another frame is the same drawing moved and scaled.
     k = (CROP[2] - CROP[0]) / (crop[2] - crop[0])
     tx = (CROP[0] - crop[0]) * 512 / (crop[2] - crop[0])
