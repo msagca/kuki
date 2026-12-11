@@ -80,16 +80,6 @@ auto LoadMaterial(std::unordered_map<std::string, unsigned int> &visited, const 
     material.fallback.roughness = value;
   else if (aiMaterial.Get(AI_MATKEY_SHININESS, value) == AI_SUCCESS)
     material.fallback.roughness = std::sqrt(2.f / (value + 2.f));
-  if (aiMaterial.Get(AI_MATKEY_TRANSMISSION_FACTOR, value) == AI_SUCCESS)
-    material.fallback.transmission = std::clamp(value, .0f, 1.f);
-  if (aiMaterial.Get(AI_MATKEY_REFRACTI, value) == AI_SUCCESS && value >= 1.f)
-    material.fallback.ior = value;
-  if (aiMaterial.Get(AI_MATKEY_VOLUME_THICKNESS_FACTOR, value) == AI_SUCCESS)
-    material.fallback.thickness = std::max(value, .0f);
-  if (aiMaterial.Get(AI_MATKEY_VOLUME_ATTENUATION_DISTANCE, value) == AI_SUCCESS && std::isfinite(value))
-    material.fallback.attenuation.w = std::max(value, .0f);
-  if (aiColor3D attenuation; aiMaterial.Get(AI_MATKEY_VOLUME_ATTENUATION_COLOR, attenuation) == AI_SUCCESS)
-    material.fallback.attenuation = {attenuation.r, attenuation.g, attenuation.b, material.fallback.attenuation.w};
   // The texture maps it names are not read: a surface is coloured by its vertices and these
   // values, and no image comes in with a model.
   return index;

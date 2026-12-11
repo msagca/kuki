@@ -31,7 +31,7 @@ class DXPipelineCache;
 /// box the same white. `textureMask` says which of the seven slots are real, exactly as
 /// `MaterialFallback::textureMask` does for the raster path.
 ///
-/// The transparency values ride along for the same reason, and are what lets a ray decide whether a
+/// The alpha values ride along for the same reason, and are what lets a ray decide whether a
 /// surface it reached actually stops it. Without them every surface is a wall: a cutout leaf casts
 /// the shadow of its quad, and a pane of glass casts the shadow of a brick.
 ///
@@ -45,13 +45,10 @@ struct DXGeometryInfo {
   uint32_t textureMask{};
   float albedo[4]{};
   float emissive[4]{};
-  float attenuation[4]{};
-  float transmission{};
-  float thickness{};
   float alphaCutoff{};
   uint32_t alphaMode{};
   uint32_t entityId{};
-  uint32_t padding[3]{};
+  uint32_t padding{};
 };
 /// @brief One placement of a mesh in the traced scene, as `DXAccelerationStructure::Build` takes it.
 ///
@@ -62,9 +59,6 @@ struct DXRayInstance {
   float transform[16]{};
   float albedo[4]{1.f, 1.f, 1.f, 1.f};
   float emissive[4]{};
-  float attenuation[4]{1.f, 1.f, 1.f, .0f};
-  float transmission{};
-  float thickness{};
   float alphaCutoff{.5f};
   uint32_t alphaMode{};
   uint32_t materialTextures{DXDescriptorHeap::InvalidIndex};

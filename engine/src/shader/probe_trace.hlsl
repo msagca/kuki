@@ -76,13 +76,10 @@ struct GeometryInfo {
   uint textureMask;
   float4 albedo;
   float4 emissive;
-  float4 attenuation;
-  float transmission;
-  float thickness;
   float alphaCutoff;
   uint alphaMode;
   uint entityId;
-  uint3 padding;
+  uint padding;
 };
 struct OctreeNode {
   float3 center;
@@ -484,19 +481,12 @@ float4 FetchAlbedo(GeometryInfo info, SurfacePoint surface) {
     albedo *= g_materialTextures[NonUniformResourceIndex(info.materialTextures + ALBEDO_SLOT)].SampleLevel(g_sampler, surface.texcoord, 0);
   return albedo;
 }
-float3 VolumeAttenuation(GeometryInfo info) {
-  if (info.attenuation.w <= 0.0 || info.thickness <= 0.0)
-    return 1.0;
-  float3 coefficient = -log(max(info.attenuation.rgb, EPSILON)) / info.attenuation.w;
-  return exp(-coefficient * info.thickness);
-}
 float3 SurfaceTransmittance(GeometryInfo info, SurfacePoint surface) {
   float4 albedo = FetchAlbedo(info, surface);
   if (info.alphaMode == ALPHA_MODE_MASK)
     return albedo.a < info.alphaCutoff ? 1.0 : 0.0;
   float coverage = info.alphaMode == ALPHA_MODE_OPAQUE ? 1.0 : saturate(albedo.a);
-  float3 through = info.transmission > 0.0 ? saturate(info.transmission) * albedo.rgb * VolumeAttenuation(info) : 0.0;
-  return saturate(1.0 - coverage + coverage * through);
+  return (1.0 - coverage).xxx;
 }
 float Loudest(float3 value) {
   return max(value.r, max(value.g, value.b));

@@ -287,7 +287,6 @@ auto AssetManager::Load<MaterialAsset>(const AssetID id, const std::filesystem::
   ReadColor("albedo", material->fallback.albedo);
   ReadColor("specular", material->fallback.specular);
   ReadColor("emissive", material->fallback.emissive);
-  ReadColor("attenuationColor", material->fallback.attenuation);
   const auto alphaMode = description.value("alphaMode", std::string{});
   if (alphaMode == "mask")
     material->fallback.alphaMode = AlphaMode::Mask;
@@ -299,13 +298,9 @@ auto AssetManager::Load<MaterialAsset>(const AssetID id, const std::filesystem::
   material->fallback.metalness = description.value("metalness", material->fallback.metalness);
   material->fallback.occlusion = description.value("occlusion", material->fallback.occlusion);
   material->fallback.roughness = description.value("roughness", material->fallback.roughness);
-  material->fallback.transmission = description.value("transmission", material->fallback.transmission);
-  material->fallback.thickness = description.value("thickness", material->fallback.thickness);
-  material->fallback.ior = description.value("ior", material->fallback.ior);
   material->fallback.toon = description.value("toon", material->fallback.toon);
   material->fallback.sway = description.value("sway", material->fallback.sway);
   material->fallback.waves = description.value("waves", material->fallback.waves);
-  material->fallback.attenuation.w = description.value("attenuationDistance", material->fallback.attenuation.w);
   if (description.value("unlit", false))
     material->type = MaterialType::Unlit;
   spdlog::info("[AssetManager] Loaded material: {}", pathNormStr);

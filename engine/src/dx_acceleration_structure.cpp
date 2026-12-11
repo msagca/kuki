@@ -226,7 +226,7 @@ auto DXAccelerationStructure::Build(DXContext &context, const std::vector<DXRayI
     for (auto row = 0; row < 3; ++row)
       for (auto column = 0; column < 4; ++column)
         desc.Transform[row][column] = instance->transform[column * 4 + row];
-    const auto opaque = instance->alphaMode == 0 && instance->transmission <= .0f;
+    const auto opaque = instance->alphaMode == 0;
     desc.InstanceID = written;
     desc.InstanceMask = 0xFF;
     desc.Flags = opaque ? D3D12_RAYTRACING_INSTANCE_FLAG_NONE : D3D12_RAYTRACING_INSTANCE_FLAG_FORCE_NON_OPAQUE;
@@ -239,9 +239,6 @@ auto DXAccelerationStructure::Build(DXContext &context, const std::vector<DXRayI
     record.textureMask = instance->textureMask;
     memcpy(record.albedo, instance->albedo, sizeof(record.albedo));
     memcpy(record.emissive, instance->emissive, sizeof(record.emissive));
-    memcpy(record.attenuation, instance->attenuation, sizeof(record.attenuation));
-    record.transmission = instance->transmission;
-    record.thickness = instance->thickness;
     record.alphaCutoff = instance->alphaCutoff;
     record.alphaMode = instance->alphaMode;
     record.entityId = instance->entityId;
