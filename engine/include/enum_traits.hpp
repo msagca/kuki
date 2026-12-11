@@ -6,7 +6,6 @@
 #include <material_type.hpp>
 #include <particle_emitter.hpp>
 #include <render_pass.hpp>
-#include <tone_mapper.hpp>
 #include <vector>
 namespace kuki {
 template <typename T>
@@ -95,13 +94,6 @@ template <>
 struct EnumTraits<RenderPass> {
   static const std::vector<const char *> &GetNames() {
     static const std::vector<const char *> names = {"Ambient Occlusion", "BlurEffect", "BrightPassFilter", "Composite", "Depth of Field", "DepthPrepass", "Ink", "Overlay", "Particles", "PlanarReflection", "ProbeTrace", "Scene", "ShadowMap", "Sky", "SpotShadowMap", "Volumetric Clouds", "Volumetric Fog", "Volumetric Scatter"};
-    return names;
-  }
-};
-template <>
-struct EnumTraits<ToneMapper> {
-  static const std::vector<const char *> &GetNames() {
-    static const std::vector<const char *> names = {"None", "Reinhard", "ACES", "AgX"};
     return names;
   }
 };

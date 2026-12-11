@@ -321,8 +321,7 @@ Assets are keyed by `AssetID` (a 128-bit UUID); one with no file goes in through
 be a `.mat` JSON file loaded by name from beside the executable (chess's, staged with `ASSETS`). A
 scene is never saved: the game's setup and systems build it every time.
 
-`EngineConfig` (`kuki.config.json`) is shared by every game: backend, tone mapper, graphics
-settings. `Preferences` are per application, rebound keys included, loaded before `Start` and
+`EngineConfig` (`kuki.config.json`) is shared by every game: the graphics settings. `Preferences` are per application, rebound keys included, loaded before `Start` and
 written after shutdown. Both, and the pipeline cache, go under `GetUserDataPath()`:
 beside the executable in the build tree, in `%LOCALAPPDATA%\Kuki` once installed (the install puts
 `kuki.installed` beside the executables), since Program Files cannot be written by a normal user.

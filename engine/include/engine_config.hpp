@@ -4,26 +4,15 @@
 #include <fog_quality.hpp>
 #include <kuki_engine_export.h>
 #include <lighting_quality.hpp>
-#include <post_process.hpp>
 #include <screenshot_content.hpp>
 #include <string_view>
-#include <tone_mapper.hpp>
 namespace kuki {
 /// @brief Settings that belong to the installation rather than to any one scene.
 ///
-/// They could live in a scene but should not, because they describe how someone wants to look at
-/// their work rather than what the work is: a tone mapping curve travelling with a scene would
-/// follow it onto another machine and override the preference there.
-///
-/// The exposure that feeds that curve is the other way round and lives on the camera, in the scene.
-/// The split is deliberate: how much light the camera gathers is a fact about the shot, and how
-/// that light is shown is a fact about the desk it is being shown on.
+/// They say how this machine should draw, not anything about the game, so every game on it shares
+/// them, and the engine is what reads them.
 struct KUKI_ENGINE_API EngineConfig {
-  ToneMapper toneMapper{DEFAULT_TONE_MAPPER};
   /// @brief What a player chose in a game's settings menu. See `SettingsMenu`.
-  ///
-  /// Here rather than in the game's `Preferences` for the reason the tone mapper is: they say how
-  /// this machine should draw, not anything about the game, and the engine is what reads them.
   ///
   /// The anti-aliasing replaces whatever the scene's `AntiAliasing` asks for, and the passes turned
   /// off here are stood down rather than taken out, as any disabled pass is.

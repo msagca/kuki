@@ -1,6 +1,5 @@
 #pragma once
 #include <cstdint>
-#include <tone_mapper.hpp>
 namespace kuki {
 /// @brief Luminance a texel has to exceed before it contributes to bloom.
 ///
@@ -11,17 +10,12 @@ namespace kuki {
 inline constexpr float BRIGHT_PASS_THRESHOLD = .5f;
 /// @brief How much of the blurred bright pass is added back over the scene.
 inline constexpr float BLOOM_INTENSITY = .5f;
-/// @brief Exponent the tone mapped image is raised to the reciprocal of, for display.
+/// @brief Exponent a linear colour is raised to the reciprocal of, to bring it into display space.
 ///
-/// Ignored under `ToneMapper::AgX`, whose curve lands in display space on its own; every other
-/// operator ends in radiance and needs this to get there.
+/// The composite pass's tone curve (AgX, in `stylize.hlsl`) lands in display space on its own; this
+/// is the display's transfer curve for what never passes through it, the overlay's colours (see
+/// `DisplayColor`).
 inline constexpr float GAMMA = 2.2f;
-/// @brief Curve the composite pass starts out using, before `kuki.config.json` says otherwise.
-///
-/// The curve lives here, and the exposure that feeds it does not: see `Camera::exposure`. One
-/// describes the display being worked at and belongs to the installation, the other describes the
-/// camera and belongs to the scene.
-inline constexpr ToneMapper DEFAULT_TONE_MAPPER = ToneMapper::AgX;
 /// @brief Number of blur passes the bloom chain runs over the bright pass.
 ///
 /// Each pass filters a single axis and they alternate, so the count is twice the number of full

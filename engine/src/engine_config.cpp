@@ -1,30 +1,14 @@
-#include <cstddef>
 #include <engine_config.hpp>
-#include <enum_traits.hpp>
 #include <filesystem>
 #include <fstream>
 #include <launch_path.hpp>
 #include <nlohmann/json.hpp>
-#include <post_process.hpp>
 #include <spdlog/spdlog.h>
 #include <string>
 #include <string_view>
-#include <tone_mapper.hpp>
 namespace kuki {
 namespace {
 constexpr auto CONFIG_FILE_NAME = "kuki.config.json";
-/// @brief Reads a tone mapper back by the same name `EnumTraits` writes it under.
-///
-/// Named rather than numbered on disk, so that inserting an operator does not silently reinterpret
-/// every config already written. An unrecognised name keeps the fallback rather than failing the
-/// load: a config from a build that had a curve this one does not is worth reading the rest of.
-auto ParseToneMapper(const std::string &name, const ToneMapper fallback) -> ToneMapper {
-  const auto &names = EnumTraits<ToneMapper>::GetNames();
-  for (size_t i = 0; i < names.size(); ++i)
-    if (name == names[i])
-      return static_cast<ToneMapper>(i);
-  return fallback;
-}
 } // namespace
 auto EngineConfig::GetPath() -> std::filesystem::path {
   return GetUserDataPath() / CONFIG_FILE_NAME;
@@ -42,8 +26,6 @@ auto EngineConfig::Load() -> EngineConfig {
   }
   try {
     const auto json = nlohmann::json::parse(stream);
-    if (const auto it = json.find("toneMapper"); it != json.end() && it->is_string())
-      config.toneMapper = ParseToneMapper(it->get<std::string>(), config.toneMapper);
     const auto Flag = [&](const char *name, bool &value) {
       if (const auto it = json.find(name); it != json.end() && it->is_boolean())
         value = it->get<bool>();
@@ -59,7 +41,7 @@ auto EngineConfig::Load() -> EngineConfig {
     Flag("depthOfField", config.depthOfField);
     Flag("showFrameRate", config.showFrameRate);
     Flag("showTimings", config.showTimings);
-    // By name, like the tone mapper, so that a level added between two others reads back as itself.
+    // By name, so that a level added between two others reads back as itself.
     if (const auto it = json.find("lighting"); it != json.end() && it->is_string()) {
       const auto name = it->get<std::string>();
       config.lighting = name == "low" ? LightingQuality::Low : name == "medium" ? LightingQuality::Medium
@@ -90,7 +72,6 @@ auto EngineConfig::Load() -> EngineConfig {
 auto EngineConfig::Save() const -> bool {
   const auto path = GetPath();
   nlohmann::json json;
-  json["toneMapper"] = EnumTraits<ToneMapper>::GetNames()[static_cast<size_t>(toneMapper)];
   json["fullscreen"] = fullscreen;
   json["vsync"] = vsync;
   json["antiAliasing"] = SampleCount(antiAliasing);

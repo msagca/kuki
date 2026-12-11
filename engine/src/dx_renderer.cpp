@@ -1991,7 +1991,6 @@ auto DXRenderer::ApplyComposite(std::span<std::string> inputs, std::span<std::st
   DXStylizeConstants constants{};
   constants.time = stylizeTime;
   constants.exposure = exposure;
-  constants.toneMapper = static_cast<uint32_t>(toneMapper);
   constants.raw = lightingDebugView != LightingDebugView::None ? 1u : 0u;
   if (style) {
     constants.saturation = std::max(style->saturation, .0f);

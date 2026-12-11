@@ -25,7 +25,6 @@
 #include <screenshot_content.hpp>
 #include <system.hpp>
 #include <target_description.hpp>
-#include <tone_mapper.hpp>
 #include <vector>
 namespace kuki {
 /// @brief Edge length of the directional shadow map, in texels.
@@ -83,11 +82,6 @@ public:
   auto SetPassEnabled(const RenderPass, const bool) -> void;
   /// @brief What the active backend's resource pools are holding. Empty where it has none.
   auto GetPoolUsage() const -> PoolUsage;
-  /// @brief Curve the composite pass fits the scene's radiance onto the display with.
-  ///
-  /// The exposure feeding that curve is not here: it belongs to the active camera, which the
-  /// renderer reads every frame. See `Camera::exposure`.
-  auto GetToneMapper() const -> ToneMapper;
   /// @brief A sample count that replaces whatever the scene's `AntiAliasing` asks for, or none to
   /// leave it to the scene.
   ///
@@ -105,7 +99,6 @@ public:
   auto SetFogQuality(const FogQuality) -> void;
   auto SetFogLamps(const bool) -> void;
   auto SetAntiAliasingOverride(const std::optional<AntiAliasingMode>) -> void;
-  auto SetToneMapper(const ToneMapper) -> void;
   /// @brief Bytes of texture staging the active backend keeps in flight before it waits.
   ///
   /// Zero on a backend that does not stage uploads itself -- one whose driver takes pixels and does
