@@ -63,6 +63,81 @@ const std::unordered_map<std::type_index, AssetType> AssetManager::typeIndexToAs
   {typeid(AnimatorController), AssetType::Controller}};
 AssetManager::AssetManager(Application &app)
   : Manager(app) {}
+AssetManager::~AssetManager() {
+  for (auto &worker : loadWorkers)
+    worker.request_stop();
+  loadReady.notify_all();
+  // Joined by `jthread` as the vector goes, before the queue they read does.
+  loadWorkers.clear();
+}
+auto AssetManager::Enqueue(LoadJob job) -> void {
+  {
+    const std::scoped_lock lock(loadMutex);
+    loadJobs.push_back(std::move(job));
+  }
+  // Made on the first load that wants one rather than with the manager, since most applications
+  // load everything before their first frame and never start a thread for it.
+  if (loadWorkers.empty())
+    for (auto i = 0; i < LOAD_WORKERS; ++i)
+      loadWorkers.emplace_back([this](const std::stop_token stop) { RunWorker(stop); });
+  loadReady.notify_one();
+}
+auto AssetManager::RunWorker(const std::stop_token stop) -> void {
+  while (true) {
+    LoadJob job;
+    {
+      std::unique_lock lock(loadMutex);
+      loadReady.wait(lock, stop, [this] { return !loadJobs.empty(); });
+      if (stop.stop_requested())
+        return;
+      job = std::move(loadJobs.front());
+      loadJobs.pop_front();
+    }
+    // A read touches only the asset it makes; what joins it to the manager is the frame's, in
+    // `Update`.
+    auto asset = job.load(job.id, job.path);
+    const std::scoped_lock lock(loadMutex);
+    loadResults.push_back({.id = job.id, .name = std::move(job.name), .asset = std::move(asset)});
+  }
+}
+auto AssetManager::AddLoaded(std::unique_ptr<Asset> asset, const std::string &name) -> bool {
+  if (auto *model = asset ? asset->As<ModelAsset>() : nullptr)
+    AddModelTextures(*model, name);
+  return Add(std::move(asset));
+}
+auto AssetManager::GetState(const AssetID id) const -> AssetState {
+  if (idToAsset.contains(id))
+    return AssetState::Ready;
+  if (loading.contains(id))
+    return AssetState::Loading;
+  return failed.contains(id) ? AssetState::Failed : AssetState::Absent;
+}
+auto AssetManager::Update(Scene &scene) -> void {
+  {
+    const std::scoped_lock lock(loadMutex);
+    std::swap(loadResults, arrived);
+  }
+  for (auto &result : arrived) {
+    loading.erase(result.id);
+    if (!AddLoaded(std::move(result.asset), result.name)) {
+      failed.insert(result.id);
+      spdlog::warn("[AssetManager] {} could not be loaded", result.name);
+    }
+  }
+  arrived.clear();
+  // What was placed while it loaded: its nodes now, or, for one that failed, only the placeholder
+  // taken away. A root deleted meanwhile is left as it is.
+  std::erase_if(pending, [&](const PendingPlacement &placement) {
+    if (loading.contains(placement.asset))
+      return false;
+    auto &entities = scene.Entities();
+    if (entities.IsEntity(placement.placeholder))
+      entities.Delete(placement.placeholder);
+    if (const auto *model = Get<ModelAsset>(placement.asset); model && !model->nodes.empty() && entities.IsEntity(placement.root))
+      PlaceModel(scene, placement.root, placement.asset, *model, placement.mask, false);
+    return true;
+  });
+}
 auto AssetManager::Add(std::unique_ptr<Asset> asset) -> bool {
   if (!asset || !asset->id)
     return false;
@@ -91,7 +166,8 @@ auto AssetManager::Instantiate(const AssetID assetId, Scene &scene, const Compon
     return scene.Entities().Create(MeshObject::Mask(), pool);
   }
   const auto *modelAsset = Get<ModelAsset>(assetId);
-  if (!modelAsset || modelAsset->nodes.empty())
+  const auto stillLoading = loading.contains(assetId);
+  if (!stillLoading && (!modelAsset || modelAsset->nodes.empty()))
     return EntityID::Invalid;
   if (!root[ComponentIdOf<Transform>]) {
     spdlog::error("[AssetManager] A model is placed by its root, and the root asked for has no transform to place it with");
@@ -100,10 +176,28 @@ auto AssetManager::Instantiate(const AssetID assetId, Scene &scene, const Compon
   const auto entityId = scene.Entities().Create(root);
   if (!entityId)
     return EntityID::Invalid;
+  if (stillLoading) {
+    // The placeholder: a mesh in a pool keyed by the model, which holds no `MeshAsset` under its id,
+    // so the renderer draws the built-in cube there. An empty pool is never culled.
+    const PoolKey placeholderPool{.mesh = assetId};
+    if (!scene.Entities().HasPool(MeshObject::Mask(), placeholderPool))
+      scene.Entities().CreatePool(MeshObject::Mask(), placeholderPool);
+    const auto placeholder = scene.Entities().Create(MeshObject::Mask(), placeholderPool);
+    if (placeholder)
+      scene.Entities().AddChild(entityId, placeholder);
+    pending.push_back({.root = entityId, .placeholder = placeholder, .asset = assetId, .mask = root});
+    return entityId;
+  }
+  PlaceModel(scene, entityId, assetId, *modelAsset, root, true);
+  return entityId;
+}
+auto AssetManager::PlaceModel(Scene &scene, const EntityID entityId, const AssetID assetId, const ModelAsset &model, const ComponentMask &root, const bool placeRoot) -> void {
+  const auto *modelAsset = &model;
   std::vector<EntityID> nodeEntities(modelAsset->nodes.size(), EntityID::Invalid);
   nodeEntities[0] = entityId;
   const auto &top = modelAsset->nodes[0];
-  SetNodeTransform(*scene.Entities().GetComponent<Transform>(entityId), top.transform);
+  if (placeRoot)
+    SetNodeTransform(*scene.Entities().GetComponent<Transform>(entityId), top.transform);
   const auto IsMesh = [&](const int meshIndex) {
     return meshIndex >= 0 && meshIndex < modelAsset->meshes.size();
   };
@@ -123,7 +217,8 @@ auto AssetManager::Instantiate(const AssetID assetId, Scene &scene, const Compon
     if (const auto childId = PlaceNode(scene, assetId, *modelAsset, childIndex, nodeEntities); childId)
       scene.Entities().AddChild(entityId, childId);
   ResolveModelInstance(scene, entityId, *modelAsset, assetId, std::move(nodeEntities));
-  return entityId;
+  if (!placeRoot)
+    scene.Entities().MarkTransformDirty(entityId);
 }
 auto AssetManager::ResolveModelInstance(Scene &scene, const EntityID root, const ModelAsset &modelAsset, const AssetID modelAssetId, std::vector<EntityID> nodeEntities) -> void {
   // By the node each entity was made for, not by name: two nodes of a file can share a name, and an

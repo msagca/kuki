@@ -130,6 +130,12 @@ public:
   /// name: `GetAsset("model/pawn.glb")` finds it. See `AssetManager::Load`.
   template <IsAsset T>
   auto LoadAsset(const std::filesystem::path &) -> AssetID;
+  /// @brief Loads a file as `LoadAsset` does, on a worker, so that no frame waits for a large one:
+  /// poll `GetAssetState` for it. A model placed before it arrives is drawn as a placeholder until
+  /// it does. See `AssetManager::LoadInBackground`.
+  template <IsAsset T>
+  auto LoadAssetInBackground(const std::filesystem::path &) -> AssetID;
+  auto GetAssetState(const AssetID) const -> AssetState;
   auto GetAsset(this auto &self, const AssetID) -> ConstCorrectPointer<decltype(self), Asset>;
   auto GetAsset(this auto &self, const std::string &) -> ConstCorrectPointer<decltype(self), Asset>;
   template <IsAsset T>
@@ -375,5 +381,9 @@ auto Application::GetEntityComponent(this auto &self, const EntityID id) -> decl
 template <IsAsset T>
 auto Application::LoadAsset(const std::filesystem::path &path) -> AssetID {
   return assetManager.Load<T>(path);
+}
+template <IsAsset T>
+auto Application::LoadAssetInBackground(const std::filesystem::path &path) -> AssetID {
+  return assetManager.LoadInBackground<T>(path);
 }
 } // namespace kuki

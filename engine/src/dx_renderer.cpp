@@ -513,13 +513,7 @@ auto DXRenderer::EnsureDepthBuffer(DXRenderTarget &target) -> bool {
   device->CreateDepthStencilView(target.depthResource.Get(), &dsvDesc, context->GetDSVHeap().GetCPUHandle(target.depthDsvIndex));
   return true;
 }
-auto DXRenderer::UploadMeshData(const Mesh &source, const std::string &name) -> DXMesh {
-  DXMesh mesh;
-  auto context = GetContext();
-  if (!context || source.vertices.empty())
-    return mesh;
-  auto *device = context->GetDevice();
-  auto *commandList = context->GetCommandList();
+auto DXRenderer::BeginBufferUpload(const void *data, const size_t bytes, const char *what) -> DXBufferUpload {
   // Written into an upload buffer, then copied once into a default heap, where the GPU keeps it.
   //
   // An upload heap is the CPU's memory, which the GPU reads across PCIe. Meshes used to stay there,
@@ -533,56 +527,93 @@ auto DXRenderer::UploadMeshData(const Mesh &source, const std::string &name) -> 
   // Left in the upload heap where no command list is open to copy it with, which draws as meshes
   // always did, only slower. A mesh rebuilt since its upload (`MeshAsset::revision`) pays the copy
   // again, which is still one copy against a read across the bus per pass per frame.
-  const auto Upload = [&](const void *data, const UINT bytes, const char *what) -> ComPtr<ID3D12Resource> {
-    const auto uploadHeap = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_UPLOAD);
-    const auto desc = CD3DX12_RESOURCE_DESC::Buffer(bytes);
-    ComPtr<ID3D12Resource> staging;
-    if (DXFailed(device->CreateCommittedResource(&uploadHeap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&staging)), what))
-      return nullptr;
-    void *mapped{};
-    const CD3DX12_RANGE readRange(0, 0);
-    if (DXFailed(staging->Map(0, &readRange, &mapped), what))
-      return nullptr;
-    memcpy(mapped, data, bytes);
-    staging->Unmap(0, nullptr);
-    if (!commandList)
-      return staging;
-    const auto defaultHeap = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_DEFAULT);
-    ComPtr<ID3D12Resource> resident;
-    if (DXFailed(device->CreateCommittedResource(&defaultHeap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&resident)), what))
-      return staging;
-    commandList->CopyBufferRegion(resident.Get(), 0, staging.Get(), 0, bytes);
-    // Every state a mesh is read in, at once, so nothing has to move it between passes: the input
-    // assembler's, and the shaders' for the probe trace, which reads the vertices through a view of
-    // its own and builds its ray-tracing structures from them -- a build reads its geometry in
-    // `NON_PIXEL_SHADER_RESOURCE`.
-    constexpr auto READ = D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER | D3D12_RESOURCE_STATE_INDEX_BUFFER | D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE;
-    const auto toRead = CD3DX12_RESOURCE_BARRIER::Transition(resident.Get(), D3D12_RESOURCE_STATE_COPY_DEST, READ);
-    commandList->ResourceBarrier(1, &toRead);
-    RetireStaging(std::move(staging), bytes);
-    return resident;
-  };
-  const auto &vertices = source.vertices;
-  const auto vertexBytes = static_cast<UINT>(vertices.size() * sizeof(Vertex));
-  mesh.vertexBuffer = Upload(vertices.data(), vertexBytes, "CreateCommittedResource for vertex buffer");
-  if (!mesh.vertexBuffer)
-    return mesh;
-  mesh.vertexCount = static_cast<uint32_t>(vertices.size());
-  mesh.vertexBufferView.BufferLocation = mesh.vertexBuffer->GetGPUVirtualAddress();
-  mesh.vertexBufferView.SizeInBytes = vertexBytes;
-  mesh.vertexBufferView.StrideInBytes = sizeof(Vertex);
-  const auto &indices = source.indices;
-  if (!indices.empty()) {
-    const auto indexBytes = static_cast<UINT>(indices.size() * sizeof(unsigned int));
-    mesh.indexBuffer = Upload(indices.data(), indexBytes, "CreateCommittedResource for index buffer");
-    if (mesh.indexBuffer) {
-      mesh.indexCount = static_cast<uint32_t>(indices.size());
-      mesh.indexBufferView.BufferLocation = mesh.indexBuffer->GetGPUVirtualAddress();
-      mesh.indexBufferView.SizeInBytes = indexBytes;
-      mesh.indexBufferView.Format = DXGI_FORMAT_R32_UINT;
-    }
+  DXBufferUpload upload{.source = static_cast<const unsigned char *>(data), .bytes = bytes};
+  auto *context = GetContext();
+  auto *device = context ? context->GetDevice() : nullptr;
+  if (!device || bytes == 0)
+    return upload;
+  const auto desc = CD3DX12_RESOURCE_DESC::Buffer(bytes);
+  const auto uploadHeap = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_UPLOAD);
+  if (DXFailed(device->CreateCommittedResource(&uploadHeap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&upload.staging)), what))
+    return upload;
+  void *mapped{};
+  const CD3DX12_RANGE readRange(0, 0);
+  if (DXFailed(upload.staging->Map(0, &readRange, &mapped), what)) {
+    upload.staging.Reset();
+    return upload;
   }
-  spdlog::info("[DXRenderer] Uploaded mesh: {} ({} vertices)", name, mesh.vertexCount);
+  upload.mapped = static_cast<unsigned char *>(mapped);
+  const auto defaultHeap = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_DEFAULT);
+  if (DXFailed(device->CreateCommittedResource(&defaultHeap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&upload.resident)), what))
+    upload.resident.Reset();
+  return upload;
+}
+auto DXRenderer::WriteBufferUpload(DXBufferUpload &upload, size_t &budget) -> bool {
+  if (!upload.staging)
+    return true;
+  const auto slice = std::min(budget, upload.bytes - upload.written);
+  memcpy(upload.mapped + upload.written, upload.source + upload.written, slice);
+  upload.written += slice;
+  budget -= slice;
+  if (upload.written < upload.bytes)
+    return false;
+  upload.staging->Unmap(0, nullptr);
+  upload.mapped = nullptr;
+  auto *context = GetContext();
+  auto *commandList = context ? context->GetCommandList() : nullptr;
+  if (!commandList || !upload.resident) {
+    upload.finished = std::move(upload.staging);
+    return true;
+  }
+  commandList->CopyBufferRegion(upload.resident.Get(), 0, upload.staging.Get(), 0, upload.bytes);
+  // Every state a mesh is read in, at once, so nothing has to move it between passes: the input
+  // assembler's, and the shaders' for the probe trace, which reads the vertices through a view of
+  // its own and builds its ray-tracing structures from them -- a build reads its geometry in
+  // `NON_PIXEL_SHADER_RESOURCE`.
+  constexpr auto READ = D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER | D3D12_RESOURCE_STATE_INDEX_BUFFER | D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE;
+  const auto toRead = CD3DX12_RESOURCE_BARRIER::Transition(upload.resident.Get(), D3D12_RESOURCE_STATE_COPY_DEST, READ);
+  commandList->ResourceBarrier(1, &toRead);
+  RetireStaging(std::move(upload.staging), upload.bytes);
+  upload.finished = std::move(upload.resident);
+  return true;
+}
+auto DXRenderer::BeginMeshUpload(const Mesh &source, const std::string &name) -> DXMeshUpload {
+  DXMeshUpload upload{.name = name};
+  if (source.vertices.empty())
+    return upload;
+  upload.vertexCount = static_cast<uint32_t>(source.vertices.size());
+  upload.vertices = BeginBufferUpload(source.vertices.data(), source.vertices.size() * sizeof(Vertex), "CreateCommittedResource for vertex buffer");
+  if (!source.indices.empty()) {
+    upload.indexCount = static_cast<uint32_t>(source.indices.size());
+    upload.indices = BeginBufferUpload(source.indices.data(), source.indices.size() * sizeof(unsigned int), "CreateCommittedResource for index buffer");
+  }
+  return upload;
+}
+auto DXRenderer::ContinueMeshUpload(DXMeshUpload &upload, DXMesh &mesh, size_t &budget) -> bool {
+  if (!WriteBufferUpload(upload.vertices, budget) || !WriteBufferUpload(upload.indices, budget))
+    return false;
+  mesh.vertexBuffer = std::move(upload.vertices.finished);
+  if (!mesh.vertexBuffer)
+    return true;
+  mesh.vertexCount = upload.vertexCount;
+  mesh.vertexBufferView.BufferLocation = mesh.vertexBuffer->GetGPUVirtualAddress();
+  mesh.vertexBufferView.SizeInBytes = static_cast<UINT>(upload.vertices.bytes);
+  mesh.vertexBufferView.StrideInBytes = sizeof(Vertex);
+  mesh.indexBuffer = std::move(upload.indices.finished);
+  if (mesh.indexBuffer) {
+    mesh.indexCount = upload.indexCount;
+    mesh.indexBufferView.BufferLocation = mesh.indexBuffer->GetGPUVirtualAddress();
+    mesh.indexBufferView.SizeInBytes = static_cast<UINT>(upload.indices.bytes);
+    mesh.indexBufferView.Format = DXGI_FORMAT_R32_UINT;
+  }
+  spdlog::info("[DXRenderer] Uploaded mesh: {} ({} vertices)", upload.name, mesh.vertexCount);
+  return true;
+}
+auto DXRenderer::UploadMeshData(const Mesh &source, const std::string &name) -> DXMesh {
+  DXMesh mesh;
+  auto upload = BeginMeshUpload(source, name);
+  auto whole = std::numeric_limits<size_t>::max();
+  ContinueMeshUpload(upload, mesh, whole);
   return mesh;
 }
 auto DXRenderer::EnsureMesh(const AssetID assetId) -> DXMesh * {
@@ -609,15 +640,34 @@ auto DXRenderer::EnsureMesh(const AssetID assetId) -> DXMesh * {
 }
 auto DXRenderer::EnsureModelMesh(const AssetID modelAssetId, const size_t meshIndex) -> DXMesh * {
   auto &meshes = modelToMeshes[modelAssetId];
-  if (auto it = meshes.find(meshIndex); it != meshes.end())
-    return it->second ? &it->second : nullptr;
+  if (auto it = meshes.find(meshIndex); it != meshes.end()) {
+    auto &mesh = it->second;
+    const auto upload = meshUploads.find(&mesh);
+    if (upload == meshUploads.end())
+      return mesh ? &mesh : nullptr;
+    if (!ContinueMeshUpload(upload->second, mesh, uploadBytesLeft))
+      return nullptr;
+    meshUploads.erase(upload);
+    return mesh ? &mesh : nullptr;
+  }
   auto modelAsset = app.GetAsset<ModelAsset>(modelAssetId);
   if (!modelAsset || meshIndex >= modelAsset->meshes.size())
     return nullptr;
   auto &mesh = meshes[meshIndex];
-  mesh = UploadMeshData(modelAsset->meshes[meshIndex].mesh, modelAsset->meshes[meshIndex].name);
-  mesh.skinned = !modelAsset->meshes[meshIndex].bones.empty();
-  return mesh ? &mesh : nullptr;
+  const auto &source = modelAsset->meshes[meshIndex];
+  mesh.skinned = !source.bones.empty();
+  auto upload = BeginMeshUpload(source.mesh, source.name);
+  if (ContinueMeshUpload(upload, mesh, uploadBytesLeft))
+    return mesh ? &mesh : nullptr;
+  meshUploads.emplace(&mesh, std::move(upload));
+  return nullptr;
+}
+auto DXRenderer::IsModelMeshUploading(const AssetID modelAssetId, const size_t meshIndex) -> bool {
+  const auto model = modelToMeshes.find(modelAssetId);
+  if (model == modelToMeshes.end())
+    return false;
+  const auto mesh = model->second.find(meshIndex);
+  return mesh != model->second.end() && meshUploads.contains(&mesh->second);
 }
 auto DXRenderer::UploadTextureData(const Texture &source, const std::string &name) -> DXTexture {
   DXTexture texture;
@@ -2661,8 +2711,13 @@ auto DXRenderer::ResolvePools(Scene &scene) -> void {
         if (auto fallback = app.GetAsset("Cube"); fallback)
           resident = fallback->id;
       draw.mesh = EnsureMesh(resident);
-    } else if (Internal(app).Assets().IsLoaded(pool.mesh))
+    } else if (Internal(app).Assets().IsLoaded(pool.mesh)) {
       draw.mesh = EnsureModelMesh(pool.mesh, pool.meshIndex);
+      // Still being written in, a slice a frame: the placeholder stands in, as for a mesh loading.
+      if (!draw.mesh && IsModelMeshUploading(pool.mesh, pool.meshIndex))
+        if (auto fallback = app.GetAsset("Cube"); fallback)
+          draw.mesh = EnsureMesh(fallback->id);
+    }
     if (!draw.mesh || !*draw.mesh)
       return;
     draw.skinned = draw.mesh->skinned;
@@ -4141,6 +4196,7 @@ auto DXRenderer::Clear() -> void {
   spotShadowCount = 0;
   assetToMesh.clear();
   assetToTexture.clear();
+  meshUploads.clear();
   modelToMeshes.clear();
 }
 auto DXRenderer::LoadAsset(const AssetID) -> void {}
@@ -4165,6 +4221,7 @@ auto DXRenderer::LoadScene(Scene &scene) -> void {
   if (const auto camera = scene.GetActiveCamera(); camera)
     exposure = camera->exposure;
   ReadPick();
+  uploadBytesLeft = MESH_UPLOAD_BYTES_PER_FRAME;
   // Once a frame, here, because every pass that moves a surface by the wind has to see one clock.
   windTime += std::clamp(app.DeltaTime(), .0f, .25f);
   EnsureSceneResources(scene);
