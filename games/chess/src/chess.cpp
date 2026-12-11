@@ -24,12 +24,6 @@
 using namespace kuki;
 namespace chess {
 namespace {
-/// @brief Materials the game draws with, staged next to the binary as `.mat` files.
-///
-/// Files rather than values built in code, because `AssetManager` owns asset identity and the
-/// only public route into it is a load from a path. A handful of small JSON files is a fair price
-/// for not reaching around the manager.
-constexpr const char *MATERIALS[]{"piece_white", "piece_black", "piece_check", "piece_checkmate", "piece_draw", "piece_white_ghost", "piece_black_ghost"};
 /// @brief Models the game draws with, one mesh apiece, exported from `src/model/chess.blend` at build
 /// time to `.glb` files beside the binary. See `kuki_add_blender_models`.
 ///
@@ -37,9 +31,8 @@ constexpr const char *MATERIALS[]{"piece_white", "piece_black", "piece_check", "
 /// its origin -- so each is drawn at unit scale and placed by where its base goes.
 ///
 /// Each mesh is registered under its file's name, and a name lookup does not care what kind of
-/// asset it finds -- so no material may share one. The clock's materials were once named after the
-/// meshes they paint, and every part of the clock resolved to its material and was drawn as the
-/// renderer's fallback cube. They are `clock_case_<theme>` and so on now; see `ClockMaterial`.
+/// asset it finds -- so no material may share one: the clock's are `clock_case_<theme>` and so on
+/// (`ClockMaterial`).
 constexpr const char *MODELS[]{"pawn", "knight", "bishop", "rook", "queen", "king", "board", "clock_body", "clock_screen", "clock_rocker"};
 } // namespace
 // Lowest latency, because a frame of chess is cheap enough on the CPU and GPU together to fit one
@@ -50,8 +43,6 @@ auto Chess::Start() -> void {
   SetupChess(*this);
 }
 auto SetupChess(Application &app) -> void {
-  for (const auto *name : MATERIALS)
-    app.LoadAsset<MaterialAsset>(ResolvePath(std::string("material/") + name + ".mat"), name);
   // A model loads as a tree of nodes, which is the shape for instantiating a whole file into a
   // scene. The game wants something else: a mesh it can name on an entity it already has, and swap
   // when a square changes hands. So each file's one mesh is lifted out and registered on its own

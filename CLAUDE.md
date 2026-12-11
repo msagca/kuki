@@ -317,9 +317,8 @@ Procedural generation is windowless and deterministic, so a map is shared by its
 `MeshBuilder` (`engine/CLAUDE.md`).
 
 Assets are keyed by `AssetID` (a 128-bit UUID); one with no file goes in through
-`Application::AddAsset` with a `MakeBuiltInAssetID`, a name hashed into an id. A material can also
-be a `.mat` JSON file loaded by name from beside the executable (chess's, staged with `ASSETS`). A
-scene is never saved: the game's setup and systems build it every time.
+`Application::AddAsset` with a `MakeBuiltInAssetID`, a name hashed into an id; a material is
+always made in code (`MaterialAsset`) or comes in a model. A scene is never saved: the game's setup and systems build it every time.
 
 `EngineConfig` (`kuki.config.json`) is shared by every game: the graphics settings. `Preferences` are per application, rebound keys included, loaded before `Start` and
 written after shutdown. Both, and the pipeline cache, go under `GetUserDataPath()`:

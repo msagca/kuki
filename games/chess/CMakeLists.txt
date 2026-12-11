@@ -4,14 +4,9 @@ file(
   CONFIGURE_DEPENDS
   "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp"
 )
-# The board's rank and file labels are baked from the font at startup; the materials are loaded
-# by name from `material/` beside the executable. The engine and nothing else is linked.
-kuki_add_game(
-  ${PROJECT_NAME}
-  SOURCES ${CPP_SOURCES}
-  ASSETS "${CMAKE_CURRENT_SOURCE_DIR}/src/material"
-  FONTS
-)
+# The board's rank and file labels are baked from the font at startup, and its materials are made
+# in code. The engine and nothing else is linked.
+kuki_add_game(${PROJECT_NAME} SOURCES ${CPP_SOURCES} FONTS)
 # The rules, which need no window: what is legal, and which move a short one names. See
 # `kuki_add_game_tests`.
 file(

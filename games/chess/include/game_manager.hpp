@@ -332,11 +332,9 @@ private:
   auto RefreshSquares() -> void;
   /// @brief Bakes a font and lays the files and ranks around two edges of the board.
   ///
-  /// Everything the labels need is built here rather than staged as assets, because none of it can
-  /// be: a `.mat` file cannot name a texture, and the texture in question does not exist until the
-  /// font has been baked. The atlas, the material that samples it and the mesh of glyph quads are
-  /// therefore made in code and handed to the asset manager under names, which is what
-  /// `Application::AddAsset` is for.
+  /// The atlas, the material that samples it and the mesh of glyph quads are made in code, as every
+  /// material and mesh of the game is, and handed to the asset manager under names with
+  /// `Application::AddAsset`: the texture does not exist until the font has been baked.
   ///
   /// One mesh and one entity for all sixteen labels. They never move -- a label is a property of
   /// the board rather than of the position -- so there is nothing to be gained by keeping them
@@ -419,13 +417,14 @@ private:
   auto UpdateClocks(kuki::Application &) -> void;
   /// @brief Lays the board's frame under the squares. Created once; recoloured by `ApplyTheme`.
   auto CreateFrame() -> void;
-  /// @brief Registers every theme's square and frame materials, so switching is a renaming.
+  /// @brief Registers the pieces' materials and every theme's square and frame materials, so
+  /// switching is a renaming.
   ///
-  /// Made in code rather than staged as `.mat` files because each theme needs seven of them and
-  /// six are worked out from the other two: a square showing a move or a capture is its own shade
-  /// mixed toward green or red, so stating a theme is stating its two shades and its frame. The
-  /// clock is made of the same three colours, so its materials are made here too.
-  auto CreateThemeMaterials() -> void;
+  /// Each theme needs seven and six are worked out from the other two: a square showing a move or a
+  /// capture is its own shade mixed toward green or red, so stating a theme is stating its two
+  /// shades and its frame. The clock is made of the same three colours, so its materials are made
+  /// here too.
+  auto CreateMaterials() -> void;
   /// @brief Puts the chosen theme on the squares, the frame and the clock. The game carries on.
   auto ApplyTheme() -> void;
   /// @brief Lists the board's look, the time control and a new game in the settings menu.

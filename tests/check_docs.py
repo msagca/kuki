@@ -38,12 +38,12 @@ import sys
 from pathlib import Path, PurePosixPath
 
 REPO = Path(__file__).resolve().parents[1]
-SOURCE_SUFFIXES = {".hpp", ".cpp", ".h", ".hlsl", ".py", ".cmake", ".json", ".yml", ".yaml", ".in", ".mat", ".txt"}
+SOURCE_SUFFIXES = {".hpp", ".cpp", ".h", ".hlsl", ".py", ".cmake", ".json", ".yml", ".yaml", ".in", ".txt"}
 # Configuration with no suffix to go by, whose keys the conventions name (`ColumnLimit`).
 SOURCE_NAMES = {"CMakeLists.txt", ".clang-format", ".clang-tidy", ".gitattributes", ".gitmodules"}
 # Spans that are a command of another program, whose words are that program's and not the repo's.
 COMMANDS = ("git ", "gh ", "cmake ", "ctest ", "python ", "dxc ")
-PATH_SUFFIX = re.compile(r"\.(hpp|cpp|h|hlsl|py|md|json|yml|yaml|txt|cmake|blend|mat|glb|png|ttf)$")
+PATH_SUFFIX = re.compile(r"\.(hpp|cpp|h|hlsl|py|md|json|yml|yaml|txt|cmake|blend|glb|png|ttf)$")
 IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 SPAN = re.compile(r"`([^`\n]+)`")
 # Bases a path with a slash is resolved from, besides the document's own directory.
@@ -94,7 +94,7 @@ def path_exists(span: str, document: PurePosixPath, files: set[str], directories
     if span.startswith(BUILD_OUTPUT):
         return True
     if span.startswith(".") and "/" not in span:
-        return True  # an extension on its own, such as `.mat`
+        return True  # an extension on its own, such as `.glb`
     pattern = "<" in path or "*" in path
     if "/" not in path:
         if pattern:

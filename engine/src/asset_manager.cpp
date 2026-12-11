@@ -17,7 +17,6 @@
 #include <bounding_box.hpp>
 #include <cmath>
 #include <filesystem>
-#include <fstream>
 #include <glm/ext/matrix_float4x4.hpp>
 #include <glm/ext/vector_float2.hpp>
 #include <glm/ext/vector_float3.hpp>
@@ -33,7 +32,6 @@
 #include <mesh_asset.hpp>
 #include <model_asset.hpp>
 #include <model_import.hpp>
-#include <nlohmann/json.hpp>
 #include <scene.hpp>
 #include <skeleton.hpp>
 #include <spdlog/spdlog.h>
@@ -257,52 +255,5 @@ auto AssetManager::Load<ModelAsset>(const AssetID id, const std::filesystem::pat
   ResolveNodeReferences(*model.get());
   spdlog::info("[AssetManager] Loaded model: {}", pathNormStr);
   return model;
-}
-template <>
-auto AssetManager::Load<MaterialAsset>(const AssetID id, const std::filesystem::path &path) -> std::unique_ptr<Asset> {
-  const auto pathNormStr = path.lexically_normal().string();
-  auto material = std::make_unique<MaterialAsset>(id);
-  material->type = MaterialType::Lit;
-  std::ifstream fs(path);
-  if (!fs) {
-    spdlog::error("[AssetManager] Failed to open material file: {}", pathNormStr);
-    return material;
-  }
-  nlohmann::json description;
-  try {
-    fs >> description;
-  } catch (const nlohmann::json::parse_error &e) {
-    spdlog::error("[AssetManager] Failed to parse material file: {} ({})", pathNormStr, e.what());
-    return material;
-  }
-  const auto ReadColor = [&description](const char *name, glm::vec4 &target) {
-    if (!description.contains(name))
-      return;
-    const auto &value = description.at(name);
-    if (!value.is_array())
-      return;
-    for (size_t i = 0; i < value.size() && i < 4; ++i)
-      target[static_cast<glm::length_t>(i)] = value[i].get<float>();
-  };
-  ReadColor("albedo", material->fallback.albedo);
-  ReadColor("emissive", material->fallback.emissive);
-  const auto alphaMode = description.value("alphaMode", std::string{});
-  if (alphaMode == "mask")
-    material->fallback.alphaMode = AlphaMode::Mask;
-  else if (alphaMode == "blend")
-    material->fallback.alphaMode = AlphaMode::Blend;
-  else if (alphaMode.empty() && material->fallback.albedo.w < 1.f)
-    material->fallback.alphaMode = AlphaMode::Blend;
-  material->fallback.alphaCutoff = description.value("alphaCutoff", material->fallback.alphaCutoff);
-  material->fallback.metalness = description.value("metalness", material->fallback.metalness);
-  material->fallback.occlusion = description.value("occlusion", material->fallback.occlusion);
-  material->fallback.roughness = description.value("roughness", material->fallback.roughness);
-  material->fallback.toon = description.value("toon", material->fallback.toon);
-  material->fallback.sway = description.value("sway", material->fallback.sway);
-  material->fallback.waves = description.value("waves", material->fallback.waves);
-  if (description.value("unlit", false))
-    material->type = MaterialType::Unlit;
-  spdlog::info("[AssetManager] Loaded material: {}", pathNormStr);
-  return material;
 }
 } // namespace kuki
