@@ -112,7 +112,7 @@ enum class StressPhase : uint8_t {
 ///
 /// List it before `RenderingSystem`, and after `AnimationSystem` for its figures to move. Every
 /// application that lists it is given its flags, and its assets: four meshes, eight materials and
-/// the figure, under `MakeBuiltInAssetID("stress/...")` ids so a saved scene with a load in it opens.
+/// the figure, each under the id of its name (`MakeAssetID`).
 class KUKI_ENGINE_API StressSystem final : public System {
 public:
   /// @brief Its share of the frame's CPU (`FRAME_BUDGET_MS`). Nothing while no load runs; a load's own cost is what it measures.

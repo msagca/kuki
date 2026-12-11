@@ -1,9 +1,9 @@
 #pragma once
+#include <cstdint>
 #include <functional>
 #include <kuki_engine_export.h>
 #include <string>
 #include <string_view>
-#include <uuid.hpp>
 namespace kuki {
 template <typename T>
 struct ID {
@@ -63,37 +63,47 @@ template <typename T>
 ID<T>::operator long long() const {
   return value;
 }
-using AssetID = UUID<UUID128>;
-using EntityID = ID<class Entity>;
-namespace detail {
-  /// @brief FNV-1a over a name, seeded so one string can produce both halves of a UUID.
-  inline constexpr auto Fnv1a64(const std::string_view text, uint64_t hash) -> uint64_t {
-    constexpr uint64_t PRIME = 1099511628211ULL;
-    for (const auto c : text) {
-      hash ^= static_cast<uint8_t>(c);
-      hash *= PRIME;
-    }
-    return hash;
+/// @brief An asset's one identity: the hash of its name.
+///
+/// A file's name is its path relative to the executable as it was loaded (`model/pawn.glb`), and an
+/// asset made in code is named by whoever made it (`MakeAssetID("Cube")`). Nothing else names an
+/// asset: there is no map from names to ids, since finding an asset by name is hashing the name, and
+/// an id is the same on every run and every machine, which a shared map or a replay can rely on.
+///
+/// Two names that hash alike are one id, and the asset manager refuses the second (`AssetManager::Add`).
+/// At 64 bits that wants billions of assets before it is likely.
+struct AssetID {
+  uint64_t value{};
+  constexpr AssetID() = default;
+  constexpr explicit AssetID(const uint64_t value)
+    : value(value) {}
+  static const AssetID Invalid;
+  constexpr auto operator==(const AssetID &) const -> bool = default;
+  constexpr explicit operator bool() const { return value != 0; }
+};
+inline constexpr AssetID AssetID::Invalid{};
+/// @brief The id of the asset named `name`: FNV-1a over its bytes, never the invalid nought.
+constexpr auto MakeAssetID(const std::string_view name) -> AssetID {
+  constexpr uint64_t BASIS = 14695981039346656037ULL;
+  constexpr uint64_t PRIME = 1099511628211ULL;
+  auto hash = BASIS;
+  for (const auto c : name) {
+    hash ^= static_cast<uint8_t>(c);
+    hash *= PRIME;
   }
-} // namespace detail
-/// @brief The id a built-in asset always has, derived from its name.
-///
-/// A built-in asset has no file to be identified by, so a generated id would differ every run and
-/// a scene saved yesterday would name ids that no longer exist. Deriving the id from the name makes
-/// it a property of the asset rather than of the session, so a saved reference resolves on its own
-/// and needs no search by name to rescue it.
-///
-/// Only assets a scene can reference need this. Shaders never reach a scene manifest, so they keep
-/// generated ids, and the vertex stage of a shader pair has no name to derive one from anyway.
-inline auto MakeBuiltInAssetID(const std::string_view name) -> AssetID {
-  constexpr uint64_t HIGH_BASIS = 14695981039346656037ULL;
-  constexpr uint64_t LOW_BASIS = 14695981039346656038ULL;
-  return AssetID(UUID128{detail::Fnv1a64(name, HIGH_BASIS), detail::Fnv1a64(name, LOW_BASIS)});
+  return AssetID(hash ? hash : 1);
 }
+using EntityID = ID<class Entity>;
 using GenCount = ID<class Generation>;
 using PassID = ID<class Pass>;
 } // namespace kuki
 namespace std {
+template <>
+struct hash<kuki::AssetID> {
+  auto operator()(const kuki::AssetID &id) const noexcept -> size_t {
+    return hash<uint64_t>{}(id.value);
+  }
+};
 template <>
 struct hash<kuki::EntityID> {
   auto operator()(const kuki::EntityID &id) const noexcept -> size_t {

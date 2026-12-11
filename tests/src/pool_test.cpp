@@ -12,7 +12,7 @@ auto Declare(EntityManager &manager) -> void {
     manager.Declare(spec);
 }
 auto PoolOf(const char *mesh, const char *material = "") -> PoolKey {
-  return {.mesh = MakeBuiltInAssetID(mesh), .material = *material ? MakeBuiltInAssetID(material) : AssetID{}};
+  return {.mesh = MakeAssetID(mesh), .material = *material ? MakeAssetID(material) : AssetID{}};
 }
 auto Pools(const EntityManager &manager) -> std::vector<const ArchetypeTable *> {
   std::vector<const ArchetypeTable *> pools;

@@ -11,6 +11,7 @@
 #include <depth_of_field.hpp>
 #include <dx_context.hpp>
 #include <dx_format.hpp>
+#include <format>
 #include <glm/gtc/constants.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/packing.hpp>
@@ -602,7 +603,7 @@ auto DXRenderer::EnsureMesh(const AssetID assetId) -> DXMesh * {
   }
   RetireUploadBuffer(std::move(mesh.vertexBuffer));
   RetireUploadBuffer(std::move(mesh.indexBuffer));
-  mesh = UploadMeshData(meshAsset->mesh, Internal(app).Assets().GetName(assetId));
+  mesh = UploadMeshData(meshAsset->mesh, std::format("{:016x}", assetId.value));
   mesh.revision = meshAsset->revision;
   return mesh ? &mesh : nullptr;
 }
@@ -737,7 +738,7 @@ auto DXRenderer::EnsureTexture(const AssetID assetId) -> DXTexture * {
   if (!textureAsset)
     return nullptr;
   auto &texture = assetToTexture[assetId];
-  texture = UploadTextureData(textureAsset->texture, Internal(app).Assets().GetName(assetId));
+  texture = UploadTextureData(textureAsset->texture, std::format("{:016x}", assetId.value));
   return texture ? &texture : nullptr;
 }
 auto DXRenderer::EnsureDummyTexture() -> DXTexture * {

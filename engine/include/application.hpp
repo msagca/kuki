@@ -117,20 +117,18 @@ public:
   /// @brief The size in pixels of what is presented to, which the overlay is laid out in. Zeroes
   /// before there is a surface. Not the window's size: on a scaled display the two differ.
   auto GetSurfaceSize() const -> std::pair<int, int>;
-  /// @brief Hands the asset manager something built rather than loaded, under a name.
+  /// @brief Hands the asset manager something built rather than loaded: a mesh laid out in code,
+  /// or a texture generated at run time.
   ///
-  /// The route in for an asset that has no file to be loaded from: a mesh laid out in code, or a
-  /// texture generated at run time. `LoadAsset` cannot serve those -- it is keyed by path, and
-  /// there is no path -- which previously left a game with no way to make one at all.
-  ///
-  /// Give the asset an id from `MakeBuiltInAssetID` rather than a generated one where a scene may
-  /// come to reference it, for the reason that function sets out: a generated id differs every run,
-  /// and a saved scene naming one resolves to nothing.
+  /// Made with the id of its name, `MakeAssetID("Box")`, which is what `GetAsset("Box")` and the
+  /// builder's `.Mesh("Box")` look for.
   ///
   /// @return Whether it was taken. An asset already known by that id is left alone and refused.
-  auto AddAsset(std::unique_ptr<Asset>, std::string = "") -> bool;
+  auto AddAsset(std::unique_ptr<Asset>) -> bool;
+  /// @brief Loads a file by its path relative to the executable (`model/pawn.glb`), which is its
+  /// name: `GetAsset("model/pawn.glb")` finds it. See `AssetManager::Load`.
   template <IsAsset T>
-  auto LoadAsset(const std::filesystem::path &, std::string = "", const AssetID = {}) -> AssetID;
+  auto LoadAsset(const std::filesystem::path &) -> AssetID;
   auto GetAsset(this auto &self, const AssetID) -> ConstCorrectPointer<decltype(self), Asset>;
   auto GetAsset(this auto &self, const std::string &) -> ConstCorrectPointer<decltype(self), Asset>;
   template <IsAsset T>
@@ -359,7 +357,7 @@ auto Application::GetEntityComponent(this auto &self, const EntityID id) -> decl
   return self.Entities()->template GetComponent<T...>(id);
 }
 template <IsAsset T>
-auto Application::LoadAsset(const std::filesystem::path &path, std::string name, const AssetID forcedId) -> AssetID {
-  return assetManager.Load<T>(path, std::move(name), forcedId);
+auto Application::LoadAsset(const std::filesystem::path &path) -> AssetID {
+  return assetManager.Load<T>(path);
 }
 } // namespace kuki

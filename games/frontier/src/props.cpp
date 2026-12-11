@@ -402,17 +402,17 @@ namespace {
   }
 } // namespace
 auto MaterialId(const std::string &name) -> AssetID {
-  return MakeBuiltInAssetID("frontier/material/" + name);
+  return MakeAssetID("frontier/material/" + name);
 }
 auto MeshId(const std::string &name) -> AssetID {
-  return MakeBuiltInAssetID("frontier/mesh/" + name);
+  return MakeAssetID("frontier/mesh/" + name);
 }
 auto AddMaterial(Application &app, const std::string &name, const Paint &paint) -> MaterialAsset * {
   auto *material = app.GetAsset<MaterialAsset>(MaterialId(name));
   if (!material) {
     auto created = std::make_unique<MaterialAsset>(MaterialId(name));
     material = created.get();
-    app.AddAsset(std::move(created), name + "_surface");
+    app.AddAsset(std::move(created));
   }
   material->type = paint.unlit ? MaterialType::Unlit : MaterialType::Lit;
   material->fallback.albedo = glm::vec4(paint.albedo, paint.alpha);
@@ -431,7 +431,7 @@ auto AddMesh(Application &app, const std::string &name, Mesh mesh) -> MeshAsset 
   if (!asset) {
     auto created = std::make_unique<MeshAsset>(id);
     asset = created.get();
-    app.AddAsset(std::move(created), name);
+    app.AddAsset(std::move(created));
   } else
     ++asset->revision;
   // An empty mesh has nothing to upload, and a backend asked to upload nothing complains every time.

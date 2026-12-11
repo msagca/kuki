@@ -61,35 +61,22 @@ const std::unordered_map<std::type_index, AssetType> AssetManager::typeIndexToAs
   {typeid(AnimatorController), AssetType::Controller}};
 AssetManager::AssetManager(Application &app)
   : Manager(app) {}
-auto AssetManager::Add(std::unique_ptr<Asset> asset, std::string name) -> bool {
+auto AssetManager::Add(std::unique_ptr<Asset> asset) -> bool {
   if (!asset || !asset->id)
     return false;
   const auto id = asset->id;
-  if (auto it = idToAsset.find(id); it != idToAsset.end())
+  if (idToAsset.contains(id)) {
+    spdlog::warn("[AssetManager] Already holds an asset under {:016x}: the same name given twice, or two names that hash alike. The second is left out", id.value);
     return false;
+  }
   typeIndexToAssetSet[asset->GetTypeIndex()].insert(id);
   idToAsset.emplace(id, std::move(asset));
-  spdlog::info("[AssetManager] Created: {}", name);
-  SetName(id, std::move(name));
   return true;
-}
-auto AssetManager::GetName(const AssetID id) const -> std::string {
-  if (auto it = idToName.find(id); it != idToName.end())
-    return it->second;
-  return "";
 }
 auto AssetManager::GetType(const AssetID id) const -> AssetType {
   if (auto it = idToAsset.find(id); it != idToAsset.end())
     return it->second->GetType();
-  for (const auto &[typeIndex, ids] : typeIndexToAssetSet)
-    if (ids.contains(id))
-      return Asset::GetType(typeIndex);
   return AssetType::Texture;
-}
-auto AssetManager::GetPath(const AssetID id) const -> std::filesystem::path {
-  if (auto it = idToPath.find(id); it != idToPath.end())
-    return it->second;
-  return {};
 }
 auto AssetManager::IsLoaded(const AssetID id) const -> bool {
   return idToAsset.contains(id);
@@ -144,7 +131,7 @@ auto AssetManager::ResolveModelInstance(Scene &scene, const EntityID root, const
   auto *rig = scene.ClaimRig(root);
   auto *animator = scene.Entities().GetComponent<Animator>(root);
   if (!rig || !animator) {
-    spdlog::warn("[AssetManager] {} has clips, but was placed as an entity with no skeleton and animator to play them with -- place it as an archetype with `Animated`", GetName(modelAssetId));
+    spdlog::warn("[AssetManager] Model {:016x} has clips, but was placed as an entity with no skeleton and animator to play them with -- place it as an archetype with `Animated`", modelAssetId.value);
     return;
   }
   rig->nodes = std::move(nodeEntities);
@@ -154,10 +141,8 @@ auto AssetManager::ResolveModelInstance(Scene &scene, const EntityID root, const
   animator->playing = true;
   animator->loop = true;
 }
-auto AssetManager::Instantiate(const std::string &name, Scene &scene, const ComponentMask &root) -> EntityID {
-  if (auto ids = nameToId.equal_range(name); ids.first != ids.second)
-    return Instantiate(ids.first->second, scene, root);
-  return EntityID::Invalid;
+auto AssetManager::Instantiate(const std::string_view name, Scene &scene, const ComponentMask &root) -> EntityID {
+  return Instantiate(MakeAssetID(name), scene, root);
 }
 auto AssetManager::ModelPool(Scene &scene, const AssetID assetId, const ModelAsset &modelAsset, const int meshIndex) -> PoolKey {
   // The model's mesh and the model's material for it. Its bounds are the mesh's own, worked out
@@ -200,18 +185,6 @@ auto AssetManager::PlaceNode(Scene &scene, const AssetID assetId, const ModelAss
     if (const auto childId = PlaceNode(scene, assetId, modelAsset, childIndex, nodeEntities); childId)
       scene.Entities().AddChild(entityId, childId);
   return entityId;
-}
-auto AssetManager::Load(std::unique_ptr<Asset> asset) -> void {
-  const auto typeIndex = asset->GetTypeIndex();
-  const auto id = asset->id;
-  typeIndexToAssetSet[typeIndex].insert(id);
-  idToAsset.insert_or_assign(id, std::move(asset));
-}
-auto AssetManager::SetName(const AssetID id, std::string name) -> void {
-  if (name.empty())
-    return;
-  idToName[id] = name;
-  nameToId.emplace(std::move(name), id);
 }
 auto AssetManager::ResolveNodeReferences(ModelAsset &model) -> void {
   std::unordered_map<std::string, unsigned int> nameToNodeIndex;

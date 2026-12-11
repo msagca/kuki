@@ -159,17 +159,18 @@ Content is made in code, on the player's machine. A mesh is put together with
 material serves every mesh:
 
 ```cpp
-auto material = std::make_unique<MaterialAsset>(MakeBuiltInAssetID("my_game/material/painted"));
+auto material = std::make_unique<MaterialAsset>(MakeAssetID("Painted"));
 material->type = MaterialType::Lit;
 material->fallback.albedo = glm::vec4(1.f);
 material->fallback.roughness = .8f;
-app.AddAsset(std::move(material), "Painted");
+app.AddAsset(std::move(material));
 MeshBuilder box;
 box.SetColor(glm::vec3{.85f, .35f, .2f}).Box({-.5f, .0f, -.5f}, {.5f, 1.f, .5f});
 ```
 
-An asset made in code has no file to be known by, so `MakeBuiltInAssetID` makes its id from a
-name.
+An asset's id is the hash of its name, made by `MakeAssetID`: the builder's `.Material("Painted")`
+below finds this one by hashing the name it is given. A file's name is its path beside the
+executable.
 
 ### The scene
 

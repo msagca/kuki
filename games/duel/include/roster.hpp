@@ -27,9 +27,9 @@ inline constexpr std::array<Character, 4> ROSTER{{
   {"goro", "GORO", {.45f, .08f, .05f}, {.05f, .05f, .06f}, {.2f, .3f, .55f}, {.6f, .45f, .12f}},
   {"rin", "RIN", {.82f, .8f, .74f}, {.25f, .2f, .14f}, {.08f, .18f, .4f}, {.75f, .74f, .7f}},
 }};
-/// @brief The name a fighter's model is registered under, and that of the recoloured copy a second
-/// player who picks the same fighter is dressed in.
+/// @brief The name a fighter's model is known by, its file's path beside the executable, and that of
+/// the recoloured copy a second player who picks the same fighter is dressed in.
 inline auto ModelName(const Character &character, const bool alternate = false) -> std::string {
-  return std::string(character.file) + (alternate ? "_alternate" : ".glb");
+  return alternate ? std::string(character.file) + "_alternate" : "model/" + std::string(character.file) + ".glb";
 }
 } // namespace duel
