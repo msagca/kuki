@@ -166,10 +166,6 @@ auto Application::PreUpdate() -> void {
     KUKI_PROFILE_SCOPE("Input");
     glfwPollEvents();
   }
-  {
-    KUKI_PROFILE_SCOPE("Assets");
-    assetManager.Update();
-  }
   if (graphicsContext) {
     KUKI_PROFILE_SCOPE("BeginFrame");
     graphicsContext->BeginFrame();

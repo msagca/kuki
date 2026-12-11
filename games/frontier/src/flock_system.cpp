@@ -7,7 +7,6 @@
 #include <glm/geometric.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <map_system.hpp>
-#include <material_handle.hpp>
 #include <mesh_asset.hpp>
 #include <props.hpp>
 #include <transform.hpp>

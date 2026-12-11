@@ -9,7 +9,6 @@
 #include <glm/trigonometric.hpp>
 #include <id.hpp>
 #include <kuki_engine_export.h>
-#include <material_handle.hpp>
 #include <memory>
 #include <skybox_handle.hpp>
 #include <string>

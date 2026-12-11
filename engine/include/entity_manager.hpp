@@ -69,7 +69,7 @@ constexpr auto QueryMatches(const uint64_t bits) -> bool {
 }
 template <typename... Qs>
 concept IsQuery = (IsComponent<typename QueryTraits<Qs>::Type> && ...) && RequiredBits<Qs...> != 0 && (RequiredBits<Qs...> & ExcludedBits<Qs...>) == 0;
-/// @brief The entities of one scene, or of one asset manager's prefabs: their hierarchy and their
+/// @brief The entities of one scene: their hierarchy and their
 /// components, stored by archetype.
 ///
 /// An entity is its id and nothing more: it has no name. Code keeps the ids it makes, finds
@@ -103,17 +103,6 @@ public:
   auto AddChild(const EntityID, const EntityID, bool = false) -> bool;
   /// @brief Deletes every entity, and keeps every archetype that was declared.
   auto Clear() -> void;
-  /// @brief Makes a copy of an entity of another manager, and of its children, here.
-  ///
-  /// Of the same archetype, which this manager must have been told about. Invalid if not. Given
-  /// `copies`, it adds each entity copied, the one asked for and every child, mapped to its copy:
-  /// how whoever copies a model's prefab finds the entity it made for a given node.
-  auto CopyFrom(const EntityManager &, const EntityID, std::unordered_map<EntityID, EntityID> *copies = nullptr) -> EntityID;
-  auto CopyTo(const EntityID, EntityManager &) const -> EntityID;
-  /// @brief Copies the components two entities share, from one of another manager to one here.
-  ///
-  /// @return The components the source had and the destination did not, which were left behind.
-  auto CopyComponents(const EntityManager &, const EntityID from, const EntityID to) -> ComponentMask;
   /// @brief Makes an entity of an archetype, its components at their defaults.
   ///
   /// Allowed while a query is running, unlike `Delete`, which waits for it to finish. The new
@@ -126,7 +115,7 @@ public:
   auto Create() -> EntityID;
   /// @brief Makes an entity of the archetype with exactly these components, if one was declared.
   ///
-  /// For what learns the components at run time: a scene file, a copy from another manager.
+  /// For what learns the components at run time: a model's root, placed as the game's archetype.
   auto Create(const ComponentMask &) -> EntityID;
   /// @brief Makes an entity of a drawn archetype in one of its pools, making the pool if it is new.
   ///

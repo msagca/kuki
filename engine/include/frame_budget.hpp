@@ -14,8 +14,8 @@ namespace kuki {
 /// and each render pass's (`GPU_SHARES`). Waiting on the OS, the driver or the display is outside
 /// it, and so is not counted against any share. `--budget-check` measures a run against them.
 inline constexpr float FRAME_BUDGET_MS = 16.f;
-/// @brief The CPU the engine's own frame work may take besides the systems: input, the assets
-/// arriving, and the frame's begin and present less their waits.
+/// @brief The CPU the engine's own frame work may take besides the systems: input, and the frame's
+/// begin and present less their waits.
 ///
 /// About a tenth of a millisecond a frame once a scene is loaded, but polling the window's events
 /// now and then takes two or three. Loading is what it does not yet hold to: an asset arriving is

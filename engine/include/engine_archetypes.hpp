@@ -42,7 +42,7 @@ using ModelMeshObject = MeshObject;
 using ModelRoot = Archetype<Transform, BoundingBox, Animated>;
 /// @brief The archetypes the scene has, whatever its game declares besides.
 ///
-/// What the engine itself makes: the prefabs of models and meshes it places, the entities the
-/// builder's conveniences make, and the settings. A game's `World` adds its own to these.
+/// What the engine itself makes: the models and meshes it places, the entities the builder's
+/// conveniences make, and the settings. A game's `World` adds its own to these.
 using EngineArchetypes = TypeList<EmptyNode, MeshObject, CameraObject, LightObject, ParticleObject, SkyboxObject, AtmosphereSkyObject, IndirectLightingObject, VolumetricCloudsObject, VolumetricFogObject, AntiAliasingObject, StylizationObject, PlanarReflectionObject, AmbientOcclusionObject, DepthOfFieldObject, WindObject, ModelNodeObject, ModelRoot>;
 } // namespace kuki

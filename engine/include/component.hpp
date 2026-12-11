@@ -11,7 +11,6 @@
 #include <indirect_lighting.hpp>
 #include <kuki_engine_export.h>
 #include <light.hpp>
-#include <material_handle.hpp>
 #include <particle_emitter.hpp>
 #include <planar_reflection.hpp>
 #include <pool.hpp>
@@ -20,7 +19,6 @@
 #include <skybox_handle.hpp>
 #include <string>
 #include <stylization.hpp>
-#include <texture_handle.hpp>
 #include <transform.hpp>
 #include <type_list.hpp>
 #include <unordered_map>

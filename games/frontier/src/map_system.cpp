@@ -16,7 +16,6 @@
 #include <macros.hpp>
 #include <map_system.hpp>
 #include <material_asset.hpp>
-#include <material_handle.hpp>
 #include <mesh_asset.hpp>
 #include <mesh_builder.hpp>
 #include <optional>

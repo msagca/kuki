@@ -63,50 +63,6 @@ auto EntityManager::Clear() -> void {
   transformCacheValid = false;
   ++structuralGeneration;
 }
-auto EntityManager::CopyFrom(const EntityManager &other, const EntityID otherId, std::unordered_map<EntityID, EntityID> *copies) -> EntityID {
-  if (!otherId || !other.IsEntity(otherId))
-    return EntityID::Invalid;
-  // Into the same pool here as it was in there, made with the same bounds if it is new: a model's
-  // mesh placed from its prefab is drawn from the pool of that mesh in the scene.
-  const auto &location = other.idToLocation.at(otherId);
-  const auto *source = other.archetypeRegistry.GetTable(location.table);
-  if (source->pool)
-    archetypeRegistry.FindOrCreate(source->signature, source->pool, {.bounds = source->bounds});
-  const auto id = Create(source->signature, source->pool);
-  if (!id)
-    return EntityID::Invalid;
-  CopyComponents(other, otherId, id);
-  if (copies)
-    copies->emplace(otherId, id);
-  other.ForEachChild(otherId, [&](const EntityID otherChildId) {
-    if (const auto childId = CopyFrom(other, otherChildId, copies); childId)
-      AddChild(id, childId);
-  });
-  return id;
-}
-auto EntityManager::CopyTo(const EntityID id, EntityManager &other) const -> EntityID {
-  return other.CopyFrom(*this, id);
-}
-auto EntityManager::CopyComponents(const EntityManager &other, const EntityID from, const EntityID to) -> ComponentMask {
-  const auto source = other.idToLocation.find(from);
-  const auto destination = idToLocation.find(to);
-  if (source == other.idToLocation.end() || destination == idToLocation.end())
-    return {};
-  const auto *sourceTable = other.archetypeRegistry.GetTable(source->second.table);
-  auto *destinationTable = archetypeRegistry.GetTable(destination->second.table);
-  for (size_t id = 0; id < MAX_COMPONENTS; ++id)
-    if (const auto *sourceColumn = sourceTable->GetColumn(static_cast<ComponentId>(id)))
-      if (auto *destinationColumn = destinationTable->GetColumn(static_cast<ComponentId>(id)))
-        destinationColumn->CopyRow(*sourceColumn, source->second.row, destination->second.row);
-  // A copied transform still names the parent it had over there, which is not an entity here. It
-  // takes the one it has here, or none; the hierarchy is put back by whoever is copying it, with
-  // `AddChild`.
-  if (auto *transform = GetComponent<Transform>(to); transform) {
-    const auto parent = idToParent.find(to);
-    transform->parent = parent != idToParent.end() ? parent->second : EntityID::Invalid;
-  }
-  return sourceTable->signature & ~destinationTable->signature;
-}
 auto EntityManager::Create(const ComponentMask &mask) -> EntityID {
   const auto table = archetypeRegistry.Find(mask);
   if (!table) {

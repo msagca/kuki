@@ -70,20 +70,6 @@ TEST(Pool, StaysOneBlockWhenAnEntityGoes) {
   for (const auto id : {rocks[0], rocks[2], rocks[3]})
     EXPECT_EQ(manager.GetPool(id), PoolOf("rock")) << "the last row moved into the gap and is still found";
 }
-TEST(Pool, CopiesIntoTheSamePoolWithItsBounds) {
-  EntityManager prefabs;
-  Declare(prefabs);
-  BoundingBox box;
-  box.min = glm::vec3(-1.f);
-  box.max = glm::vec3(1.f);
-  ASSERT_TRUE(prefabs.CreatePool(MeshObject::Mask(), PoolOf("rock"), {.bounds = box}));
-  const auto prefab = prefabs.Create<MeshObject>(PoolOf("rock"));
-  EntityManager scene;
-  Declare(scene);
-  const auto placed = scene.CopyFrom(prefabs, prefab);
-  EXPECT_EQ(scene.GetPool(placed), PoolOf("rock"));
-  EXPECT_EQ(scene.GetBounds(placed).max, box.max) << "the pool made by the copy has the bounds the prefab's had";
-}
 TEST(Pool, RaisesItsVersionWhenAnEntityMoves) {
   EntityManager manager;
   Declare(manager);

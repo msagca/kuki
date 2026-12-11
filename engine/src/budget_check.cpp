@@ -58,7 +58,7 @@ auto BudgetCheck::CheckCpu() -> void {
     work += perTick + update;
     Note(share.name, share.cpu, perTick + update, seen);
   }
-  const auto engine = Millis(FindRoot(profiler, "Input")) + Millis(FindRoot(profiler, "Assets")) + std::max(Millis(systems) - inSystems, .0f);
+  const auto engine = Millis(FindRoot(profiler, "Input")) + std::max(Millis(systems) - inSystems, .0f);
   work += engine;
   Note("engine", ENGINE_CPU_SHARE, engine, seen);
   Note("CPU", FRAME_BUDGET_MS, work, seen);

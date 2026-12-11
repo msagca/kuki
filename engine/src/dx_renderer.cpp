@@ -21,7 +21,6 @@
 #include <light.hpp>
 #include <limits>
 #include <material_asset.hpp>
-#include <material_handle.hpp>
 #include <mesh_asset.hpp>
 #include <particle_emitter.hpp>
 #include <particle_limits.hpp>
