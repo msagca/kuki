@@ -3,9 +3,9 @@
 Guidance for Claude Code here. This file holds what nearly every change needs; the rest loads where
 it is used:
 
-- `engine/`, `engine/src/shader/`, `games/`, `games/duel/` and `games/frontier/` have a
+- `engine/`, `engine/src/shader/`, `games/`, `games/duel/`, `games/frontier/` and `docs/` have a
   `CLAUDE.md` of their own: the engine's internals, the shaders, what a game is and how one is made,
-  and each game.
+  each game, and the documentation site.
 - Recipes are skills in `.claude/skills/`: `capture`, `add-game`, `add-binding`,
   `add-graphics-setting`, `add-engine-component`, `add-render-pass`, `add-compile-fail-check`.
 - Hooks (`.claude/settings.json`) clang-format only an edited C++ file's changed lines (some files
@@ -85,6 +85,8 @@ engine: a shader that does not compile fails the build.
   executable. Standard library only; `ParseGameName` and `RenameTemplate` are compiled into the
   tests.
 - `tests/` -- gtest, the engine's and the CLI's; it names no game.
+- `docs/` -- the documentation site (`docs/CLAUDE.md`): a manual for making a game, and an API
+  reference written from the `///` comments in `engine/include/`.
 - `external/` -- submodules, never patched; their quirks are worked around, and explained, in the
   root `CMakeLists.txt`.
 
@@ -327,12 +329,14 @@ beside the executable in the build tree, in `%LOCALAPPDATA%\Kuki` once installed
 - A `CLAUDE.md` says how things are and what the rules are. What is not done yet -- a shortfall, a
   known bug, planned work -- is a GitHub issue, closed by the pull request that fixes it, never a
   note in a `CLAUDE.md`. Look at the open issues before working in an area (`gh issue list`).
-- Every name between backticks in a `CLAUDE.md` or a skill must exist (`tests/check_docs.py`, the
-  `Docs.NamesExist` test); a rename brings the text along.
+- Every name between backticks in a `CLAUDE.md`, a skill or a manual page must exist
+  (`tests/check_docs.py`, the `Docs.NamesExist` test); a rename brings the text along.
 - CI (`build-and-test.yml`) builds the `Test` preset and runs `ctest` (Windows/cl) on a push to any
   branch but `main` or of a release tag `v*`, which alone also packages the installer, with Blender
   at a pinned `BLENDER_VERSION` and it and the submodules cached. A
   test run by Blender (labelled `blender`) runs only when the push changed what it reads
   (`blender_test_inputs.txt`). `main` is protected, kept in step with the remote and never worked
   on: work reaches it by pull request once `cmake (windows-latest)` passes on the head. A fix gets
-  a GitHub issue and a branch whose pull request closes it; other work needs no issue.
+  a GitHub issue and a branch whose pull request closes it; other work needs no issue. `docs.yml`
+  builds the documentation site on every push, failing on a dangling link, and publishes it to
+  GitHub Pages from `main`.

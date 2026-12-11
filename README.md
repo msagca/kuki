@@ -8,10 +8,12 @@ A game engine written in C++23, made up of:
 
 ## Documentation
 
+The manual and the API reference are at [msagca.github.io/kuki](https://msagca.github.io/kuki/).
+
 | Read | For |
 | --- | --- |
 | [cli/](cli/README.md) | Starting a game with the `kuki` command |
-| [docs/building/](docs/building/README.md) | Building the engine: prerequisites, presets, tests and linting |
+| [docs/](docs/pages/manual/building.md) | Building the engine: prerequisites, presets, tests and linting |
 | [template/](template/README.md) | The template a new game starts from |
 
 ## License

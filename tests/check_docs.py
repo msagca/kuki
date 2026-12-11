@@ -6,6 +6,10 @@ opened. When a rename leaves one behind, nothing breaks -- the build does not re
 next change is planned against a name that is gone. So this is a test, run by ctest with the rest
 and so by CI on every push, and a rename that strands a name fails until the text is brought along.
 
+The hand-written pages of the documentation site (`docs/pages/`, but not the API pages written from
+the headers) are checked too, since they name the engine's functions as freely. They describe a
+game's repository as `kuki new` makes it, so their paths are also resolved against `template/`.
+
 What is checked is everything between backticks outside fenced code blocks:
 
 - A path (it has a `/` or a file extension) must be a file or directory in git. With a `/`, it is
@@ -57,7 +61,12 @@ def tracked_files() -> list[PurePosixPath]:
 def documents(files: list[PurePosixPath]) -> list[PurePosixPath]:
     # Not `template/`'s: it is the CLAUDE.md of a game's repository, copied there by `kuki new`, and
     # names what that repository has (`external/kuki/...`), not what this one does.
-    return [f for f in files if (f.name == "CLAUDE.md" and f.parts[0] != "template") or (f.name == "SKILL.md" and f.parts[:2] == (".claude", "skills"))]
+    return [f for f in files if (f.name == "CLAUDE.md" and f.parts[0] != "template") or (f.name == "SKILL.md" and f.parts[:2] == (".claude", "skills")) or is_manual(f)]
+
+
+def is_manual(f: PurePosixPath) -> bool:
+    """A hand-written page of the documentation site. The API pages are written from the headers."""
+    return f.suffix == ".md" and f.parts[:2] == ("docs", "pages") and f.parts[2:3] != ("api",)
 
 
 def spans(text: str):
@@ -91,7 +100,9 @@ def path_exists(span: str, document: PurePosixPath, files: set[str], directories
         if pattern:
             return any(fnmatch.fnmatchcase(name, to_glob(path)) for name in names)
         return path in names or path in corpus
-    for base in [document.parent, *PATH_BASES]:
+    # The manual describes a game's repository, which `kuki new` copies from `template/`.
+    bases = [document.parent, *PATH_BASES, *([PurePosixPath("template")] if is_manual(document) else [])]
+    for base in bases:
         candidate = str(base / path).removeprefix("./")
         if pattern:
             glob = to_glob(candidate)

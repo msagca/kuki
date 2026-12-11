@@ -1,0 +1,81 @@
+# The documentation site, built by Zensical (https://zensical.org) and published to GitHub Pages
+# by `.github/workflows/docs.yml`. This is not built as it stands: make_api.py writes the API
+# pages, lists them below in place of the marker, and writes the result beside this file as
+# zensical.generated.toml, which is the one built (docs/CLAUDE.md).
+[project]
+site_name = "Kuki"
+site_description = "A game engine in C++23 for multiplayer games played in sessions."
+site_url = "https://msagca.github.io/kuki/"
+repo_url = "https://github.com/msagca/kuki"
+repo_name = "msagca/kuki"
+copyright = "MIT License"
+docs_dir = "pages"
+site_dir = "site"
+extra_css = ["stylesheets/kuki.css"]
+nav = [
+  { "Home" = "index.md" },
+  { "Manual" = [
+    "manual/index.md",
+    "manual/getting-started.md",
+    "manual/making-a-game.md",
+    "manual/building.md",
+  ] },
+  { "API reference" = [
+    "api/index.md",
+    # The headers' pages, listed by make_api.py.
+  ] },
+]
+
+[project.theme]
+language = "en"
+features = [
+  "content.code.copy",
+  "navigation.footer",
+  "navigation.indexes",
+  "navigation.instant",
+  "navigation.instant.prefetch",
+  "navigation.path",
+  "navigation.sections",
+  "navigation.tabs",
+  "navigation.tabs.sticky",
+  "navigation.top",
+  "navigation.tracking",
+  "search.highlight",
+  "toc.follow",
+]
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme)"
+toggle.icon = "lucide/sun-moon"
+toggle.name = "Switch to light mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
+scheme = "default"
+primary = "white"
+accent = "deep-orange"
+toggle.icon = "lucide/sun"
+toggle.name = "Switch to dark mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
+scheme = "slate"
+primary = "black"
+accent = "deep-orange"
+toggle.icon = "lucide/moon"
+toggle.name = "Switch to system preference"
+
+[project.markdown_extensions]
+admonition = {}
+attr_list = {}
+md_in_html = {}
+tables = {}
+toc.permalink = true
+toc.toc_depth = 3
+pymdownx.details = {}
+pymdownx.highlight.anchor_linenums = true
+pymdownx.highlight.pygments_lang_class = true
+pymdownx.inlinehilite = {}
+pymdownx.keys = {}
+pymdownx.superfences = {}
+pymdownx.tabbed.alternate_style = true

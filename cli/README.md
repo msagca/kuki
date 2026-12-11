@@ -34,4 +34,4 @@ kuki update
 
 Nothing is committed by `kuki new`; the first commit is yours. Git and Git LFS are needed, and the Windows SDK for the HLSL compiler.
 
-To build `kuki` from source, see [../docs/building/README.md](../docs/building/README.md).
+To build `kuki` from source, see [Building Kuki](../docs/pages/manual/building.md).
