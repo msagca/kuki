@@ -170,6 +170,12 @@ auto Application::PreUpdate() -> void {
     KUKI_PROFILE_SCOPE("BeginFrame");
     graphicsContext->BeginFrame();
   }
+  if (scene) {
+    // The loads the workers finished, and the models placed while they loaded, before anything this
+    // frame looks for them.
+    KUKI_PROFILE_SCOPE("Assets");
+    assetManager.Update(*scene);
+  }
   {
     // Before the frame's own update, so that what is drawn is the state the newest tick left. Input
     // is latched afresh for each one: the first tick of a frame takes everything that arrived since
@@ -486,6 +492,9 @@ auto Application::RequestPick(const glm::vec2 &position) -> uint32_t {
   // drawn at: the two are the same size only by coincidence.
   renderingSystem->RequestPick(position.x / static_cast<float>(size.x), position.y / static_cast<float>(size.y), pickRequests);
   return pickRequests;
+}
+auto Application::GetAssetState(const AssetID id) const -> AssetState {
+  return assetManager.GetState(id);
 }
 auto Application::GetPick() -> Pick {
   const auto *renderingSystem = GetRenderingSystem();

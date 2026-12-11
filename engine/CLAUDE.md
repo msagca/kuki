@@ -102,6 +102,14 @@ BC4 or BC5 by what it is for and what it holds, its mips averaged in its own col
 in cache/texture under `GetUserDataPath()`, keyed on its path, its use and `TEXTURE_CACHE_VERSION`,
 and made again once the file's size or time changes.
 
+A file loaded in the background (`AssetManager::LoadInBackground`) is registered as
+`AssetState::Loading` when it is asked for, read on one of two long-lived workers, and taken in by
+`AssetManager::Update` at the start of a frame, which also places the nodes of every model placed
+while it loaded (`Instantiate` made only its root then, with the built-in `"Cube"` under it in a
+pool keyed by the model, which holds no `MeshAsset` and so draws the cube). A model's meshes are
+written into upload memory at most `MESH_UPLOAD_BYTES_PER_FRAME` a frame, the cube standing in until
+each is done; a `MeshAsset` is always written whole, since a change made in code must show at once.
+
 A `MeshAsset` whose `revision` rises is uploaded again and its ray-tracing structure dropped: that
 cache is keyed by `DXMesh` address, and a stale entry reads freed memory.
 

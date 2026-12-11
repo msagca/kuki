@@ -1,6 +1,10 @@
 #pragma once
 #include <asset.hpp>
 #include <bounding_box.hpp>
+#include <condition_variable>
+#include <cstdint>
+#include <deque>
+#include <functional>
 #include <concepts.hpp>
 #include <concepts>
 #include <engine_archetypes.hpp>
@@ -14,10 +18,12 @@
 #include <memory>
 #include <mesh_asset.hpp>
 #include <model_asset.hpp>
+#include <mutex>
 #include <pool.hpp>
 #include <string>
 #include <string_view>
 #include <texture_asset.hpp>
+#include <thread>
 #include <typeindex>
 #include <unordered_map>
 #include <unordered_set>
@@ -25,9 +31,21 @@
 #include <vector>
 namespace kuki {
 class Scene;
+/// @brief Where an asset stands, polled with `AssetManager::GetState`.
+enum class AssetState : uint8_t {
+  /// @brief Neither held nor asked for.
+  Absent,
+  /// @brief Being read on a worker (`AssetManager::LoadInBackground`).
+  Loading,
+  Ready,
+  /// @brief Asked for, and could not be read.
+  Failed
+};
 class KUKI_ENGINE_API AssetManager final : public Manager {
 public:
   AssetManager(Application &);
+  /// @brief Stops the workers, letting each finish the load it is in.
+  ~AssetManager();
   /// @brief Not copyable: it owns what it holds through `unique_ptr`.
   ///
   /// Explicit rather than left implicit because exporting a class from a shared library
@@ -80,10 +98,63 @@ public:
   /// `ModelTexture`). A `TextureAsset` is an image file read as a colour map (`TextureContent::Albedo`),
   /// block-compressed into a mip chain and baked under `GetUserDataPath()` the first time.
   ///
-  /// @return Its id, at once if it is already loaded; invalid if it could not be.
+  /// @return Its id, at once if it is already loaded, or still `AssetState::Loading` if it is
+  /// being loaded in the background, which is not waited for; invalid if it could not be read.
   template <IsAsset T>
   auto Load(const std::filesystem::path &) -> AssetID;
+  /// @brief Loads a file as `Load` does, on a worker, so that no frame waits for it: its id at once,
+  /// `AssetState::Loading` until a frame's `Update` takes it in, then `Ready` or `Failed`.
+  ///
+  /// Placing a model still loading makes its root at once, wherever the game puts it, with the
+  /// built-in `"Cube"` drawn under it in its place; its nodes, and its rig, come in under that root
+  /// once the model does. The root keeps the place the game gave it: the top node's own transform,
+  /// which `Instantiate` gives a model already loaded, would arrive after the game had placed it.
+  template <IsAsset T>
+  auto LoadInBackground(const std::filesystem::path &) -> AssetID;
+  auto GetState(const AssetID) const -> AssetState;
+  /// @brief Takes in the loads the workers finished and places what was waiting on them. Once a
+  /// frame, before the ticks.
+  auto Update(Scene &) -> void;
 private:
+  /// @brief A file to read on a worker, and what reads it.
+  struct LoadJob {
+    AssetID id;
+    std::string name;
+    std::filesystem::path path;
+    std::function<std::unique_ptr<Asset>(AssetID, const std::filesystem::path &)> load;
+  };
+  struct LoadResult {
+    AssetID id;
+    std::string name;
+    std::unique_ptr<Asset> asset;
+  };
+  /// @brief A model placed while it was loading: its root, and the placeholder under it.
+  struct PendingPlacement {
+    EntityID root;
+    EntityID placeholder;
+    AssetID asset;
+    ComponentMask mask;
+  };
+  /// @brief Two, made on the first load in the background and kept: a load is a file's read and its
+  /// decoding, and more than two at once only contend for the disk.
+  static constexpr int LOAD_WORKERS = 2;
+  std::mutex loadMutex;
+  std::condition_variable_any loadReady;
+  std::deque<LoadJob> loadJobs;
+  std::vector<LoadResult> loadResults;
+  /// @brief Swapped with `loadResults` under the lock, so a frame takes the finished loads without
+  /// holding it while it adds them, and without allocating once both have grown.
+  std::vector<LoadResult> arrived;
+  std::vector<std::jthread> loadWorkers;
+  std::unordered_set<AssetID> loading;
+  std::unordered_set<AssetID> failed;
+  std::vector<PendingPlacement> pending;
+  auto Enqueue(LoadJob) -> void;
+  auto RunWorker(std::stop_token) -> void;
+  /// @brief Takes in an asset read from a file: a model's maps first, as `TextureAsset`s.
+  auto AddLoaded(std::unique_ptr<Asset>, const std::string &name) -> bool;
+  /// @brief Places a loaded model's nodes under a root already made.
+  auto PlaceModel(Scene &, const EntityID root, const AssetID, const ModelAsset &, const ComponentMask &, const bool placeRoot) -> void;
   std::unordered_map<AssetID, std::unique_ptr<Asset>> idToAsset;
   std::unordered_map<std::type_index, std::unordered_set<AssetID>> typeIndexToAssetSet;
   static const std::unordered_map<std::type_index, AssetType> typeIndexToAssetType;
@@ -164,14 +235,24 @@ template <IsAsset T>
 auto AssetManager::Load(const std::filesystem::path &path) -> AssetID {
   const auto name = path.lexically_normal().generic_string();
   const auto id = MakeAssetID(name);
-  if (idToAsset.contains(id))
+  if (idToAsset.contains(id) || loading.contains(id))
     return id;
-  auto asset = Load<T>(id, ResolvePath(path));
-  if constexpr (std::same_as<T, ModelAsset>)
-    if (asset)
-      AddModelTextures(static_cast<ModelAsset &>(*asset), name);
-  if (!Add(std::move(asset)))
+  if (!AddLoaded(Load<T>(id, ResolvePath(path)), name)) {
+    failed.insert(id);
     return AssetID::Invalid;
+  }
+  failed.erase(id);
+  return id;
+}
+template <IsAsset T>
+auto AssetManager::LoadInBackground(const std::filesystem::path &path) -> AssetID {
+  const auto name = path.lexically_normal().generic_string();
+  const auto id = MakeAssetID(name);
+  if (idToAsset.contains(id) || loading.contains(id))
+    return id;
+  failed.erase(id);
+  loading.insert(id);
+  Enqueue({.id = id, .name = name, .path = ResolvePath(path), .load = [this](const AssetID id, const std::filesystem::path &resolved) { return Load<T>(id, resolved); }});
   return id;
 }
 template <IsAsset T>

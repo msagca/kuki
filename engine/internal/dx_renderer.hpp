@@ -305,6 +305,42 @@ private:
   std::unordered_map<AssetID, DXMesh> assetToMesh;
   std::unordered_map<AssetID, DXTexture> assetToTexture;
   std::unordered_map<AssetID, std::unordered_map<size_t, DXMesh>> modelToMeshes;
+  /// @brief A buffer written into its upload copy a slice a frame, then copied into GPU memory.
+  struct DXBufferUpload {
+    ComPtr<ID3D12Resource> staging;
+    ComPtr<ID3D12Resource> resident;
+    unsigned char *mapped{};
+    const unsigned char *source{};
+    size_t bytes{};
+    size_t written{};
+    /// @brief The buffer to draw from once written: the GPU's copy, or the upload copy where no
+    /// command list was open to make one.
+    ComPtr<ID3D12Resource> finished;
+  };
+  struct DXMeshUpload {
+    DXBufferUpload vertices;
+    DXBufferUpload indices;
+    uint32_t vertexCount{};
+    uint32_t indexCount{};
+    std::string name;
+  };
+  /// @brief A model's meshes still being written, by the slot in `modelToMeshes` each will fill.
+  /// The source is the model's own mesh, which a loaded model does not change.
+  std::unordered_map<DXMesh *, DXMeshUpload> meshUploads;
+  /// @brief How much of a model's meshes is written into upload memory in a frame: a large one is
+  /// spread over several rather than stalling the one it is asked for in. Eight megabytes is about a
+  /// millisecond of copying; a mesh made in code is always written whole, since its change must show.
+  static constexpr size_t MESH_UPLOAD_BYTES_PER_FRAME = size_t{8} << 20;
+  size_t uploadBytesLeft{MESH_UPLOAD_BYTES_PER_FRAME};
+  auto BeginBufferUpload(const void *, const size_t, const char *) -> DXBufferUpload;
+  /// @brief Writes as much as `budget` allows, and records the copy once all is written.
+  /// @return Whether it is done, which a buffer that could not be made is at once.
+  auto WriteBufferUpload(DXBufferUpload &, size_t &budget) -> bool;
+  auto BeginMeshUpload(const Mesh &, const std::string &) -> DXMeshUpload;
+  /// @brief Writes on, and fills `mesh` once both buffers are done.
+  auto ContinueMeshUpload(DXMeshUpload &, DXMesh &, size_t &budget) -> bool;
+  /// @brief Whether a model's mesh is still being written, and is drawn as the placeholder meanwhile.
+  auto IsModelMeshUploading(const AssetID, const size_t) -> bool;
   std::unordered_map<std::string, DXRenderTarget> nameToTarget;
   std::unordered_map<std::string, EntityID> nameToId;
   DXTexture dummyTexture;
