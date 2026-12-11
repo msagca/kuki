@@ -95,9 +95,6 @@ auto RenderingSystem::Start() -> void {
       }
     }
   }
-  // The other half of the installation's display preference, applied here rather than left to each
-  // application to remember.
-  SetToneMapper(EngineConfig::Load().toneMapper);
   if (activeRenderer)
     activeRenderer->LoadAssets(AssetType::Mesh);
   const auto bloomWidth = std::max(1, screenWidth / 2);
@@ -654,13 +651,6 @@ auto RenderingSystem::AdvanceScreenshot() -> void {
   if (screenshotWrite.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
     return;
   Done(screenshotWrite.get());
-}
-auto RenderingSystem::GetToneMapper() const -> ToneMapper {
-  return activeRenderer ? activeRenderer->GetToneMapper() : DEFAULT_TONE_MAPPER;
-}
-auto RenderingSystem::SetToneMapper(const ToneMapper mapper) -> void {
-  if (activeRenderer)
-    activeRenderer->SetToneMapper(mapper);
 }
 auto RenderingSystem::GetUploadBudget() const -> size_t {
 #ifdef KUKI_HAS_DIRECTX

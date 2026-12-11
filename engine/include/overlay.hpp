@@ -22,10 +22,9 @@ namespace kuki {
 /// something in the scene -- a material's albedo, a light's tint -- has to be taken along the same
 /// curve, or it reads as a darker cousin of the shade it was copied from.
 ///
-/// Clipped and raised to `1 / GAMMA`, which is exactly what the composite pass's `Encode` does to
-/// what the curve hands it. The two share `GAMMA` so that they cannot drift apart: a game that
-/// carried its own exponent would see its swatches stop matching the scene the day the engine's
-/// changed.
+/// Clipped and raised to `1 / GAMMA`, the display's transfer curve, which the composite pass's tone
+/// curve also ends on. Shared through `GAMMA` so that a game carries no exponent of its own to drift
+/// from the engine's.
 inline auto DisplayColor(const glm::vec3 &linear, const float alpha = 1.f) -> glm::vec4 {
   return {glm::pow(glm::clamp(linear, .0f, 1.f), glm::vec3(1.f / GAMMA)), alpha};
 }

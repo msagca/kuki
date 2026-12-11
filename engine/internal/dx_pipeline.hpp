@@ -170,7 +170,7 @@ struct DXOverlayConstants {
   float projection[16]{};
   float color[4]{};
 };
-/// @brief Root constants for the ink and composite passes, read by `stylize.hlsl`. Ten float4 rows,
+/// @brief Root constants for the ink and composite passes, read by `stylize.hlsl`. Nine float4 rows,
 /// with every three-float colour at the start of one so HLSL inserts no padding this side does not
 /// have.
 struct DXStylizeConstants {
@@ -200,14 +200,11 @@ struct DXStylizeConstants {
   /// @brief How much of the blurred bright pass the composite adds, nought while bloom is off.
   float bloom{};
   float exposure{};
-  float gamma{GAMMA};
-  uint32_t toneMapper{};
   /// @brief Hands the scene pass's picture on as it is: no bloom, exposure, curve or grade. Set
   /// while a lighting debug view is up, for the reason `DXPostConstants::raw` gives.
   uint32_t raw{};
-  float compositePadding[2]{};
 };
-static_assert(sizeof(DXStylizeConstants) == 160, "DXStylizeConstants must stay ten float4 rows to match the HLSL cbuffer");
+static_assert(sizeof(DXStylizeConstants) == 144, "DXStylizeConstants must stay nine float4 rows to match the HLSL cbuffer");
 /// @brief Root constants for the planar reflection pass, read by `reflect.hlsl`. Twelve float4 rows.
 struct DXReflectionConstants {
   float viewProjection[16]{};

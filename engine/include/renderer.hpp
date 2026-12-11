@@ -22,7 +22,6 @@
 #include <shader.hpp>
 #include <string>
 #include <target_description.hpp>
-#include <tone_mapper.hpp>
 #include <typeindex>
 #include <vector>
 namespace kuki {
@@ -213,9 +212,6 @@ public:
   ///
   /// Defaults to none of it. See `RendererCapabilities` for why that is the safe direction.
   virtual auto GetCapabilities() const -> RendererCapabilities { return {}; }
-  /// @brief Curve the composite pass fits the scene onto the display with.
-  auto GetToneMapper() const -> ToneMapper { return toneMapper; }
-  auto SetToneMapper(const ToneMapper mapper) -> void { toneMapper = mapper; }
   /// @brief How much of the indirect lighting to draw. See `LightingQuality`.
   ///
   /// The backend reads it where it fills its constants and schedules the trace: `Low` scales the
@@ -285,7 +281,6 @@ protected:
   /// from it every `LoadScene`, so writing to it from anywhere else lasts exactly one frame. There
   /// is deliberately no setter: the camera is the place to change it.
   float exposure{DEFAULT_EXPOSURE};
-  ToneMapper toneMapper{DEFAULT_TONE_MAPPER};
   LightingQuality lightingQuality{LightingQuality::High};
   FogQuality fogQuality{FogQuality::Medium};
   bool fogLamps{true};

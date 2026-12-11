@@ -4,7 +4,7 @@
 // it. One file because they share one block of constants and one root signature, and are tuned from
 // one component.
 //
-// Mirrors DXStylizeConstants in dx_pipeline.hpp, ten float4 rows. Every float3 starts a row.
+// Mirrors DXStylizeConstants in dx_pipeline.hpp, nine float4 rows. Every float3 starts a row.
 cbuffer StylizeConstants : register(b0) {
   float2 u_texelSize;
   // The two terms of the projection that turn a depth back into a distance: `distance = w / (d + z)`.
@@ -32,15 +32,8 @@ cbuffer StylizeConstants : register(b0) {
   float u_aspect;
   float u_bloom;
   float u_exposure;
-  float u_gamma;
-  uint u_toneMapper;
   uint u_raw;
-  float2 u_compositePadding;
 };
-static const uint TONE_MAPPER_NONE = 0;
-static const uint TONE_MAPPER_REINHARD = 1;
-static const uint TONE_MAPPER_ACES = 2;
-static const uint TONE_MAPPER_AGX = 3;
 Texture2D g_source : register(t0);
 // The scene as the scene pass drew it, for `PSInkResolve`, which reads it in place of `g_source`.
 Texture2DMS<float4> g_multisampled : register(t0);
@@ -131,13 +124,6 @@ float Hash(float2 p) {
 float Luminance(float3 c) {
   return dot(c, float3(0.2126, 0.7152, 0.0722));
 }
-// Radiance to display, which is the clip and the transfer curve every operator but AgX still needs.
-float3 Encode(float3 radiance) {
-  return pow(saturate(radiance), 1.0 / u_gamma);
-}
-float3 ACESNarkowicz(float3 x) {
-  return (x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14);
-}
 // Sixth-order fit to AgX's contrast sigmoid, to a mean squared error around 3.7e-06, which is far
 // below a display's smallest step and so is exact as far as the image is concerned.
 float3 AgXContrast(float3 x) {
@@ -145,6 +131,10 @@ float3 AgXContrast(float3 x) {
   float3 x4 = x2 * x2;
   return 15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x - 0.00232;
 }
+// The one tone curve, Sobotka's AgX: part of every game's look rather than a player's setting, and
+// what each game's colours are tuned under. A game wanting another response grades it through its
+// `Stylization`.
+//
 // AgX works in log space rather than on the radiance directly: the scene is rotated into a slightly
 // desaturated working set of primaries, mapped onto a fixed window of log2 stops, run through the
 // sigmoid, and rotated back. Compressing in log means a colour approaches white by losing saturation
@@ -158,11 +148,10 @@ float3 AgXContrast(float3 x) {
 // render target that applies the curve again. This pipeline writes to a linear target and encodes by
 // hand, so both of those steps are dropped rather than performed and immediately undone.
 //
-// The two rotations are written with the same coefficients in the same order as the GLSL they were
-// ported from (the OpenGL backend's), and so must be multiplied with the vector on the left. A
-// `float3x3` initialiser fills rows where GLSL's `mat3` fills columns, which makes these each
-// other's transpose; `mul(v, m)` cancels that out, and
-// `mul(m, v)` would silently apply the wrong rotation rather than fail to compile.
+// The two rotations are written with the coefficients in the order the published GLSL gives them,
+// and so must be multiplied with the vector on the left. A `float3x3` initialiser fills rows where
+// GLSL's `mat3` fills columns, which makes these each other's transpose; `mul(v, m)` cancels that
+// out, and `mul(m, v)` would silently apply the wrong rotation rather than fail to compile.
 float3 AgX(float3 radiance) {
   const float3x3 toAgX = float3x3(
     0.842479062253094, 0.0423282422610123, 0.0423756549057051,
@@ -193,14 +182,7 @@ float3 Display(float2 uv) {
   if (u_bloom > 0.0)
     radiance += g_second.SampleLevel(g_sampler, uv, 0).rgb * u_bloom;
   radiance *= exp2(u_exposure);
-  if (u_toneMapper == TONE_MAPPER_REINHARD)
-    return Encode(radiance / (radiance + 1.0));
-  if (u_toneMapper == TONE_MAPPER_ACES)
-    return Encode(ACESNarkowicz(radiance));
-  if (u_toneMapper == TONE_MAPPER_AGX)
-    // Deliberately not through `Encode`: AgX ends in display space already. See `AgX`.
-    return AgX(radiance);
-  return Encode(radiance);
+  return AgX(radiance);
 }
 float4 PSComposite(PSInput input) : SV_TARGET {
   float2 uv = input.texture0;
