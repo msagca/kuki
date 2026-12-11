@@ -152,6 +152,16 @@ game shows are in `games/CLAUDE.md`.
   orbit camera, flocking, path finding, a fighting game's camera -- is the engine's, even while one
   game uses it: parameterized so a game sets it up rather than copies it, optional, and deciding
   nothing about the game. Added when a game needs it, not ahead.
+- **Keep what games commonly need.** Something is removed for what it is, not for having no user
+  here yet: an editor's leftover, a realistic renderer's term the style does not show, or a second
+  way of doing what another already does. What games of the kind commonly reach for stays, unused
+  or not, since removing it only means writing it again: picking what is under the pointer, an
+  orthographic camera, a model made in a modelling tool and imported with its textures. Removing
+  something says in its issue why no likely game needs it.
+- **The house style is a default, not a limit.** Content made by code, low-poly and coloured by
+  vertex (below) is what these games choose. It decides how a game is made, not what the engine can
+  load: a game may bring a detailed model that code could not make well, such as its main
+  character, and the engine imports and draws it.
 - **Rules are deterministic and windowless.** A game's rules are its `Tick`, in files compiled into
   its tests (`duel_sim.cpp`, `terrain.cpp`): the same state and buttons, or seed, give the same
   result on every machine, which rollback and shared maps stand on. No clock, `<random>`
@@ -166,8 +176,8 @@ game shows are in `games/CLAUDE.md`.
   script: it makes its output at the first start under `GetUserDataPath()`, again when that code
   changes (as the pipeline cache is keyed on `CompiledShadersDigest`), never committed or installed,
   and making it is loading, held to the frame budget. CI may cache it to speed a test, never in
-  place of the code. Committed is only what code cannot make or a hand-run script wrote, and LFS
-  holds only that.
+  place of the code. Committed is only what code cannot make (an imported model) or a hand-run
+  script wrote, and LFS holds only that.
 - **Low-poly, coloured by vertex.** Flat-shaded, built with `MeshBuilder` or a script, unless a
   game's `CLAUDE.md` says otherwise. **Vary instances, not variants**: one mesh and material with
   per-instance transforms and parameters (a tint) is one pool and one draw; each new mesh or
