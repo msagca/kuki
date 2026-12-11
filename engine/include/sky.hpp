@@ -138,8 +138,8 @@ enum class SkyKind : uint32_t {
 /// already has one of those and two places to set its direction is one place to get them out of
 /// step. Rotating the light moves an atmosphere's sun; a flat or graded sky does not depend on it.
 ///
-/// A scene without one has the default `color` behind it, flat, and is lit by its sun's
-/// `Light::ambient` or `IndirectLighting::ambientFallback` instead of by a sky.
+/// A scene without one has the default `color` behind it, flat, and is lit by
+/// `IndirectLighting::ambient` instead of by a sky.
 ///
 /// The sky is worked out on the GPU by `RenderPass::Sky`, ahead of everything that reads it, and
 /// only when it changes: a sun moving every frame costs a small table and nine numbers a frame.

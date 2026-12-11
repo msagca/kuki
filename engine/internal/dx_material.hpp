@@ -10,7 +10,7 @@ namespace kuki {
 /// where Direct3D is not compiled in.
 ///
 /// `textureTableGPU` is a GPU descriptor handle widened to `uint64_t` for the same reason. It
-/// addresses a contiguous run of seven shader resource views, one per `TextureContent` slot in
+/// addresses a contiguous run of six shader resource views, one per `TextureContent` slot in
 /// declaration order, so the shader can index them positionally. Slots the material does not
 /// supply hold a one-pixel white texture rather than nothing, which keeps the table complete;
 /// `fallback.textureMask` is what tells the shader which slots are real.

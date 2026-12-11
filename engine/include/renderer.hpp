@@ -250,16 +250,12 @@ public:
   /// Backends without a probe volume ignore it.
   auto GetProbeDebugView() const -> ProbeDebugView { return probeDebugView; }
   auto SetProbeDebugView(const ProbeDebugView view) -> void { probeDebugView = view; }
-  /// @brief What shapes the indirect lighting, held here for the reason the tone curve is.
+  /// @brief What shapes the indirect lighting: the scene's `IndirectLighting`, read into the
+  /// backend's own constants.
   ///
-  /// No backend owns these: each reads them into its own constants, and a backend swapped at runtime
-  /// has to carry them across.
-  ///
-  /// The Direct3D 12 backend reads all of them. A backend with no probe field reads only the two
-  /// terms it has a route for -- `skyIntensity` scales its irradiance cubemap and `ambientFallback`
-  /// is the flat ambient it falls back on -- as OpenGL's did. `GetCapabilities().probeVolume` is
-  /// what says which a build is looking at, and the settings menu hides the rest rather than
-  /// listing rows that reach nothing.
+  /// The probe field's terms are read only where a graph traces one; `GetCapabilities().probeVolume`
+  /// says whether this machine can, and the settings menu hides those rows rather than listing rows
+  /// that reach nothing.
   auto GetIndirectLighting() const -> const IndirectLighting & { return indirect; }
   auto SetIndirectLighting(const IndirectLighting &settings) -> void { indirect = settings; }
   template <typename T>

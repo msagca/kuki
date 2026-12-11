@@ -37,11 +37,11 @@ auto SettingsMenu::AddLightingEntries(const SettingsPage target) -> void {
         lighting->*field = value; }, present);
   };
   // The terms first: how much bounce and sky reach the picture, which is the first question asked
-  // of indirect light and usually the only one. Every scene has all three, the bounce being the
-  // ground's where there is no probe field.
+  // of indirect light and usually the only one. Every scene has both, the bounce being the
+  // ground's where there is no probe field. The flat ambient is a colour and is left to the scene:
+  // it lights only a scene with no sky.
   Value("Bounce", &IndirectLighting::bounceIntensity, {.0f, 4.f, .05f, 2});
   Value("Sky", &IndirectLighting::skyIntensity, {.0f, 4.f, .05f, 2});
-  Value("Ambient fallback", &IndirectLighting::ambientFallback, {.0f, .5f, .005f, 3});
   if (capabilities.probeVolume) {
     // How the field is read per pixel: moving one repaints the next frame.
     Value("Surface bias", &IndirectLighting::probeSurfaceBias, {.0f, 1.f, .01f, 2});

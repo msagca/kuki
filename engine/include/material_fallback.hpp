@@ -16,11 +16,11 @@ namespace kuki {
 /// is only consulted at all when `alphaMode` is not `Opaque`.
 ///
 /// There is nothing for light passing through a surface (glTF's transmission and volume): a
-/// see-through surface is blended by its alpha, and the dielectric reflectance at normal incidence
-/// is the usual 0.04.
+/// see-through surface is blended by its alpha. Nor is there a specular colour: `roughness` and
+/// `metalness` say all of a highlight that the cel look keeps, and the dielectric reflectance at
+/// normal incidence is the usual 0.04.
 struct MaterialFallback {
   glm::vec4 albedo{1.f};
-  glm::vec4 specular{1.f};
   glm::vec4 emissive{.0f};
   float metalness{.5f};
   float occlusion{1.f};

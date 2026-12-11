@@ -51,21 +51,19 @@ static const uint VERTEX_NORMAL_OFFSET = 12;
 static const uint VERTEX_TEXCOORD_OFFSET = 24;
 static const uint VERTEX_COLOR_OFFSET = 76;
 static const uint ALBEDO_SLOT = 0;
-static const uint EMISSIVE_SLOT = 6;
+static const uint EMISSIVE_SLOT = 5;
 static const uint ALPHA_MODE_OPAQUE = 0;
 static const uint ALPHA_MODE_MASK = 1;
 // How much light must still be getting through before a ray stops being followed. Now `u_field.y`.
 struct PointLight {
   float4 position;
-  float4 diffuse;
-  float4 specular;
+  float4 color;
   float4 attenuation;
 };
 struct SpotLight {
   float4 position;
   float4 direction;
-  float4 diffuse;
-  float4 specular;
+  float4 color;
   float4 attenuation;
   float4 cutoff;
 };
@@ -119,9 +117,8 @@ cbuffer FrameConstants : register(b1) {
   float4x4 u_spotLightViewProjection[MAX_SPOT_LIGHTS];
   float4 u_viewPosition;
   float4 u_directionalDirection;
-  float4 u_directionalAmbient;
-  float4 u_directionalDiffuse;
-  float4 u_directionalSpecular;
+  float4 u_sceneAmbient;
+  float4 u_directionalColor;
   float4 u_directionalIntensity;
   PointLight u_pointLights[MAX_POINT_LIGHTS];
   SpotLight u_spotLights[MAX_SPOT_LIGHTS];
@@ -565,7 +562,7 @@ float3 DirectLight(float3 position, float3 normal) {
     float3 L = normalize(-u_directionalDirection.xyz);
     float cosine = saturate(dot(normal, L));
     if (cosine > 0.0)
-      total += u_directionalDiffuse.rgb * u_directionalIntensity.x * cosine * Transmittance(position, L, u_params.y);
+      total += u_directionalColor.rgb * u_directionalIntensity.x * cosine * Transmittance(position, L, u_params.y);
   }
   for (uint p = 0; p < min(u_lightCounts.x, MAX_POINT_LIGHTS); ++p) {
     float3 offset = u_pointLights[p].position.xyz - position;
@@ -576,7 +573,7 @@ float3 DirectLight(float3 position, float3 normal) {
       continue;
     float3 a = u_pointLights[p].attenuation.xyz;
     float attenuation = u_pointLights[p].attenuation.w / (a.x + a.y * distance + a.z * distance * distance);
-    total += u_pointLights[p].diffuse.rgb * attenuation * cosine * Transmittance(position, L, distance - 0.01);
+    total += u_pointLights[p].color.rgb * attenuation * cosine * Transmittance(position, L, distance - 0.01);
   }
   for (uint s = 0; s < min(u_lightCounts.y, MAX_SPOT_LIGHTS); ++s) {
     float3 offset = u_spotLights[s].position.xyz - position;
@@ -591,7 +588,7 @@ float3 DirectLight(float3 position, float3 normal) {
       continue;
     float3 a = u_spotLights[s].attenuation.xyz;
     float attenuation = u_spotLights[s].attenuation.w * cone / (a.x + a.y * distance + a.z * distance * distance);
-    total += u_spotLights[s].diffuse.rgb * attenuation * cosine * Transmittance(position, L, distance - 0.01);
+    total += u_spotLights[s].color.rgb * attenuation * cosine * Transmittance(position, L, distance - 0.01);
   }
   return total;
 }

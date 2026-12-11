@@ -177,8 +177,7 @@ namespace {
                       .At(position)
                       .With<Light>([&](Light &light) {
                         light.type = LightType::Point;
-                        light.diffuse = colour;
-                        light.specular = colour;
+                        light.color = colour;
                         light.intensity = intensity;
                         light.constant = 1.f;
                         light.linear = 2.f / reach;
@@ -196,8 +195,7 @@ namespace {
                       .Facing(direction)
                       .With<Light>([&](Light &light) {
                         light.type = LightType::Spot;
-                        light.diffuse = colour;
-                        light.specular = colour;
+                        light.color = colour;
                         light.intensity = intensity;
                         light.constant = 1.f;
                         light.linear = 2.f / reach;
@@ -227,11 +225,12 @@ namespace {
     float sunAzimuth{};
     glm::vec3 sunColour{1.f};
     float sunIntensity{3.f};
-    glm::vec3 sunAmbient{.2f};
     float skyIntensity{10.f};
     float sunDisc{1.f};
     float exposure{.0f};
-    float ambientFallback{.18f};
+    /// What lights a surface no light reaches before the sky is worked out, and the particles'
+    /// shaded side. See `IndirectLighting::ambient`.
+    glm::vec3 ambient{.2f};
     VolumetricFog fog{};
     VolumetricClouds clouds{};
     Stylization look{};
@@ -244,10 +243,8 @@ namespace {
     if (auto *sun = DuelWorld::Get<Light>(app, sunEntity); sun && place) {
       place->rotation = LookRotation(SunTravel(air.sunElevation, air.sunAzimuth));
       app.MarkTransformDirty(sunEntity);
-      sun->diffuse = air.sunColour;
-      sun->specular = air.sunColour;
+      sun->color = air.sunColour;
       sun->intensity = air.sunIntensity;
-      sun->ambient = air.sunAmbient;
       stage.sunColour = air.sunColour;
       stage.sunIntensity = air.sunIntensity;
     }
@@ -256,7 +253,7 @@ namespace {
       sky->atmosphere.sunDiscIntensity = air.sunDisc;
     }
     if (auto *lighting = app.GetSceneSingleton<IndirectLighting>())
-      lighting->ambientFallback = air.ambientFallback;
+      lighting->ambient = air.ambient;
     if (auto *fog = app.GetSceneSingleton<VolumetricFog>())
       *fog = air.fog;
     if (auto *clouds = app.GetSceneSingleton<VolumetricClouds>())
@@ -277,11 +274,10 @@ namespace {
     air.sunAzimuth = -35.f;
     air.sunColour = {.5f, .62f, 1.f};
     air.sunIntensity = .55f;
-    air.sunAmbient = {.03f, .03f, .06f};
+    air.ambient = {.03f, .03f, .06f};
     air.skyIntensity = .35f;
     air.sunDisc = .0f;
     air.exposure = -.4f;
-    air.ambientFallback = .05f;
     air.fog.density = .022f;
     air.fog.heightFalloff = .15f;
     air.fog.albedo = {.7f, .75f, .95f};
@@ -427,7 +423,7 @@ namespace {
     air.sunAzimuth = -22.f;
     air.sunColour = {1.f, .6f, .32f};
     air.sunIntensity = 3.4f;
-    air.sunAmbient = {.12f, .08f, .1f};
+    air.ambient = {.12f, .08f, .1f};
     air.skyIntensity = 12.f;
     air.exposure = .2f;
     air.fog.density = .018f;
@@ -497,7 +493,7 @@ namespace {
     air.sunAzimuth = 55.f;
     air.sunColour = {1.f, .45f, .3f};
     air.sunIntensity = 1.6f;
-    air.sunAmbient = {.08f, .06f, .12f};
+    air.ambient = {.08f, .06f, .12f};
     air.skyIntensity = 9.f;
     air.exposure = .9f;
     air.fog.density = .012f;
@@ -567,7 +563,7 @@ namespace {
     air.sunAzimuth = 30.f;
     air.sunColour = {.9f, .92f, 1.f};
     air.sunIntensity = 1.5f;
-    air.sunAmbient = {.15f, .17f, .22f};
+    air.ambient = {.15f, .17f, .22f};
     air.skyIntensity = 7.f;
     air.sunDisc = .3f;
     air.exposure = -.1f;
@@ -670,7 +666,6 @@ auto LoadStages(Application &app) -> void {
     material->fallback.emissive = glm::vec4(surface.emissive, 1.f);
     material->fallback.roughness = surface.roughness;
     material->fallback.metalness = surface.metalness;
-    material->fallback.specular = glm::vec4(1.f);
     material->fallback.toon = surface.toon;
     app.AddAsset(std::move(material), SurfaceName(surface.name));
     ++loaded;

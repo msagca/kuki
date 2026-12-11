@@ -20,7 +20,7 @@
 #include <vector>
 namespace kuki {
 /// @brief Number of texture slots a material's descriptor table holds, one per `TextureContent`.
-inline constexpr uint32_t MATERIAL_TEXTURE_SLOTS = 7;
+inline constexpr uint32_t MATERIAL_TEXTURE_SLOTS = 6;
 /// @brief One point light as the scene shader's constant buffer sees it.
 ///
 /// Every member is padded to a four-float boundary. HLSL constant buffers never let a vector
@@ -28,16 +28,14 @@ inline constexpr uint32_t MATERIAL_TEXTURE_SLOTS = 7;
 /// shader's own view of the same bytes.
 struct DXPointLight {
   float position[4]{};
-  float diffuse[4]{};
-  float specular[4]{};
+  float color[4]{};
   float attenuation[4]{};
 };
 /// @brief One spot light as the scene shader's constant buffer sees it.
 struct DXSpotLight {
   float position[4]{};
   float direction[4]{};
-  float diffuse[4]{};
-  float specular[4]{};
+  float color[4]{};
   float attenuation[4]{};
   float cutoff[4]{};
 };
@@ -57,9 +55,9 @@ struct DXFrameConstants {
   float spotLightViewProjection[MAX_SPOT_LIGHTS][16]{};
   float viewPosition[4]{};
   float directionalDirection[4]{};
-  float directionalAmbient[4]{};
-  float directionalDiffuse[4]{};
-  float directionalSpecular[4]{};
+  /// @brief `IndirectLighting::ambient`, what a scene with no sky is lit by.
+  float ambient[4]{};
+  float directionalColor[4]{};
   float directionalIntensity[4]{};
   DXPointLight pointLights[MAX_POINT_LIGHTS]{};
   DXSpotLight spotLights[MAX_SPOT_LIGHTS]{};
@@ -120,7 +118,6 @@ struct DXFrameConstants {
 /// 64-DWORD budget every other parameter draws from.
 struct DXSceneConstants {
   float albedo[4]{};
-  float specular[4]{};
   float emissive[4]{};
   float surface[4]{};
   uint32_t textureMask{};

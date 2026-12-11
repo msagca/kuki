@@ -330,9 +330,7 @@ auto StressSystem::SetLoad(const StressLoad &requested) -> void {
   for (uint32_t i = 0; i < load.lights; ++i) {
     const auto id = EngineWorld::Create<LightObject>(app);
     auto *light = app.GetEntityComponent<Light>(id);
-    light->diffuse = Hue(static_cast<float>(i) / static_cast<float>(std::max(1u, load.lights)));
-    light->specular = light->diffuse;
-    light->ambient = glm::vec3(.0f);
+    light->color = Hue(static_cast<float>(i) / static_cast<float>(std::max(1u, load.lights)));
     if (i % 2 == 0) {
       light->type = LightType::Point;
       light->intensity = 2.f;
