@@ -23,13 +23,12 @@
 using namespace kuki;
 namespace my_game {
 namespace {
-/// Assets made in code have no file to be known by, so each gets an id made from a name, which a
-/// saved scene can resolve again.
+/// An asset's id is the hash of its name, which is what the builder's `.Mesh(name)` looks for.
 auto AddMesh(Application &app, const std::string &name, MeshBuilder &builder) -> void {
-  auto asset = std::make_unique<MeshAsset>(MakeBuiltInAssetID("my_game/mesh/" + name));
+  auto asset = std::make_unique<MeshAsset>(MakeAssetID(name));
   asset->mesh = builder.Take();
   asset->bounds = BoundingBox::Calculate(asset->mesh.vertices);
-  app.AddAsset(std::move(asset), name);
+  app.AddAsset(std::move(asset));
 }
 } // namespace
 MyGame::MyGame()
@@ -46,11 +45,11 @@ auto SetupMyGame(Application &app) -> void {
   if (!app.SetOverlayFont(ResolvePath("fonts/Inter-Regular.ttf")))
     spdlog::warn("[MyGame] No font, so nothing will be written on screen");
   // One white material: the colour is the mesh's, by its vertices, so one material serves all.
-  auto material = std::make_unique<MaterialAsset>(MakeBuiltInAssetID("my_game/material/painted"));
+  auto material = std::make_unique<MaterialAsset>(MakeAssetID("Painted"));
   material->type = MaterialType::Lit;
   material->fallback.albedo = glm::vec4(1.f);
   material->fallback.roughness = .8f;
-  app.AddAsset(std::move(material), "Painted");
+  app.AddAsset(std::move(material));
   MeshBuilder box;
   box.SetColor(glm::vec3{.85f, .35f, .2f}).Box({-.5f, .0f, -.5f}, {.5f, 1.f, .5f});
   AddMesh(app, "Box", box);

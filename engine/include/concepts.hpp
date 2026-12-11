@@ -6,11 +6,6 @@ template <typename T>
 concept IsHashable = requires(const T &t) {
   { std::hash<T>{}(t) } -> std::convertible_to<size_t>;
 };
-template <typename T>
-concept IsUUID = IsHashable<T> && requires {
-  { T::Generate() } -> std::same_as<T>;
-  { T::Invalid } -> std::same_as<const T &>;
-};
 class System;
 template <typename T>
 concept IsSystem = std::is_base_of_v<System, T>;

@@ -647,27 +647,26 @@ auto LoadStages(Application &app) -> void {
   auto loaded = 0;
   for (const auto &surface : SURFACES) {
     // Each part is a file of one mesh, lifted out of the model it loads as and registered under the
-    // part's own name, as the chess pieces are. The model keeps the file's name, which is not the
-    // part's, so the two never answer to one lookup.
-    const auto file = std::string(surface.name) + ".glb";
-    const auto modelId = app.LoadAsset<ModelAsset>(ResolvePath("stage/" + file), file);
+    // part's own name, as the chess pieces are. The model is named by its path, which is not the
+    // part's name, so the two never answer to one lookup.
+    const auto modelId = app.LoadAsset<ModelAsset>("stage/" + std::string(surface.name) + ".glb");
     const auto *model = modelId ? app.GetAsset<ModelAsset>(modelId) : nullptr;
     if (!model || model->meshes.empty()) {
       spdlog::warn("[Duel] Stage part {} did not load, so it will not be drawn", surface.name);
       continue;
     }
-    auto mesh = std::make_unique<MeshAsset>(MakeBuiltInAssetID(std::string("duel/stage/") + surface.name));
+    auto mesh = std::make_unique<MeshAsset>(MakeAssetID(surface.name));
     mesh->mesh = model->meshes.front().mesh;
     mesh->bounds = BoundingBox::Calculate(mesh->mesh.vertices);
-    app.AddAsset(std::move(mesh), surface.name);
-    auto material = std::make_unique<MaterialAsset>(MakeBuiltInAssetID(std::string("duel/stage/surface/") + surface.name));
+    app.AddAsset(std::move(mesh));
+    auto material = std::make_unique<MaterialAsset>(MakeAssetID(SurfaceName(surface.name)));
     material->type = MaterialType::Lit;
     material->fallback.albedo = glm::vec4(surface.albedo, 1.f);
     material->fallback.emissive = glm::vec4(surface.emissive, 1.f);
     material->fallback.roughness = surface.roughness;
     material->fallback.metalness = surface.metalness;
     material->fallback.toon = surface.toon;
-    app.AddAsset(std::move(material), SurfaceName(surface.name));
+    app.AddAsset(std::move(material));
     ++loaded;
   }
   spdlog::info("[Duel] Loaded {} stage parts", loaded);

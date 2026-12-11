@@ -195,7 +195,7 @@ TEST(Animator, PlaysAClipFromAnotherModelByBoneName) {
   wave.channels.push_back({.nodeIndex = 1, .nodeName = "Tail", .positions = {{.0f, {9.f, 9.f, 9.f}}}});
   wave.channels.push_back({.nodeIndex = 2, .nodeName = "Root", .positions = {{.0f, {.0f, .5f, .0f}}, {30.f, {.0f, .5f, 3.f}}}});
   clips.animations = {wave};
-  const auto source = MakeBuiltInAssetID("test/clips");
+  const auto source = MakeAssetID("test/clips");
   const ModelLookup lookup = [&](const AssetID id) { return id == source ? &clips : nullptr; };
   AnimatorController controller;
   controller.rootNode = "Root";
@@ -239,7 +239,7 @@ TEST(Animator, BlendsTwoGaitsInStepAndTravelsBetweenThem) {
     return clip;
   };
   gaits.animations = {Gait("Walk", 30.f, 2.f, 2.f), Gait("Run", 15.f, 3.f, 4.f)};
-  const auto source = MakeBuiltInAssetID("test/gaits");
+  const auto source = MakeAssetID("test/gaits");
   const ModelLookup lookup = [&](const AssetID id) { return id == source ? &gaits : nullptr; };
   const auto Travel = [&](const float value, const int ticks) {
     AnimatorController controller;

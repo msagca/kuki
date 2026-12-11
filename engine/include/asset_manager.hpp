@@ -34,14 +34,17 @@ public:
   /// does not compile. Nothing copies this, so the declaration costs nothing and says so.
   AssetManager(const AssetManager &) = delete;
   auto operator=(const AssetManager &) -> AssetManager & = delete;
-  auto Add(std::unique_ptr<Asset>, std::string = "") -> bool;
+  /// @brief Takes an asset under its id, which is the hash of its name (`MakeAssetID`).
+  ///
+  /// @return Whether it was taken. An id already held is refused and the asset left out: the same
+  /// name given twice, or two names that hash alike, which is said in the log.
+  auto Add(std::unique_ptr<Asset>) -> bool;
   auto ForEach(this auto &, auto &&) -> void;
   auto ForEach(this auto &, const AssetType, auto &&) -> void;
   auto ForEachType(this auto &, auto &&) -> void;
-  auto Get(this auto &, const std::string &) -> decltype(auto);
+  /// @brief The asset named `name`: the one under its hash, `MakeAssetID(name)`.
+  auto Get(this auto &, const std::string_view) -> decltype(auto);
   auto Get(this auto &, const AssetID) -> decltype(auto);
-  auto GetName(const AssetID) const -> std::string;
-  auto GetPath(const AssetID) const -> std::filesystem::path;
   auto GetType(const AssetID) const -> AssetType;
   /// @brief Places an asset in a scene.
   ///
@@ -58,7 +61,7 @@ public:
   ///
   /// A mesh is placed as a `MeshObject` in the pool of the mesh and the material it came with.
   auto Instantiate(const AssetID, Scene &, const ComponentMask &root) -> EntityID;
-  auto Instantiate(const std::string &, Scene &, const ComponentMask &root) -> EntityID;
+  auto Instantiate(const std::string_view, Scene &, const ComponentMask &root) -> EntityID;
   auto IsLoaded(const AssetID) const -> bool;
   /// @brief Gives a placed model's rig the entities that stand for its nodes, one per node of the
   /// model, invalid for a node that was not placed.
@@ -68,15 +71,15 @@ public:
   template <IsAsset T>
   auto Get(this auto &, const AssetID) -> decltype(auto);
   template <IsAsset T>
-  auto Get(this auto &, const std::string &) -> decltype(auto);
+  auto Get(this auto &, const std::string_view) -> decltype(auto);
+  /// @brief Loads a file, named by its path relative to the executable (`model/pawn.glb`), which is
+  /// what its id is the hash of. Resolved against the executable's directory, never the working one.
+  ///
+  /// @return Its id, at once if it is already loaded; invalid if it could not be.
   template <IsAsset T>
-  auto Load(const std::filesystem::path &, std::string = "", const AssetID = {}) -> AssetID;
+  auto Load(const std::filesystem::path &) -> AssetID;
 private:
   std::unordered_map<AssetID, std::unique_ptr<Asset>> idToAsset;
-  std::unordered_map<AssetID, std::string> idToName;
-  std::unordered_map<AssetID, std::filesystem::path> idToPath;
-  std::unordered_map<std::filesystem::path, AssetID> pathToId;
-  std::unordered_multimap<std::string, AssetID> nameToId;
   std::unordered_map<std::type_index, std::unordered_set<AssetID>> typeIndexToAssetSet;
   static const std::unordered_map<std::type_index, AssetType> typeIndexToAssetType;
   template <IsAsset T>
@@ -87,13 +90,9 @@ private:
   auto PlaceNode(Scene &, const AssetID, const ModelAsset &, const int, std::vector<EntityID> &nodeEntities) -> EntityID;
   /// @brief The pool a mesh of a model is drawn from, made with the mesh's bounds if it is new.
   auto ModelPool(Scene &, const AssetID, const ModelAsset &, const int meshIndex) -> PoolKey;
-  auto Load(std::unique_ptr<Asset>) -> void;
   auto ResolveNodeReferences(ModelAsset &) -> void;
-  auto SetName(const AssetID, std::string) -> void;
   template <IsAsset T>
   auto Load(const AssetID, const std::filesystem::path &) -> std::unique_ptr<Asset>;
-  template <IsAsset T>
-  auto Register(const std::filesystem::path &, const std::string &, const AssetID = {}) -> AssetID;
 };
 auto AssetManager::ForEach(this auto &self, auto &&func) -> void {
   for (auto &[id, asset] : self.idToAsset)
@@ -119,10 +118,8 @@ auto AssetManager::Get(this auto &self, const AssetID id) -> decltype(auto) {
     return it->second.get();
   return ConstCorrectPointer<decltype(self), Asset>(nullptr);
 }
-auto AssetManager::Get(this auto &self, const std::string &name) -> decltype(auto) {
-  if (auto ids = self.nameToId.equal_range(name); ids.first != ids.second)
-    return self.Get(ids.first->second);
-  return ConstCorrectPointer<decltype(self), Asset>(nullptr);
+auto AssetManager::Get(this auto &self, const std::string_view name) -> decltype(auto) {
+  return self.Get(MakeAssetID(name));
 }
 template <IsAsset T>
 auto AssetManager::GetAssetType() -> AssetType {
@@ -153,25 +150,16 @@ auto AssetManager::Get(this auto &self, const AssetID id) -> decltype(auto) {
   return ConstCorrectPointer<decltype(self), T>(nullptr);
 }
 template <IsAsset T>
-auto AssetManager::Get(this auto &self, const std::string &name) -> decltype(auto) {
-  if (auto ids = self.nameToId.equal_range(name); ids.first != ids.second) {
-    const auto typeIndex = std::type_index(typeid(T));
-    if (auto it = self.typeIndexToAssetSet.find(typeIndex); it != self.typeIndexToAssetSet.end())
-      for (const auto &id : it->second)
-        if (id == ids.first->second)
-          return self.template Get<T>(id);
-  }
-  return ConstCorrectPointer<decltype(self), T>(nullptr);
+auto AssetManager::Get(this auto &self, const std::string_view name) -> decltype(auto) {
+  return self.template Get<T>(MakeAssetID(name));
 }
 template <IsAsset T>
-auto AssetManager::Load(const std::filesystem::path &path, std::string name, const AssetID forcedId) -> AssetID {
-  if (name.empty())
-    name = path.stem().string();
-  const auto id = Register<T>(path, name, forcedId);
+auto AssetManager::Load(const std::filesystem::path &path) -> AssetID {
+  const auto id = MakeAssetID(path.lexically_normal().generic_string());
   if (idToAsset.contains(id))
     return id;
-  auto asset = Load<T>(id, ResolvePath(path));
-  Load(std::move(asset));
+  if (!Add(Load<T>(id, ResolvePath(path))))
+    return AssetID::Invalid;
   return id;
 }
 template <IsAsset T>
@@ -180,18 +168,4 @@ auto AssetManager::Load(const AssetID, const std::filesystem::path &) -> std::un
 }
 template <>
 auto KUKI_ENGINE_API AssetManager::Load<ModelAsset>(const AssetID id, const std::filesystem::path &path) -> std::unique_ptr<Asset>;
-template <IsAsset T>
-auto AssetManager::Register(const std::filesystem::path &path, const std::string &name, const AssetID forcedId) -> AssetID {
-  if (path.empty())
-    return {};
-  if (auto it = pathToId.find(path); it != pathToId.end())
-    return it->second;
-  const auto typeIndex = std::type_index(typeid(T));
-  const auto id = forcedId ? forcedId : AssetID::Generate();
-  pathToId.emplace(path, id);
-  idToPath.emplace(id, path);
-  SetName(id, name);
-  typeIndexToAssetSet[typeIndex].insert(id);
-  return id;
-}
 } // namespace kuki

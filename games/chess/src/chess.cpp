@@ -49,16 +49,16 @@ auto SetupChess(Application &app) -> void {
   // under the file's name -- the route `GameManager` already takes for the meshes it builds itself.
   // The model keeps its own name with a suffix, so the two never answer to the same lookup.
   for (const auto *name : MODELS) {
-    const auto modelId = app.LoadAsset<ModelAsset>(ResolvePath(std::string("model/") + name + ".glb"), std::string(name) + ".glb");
+    const auto modelId = app.LoadAsset<ModelAsset>(std::string("model/") + name + ".glb");
     const auto *model = modelId ? app.GetAsset<ModelAsset>(modelId) : nullptr;
     if (!model || model->meshes.empty()) {
       spdlog::warn("[Chess] Model {} did not load, so it will not be drawn", name);
       continue;
     }
-    auto meshAsset = std::make_unique<MeshAsset>(MakeBuiltInAssetID(std::string("chess/model/") + name));
+    auto meshAsset = std::make_unique<MeshAsset>(MakeAssetID(name));
     meshAsset->mesh = model->meshes.front().mesh;
     meshAsset->bounds = BoundingBox::Calculate(meshAsset->mesh.vertices);
-    app.AddAsset(std::move(meshAsset), name);
+    app.AddAsset(std::move(meshAsset));
   }
   // Before the scene, because `GameManager::PostStart` draws the board's labels out of this same
   // atlas, and systems are post-started after this function returns.

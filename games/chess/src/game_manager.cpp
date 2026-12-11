@@ -218,7 +218,7 @@ auto GlyphName(const char c) -> std::string {
 /// what is wanted is the ink and nothing else -- and a cutout writes depth and needs no sorting,
 /// where a blended quad would have to be drawn after everything opaque.
 auto AddTextMaterial(Application &app, const AssetID atlasId, const std::string &name, const glm::vec4 &albedo, const glm::vec3 &emissive) -> AssetID {
-  const auto materialId = MakeBuiltInAssetID("chess/" + name);
+  const auto materialId = MakeAssetID(name);
   auto materialAsset = std::make_unique<MaterialAsset>(materialId);
   materialAsset->type = MaterialType::Lit;
   materialAsset->fallback.albedo = albedo;
@@ -228,7 +228,7 @@ auto AddTextMaterial(Application &app, const AssetID atlasId, const std::string 
   materialAsset->fallback.alphaMode = AlphaMode::Mask;
   materialAsset->fallback.alphaCutoff = .5f;
   materialAsset->textures.push_back(atlasId);
-  app.AddAsset(std::move(materialAsset), name);
+  app.AddAsset(std::move(materialAsset));
   return materialId;
 }
 auto FlagText(const size_t side) -> std::string {
@@ -758,11 +758,11 @@ auto GameManager::CreateLabels() -> void {
     Place(std::string(1, static_cast<char>('a' + file)), SquareCenter(Board::SquareOf(file, 0)).x, BAND);
   for (auto rank = 0; rank < Board::Size; ++rank)
     Place(std::to_string(rank + 1), -BAND, SquareCenter(Board::SquareOf(0, rank)).z);
-  auto meshAsset = std::make_unique<MeshAsset>(MakeBuiltInAssetID("chess/labels"));
+  auto meshAsset = std::make_unique<MeshAsset>(MakeAssetID("labels"));
   meshAsset->material = materialId;
   meshAsset->bounds = BoundingBox::Calculate(mesh.vertices);
   meshAsset->mesh = std::move(mesh);
-  app->AddAsset(std::move(meshAsset), "labels");
+  app->AddAsset(std::move(meshAsset));
   labels = ChessWorld::Game(*app)
              .Entity<MeshObject>()
              .Mesh("labels")
@@ -791,7 +791,7 @@ auto GameManager::CreateMaterials() -> void {
     // Registered once per run. A second `Start` -- a cloned scene -- finds them already there.
     if (app->GetAsset(name))
       return;
-    auto material = std::make_unique<MaterialAsset>(MakeBuiltInAssetID("chess/" + name));
+    auto material = std::make_unique<MaterialAsset>(MakeAssetID(name));
     material->type = MaterialType::Lit;
     material->fallback.albedo = {albedo, alpha};
     material->fallback.emissive = {emissive, 1.f};
@@ -799,7 +799,7 @@ auto GameManager::CreateMaterials() -> void {
     material->fallback.roughness = roughness;
     if (alpha < 1.f)
       material->fallback.alphaMode = AlphaMode::Blend;
-    app->AddAsset(std::move(material), name);
+    app->AddAsset(std::move(material));
   };
   // The pieces, and what a king turns in check, checkmate and a draw: lit from within a little, so
   // the warning reads on the shaded side of the piece too. A ghost is a piece being dragged away
@@ -889,13 +889,13 @@ auto GameManager::CreateClock() -> void {
       const auto middle = c == ':' ? (min.y + max.y) * .5f : digitMiddle;
       Mesh mesh;
       font.Append(text, mesh, {-(min.x + max.x) * .5f, -middle});
-      auto meshAsset = std::make_unique<MeshAsset>(MakeBuiltInAssetID("chess/" + GlyphName(c)));
+      auto meshAsset = std::make_unique<MeshAsset>(MakeAssetID(GlyphName(c)));
       meshAsset->material = inkId;
       meshAsset->bounds = BoundingBox::Calculate(mesh.vertices);
       meshAsset->mesh = std::move(mesh);
       const auto bounds = meshAsset->bounds;
       const auto glyph = meshAsset->id;
-      app->AddAsset(std::move(meshAsset), GlyphName(c));
+      app->AddAsset(std::move(meshAsset));
       // Dynamic, in every ink: a digit changes every second the clock runs, and each change would
       // otherwise wind back the probes round the clock for light a digit does not visibly bounce.
       for (const auto *ink : {"clock_ink", "clock_ink_idle", "clock_ink_low", "clock_ink_low_idle"})

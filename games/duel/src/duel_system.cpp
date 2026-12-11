@@ -44,7 +44,7 @@ constexpr float LINEUP_EASE = 7.f;
 constexpr float WATCH_LIMIT = 60.f;
 constexpr float WATCH_EASE = 8.f;
 /// The id of the one controller every figure in the scene shares: the moves are the same for all.
-const auto CONTROLLER = MakeBuiltInAssetID("Duel States");
+const auto CONTROLLER = MakeAssetID("Duel States");
 /// How the camera follows: how far back it stands with the figures together and how much further
 /// for every unit between them, the nearest and furthest it will go, and how quickly it gets there
 /// -- a share of the way each second.
@@ -203,7 +203,7 @@ auto DuelSystem::Spawn(const int index, const size_t character, const bool alter
   // carry the travel the rules have already taken: the same controller as the rules make for
   // themselves, made once and shared by every figure.
   if (!app.GetAsset(CONTROLLER))
-    app.AddAsset(std::make_unique<AnimatorController>(DuelController(CONTROLLER)), "Duel States");
+    app.AddAsset(std::make_unique<AnimatorController>(DuelController(CONTROLLER)));
   animator->controller = CONTROLLER;
   return entity;
 }

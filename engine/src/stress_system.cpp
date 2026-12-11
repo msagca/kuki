@@ -159,25 +159,25 @@ auto StressSystem::LoadAssets() -> void {
       meshes.push_back(asset->id);
   // A low-poly rock, the kind of thing a game scatters by the hundred.
   {
-    const auto id = MakeBuiltInAssetID("stress/rock");
+    const auto id = MakeAssetID("stress/rock");
     MeshBuilder builder;
     builder.Rock({}, glm::vec3(.5f), .35f, 7, 1);
     auto rock = std::make_unique<MeshAsset>(id);
     rock->bounds = builder.Bounds();
     rock->mesh = builder.Take();
-    app.AddAsset(std::move(rock), "StressRock");
+    app.AddAsset(std::move(rock));
     meshes.push_back(id);
   }
   for (auto i = 0u; i < MATERIAL_COUNT; ++i) {
-    const auto id = MakeBuiltInAssetID("stress/material/" + std::to_string(i));
+    const auto id = MakeAssetID("stress/material/" + std::to_string(i));
     auto material = std::make_unique<MaterialAsset>(id);
     material->type = MaterialType::Lit;
     material->fallback.albedo = glm::vec4(Hue(static_cast<float>(i) / MATERIAL_COUNT), 1.f);
-    app.AddAsset(std::move(material), "StressMaterial" + std::to_string(i));
+    app.AddAsset(std::move(material));
     materials.push_back(id);
   }
-  figure = MakeBuiltInAssetID("stress/figure");
-  app.AddAsset(BuildFigure(figure), FIGURE_NAME);
+  figure = MakeAssetID(FIGURE_NAME);
+  app.AddAsset(BuildFigure(figure));
 }
 auto StressSystem::PostStart() -> void {
   const auto arguments = GetCommandLineArguments();

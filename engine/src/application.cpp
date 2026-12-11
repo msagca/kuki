@@ -336,13 +336,13 @@ auto Application::SetWindowTitle(const std::string &title) -> void {
   if (window)
     glfwSetWindowTitle(window, title.c_str());
 }
-auto Application::AddAsset(std::unique_ptr<Asset> asset, std::string name) -> bool {
-  return assetManager.Add(std::move(asset), std::move(name));
+auto Application::AddAsset(std::unique_ptr<Asset> asset) -> bool {
+  return assetManager.Add(std::move(asset));
 }
 auto Application::SetOverlayFont(const std::filesystem::path &path, const int pixelHeight) -> bool {
   if (!overlay.SetFont(path, pixelHeight))
     return false;
-  const auto id = MakeBuiltInAssetID(Overlay::AtlasAssetName);
+  const auto id = MakeAssetID(Overlay::AtlasAssetName);
   auto atlas = std::make_unique<TextureAsset>(id);
   atlas->texture = overlay.GetFont().GetAtlas();
   // A second call rebakes the font but cannot replace the atlas: the id is derived from the name
@@ -350,7 +350,7 @@ auto Application::SetOverlayFont(const std::filesystem::path &path, const int pi
   // because the fix is for the caller to settle on a font before the first frame -- swapping one
   // afterwards would want the texture reuploaded on both backends, which is a larger thing than a
   // font change looks.
-  if (!AddAsset(std::move(atlas), Overlay::AtlasAssetName))
+  if (!AddAsset(std::move(atlas)))
     spdlog::warn("[App] The overlay font was already baked; the atlas from the first call is the one that will be drawn with");
   overlay.SetAtlasAssetId(id);
   return true;
@@ -434,7 +434,7 @@ auto Application::IsEntity(const EntityID id) const -> bool {
 auto Application::LoadPrimitive(const std::string &name) -> void {
   if (assetManager.Get(name))
     return;
-  auto meshAsset = std::make_unique<MeshAsset>(MakeBuiltInAssetID(name));
+  auto meshAsset = std::make_unique<MeshAsset>(MakeAssetID(name));
   if (name == "Cube")
     meshAsset->mesh.vertices = Primitive::Cube();
   else if (name == "CubeInverted") {
@@ -454,13 +454,13 @@ auto Application::LoadPrimitive(const std::string &name) -> void {
   }
   meshAsset->bounds = BoundingBox::Calculate(meshAsset->mesh.vertices);
   if (!assetManager.Get("DefaultLit")) {
-    auto defaultLit = std::make_unique<MaterialAsset>(MakeBuiltInAssetID("DefaultLit"));
+    auto defaultLit = std::make_unique<MaterialAsset>(MakeAssetID("DefaultLit"));
     defaultLit->type = MaterialType::Lit;
-    assetManager.Add(std::move(defaultLit), "DefaultLit");
+    assetManager.Add(std::move(defaultLit));
   }
   if (auto defaultLit = assetManager.Get<MaterialAsset>("DefaultLit"); defaultLit)
     meshAsset->material = defaultLit->id;
-  assetManager.Add(std::move(meshAsset), name);
+  assetManager.Add(std::move(meshAsset));
 }
 auto Application::IsBindingHeld(const std::string &name) const -> bool {
   return inputManager.IsBindingHeld(name);

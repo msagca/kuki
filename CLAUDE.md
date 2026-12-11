@@ -314,9 +314,11 @@ Procedural generation is windowless and deterministic, so a map is shared by its
 (never `<random>`), `noise.hpp`, `IrregularGrid`, `WaveFunctionCollapse`, `NavMesh`, `Flock` and
 `MeshBuilder` (`engine/CLAUDE.md`).
 
-Assets are keyed by `AssetID` (a 128-bit UUID); one with no file goes in through
-`Application::AddAsset` with a `MakeBuiltInAssetID`, a name hashed into an id; a material is
-always made in code (`MaterialAsset`) or comes in a model. A scene is never saved: the game's setup and systems build it every time.
+An asset's one identity is its `AssetID`, the hash of its name (`MakeAssetID`): a file's name is
+its path beside the executable (`LoadAsset<ModelAsset>("model/pawn.glb")`), and one made in code
+goes in through `Application::AddAsset` under the name it is made with. Finding an asset by name is
+hashing the name; there is no name map. A material is made in code (`MaterialAsset`) or comes in a
+model. A scene is never saved: the game's setup and systems build it every time.
 
 `EngineConfig` (`kuki.config.json`) is shared by every game: the graphics settings. `Preferences` are per application, rebound keys included, loaded before `Start` and
 written after shutdown. Both, and the pipeline cache, go under `GetUserDataPath()`:

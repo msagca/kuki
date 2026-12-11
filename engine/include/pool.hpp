@@ -7,7 +7,6 @@
 #include <id.hpp>
 #include <limits>
 #include <optional>
-#include <uuid.hpp>
 namespace kuki {
 /// @brief What a pool's entities are drawn with: one mesh and one material, shared by all of them.
 ///
