@@ -2,6 +2,7 @@
 #include <application_description.hpp>
 #include <archetype.hpp>
 #include <asset_manager.hpp>
+#include <camera.hpp>
 #include <component_type.hpp>
 #include <concepts.hpp>
 #include <engine_archetypes.hpp>
@@ -19,7 +20,6 @@
 #include <primitive.hpp>
 #include <rig.hpp>
 #include <settings_menu.hpp>
-#include <shader_asset.hpp>
 #include <span>
 #include <string_view>
 #include <system.hpp>
@@ -170,14 +170,10 @@ public:
   auto GetEntityPool(const EntityID) const -> PoolKey;
   /// @brief The rig of a model's root. See `Scene::GetRig`.
   auto GetRig(const EntityID) -> Rig *;
-  /// @brief The entity under a point given in window coordinates, or an invalid id for empty space.
+  /// @brief The ray from the active camera through the pointer, or none with no camera or window.
   ///
-  /// Reads the picking buffer the scene pass fills, which is why it is exact rather than a ray cast
-  /// against bounding volumes: what it returns is the thing whose pixel is actually there.
-  ///
-  /// Takes window coordinates -- the space `GetMousePosition` reports in -- and converts to the
-  /// render target's texels here, because the two are only the same size by coincidence.
-  auto PickEntity(const glm::vec2 &) -> EntityID;
+  /// What it meets is the game's to answer, against its own shapes. See `CameraRay`.
+  auto GetPointerRay() const -> std::optional<Ray>;
   /// @brief The network system, if this application has one, and null if it does not.
   ///
   /// Set by the system when it starts and cleared when it shuts down. A game that wants to be played

@@ -18,7 +18,7 @@ inline constexpr float BLOOM_INTENSITY = .5f;
 inline constexpr float GAMMA = 2.2f;
 /// @brief Curve the composite pass starts out using, before `kuki.config.json` says otherwise.
 ///
-/// The curve lives here, and the exposure that feeds it does not: see `Camera::exposureMode`. One
+/// The curve lives here, and the exposure that feeds it does not: see `Camera::exposure`. One
 /// describes the display being worked at and belongs to the installation, the other describes the
 /// camera and belongs to the scene.
 inline constexpr ToneMapper DEFAULT_TONE_MAPPER = ToneMapper::AgX;

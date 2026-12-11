@@ -188,9 +188,6 @@ StructuredBuffer<Probe> g_probes : register(t14);
 StructuredBuffer<OctreeNode> g_probeNodes : register(t15);
 StructuredBuffer<uint> g_probeLookup : register(t16);
 Texture2D g_sceneColor : register(t17);
-// The pool's entities, in the same order as its matrices: each is a 64-bit id, of which the picking
-// buffer keeps the low 24 bits.
-StructuredBuffer<uint2> g_entityIds : register(t18);
 // How open each pixel is to the sky, from the occlusion pass; read only where `u_debug.y` says the
 // pass ran this frame.
 Texture2D<float> g_ambientOcclusion : register(t19);
@@ -222,13 +219,11 @@ struct PSInput {
   // The vertex's colour, multiplied into the albedo. Interpolated, though a flat-shaded mesh gives
   // all three corners of a face the same one and so sees no blend.
   float4 color : COLOR0;
-  nointerpolation uint entityId : TEXCOORD2;
   // Above nought for a surface the waves move, which is shaded a flat facet a triangle.
   nointerpolation float waves : TEXCOORD3;
 };
 struct PSOutput {
   float4 color : SV_TARGET0;
-  float4 entityId : SV_TARGET1;
 };
 // Where the scene's wind and waves move a vertex, in the world. The same function, word for word,
 // is in shadow.hlsl, and has to stay so: a surface the depth passes put somewhere else from where
@@ -275,14 +270,13 @@ float3 Displace(float3 world, float3 origin, float sway, float waves) {
     world.y += waves * WaveHeight(world.xz);
   return world;
 }
-PSInput BuildVertex(float4x4 world, float3 position, float3 normal, float3 tangent, float2 texture0, float4 color, uint entityId, float sway, float waves) {
+PSInput BuildVertex(float4x4 world, float3 position, float3 normal, float3 tangent, float2 texture0, float4 color, float sway, float waves) {
   PSInput output;
   float4 worldPosition = mul(world, float4(position, 1.0));
   worldPosition.xyz = Displace(worldPosition.xyz, mul(world, float4(0.0, 0.0, 0.0, 1.0)).xyz, sway, waves);
   output.waves = waves;
   output.position = mul(u_viewProjection, worldPosition);
   output.worldPosition = worldPosition.xyz;
-  output.entityId = entityId;
   float3x3 model = (float3x3)world;
   float3 c0 = float3(model[0][0], model[1][0], model[2][0]);
   float3 c1 = float3(model[0][1], model[1][1], model[2][1]);
@@ -294,7 +288,7 @@ PSInput BuildVertex(float4x4 world, float3 position, float3 normal, float3 tange
   return output;
 }
 PSInput VSMain(VSInput input, uint instance : SV_InstanceID) {
-  return BuildVertex(g_instances[instance], input.position, input.normal, input.tangent, input.texture0, input.color, g_entityIds[instance].x & 0xFFFFFF, u_style.y, u_style.z);
+  return BuildVertex(g_instances[instance], input.position, input.normal, input.tangent, input.texture0, input.color, u_style.y, u_style.z);
 }
 PSInput VSSkinned(VSSkinnedInput input, uint instance : SV_InstanceID) {
   float4x4 world = (float4x4)0;
@@ -306,7 +300,7 @@ PSInput VSSkinned(VSSkinnedInput input, uint instance : SV_InstanceID) {
     }
   if (total <= 0.0)
     world = g_instances[instance];
-  return BuildVertex(world, input.position, input.normal, input.tangent, input.texture0, input.color, g_entityIds[instance].x & 0xFFFFFF, 0.0, 0.0);
+  return BuildVertex(world, input.position, input.normal, input.tangent, input.texture0, input.color, 0.0, 0.0);
 }
 float DistributionGGX(float3 N, float3 H, float R) {
   float a = R * R;
@@ -1031,8 +1025,6 @@ PSOutput Shade(PSInput input, bool views) {
   if (u_alphaMode == ALPHA_MODE_MASK && A.a < u_alphaCutoff)
     discard;
   float alpha = u_alphaMode == ALPHA_MODE_OPAQUE ? 1.0 : A.a;
-  uint id = input.entityId;
-  output.entityId = float4((id & 0xFF) / 255.0, ((id >> 8) & 0xFF) / 255.0, ((id >> 16) & 0xFF) / 255.0, 1.0);
   if (u_unlit != 0) {
     // Nothing here took part in the lighting at all. Under a debug view its albedo would be a colour
     // on the screen meaning something entirely different from every other colour on the screen.
@@ -1171,9 +1163,7 @@ PSOutput Shade(PSInput input, bool views) {
   // One step of the shading, promoted to the output.
   //
   // Everything below was computed above for the finished pixel, and the branch is uniform across the
-  // draw; only `PSDebug` has it at all. It runs after the entity id is written so that picking still
-  // works while a view is up: the views are for looking at a scene, not for leaving a game unable to
-  // pick anything in it.
+  // draw; only `PSDebug` has it at all.
   if (views && u_debug.x != DEBUG_VIEW_NONE) {
     float3 shown = 0.0;
     switch (u_debug.x) {

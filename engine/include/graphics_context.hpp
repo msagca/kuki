@@ -2,7 +2,6 @@
 #include <cstdint>
 #include <kuki_engine_export.h>
 #include <memory>
-#include <rendering_api.hpp>
 #include <utility>
 struct GLFWwindow;
 namespace kuki {
@@ -12,11 +11,10 @@ namespace kuki {
 class KUKI_ENGINE_API GraphicsContext {
 public:
   virtual ~GraphicsContext() = default;
-  /// @brief Creates the context for the requested backend, or null -- having said why -- when there is
-  /// none for it in this build.
+  /// @brief Creates the Direct3D 12 context, or null -- having said why -- when this build has none.
   ///
-  /// The single place that knows every implemented backend; mirrors `RenderingSystem::SetRenderer`.
-  static auto Create(const RenderingAPI) -> std::unique_ptr<GraphicsContext>;
+  /// The single place that knows the backend; mirrors `RenderingSystem::SetRenderer`.
+  static auto Create() -> std::unique_ptr<GraphicsContext>;
   /// @brief Sets the API specific window hints. Called before the window is created.
   virtual auto ApplyWindowHints() const -> void = 0;
   /// @brief Brings up the device or context on an existing window.

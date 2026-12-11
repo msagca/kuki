@@ -7,7 +7,6 @@
 #include <frontier_world.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <map_system.hpp>
-#include <material_handle.hpp>
 #include <mesh_asset.hpp>
 #include <particle_emitter.hpp>
 #include <placement_system.hpp>

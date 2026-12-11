@@ -25,7 +25,7 @@ endif()
 # Vendored libraries that have no shared-build support of their own are built static whatever
 # BUILD_SHARED_LIBS says, so they end up inside whatever links them instead of becoming a DLL that
 # exports nothing. Windows hides every symbol by default, and these have no export annotations:
-# the kaitai runtimes, whereami and tinyexr have none at all. Adding them would mean patching a
+# the kaitai runtimes and whereami have none at all. Adding them would mean patching a
 # submodule, which is not ours to patch -- so they are linked in rather than shipped beside us.
 #
 # The ones left alone below -- assimp, glfw, glm, spdlog -- carry their own export macros and
@@ -264,30 +264,8 @@ kuki_static_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/external/kaitai-image")
 set(SPDLOG_INSTALL ON CACHE BOOL "")
 add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/external/spdlog")
 ## stb
-#
-# stb_image_resize2.h left the stb repository for one of its own in October 2026; stb keeps a
-# frozen copy under `deprecated/` that will not be updated. Its repository has no LICENSE file of
-# its own, and the header carries the same dual MIT/public-domain text as stb's, so the stb entry
-# in the licences below stands for both.
 add_library(stb INTERFACE)
-target_include_directories(
-  stb
-  INTERFACE
-    "${CMAKE_CURRENT_SOURCE_DIR}/external/stb"
-    "${CMAKE_CURRENT_SOURCE_DIR}/external/stb_image_resize"
-)
-## tinyexr
-add_library(
-  tinyexr
-  STATIC
-  "${CMAKE_CURRENT_SOURCE_DIR}/external/tinyexr/deps/miniz/miniz.c"
-)
-target_include_directories(
-  tinyexr
-  PUBLIC
-    "${CMAKE_CURRENT_SOURCE_DIR}/external/tinyexr"
-    "${CMAKE_CURRENT_SOURCE_DIR}/external/tinyexr/deps/miniz"
-)
+target_include_directories(stb INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/external/stb")
 ## whereami
 add_library(
   whereami
@@ -323,7 +301,6 @@ set(
   "Kaitai Struct|external/kaitai-struct/LICENSE"
   "spdlog|external/spdlog/LICENSE"
   "stb|external/stb/LICENSE"
-  "tinyexr|external/tinyexr/LICENSE"
   "whereami|external/whereami/LICENSE.MIT"
 )
 foreach(entry ${KUKI_LICENSES})

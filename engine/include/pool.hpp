@@ -46,10 +46,9 @@ struct PoolSettings {
 };
 /// @brief The tag of an archetype whose entities are drawn, and so live in pools.
 ///
-/// What `MeshHandle`, `MaterialHandle`, their model counterparts, a `BoundingBox` and the backends'
-/// `RenderBinding` were on every drawn entity: the mesh and material are the pool's, as are the
-/// bounds, and a backend keeps what it resolved them to per pool rather than per entity. That is
-/// what lets a renderer draw a pool without looking at its entities one by one (see `ArchetypeTable`).
+/// A drawn entity has no mesh, material or bounds of its own: they are its pool's, and a backend
+/// keeps what it resolved them to per pool rather than per entity. That is what lets a renderer
+/// draw a pool without looking at its entities one by one (see `ArchetypeTable`).
 struct Pooled {};
 } // namespace kuki
 namespace std {

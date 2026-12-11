@@ -22,9 +22,7 @@
 #include <render_graph_builder.hpp>
 #include <render_pass.hpp>
 #include <renderer.hpp>
-#include <rendering_api.hpp>
 #include <screenshot_content.hpp>
-#include <shader_asset.hpp>
 #include <system.hpp>
 #include <target_description.hpp>
 #include <tone_mapper.hpp>
@@ -58,7 +56,6 @@ public:
   auto GetTarget(std::string = "") -> RenderTarget *;
   auto ForEachTarget(auto &&) const -> void;
   auto LoadAssets(const AssetType) -> void;
-  auto PickEntity(const int, const int) -> EntityID;
   /// @brief Which step of the indirect lighting the scene pass draws instead of the finished pixel.
   ///
   /// The render graph's targets cover the steps that end in a resource and can already be picked one
@@ -89,7 +86,7 @@ public:
   /// @brief Curve the composite pass fits the scene's radiance onto the display with.
   ///
   /// The exposure feeding that curve is not here: it belongs to the active camera, which the
-  /// renderer reads every frame. See `Camera::exposureMode`.
+  /// renderer reads every frame. See `Camera::exposure`.
   auto GetToneMapper() const -> ToneMapper;
   /// @brief A sample count that replaces whatever the scene's `AntiAliasing` asks for, or none to
   /// leave it to the scene.
@@ -145,7 +142,7 @@ public:
   /// @brief What a screenshot keeps besides the picture, from the settings menu. See
   /// `ScreenshotContent`.
   auto SetScreenshotContent(const ScreenshotContent) -> void;
-  auto SetRenderer(const RenderingAPI = RenderingAPI::DirectX) -> void;
+  auto SetRenderer() -> void;
   /// @brief Requests a render resolution, reallocating only once the request stops moving.
   ///
   /// Asked for every frame at the window's size. A window being dragged to a new size sweeps the
@@ -167,7 +164,7 @@ private:
   RenderGraphBuilder graphBuilder;
   std::unique_ptr<RenderGraph> renderGraph;
   Renderer *activeRenderer{};
-  std::array<std::unique_ptr<Renderer>, static_cast<uint8_t>(RenderingAPI::Vulkan) + 1> renderers;
+  std::unique_ptr<Renderer> renderer;
   std::optional<AntiAliasingMode> antiAliasingOverride;
   LightingQuality lightingQuality{LightingQuality::High};
   FogQuality fogQuality{FogQuality::Medium};
@@ -179,7 +176,6 @@ private:
   size_t fps{};
   size_t frameCounter{};
   size_t pendingSinceFrame{};
-  AssetID derivedSkyboxAsset{};
   int pendingWidth{};
   int pendingHeight{};
   bool hasPending{};
@@ -237,15 +233,6 @@ private:
   /// `DesktopSize`.
   int screenWidth{DesktopWidth()};
   int screenHeight{DesktopHeight()};
-  /// @brief Derives a directional light from the scene's skybox and writes it into the scene.
-  ///
-  /// Runs before the renderer loads the scene, and must: a backend may free a texture's pixel data
-  /// once it has been uploaded (OpenGL's did), so the environment map is only certain to be readable
-  /// on the CPU until that point.
-  ///
-  /// Does nothing when the skybox has no region meaningfully brighter than the rest, leaving any
-  /// light authored in the scene authoritative. A smooth gradient sky is exactly that case.
-  auto UpdateSkyboxLight(Scene &) -> void;
   /// @brief Whether two edge lengths are close enough to count as unchanged.
   static auto NearlyEqual(const int, const int) -> bool;
   /// @brief Feeds a requested resolution into the debounce, committing it once it settles.

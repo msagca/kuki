@@ -21,7 +21,6 @@
 #include <light.hpp>
 #include <limits>
 #include <material_asset.hpp>
-#include <material_handle.hpp>
 #include <mesh_asset.hpp>
 #include <particle_emitter.hpp>
 #include <particle_limits.hpp>
@@ -34,7 +33,6 @@
 #include <screen_effects.hpp>
 #include <screenshot.hpp>
 #include <skeleton.hpp>
-#include <skybox_handle.hpp>
 #include <spdlog/spdlog.h>
 #include <string>
 #include <stylization.hpp>
@@ -384,37 +382,6 @@ auto DXRenderer::AllocateTarget(DXRenderTarget &target, const TargetDescription 
       device->CreateRenderTargetView(target.resource.Get(), &rtvDesc, rtvHeap.GetCPUHandle(target.rtvIndex));
     }
   }
-  if (desc.pickingBuffer && !depth) {
-    const auto samples = static_cast<UINT>(desc.samples > 0 ? desc.samples : 1);
-    auto idDesc = CD3DX12_RESOURCE_DESC::Tex2D(DXGI_FORMAT_R8G8B8A8_UNORM, width, height, 1, 1, samples, 0, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
-    D3D12_CLEAR_VALUE idClear{};
-    idClear.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-    if (DXFailed(device->CreateCommittedResource(&heapProperties, D3D12_HEAP_FLAG_NONE, &idDesc, D3D12_RESOURCE_STATE_RENDER_TARGET, &idClear, IID_PPV_ARGS(&target.idResource)), "CreateCommittedResource for entity id buffer " + name))
-      return false;
-    auto &idRtvHeap = context->GetRTVHeap();
-    target.idRtvIndex = idRtvHeap.Allocate();
-    if (target.idRtvIndex != DXDescriptorHeap::InvalidIndex) {
-      D3D12_RENDER_TARGET_VIEW_DESC idRtv{};
-      idRtv.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-      idRtv.ViewDimension = samples > 1 ? D3D12_RTV_DIMENSION_TEXTURE2DMS : D3D12_RTV_DIMENSION_TEXTURE2D;
-      device->CreateRenderTargetView(target.idResource.Get(), &idRtv, idRtvHeap.GetCPUHandle(target.idRtvIndex));
-    }
-    target.idSrvIndex = srvHeap.Allocate();
-    if (target.idSrvIndex != DXDescriptorHeap::InvalidIndex) {
-      D3D12_SHADER_RESOURCE_VIEW_DESC idSrv{};
-      idSrv.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-      idSrv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-      if (samples > 1)
-        idSrv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DMS;
-      else {
-        idSrv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
-        idSrv.Texture2D.MipLevels = 1;
-      }
-      device->CreateShaderResourceView(target.idResource.Get(), &idSrv, srvHeap.GetCPUHandle(target.idSrvIndex));
-      target.idSrvGPU = srvHeap.GetGPUHandle(target.idSrvIndex);
-    }
-    spdlog::debug("[DXRenderer] Created entity id buffer for {} ({}x MSAA)", name, samples);
-  }
   spdlog::debug("[DXRenderer] Created render target: {} ({}x{})", name, desc.width, desc.height);
   return true;
 }
@@ -424,14 +391,10 @@ auto DXRenderer::ReleaseTarget(DXRenderTarget &target) -> void {
     context->GetSRVHeap().Free(target.srvIndex);
     context->GetRTVHeap().Free(target.rtvIndex);
     context->GetDSVHeap().Free(target.dsvIndex);
-    context->GetSRVHeap().Free(target.idSrvIndex);
-    context->GetRTVHeap().Free(target.idRtvIndex);
   }
   target.srvIndex = DXDescriptorHeap::InvalidIndex;
   target.rtvIndex = DXDescriptorHeap::InvalidIndex;
   target.dsvIndex = DXDescriptorHeap::InvalidIndex;
-  target.idSrvIndex = DXDescriptorHeap::InvalidIndex;
-  target.idRtvIndex = DXDescriptorHeap::InvalidIndex;
   if (context) {
     context->GetDSVHeap().Free(target.depthDsvIndex);
     for (const auto layerIndex : target.layerDsvIndices)
@@ -440,9 +403,7 @@ auto DXRenderer::ReleaseTarget(DXRenderTarget &target) -> void {
   target.layerDsvIndices.clear();
   target.depthDsvIndex = DXDescriptorHeap::InvalidIndex;
   target.srvGPU = {};
-  target.idSrvGPU = {};
   target.resource.Reset();
-  target.idResource.Reset();
   target.depthResource.Reset();
 }
 auto DXRenderer::Transition(DXRenderTarget &target, const D3D12_RESOURCE_STATES state) -> void {
@@ -659,52 +620,16 @@ auto DXRenderer::UploadTextureData(const Texture &source, const std::string &nam
   auto context = GetContext();
   if (!context)
     return texture;
-  if (source.width <= 0 || source.height <= 0)
-    return texture;
-  if (source.compression != TextureCompression::None)
-    return UploadCompressedTextureData(source, name);
-  const auto channels = source.channels;
-  if (channels != 4 && channels != 3) {
-    spdlog::warn("[DXRenderer] Unsupported channel count {} for texture {}", channels, name);
+  if (source.width <= 0 || source.height <= 0 || source.data.size() < static_cast<size_t>(source.width) * source.height * 4) {
+    spdlog::warn("[DXRenderer] Texture {} does not hold four bytes for each of its texels", name);
     return texture;
   }
-  const auto pixelCount = static_cast<size_t>(source.width) * source.height;
-  const auto *bytes = std::get_if<std::vector<unsigned char>>(&source.data);
-  const auto *floats = std::get_if<std::vector<float>>(&source.data);
-  const auto floatingPoint = floats != nullptr;
-  if ((!bytes || bytes->empty()) && (!floats || floats->empty()))
-    return texture;
-  std::vector<unsigned char> expandedBytes;
-  std::vector<float> expandedFloats;
-  const void *pixels{};
-  if (floatingPoint) {
-    pixels = floats->data();
-    if (channels == 3) {
-      expandedFloats.resize(pixelCount * 4, 1.f);
-      for (size_t i = 0; i < pixelCount; ++i) {
-        expandedFloats[i * 4 + 0] = (*floats)[i * 3 + 0];
-        expandedFloats[i * 4 + 1] = (*floats)[i * 3 + 1];
-        expandedFloats[i * 4 + 2] = (*floats)[i * 3 + 2];
-      }
-      pixels = expandedFloats.data();
-    }
-  } else {
-    pixels = bytes->data();
-    if (channels == 3) {
-      expandedBytes.resize(pixelCount * 4, 255);
-      for (size_t i = 0; i < pixelCount; ++i) {
-        expandedBytes[i * 4 + 0] = (*bytes)[i * 3 + 0];
-        expandedBytes[i * 4 + 1] = (*bytes)[i * 3 + 1];
-        expandedBytes[i * 4 + 2] = (*bytes)[i * 3 + 2];
-      }
-      pixels = expandedBytes.data();
-    }
-  }
+  const auto *pixels = source.data.data();
   auto *device = context->GetDevice();
   texture.content = source.content;
   texture.mipLevels = 1;
-  const auto bytesPerPixel = static_cast<LONG_PTR>(floatingPoint ? 4 * static_cast<LONG_PTR>(sizeof(float)) : 4);
-  const auto format = floatingPoint ? DXGI_FORMAT_R32G32B32A32_FLOAT : (source.color == ColorSpace::sRGB ? DXGI_FORMAT_R8G8B8A8_UNORM_SRGB : DXGI_FORMAT_R8G8B8A8_UNORM);
+  constexpr LONG_PTR bytesPerPixel = 4;
+  const auto format = source.color == ColorSpace::sRGB ? DXGI_FORMAT_R8G8B8A8_UNORM_SRGB : DXGI_FORMAT_R8G8B8A8_UNORM;
   auto desc = CD3DX12_RESOURCE_DESC::Tex2D(format, static_cast<UINT64>(source.width), static_cast<UINT>(source.height), 1, 1);
   const auto defaultHeap = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_DEFAULT);
   if (DXFailed(device->CreateCommittedResource(&defaultHeap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&texture.resource)), "CreateCommittedResource for texture"))
@@ -745,92 +670,6 @@ auto DXRenderer::UploadTextureData(const Texture &source, const std::string &nam
   texture.srvGPU = srvHeap.GetGPUHandle(texture.srvIndex);
   texture.format = format;
   spdlog::info("[DXRenderer] Uploaded texture: {} ({}x{})", name, source.width, source.height);
-  return texture;
-}
-/// @brief Uploads an already block-compressed mip chain as one resource of many subresources.
-///
-/// The chain arrives finished, so this only describes it: one subresource per level, each with the
-/// row pitch its block rows imply rather than the pixel rows an uncompressed texture would have.
-auto DXRenderer::UploadCompressedTextureData(const Texture &source, const std::string &name) -> DXTexture {
-  DXTexture texture;
-  auto context = GetContext();
-  const auto *blocks = std::get_if<std::vector<unsigned char>>(&source.data);
-  const auto levels = GetTextureLevels(source);
-  if (!context || !blocks || levels.empty())
-    return texture;
-  const auto isSRGB = source.color == ColorSpace::sRGB;
-  DXGI_FORMAT format;
-  auto mapping = static_cast<uint32_t>(D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING);
-  switch (source.compression) {
-  case TextureCompression::BC1:
-    format = isSRGB ? DXGI_FORMAT_BC1_UNORM_SRGB : DXGI_FORMAT_BC1_UNORM;
-    break;
-  case TextureCompression::BC3:
-    format = isSRGB ? DXGI_FORMAT_BC3_UNORM_SRGB : DXGI_FORMAT_BC3_UNORM;
-    break;
-  case TextureCompression::BC4:
-    format = DXGI_FORMAT_BC4_UNORM;
-    mapping = D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING(0, 0, 0, D3D12_SHADER_COMPONENT_MAPPING_FORCE_VALUE_1);
-    break;
-  case TextureCompression::BC5:
-    format = DXGI_FORMAT_BC5_UNORM;
-    break;
-  default:
-    spdlog::warn("[DXRenderer] Unsupported texture compression for {}", name);
-    return texture;
-  }
-  auto *device = context->GetDevice();
-  auto *commandList = context->GetCommandList();
-  if (!device || !commandList)
-    return texture;
-  texture.content = source.content;
-  const auto mipLevels = static_cast<UINT16>(levels.size());
-  auto desc = CD3DX12_RESOURCE_DESC::Tex2D(format, static_cast<UINT64>(source.width), static_cast<UINT>(source.height), 1, mipLevels);
-  const auto defaultHeap = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_DEFAULT);
-  if (DXFailed(device->CreateCommittedResource(&defaultHeap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&texture.resource)), "CreateCommittedResource for compressed texture"))
-    return texture;
-  std::vector<D3D12_SUBRESOURCE_DATA> subresources(levels.size());
-  for (size_t level = 0; level < levels.size(); ++level) {
-    const auto &entry = levels[level];
-    if (entry.offset + entry.bytes > blocks->size()) {
-      spdlog::warn("[DXRenderer] Compressed texture {} is shorter than its mip table claims", name);
-      texture.resource.Reset();
-      return texture;
-    }
-    const auto blocksHigh = static_cast<LONG_PTR>((entry.height + 3) / 4);
-    subresources[level].pData = blocks->data() + entry.offset;
-    subresources[level].RowPitch = static_cast<LONG_PTR>(entry.bytes) / blocksHigh;
-    subresources[level].SlicePitch = static_cast<LONG_PTR>(entry.bytes);
-  }
-  const auto uploadSize = GetRequiredIntermediateSize(texture.resource.Get(), 0, mipLevels);
-  ComPtr<ID3D12Resource> staging;
-  const auto uploadHeap = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_UPLOAD);
-  auto uploadDesc = CD3DX12_RESOURCE_DESC::Buffer(uploadSize);
-  if (DXFailed(device->CreateCommittedResource(&uploadHeap, D3D12_HEAP_FLAG_NONE, &uploadDesc, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&staging)), "CreateCommittedResource for compressed texture staging")) {
-    texture.resource.Reset();
-    return texture;
-  }
-  UpdateSubresources(commandList, texture.resource.Get(), staging.Get(), 0, 0, mipLevels, subresources.data());
-  const auto toShaderResource = CD3DX12_RESOURCE_BARRIER::Transition(texture.resource.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-  commandList->ResourceBarrier(1, &toShaderResource);
-  RetireStaging(std::move(staging), static_cast<size_t>(uploadSize));
-  auto &srvHeap = context->GetSRVHeap();
-  texture.srvIndex = srvHeap.Allocate();
-  if (texture.srvIndex == DXDescriptorHeap::InvalidIndex) {
-    texture.resource.Reset();
-    return texture;
-  }
-  D3D12_SHADER_RESOURCE_VIEW_DESC srvDesc{};
-  srvDesc.Format = format;
-  srvDesc.Shader4ComponentMapping = mapping;
-  srvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
-  srvDesc.Texture2D.MipLevels = mipLevels;
-  device->CreateShaderResourceView(texture.resource.Get(), &srvDesc, srvHeap.GetCPUHandle(texture.srvIndex));
-  texture.srvGPU = srvHeap.GetGPUHandle(texture.srvIndex);
-  texture.format = format;
-  texture.mipLevels = mipLevels;
-  texture.shaderMapping = mapping;
-  spdlog::info("[DXRenderer] Uploaded compressed texture: {} ({}x{}, {} levels, {} KB)", name, source.width, source.height, mipLevels, blocks->size() / 1024);
   return texture;
 }
 auto DXRenderer::EnsureUploadBudget() -> void {
@@ -896,8 +735,6 @@ auto DXRenderer::EnsureTexture(const AssetID assetId) -> DXTexture * {
     return nullptr;
   auto &texture = assetToTexture[assetId];
   texture = UploadTextureData(textureAsset->texture, Internal(app).Assets().GetName(assetId));
-  if (texture)
-    ReleaseTexturePixels(textureAsset->texture);
   return texture ? &texture : nullptr;
 }
 auto DXRenderer::EnsureDummyTexture() -> DXTexture * {
@@ -906,7 +743,6 @@ auto DXRenderer::EnsureDummyTexture() -> DXTexture * {
   Texture white{};
   white.color = ColorSpace::Linear;
   white.content = TextureContent::Albedo;
-  white.channels = 4;
   white.width = 1;
   white.height = 1;
   white.data = std::vector<unsigned char>{255, 255, 255, 255};
@@ -957,19 +793,6 @@ auto DXRenderer::BuildMaterialTable(DXMaterial &material, const std::array<const
     srvDesc.Texture2D.MipLevels = source->mipLevels;
     device->CreateShaderResourceView(source->resource.Get(), &srvDesc, srvHeap.GetCPUHandle(material.textureTableIndex + slot));
   }
-}
-auto DXRenderer::EnsureModelTexture(const AssetID modelAssetId, const size_t textureIndex) -> DXTexture * {
-  auto &textures = modelToTextures[modelAssetId];
-  if (auto it = textures.find(textureIndex); it != textures.end())
-    return it->second ? &it->second : nullptr;
-  auto modelAsset = app.GetAsset<ModelAsset>(modelAssetId);
-  if (!modelAsset || textureIndex >= modelAsset->textures.size())
-    return nullptr;
-  auto &texture = textures[textureIndex];
-  texture = UploadTextureData(modelAsset->textures[textureIndex].texture, modelAsset->textures[textureIndex].name);
-  if (texture)
-    ReleaseTexturePixels(modelAsset->textures[textureIndex].texture);
-  return texture ? &texture : nullptr;
 }
 auto DXRenderer::BlitOrResolve(std::span<std::string> inputs, std::span<std::string> outputs) -> void {
   auto context = GetContext();
@@ -2276,7 +2099,7 @@ auto DXRenderer::ApplyInk(std::span<std::string> inputs, std::span<std::string> 
   const auto *camera = scene ? scene->GetActiveCamera() : nullptr;
   // No lines over a debug view, which is a picture of a number: a line across it would be a second
   // number nobody asked for. Nor with no camera to say what the depth means, or nothing to draw.
-  if (!style || !camera || style->inkThickness <= .0f || lightingDebugView != LightingDebugView::None || camera->type != CameraType::Perspective) {
+  if (!style || !camera || style->inkThickness <= .0f || lightingDebugView != LightingDebugView::None) {
     BypassCopy(inputs, outputs);
     return;
   }
@@ -2601,7 +2424,7 @@ auto DXRenderer::DispatchAtmosphere(const AtmosphereSky &sky, const glm::vec3 &s
   skyConstants.size = SKYBOX_CUBE_SIZE;
   return Dispatch("CSSkyToCubemap", skyConstants, {transmittanceLUT.srvIndex, multiscatterLUT.srvIndex}, INVALID, skyboxCubemap.mipUavIndices[0], GroupCount(SKYBOX_CUBE_SIZE), GroupCount(SKYBOX_CUBE_SIZE), 6);
 }
-auto DXRenderer::EnvironmentPipelinesReady(const bool atmosphere) -> bool {
+auto DXRenderer::EnvironmentPipelinesReady() -> bool {
   auto context = GetContext();
   auto *device = context ? context->GetDevice() : nullptr;
   if (!device)
@@ -2610,19 +2433,13 @@ auto DXRenderer::EnvironmentPipelinesReady(const bool atmosphere) -> bool {
   auto ready = true;
   for (const auto *entryPoint : {"CSDownsampleCubemap", "CSIrradiance", "CSPrefilter", "CSBRDF", "CSSHProject"})
     ready &= static_cast<bool>(pipelines.GetComputePipeline(device, entryPoint));
-  if (atmosphere)
-    for (const auto *entryPoint : {"CSTransmittance", "CSMultiscatter", "CSSunTransmittance", "CSSkyToCubemap"})
-      ready &= static_cast<bool>(pipelines.GetAtmospherePipeline(device, entryPoint));
-  else
-    ready &= static_cast<bool>(pipelines.GetComputePipeline(device, "CSEquirectToCubemap"));
+  for (const auto *entryPoint : {"CSTransmittance", "CSMultiscatter", "CSSunTransmittance", "CSSkyToCubemap"})
+    ready &= static_cast<bool>(pipelines.GetAtmospherePipeline(device, entryPoint));
   return ready;
 }
-auto DXRenderer::BuildEnvironmentMaps(const AssetID assetId, const DXTexture *equirect, const AtmosphereSky *atmosphere, const glm::vec3 &sunDirection) -> bool {
+auto DXRenderer::BuildEnvironmentMaps(const AtmosphereSky &atmosphere, const glm::vec3 &sunDirection) -> bool {
   auto context = GetContext();
-  // One source or the other, never both and never neither. Everything past the first dispatch is
-  // identical either way, which is the reason this is one function with a branch in it rather than
-  // two that would have to be kept in step through eleven downsamples and seven roughness levels.
-  if (!context || (!equirect == !atmosphere))
+  if (!context)
     return false;
   auto *commandList = context->GetCommandList();
   auto *device = context->GetDevice();
@@ -2639,20 +2456,6 @@ auto DXRenderer::BuildEnvironmentMaps(const AssetID assetId, const DXTexture *eq
     return false;
   if (!CreateComputeTexture(brdfLUT, DXGI_FORMAT_R16G16_FLOAT, BRDF_SIZE, 1, 1, "BRDF_LUT"))
     return false;
-  auto equirectSrv = DXDescriptorHeap::InvalidIndex;
-  if (equirect) {
-    equirectSrv = computeStagingHeap.Allocate();
-    if (equirectSrv == DXDescriptorHeap::InvalidIndex)
-      return false;
-    D3D12_SHADER_RESOURCE_VIEW_DESC equirectDesc{};
-    equirectDesc.Format = equirect->format;
-    equirectDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-    equirectDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
-    equirectDesc.Texture2D.MipLevels = 1;
-    device->CreateShaderResourceView(equirect->resource.Get(), &equirectDesc, computeStagingHeap.GetCPUHandle(equirectSrv));
-    const auto equirectToRead = CD3DX12_RESOURCE_BARRIER::Transition(equirect->resource.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-    commandList->ResourceBarrier(1, &equirectToRead);
-  }
   ID3D12DescriptorHeap *heaps[]{context->GetSRVHeap().Get()};
   commandList->SetDescriptorHeaps(1, heaps);
   const auto Dispatch = [&](const char *entryPoint, const DXIBLConstants &constants, const std::array<uint32_t, COMPUTE_SRV_SLOTS> &sources, const uint32_t destination, const UINT x, const UINT y, const UINT z) -> bool {
@@ -2672,16 +2475,8 @@ auto DXRenderer::BuildEnvironmentMaps(const AssetID assetId, const DXTexture *eq
     commandList->ResourceBarrier(1, &barrier);
   };
   constexpr auto INVALID = DXDescriptorHeap::InvalidIndex;
-  // The whole of the difference between a photographed sky and a computed one. Both leave mip zero
-  // of the cubemap holding radiance in the same face and axis convention, and neither the mip chain
-  // below nor the harmonics, the irradiance, the reflections or the background draw can tell which
-  // of the two filled it.
-  if (equirect) {
-    DXIBLConstants constants{};
-    constants.size = SKYBOX_CUBE_SIZE;
-    if (!Dispatch("CSEquirectToCubemap", constants, {equirectSrv, INVALID, INVALID, INVALID}, skyboxCubemap.mipUavIndices[0], GroupCount(SKYBOX_CUBE_SIZE), GroupCount(SKYBOX_CUBE_SIZE), 6))
-      return false;
-  } else if (!DispatchAtmosphere(*atmosphere, sunDirection))
+  // Mip zero of the cubemap, radiance from the computed sky.
+  if (!DispatchAtmosphere(atmosphere, sunDirection))
     return false;
   Barrier(skyboxCubemap.resource.Get());
   for (uint32_t mip = 1; mip < SKYBOX_CUBE_MIPS; ++mip) {
@@ -2735,21 +2530,16 @@ auto DXRenderer::BuildEnvironmentMaps(const AssetID assetId, const DXTexture *eq
   // The other two stay where they were left. Nothing but compute ever reads them, and the next
   // rebuild reallocates them outright rather than writing over what is there, since the sun having
   // moved changes every texel of both.
-  if (atmosphere && sunTransmittanceLUT)
+  if (sunTransmittanceLUT)
     finalBarriers.push_back(CD3DX12_RESOURCE_BARRIER::Transition(sunTransmittanceLUT.resource.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE));
-  // Only a photograph has a source to hand back.
-  if (equirect)
-    finalBarriers.push_back(CD3DX12_RESOURCE_BARRIER::Transition(equirect->resource.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE));
   commandList->ResourceBarrier(static_cast<UINT>(finalBarriers.size()), finalBarriers.data());
   skyboxCubemap.state = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-  if (atmosphere && sunTransmittanceLUT)
+  if (sunTransmittanceLUT)
     sunTransmittanceLUT.state = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
   irradianceMap.state = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
   prefilterMap.state = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
   brdfLUT.state = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
   context->FlushCommandList();
-  if (equirectSrv != DXDescriptorHeap::InvalidIndex)
-    computeStagingHeap.Free(equirectSrv);
   auto &srvHeap = context->GetSRVHeap();
   if (environmentTableIndex == DXDescriptorHeap::InvalidIndex) {
     environmentTableIndex = srvHeap.AllocateRange(3);
@@ -2768,16 +2558,12 @@ auto DXRenderer::BuildEnvironmentMaps(const AssetID assetId, const DXTexture *eq
   }
   device->CopyDescriptorsSimple(1, srvHeap.GetCPUHandle(skyboxTableIndex), computeStagingHeap.GetCPUHandle(skyboxCubemap.srvIndex), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
   // The second slot has to resolve to a real two-dimensional texture whether or not a sun is drawn
-  // through it, so a photographed sky points it at the same stand-in the compute tables use. The
+  // through it, so without a sun table it points at the stand-in the compute tables use. The
   // constants are what actually decide, and they leave the disc off in that case.
-  device->CopyDescriptorsSimple(1, srvHeap.GetCPUHandle(skyboxTableIndex + 1), computeStagingHeap.GetCPUHandle(atmosphere && sunTransmittanceLUT ? sunTransmittanceLUT.srvIndex : dummyEquirectSrv), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-  environmentAsset = assetId;
-  environmentAtmosphere = atmosphere ? HashAtmosphere(*atmosphere, sunDirection) : 0;
+  device->CopyDescriptorsSimple(1, srvHeap.GetCPUHandle(skyboxTableIndex + 1), computeStagingHeap.GetCPUHandle(sunTransmittanceLUT ? sunTransmittanceLUT.srvIndex : dummyEquirectSrv), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+  environmentAtmosphere = HashAtmosphere(atmosphere, sunDirection);
   environmentReady = true;
-  if (atmosphere)
-    spdlog::info("[DXRenderer] Precomputed image-based lighting from the atmosphere");
-  else
-    spdlog::info("[DXRenderer] Precomputed image-based lighting for {}", Internal(app).Assets().GetName(assetId));
+  spdlog::info("[DXRenderer] Precomputed image-based lighting from the atmosphere");
   return true;
 }
 auto DXRenderer::EnsureInstanceCapacity(const uint64_t bytes) -> bool {
@@ -2825,10 +2611,6 @@ auto DXRenderer::AllocateUpload(const void *data, const uint64_t bytes) -> D3D12
 auto DXRenderer::AllocateInstances(std::span<const glm::mat4> matrices) -> D3D12_GPU_VIRTUAL_ADDRESS {
   return AllocateUpload(matrices.data(), matrices.size_bytes());
 }
-auto DXRenderer::AllocateEntities(std::span<const EntityID> entities) -> D3D12_GPU_VIRTUAL_ADDRESS {
-  static_assert(sizeof(EntityID) == 8, "g_entityIds reads each entity as two words, of which the first is the low one");
-  return AllocateUpload(entities.data(), entities.size_bytes());
-}
 auto DXRenderer::AllocateOverlayVertices(const std::vector<Vertex> &vertices) -> D3D12_GPU_VIRTUAL_ADDRESS {
   auto context = GetContext();
   if (!context || vertices.empty())
@@ -2860,7 +2642,7 @@ auto DXRenderer::PrepareSkinned(Scene &scene) -> std::span<const DXSkinnedDraw> 
     if (!worlds)
       continue;
     // Reserved for the pool in one go, so the arena grows once rather than part way through it.
-    EnsureInstanceCapacity(instanceCursor + pool.table->entities.size() * (sizeof(glm::mat4) + sizeof(EntityID) + modelMesh.bones.size() * sizeof(glm::mat4) + 3 * D3D12_RAW_UAV_SRV_BYTE_ALIGNMENT));
+    EnsureInstanceCapacity(instanceCursor + pool.table->entities.size() * (sizeof(glm::mat4) + modelMesh.bones.size() * sizeof(glm::mat4) + 2 * D3D12_RAW_UAV_SRV_BYTE_ALIGNMENT));
     for (size_t row = 0; row < pool.table->entities.size(); ++row) {
       const auto id = pool.table->entities[row];
       // Not culled. A skinned mesh's vertices are put where they are by its bones, not by its own
@@ -2891,9 +2673,8 @@ auto DXRenderer::PrepareSkinned(Scene &scene) -> std::span<const DXSkinnedDraw> 
         }
       DXSkinnedDraw draw{.mesh = pool.mesh, .material = pool.material, .position = glm::vec3(world[3])};
       draw.instance = AllocateInstances(std::span(&world, 1));
-      draw.entity = AllocateEntities(std::span(&id, 1));
       draw.bones = bonePalette.empty() ? draw.instance : AllocateUpload(bonePalette.data(), bonePalette.size() * sizeof(glm::mat4));
-      if (draw.instance && draw.entity && draw.bones)
+      if (draw.instance && draw.bones)
         skinnedDraws.push_back(draw);
     }
   }
@@ -2954,8 +2735,6 @@ auto DXRenderer::ResolvePoolMaterial(const PoolKey &pool) -> const DXMaterial * 
     if (!modelAsset || pool.materialIndex >= modelAsset->materials.size())
       return nullptr;
     const auto &modelMaterial = modelAsset->materials[pool.materialIndex];
-    for (const auto textureIndex : modelMaterial.textures)
-      Place(EnsureModelTexture(pool.material, textureIndex));
     fallback = modelMaterial.fallback;
     type = modelMaterial.type;
     index = pool.materialIndex;
@@ -3021,7 +2800,7 @@ auto DXRenderer::PreparePools() -> std::span<const DXPoolDraw> {
   auto required = instanceCursor;
   for (const auto &draw : poolDraws)
     if (!draw.skinned)
-      required += draw.count * (sizeof(glm::mat4) + sizeof(EntityID)) + 2 * D3D12_RAW_UAV_SRV_BYTE_ALIGNMENT;
+      required += draw.count * sizeof(glm::mat4) + D3D12_RAW_UAV_SRV_BYTE_ALIGNMENT;
   EnsureInstanceCapacity(required);
   for (auto &draw : poolDraws) {
     if (draw.skinned)
@@ -3034,7 +2813,6 @@ auto DXRenderer::PreparePools() -> std::span<const DXPoolDraw> {
     if (!worlds)
       continue;
     draw.matrices = AllocateUpload(worlds->components.data(), worlds->components.size() * sizeof(glm::mat4));
-    draw.entities = AllocateEntities(draw.table->entities);
   }
   return poolDraws;
 }
@@ -3312,15 +3090,13 @@ auto DXRenderer::BuildFrameConstants(Scene &scene, const Camera &camera, const b
   }
   for (auto i = 0u; i < spotShadowCount && i < MAX_SPOT_LIGHTS; ++i)
     memcpy(constants.spotLightViewProjection[i], glm::value_ptr(spotShadowViewProjection[i]), sizeof(float) * 16);
-  auto hasSkybox = false;
-  scene.Entities().ForEach<SkyboxHandle>([&](const EntityID, const SkyboxHandle *) {
-    hasSkybox = true;
-  });
   constants.counts[0] = pointCount;
   constants.counts[1] = spotCount;
   constants.counts[2] = directional ? 1u : 0u;
   constants.counts[3] = hasShadowMap ? 1u : 0u;
-  constants.flags[0] = hasSkybox ? 1u : 0u;
+  // Whether the sky's maps light surfaces. They did for a sky photographed into a texture, which is
+  // gone; a computed sky draws the background and fills the maps, but lights nothing by them.
+  constants.flags[0] = 0u;
   constants.flags[1] = spotShadowCount;
   constants.flags[2] = environmentReady ? 1u : 0u;
   // Set before the early return below, not after it. A volume that is not ready is exactly when the
@@ -3395,17 +3171,10 @@ auto DXRenderer::DrawSkybox(const Camera &camera, const DXRenderTarget &target) 
   const auto rotation = glm::mat4(glm::mat3(camera.transform.view));
   const auto inverseViewProjection = glm::inverse(camera.transform.projection * rotation);
   memcpy(constants.inverseViewProjection, glm::value_ptr(inverseViewProjection), sizeof(constants.inverseViewProjection));
-  const SkyboxHandle *skybox{};
-  scene->Entities().ForEach<SkyboxHandle>([&](const EntityID, const SkyboxHandle *handle) {
-    if (!skybox)
-      skybox = handle;
-  });
   memcpy(constants.background, glm::value_ptr(indirect.backgroundColor), sizeof(float) * 3);
   auto table = fallbackSkyboxTable;
-  // A computed sky has no asset to match against and no `SkyboxHandle` to require: the component
-  // that asked for it is the whole of the request. What is checked instead is that the cubemap
-  // currently holds the sky this scene is asking for, which `environmentAtmosphere` being non-zero
-  // and unchanged is exactly the statement of.
+  // What is checked is that the cubemap currently holds the sky this scene is asking for, which
+  // `environmentAtmosphere` being non-zero and unchanged is exactly the statement of.
   const auto *sky = scene->Entities().GetAny<AtmosphereSky>();
   const auto built = environmentReady && skyboxTableIndex != DXDescriptorHeap::InvalidIndex;
   if (sky) {
@@ -3429,12 +3198,6 @@ auto DXRenderer::DrawSkybox(const Camera &camera, const DXRenderTarget &target) 
           constants.sunRadiance[channel] = radiance;
         constants.useSunDisc = 1u;
       }
-    }
-  } else if (skybox) {
-    constants.useGradient = 1u;
-    if (built && !environmentAtmosphere && environmentAsset == skybox->assetId) {
-      table = skyboxTable;
-      constants.useTexture = 1u;
     }
   }
   commandList->SetGraphicsRootSignature(pipeline->rootSignature.Get());
@@ -3812,14 +3575,8 @@ auto DXRenderer::RenderScene(std::span<std::string> inputs, std::span<std::strin
   ++volumetricFrame;
   Transition(target, D3D12_RESOURCE_STATE_RENDER_TARGET);
   const auto dsv = context->GetDSVHeap().GetCPUHandle(target.depthDsvIndex);
-  const auto hasIdBuffer = target.idResource && target.idRtvIndex != DXDescriptorHeap::InvalidIndex;
-  D3D12_CPU_DESCRIPTOR_HANDLE rtvs[2]{context->GetRTVHeap().GetCPUHandle(target.rtvIndex)};
-  if (hasIdBuffer) {
-    rtvs[1] = context->GetRTVHeap().GetCPUHandle(target.idRtvIndex);
-    constexpr float ID_CLEAR[4]{1.f, 1.f, 1.f, 1.f};
-    commandList->ClearRenderTargetView(rtvs[1], ID_CLEAR, 0, nullptr);
-  }
-  commandList->OMSetRenderTargets(hasIdBuffer ? 2 : 1, rtvs, FALSE, &dsv);
+  const auto rtv = context->GetRTVHeap().GetCPUHandle(target.rtvIndex);
+  commandList->OMSetRenderTargets(1, &rtv, FALSE, &dsv);
   commandList->ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH, 1.f, 0, 0, nullptr);
   // Bound here, and again after the sky, which binds a root signature of its own between the opaque
   // pools and the see-through ones and so clears every argument set against this one.
@@ -3832,7 +3589,7 @@ auto DXRenderer::RenderScene(std::span<std::string> inputs, std::span<std::strin
     commandList->SetGraphicsRootDescriptorTable(4, spotShadowSrv);
     commandList->SetGraphicsRootDescriptorTable(7, environmentReady ? environmentTable : fallbackEnvironmentTable);
     commandList->SetGraphicsRootDescriptorTable(11, fallbackTexture->srvGPU);
-    commandList->SetGraphicsRootDescriptorTable(13, occlusion ? occlusion->srvGPU : fallbackTexture->srvGPU);
+    commandList->SetGraphicsRootDescriptorTable(12, occlusion ? occlusion->srvGPU : fallbackTexture->srvGPU);
     BindProbeVolume(frameConstantAddress);
   };
   BindSceneRoot();
@@ -3893,7 +3650,7 @@ auto DXRenderer::RenderScene(std::span<std::string> inputs, std::span<std::strin
       continue;
     ++drawnPools;
     if (Blended(draw.material) || Transmissive(draw.material)) {
-      deferred.push_back({draw.mesh, draw.material, draw.matrices, draw.matrices, draw.entities, draw.count, false, Blended(draw.material), Distance(draw)});
+      deferred.push_back({draw.mesh, draw.material, draw.matrices, draw.matrices, draw.count, false, Blended(draw.material), Distance(draw)});
       continue;
     }
     opaqueOrder.emplace_back(Distance(draw), &draw);
@@ -3903,13 +3660,12 @@ auto DXRenderer::RenderScene(std::span<std::string> inputs, std::span<std::strin
       commandList->SetPipelineState(skinnedPipeline->pipelineState.Get());
       for (const auto &draw : skinnedDraws) {
         if (Blended(draw.material) || Transmissive(draw.material)) {
-          deferred.push_back({draw.mesh, draw.material, draw.instance, draw.bones, draw.entity, 1u, true, Blended(draw.material), glm::distance(draw.position, camera->transform.position)});
+          deferred.push_back({draw.mesh, draw.material, draw.instance, draw.bones, 1u, true, Blended(draw.material), glm::distance(draw.position, camera->transform.position)});
           continue;
         }
         ApplyMaterial(draw.material);
         commandList->SetGraphicsRootShaderResourceView(5, draw.instance);
         commandList->SetGraphicsRootShaderResourceView(6, draw.bones);
-        commandList->SetGraphicsRootShaderResourceView(12, draw.entity);
         DrawMesh(draw.mesh, 1);
         ++drawnInstances;
       }
@@ -3936,7 +3692,6 @@ auto DXRenderer::RenderScene(std::span<std::string> inputs, std::span<std::strin
     ApplyMaterial(draw.material);
     commandList->SetGraphicsRootShaderResourceView(5, draw.matrices);
     commandList->SetGraphicsRootShaderResourceView(6, draw.matrices);
-    commandList->SetGraphicsRootShaderResourceView(12, draw.entities);
     DrawMesh(draw.mesh, draw.count);
     drawnInstances += static_cast<int>(draw.count);
   }
@@ -3964,7 +3719,6 @@ auto DXRenderer::RenderScene(std::span<std::string> inputs, std::span<std::strin
       ApplyMaterial(draw.material);
       commandList->SetGraphicsRootShaderResourceView(5, draw.instances);
       commandList->SetGraphicsRootShaderResourceView(6, draw.bones);
-      commandList->SetGraphicsRootShaderResourceView(12, draw.entities);
       DrawMesh(draw.mesh, draw.count);
       drawnInstances += static_cast<int>(draw.count);
     }
@@ -4310,8 +4064,6 @@ auto DXRenderer::Clear() -> void {
   rayScene.Clear();
   ReleaseAllTargets();
   pipelines.Clear();
-  pickResultBuffer.Reset();
-  pickReadbackBuffer.Reset();
   targetReadbackBuffer.Reset();
   targetReadbackSize = 0;
   timestampHeap.Reset();
@@ -4344,9 +4096,6 @@ auto DXRenderer::Clear() -> void {
   // start from a heap already spoken for by textures nothing could name any more.
   for (auto &[assetId, texture] : assetToTexture)
     ReleaseTexture(texture);
-  for (auto &[assetId, byIndex] : modelToTextures)
-    for (auto &[index, texture] : byIndex)
-      ReleaseTexture(texture);
   ReleaseMaterialTable(fallbackMaterial);
   fallbackMaterial = {};
   fallbackMaterialTable = {};
@@ -4391,7 +4140,6 @@ auto DXRenderer::Clear() -> void {
   sceneColorWidth = 0;
   sceneColorHeight = 0;
   sceneColorFormat = DXGI_FORMAT_UNKNOWN;
-  environmentAsset = {};
   environmentAtmosphere = 0;
   environmentReady = false;
   instanceBuffer.Reset();
@@ -4420,7 +4168,6 @@ auto DXRenderer::Clear() -> void {
   assetToMesh.clear();
   assetToTexture.clear();
   modelToMeshes.clear();
-  modelToTextures.clear();
 }
 auto DXRenderer::LoadAsset(const AssetID) -> void {}
 auto DXRenderer::LoadAssets(const AssetType) -> void {}
@@ -4436,174 +4183,26 @@ auto DXRenderer::EnsureSceneResources(Scene &scene) -> void {
   // taking that risk on.
   if (const auto atlas = app.GetOverlay().GetAtlasAssetId(); atlas)
     EnsureTexture(atlas);
-  // An atmosphere wins over a photograph, and the scene is not asked to resolve the two: a scene
-  // holding both is saying it wants a computed sky, and the texture it also names is what it had
-  // before. Removing the component is what goes back to the photograph, which is why this is a
-  // precedence and not a warning.
   if (const auto *sky = scene.Entities().GetAny<AtmosphereSky>()) {
     const auto sunDirection = SunDirection(scene);
-    if (const auto key = HashAtmosphere(*sky, sunDirection); key != environmentAtmosphere && EnvironmentPipelinesReady(true))
-      if (!BuildEnvironmentMaps({}, nullptr, sky, sunDirection)) {
+    if (const auto key = HashAtmosphere(*sky, sunDirection); key != environmentAtmosphere && EnvironmentPipelinesReady())
+      if (!BuildEnvironmentMaps(*sky, sunDirection)) {
         environmentReady = false;
         environmentAtmosphere = 0;
         spdlog::warn("[DXRenderer] Could not compute the atmosphere, falling back to the analytic sky");
       }
-    return;
   }
-  scene.Entities().ForEach<SkyboxHandle>([&](const EntityID, const SkyboxHandle *handle) {
-    if (!handle->assetId || !Internal(app).Assets().IsLoaded(handle->assetId))
-      return;
-    auto texture = EnsureTexture(handle->assetId);
-    if (!texture || (environmentReady && !environmentAtmosphere && environmentAsset == handle->assetId) || !EnvironmentPipelinesReady(false))
-      return;
-    auto textureAsset = app.GetAsset<TextureAsset>(handle->assetId);
-    if (!textureAsset)
-      return;
-    if (!BuildEnvironmentMaps(handle->assetId, texture, nullptr, {})) {
-      environmentReady = false;
-      spdlog::warn("[DXRenderer] Could not precompute image-based lighting, falling back to the analytic sky");
-    }
-  });
 }
 auto DXRenderer::LoadScene(Scene &scene) -> void {
   // Picked up once a frame here rather than read in the pass that needs it, because the post chain
   // is handed target names and nothing else. A scene with no camera keeps whatever was last set,
   // which is the same thing it draws with.
   if (const auto camera = scene.GetActiveCamera(); camera)
-    exposure = GetExposureStops(*camera);
+    exposure = camera->exposure;
   // Once a frame, here, because every pass that moves a surface by the wind has to see one clock.
   windTime += std::clamp(app.DeltaTime(), .0f, .25f);
   EnsureSceneResources(scene);
   ResolvePools(scene);
-}
-auto DXRenderer::EnsurePickResources() -> bool {
-  if (pickResultBuffer && pickReadbackBuffer)
-    return true;
-  auto context = GetContext();
-  if (!context)
-    return false;
-  auto *device = context->GetDevice();
-  if (!device)
-    return false;
-  // Both are the smallest buffer the API will hand out, and neither depends on the target: a pick
-  // reads one texel, so there is nothing here to resize when the window is.
-  if (!pickResultBuffer) {
-    const auto defaultHeap = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_DEFAULT);
-    auto resultDesc = CD3DX12_RESOURCE_DESC::Buffer(sizeof(uint32_t), D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
-    if (DXFailed(device->CreateCommittedResource(&defaultHeap, D3D12_HEAP_FLAG_NONE, &resultDesc, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr, IID_PPV_ARGS(&pickResultBuffer)), "CreateCommittedResource for pick result"))
-      return false;
-  }
-  if (!pickReadbackBuffer) {
-    const auto readbackHeap = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_READBACK);
-    // A texel copy lands here as well as the shader's four bytes, and a texture copy's destination
-    // has to be padded to the API's row-pitch alignment however little of it is written.
-    auto bufferDesc = CD3DX12_RESOURCE_DESC::Buffer(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT);
-    if (DXFailed(device->CreateCommittedResource(&readbackHeap, D3D12_HEAP_FLAG_NONE, &bufferDesc, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&pickReadbackBuffer)), "CreateCommittedResource for pick readback"))
-      return false;
-  }
-  return true;
-}
-auto DXRenderer::PickEntity(const int x, const int y) -> EntityID {
-  auto context = GetContext();
-  if (!context)
-    return EntityID::Invalid;
-  // A pick is answered from wherever it is asked, and that is not always inside a frame: a game
-  // reads it from an input callback, and input is polled before the frame opens. Inside a frame the
-  // frame's list is borrowed; outside one, a list is opened here and closed before returning. What
-  // is read either way is the id buffer the last frame left behind, which is the picture the click
-  // was aimed at.
-  auto *commandList = context->GetCommandList();
-  const auto immediate = commandList == nullptr;
-  if (immediate)
-    commandList = context->BeginImmediate();
-  if (!commandList)
-    return EntityID::Invalid;
-  // One exit for every path below, so the list opened above is closed however the pick ends.
-  const auto Finish = [&](const EntityID result) {
-    if (immediate)
-      context->EndImmediate();
-    return result;
-  };
-  DXRenderTarget *pickTarget{};
-  for (auto &[name, target] : nameToTarget)
-    if (target.idResource && target.desc.pickingBuffer) {
-      pickTarget = &target;
-      break;
-    }
-  if (!pickTarget)
-    return Finish(EntityID::Invalid);
-  if (x < 0 || y < 0 || x >= pickTarget->desc.width || y >= pickTarget->desc.height)
-    return Finish(EntityID::Invalid);
-  if (!EnsurePickResources())
-    return Finish(EntityID::Invalid);
-  const auto samples = static_cast<uint32_t>(pickTarget->desc.samples > 0 ? pickTarget->desc.samples : 1);
-  // Multisampled ids are read by a shader rather than resolved. A resolve averages, and the average
-  // of two ids is a third belonging to no entity at all, which is what made a click anywhere along
-  // an object's silhouette select nothing. See `pick.hlsl`.
-  //
-  // A target with one sample has nothing to choose between and is copied straight out. That path
-  // also needs no pipeline, which is what makes it worth keeping rather than folding into a shader
-  // that would load sample zero of a texture with only one.
-  const auto multisampled = samples > 1;
-  if (multisampled) {
-    auto *device = context->GetDevice();
-    const auto *pipeline = device ? pipelines.GetPickPipeline(device) : nullptr;
-    if (!pipeline || !*pipeline || !pickTarget->idSrvGPU.ptr)
-      return Finish(EntityID::Invalid);
-    const auto idToShaderResource = CD3DX12_RESOURCE_BARRIER::Transition(pickTarget->idResource.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-    commandList->ResourceBarrier(1, &idToShaderResource);
-    DXPickConstants constants{};
-    constants.coord[0] = static_cast<uint32_t>(x);
-    constants.coord[1] = static_cast<uint32_t>(y);
-    constants.samples = samples;
-    commandList->SetComputeRootSignature(pipeline->rootSignature.Get());
-    commandList->SetPipelineState(pipeline->pipelineState.Get());
-    commandList->SetComputeRoot32BitConstants(0, sizeof(DXPickConstants) / sizeof(uint32_t), &constants, 0);
-    commandList->SetComputeRootDescriptorTable(1, pickTarget->idSrvGPU);
-    commandList->SetComputeRootUnorderedAccessView(2, pickResultBuffer->GetGPUVirtualAddress());
-    commandList->Dispatch(1, 1, 1);
-    const auto idBack = CD3DX12_RESOURCE_BARRIER::Transition(pickTarget->idResource.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
-    const auto resultToCopySource = CD3DX12_RESOURCE_BARRIER::Transition(pickResultBuffer.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
-    commandList->ResourceBarrier(1, &idBack);
-    commandList->ResourceBarrier(1, &resultToCopySource);
-    commandList->CopyBufferRegion(pickReadbackBuffer.Get(), 0, pickResultBuffer.Get(), 0, sizeof(uint32_t));
-    const auto resultBack = CD3DX12_RESOURCE_BARRIER::Transition(pickResultBuffer.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-    commandList->ResourceBarrier(1, &resultBack);
-  } else {
-    const auto idToCopySource = CD3DX12_RESOURCE_BARRIER::Transition(pickTarget->idResource.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
-    commandList->ResourceBarrier(1, &idToCopySource);
-    D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint{};
-    footprint.Offset = 0;
-    footprint.Footprint.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-    footprint.Footprint.Width = 1;
-    footprint.Footprint.Height = 1;
-    footprint.Footprint.Depth = 1;
-    footprint.Footprint.RowPitch = D3D12_TEXTURE_DATA_PITCH_ALIGNMENT;
-    const CD3DX12_TEXTURE_COPY_LOCATION destination(pickReadbackBuffer.Get(), footprint);
-    const CD3DX12_TEXTURE_COPY_LOCATION source(pickTarget->idResource.Get(), 0);
-    const CD3DX12_BOX box(x, y, x + 1, y + 1);
-    commandList->CopyTextureRegion(&destination, 0, 0, 0, &source, &box);
-    const auto idBack = CD3DX12_RESOURCE_BARRIER::Transition(pickTarget->idResource.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
-    commandList->ResourceBarrier(1, &idBack);
-  }
-  context->FlushCommandList();
-  void *mapped{};
-  const CD3DX12_RANGE readRange(0, sizeof(uint32_t));
-  if (DXFailed(pickReadbackBuffer->Map(0, &readRange, &mapped), "Map pick readback"))
-    return Finish(EntityID::Invalid);
-  // The shader writes the id already decoded; a texel copy arrives as the three bytes it was encoded
-  // into, and is decoded here the way `pick.hlsl` and the outline pass decode it.
-  const auto *bytes = static_cast<const uint8_t *>(mapped);
-  uint32_t value{};
-  if (multisampled)
-    memcpy(&value, bytes, sizeof(value));
-  else
-    value = static_cast<uint32_t>(bytes[0]) | (static_cast<uint32_t>(bytes[1]) << 8) | (static_cast<uint32_t>(bytes[2]) << 16);
-  const CD3DX12_RANGE writeRange(0, 0);
-  pickReadbackBuffer->Unmap(0, &writeRange);
-  if (value == ENTITY_ID_ENCODED_INVALID)
-    return Finish(EntityID::Invalid);
-  return Finish(static_cast<EntityID>(value));
 }
 auto DXRenderer::SetResolution(const int width, const int height) -> void {
   if (width <= 0 || height <= 0)

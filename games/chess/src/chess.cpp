@@ -52,7 +52,7 @@ auto Chess::Start() -> void {
 auto SetupChess(Application &app) -> void {
   for (const auto *name : MATERIALS)
     app.LoadAsset<MaterialAsset>(ResolvePath(std::string("material/") + name + ".mat"), name);
-  // A model loads as a prefab of nodes, which is the shape for instantiating a whole file into a
+  // A model loads as a tree of nodes, which is the shape for instantiating a whole file into a
   // scene. The game wants something else: a mesh it can name on an entity it already has, and swap
   // when a square changes hands. So each file's one mesh is lifted out and registered on its own
   // under the file's name -- the route `GameManager` already takes for the meshes it builds itself.

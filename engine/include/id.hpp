@@ -90,13 +90,6 @@ inline auto MakeBuiltInAssetID(const std::string_view name) -> AssetID {
   constexpr uint64_t LOW_BASIS = 14695981039346656038ULL;
   return AssetID(UUID128{detail::Fnv1a64(name, HIGH_BASIS), detail::Fnv1a64(name, LOW_BASIS)});
 }
-/// @brief `EntityID::Invalid` as the picking targets store it, in the low bits of three channels.
-///
-/// The targets carry one byte per channel, so an id survives the round trip only in its low 24
-/// bits. `EntityID::Invalid` is -1, which truncates to every one of those bits set, and the
-/// renderers read that value back as the sentinel meaning nothing was drawn at a pixel. Zero
-/// cannot serve the same purpose: it is `EntityID::First`, a real entity in any scene.
-inline constexpr uint32_t ENTITY_ID_ENCODED_INVALID = 0xFFFFFFu;
 using GenCount = ID<class Generation>;
 using PassID = ID<class Pass>;
 } // namespace kuki

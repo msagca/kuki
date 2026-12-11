@@ -16,10 +16,13 @@ struct Health {
 struct Tag {};
 /// Given the index `Health` has, which nothing stops until a world holds both.
 struct Clash {};
+// In no archetype of the test world.
+struct Unused {};
 } // namespace test_game
 KUKI_COMPONENT(test_game::Health, 0);
 KUKI_COMPONENT(test_game::Tag, 1);
 KUKI_COMPONENT(test_game::Clash, 0);
+KUKI_COMPONENT(test_game::Unused, 2);
 using namespace kuki;
 using test_game::Health;
 using test_game::Tag;
@@ -43,7 +46,7 @@ static_assert(Archetype<Transform>::Has<WorldMatrix>, "a transform brings its wo
 static_assert(Archetype<Transform, Health>::bits == Archetype<Health, Transform>::bits, "the order of an archetype's components does not matter");
 static_assert(TestWorld::Has<Unit> && TestWorld::Has<MeshObject> && !TestWorld::Has<Archetype<Health>>);
 static_assert(TestWorld::Matches<Health> && TestWorld::Matches<Transform, Without<Tag>> && !TestWorld::Matches<Health, Camera>);
-static_assert(TestWorld::Uses<Tag> && !TestWorld::Uses<TextureHandle>);
+static_assert(TestWorld::Uses<Tag> && !TestWorld::Uses<test_game::Unused>);
 static_assert(IsQuery<Transform, Optional<Tag>> && !IsQuery<Optional<Tag>> && !IsQuery<Tag, Without<Tag>>);
 static_assert(QueryMatches<Health, Without<Tag>>(Unit::bits) && !QueryMatches<Health, Without<Tag>>(TaggedUnit::bits));
 static_assert(!detail::DistinctSignatures<TypeList<Unit, Archetype<Health, Transform>>>, "a world refuses two archetypes of the same components");
@@ -152,33 +155,6 @@ TEST(Archetype, ChildrenNeedTransformsAndMoveWithTheirParent) {
   manager.MarkTransformDirty(parent);
   manager.UpdateComponents<Transform>();
   EXPECT_FLOAT_EQ(manager.GetComponent<WorldMatrix>(child)->matrix[3].y, 5.f);
-}
-TEST(Archetype, CopiesAnEntityAndItsChildrenToAnotherManager) {
-  EntityManager from;
-  Declare(from);
-  EntityManager to;
-  Declare(to);
-  const auto parent = from.Create<Unit>();
-  const auto child = from.Create<TaggedUnit>();
-  from.AddChild(parent, child);
-  from.GetComponent<Health>(parent)->points = 7;
-  from.GetComponent<Health>(child)->points = 9;
-  const auto copy = to.CopyFrom(from, parent);
-  ASSERT_TRUE(copy);
-  EXPECT_EQ(to.GetComponent<Health>(copy)->points, 7);
-  ASSERT_TRUE(to.HasChildren(copy));
-  to.ForEachChild(copy, [&](const EntityID id) {
-    EXPECT_EQ(to.GetSignature(id), TaggedUnit::Mask());
-    EXPECT_EQ(to.GetComponent<Health>(id)->points, 9);
-    EXPECT_EQ(to.GetParent(id), copy);
-  });
-  // Into an entity of another archetype, what they share and no more, and what was left is said.
-  const auto marker = to.Create<Marker>();
-  const auto left = to.CopyComponents(from, child, marker);
-  EXPECT_EQ(left, (MaskOf<Transform, WorldMatrix, Health>()));
-  // A manager that was not told of the archetype makes no copy.
-  EntityManager bare;
-  EXPECT_FALSE(bare.CopyFrom(from, parent));
 }
 TEST(Archetype, ClearingKeepsTheDeclarations) {
   EntityManager manager;

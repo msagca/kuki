@@ -61,7 +61,6 @@ struct PSInput {
 };
 struct PSOutput {
   float4 color : SV_TARGET0;
-  float4 entityId : SV_TARGET1;
 };
 PSInput VSMain(VSInput input, uint instance : SV_InstanceID) {
   PSInput output;
@@ -158,6 +157,5 @@ float3 ProbeColour(uint probe, float3 n) {
 PSOutput PSMain(PSInput input) {
   PSOutput output;
   output.color = float4(ProbeColour(input.probe, normalize(input.normal)), 1.0);
-  output.entityId = float4(1.0, 1.0, 1.0, 1.0);
   return output;
 }

@@ -3,8 +3,8 @@
 namespace kuki {
 /// @brief How many samples the scene is rasterised at before it is resolved for display.
 ///
-/// The order is load-bearing in the same way `ExposureMode`'s is: `EnumTraits<AntiAliasingMode>`
-/// names these by index, so inserting one in the middle changes what an existing selection means.
+/// The order is load-bearing: `EnumTraits<AntiAliasingMode>` names these by index, so inserting one
+/// in the middle changes what an existing selection means.
 ///
 /// Multisampling is the only method here because it is the only one the pipeline has: the
 /// `AntiAliasing` pass is a resolve of the multisampled scene target rather than a filter with an
@@ -16,8 +16,7 @@ enum class AntiAliasingMode : uint8_t {
   ///
   /// Not a broken state: every pass that treats a multisampled target differently already asks the
   /// target how many samples it carries rather than assuming, so a one-sample scene goes through
-  /// the frame intact. What it loses besides the smooth edges is the generosity at a silhouette
-  /// that picking gets from having four ids under a pixel -- see `pick.hlsl`.
+  /// the frame intact.
   None,
   MSAA2x,
   MSAA4x,

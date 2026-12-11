@@ -12,14 +12,11 @@ namespace kuki {
 /// state actually changes. Unlike OpenGL, nothing infers this for us.
 struct KUKI_ENGINE_API DXRenderTarget final : public RenderTarget {
   ComPtr<ID3D12Resource> resource;
-  ComPtr<ID3D12Resource> idResource;
   ComPtr<ID3D12Resource> depthResource;
   uint32_t depthDsvIndex{DXDescriptorHeap::InvalidIndex};
   uint32_t rtvIndex{DXDescriptorHeap::InvalidIndex};
   uint32_t dsvIndex{DXDescriptorHeap::InvalidIndex};
   uint32_t srvIndex{DXDescriptorHeap::InvalidIndex};
-  uint32_t idRtvIndex{DXDescriptorHeap::InvalidIndex};
-  uint32_t idSrvIndex{DXDescriptorHeap::InvalidIndex};
   /// @brief One depth view per array slice, for targets a pass renders into a layer at a time.
   ///
   /// `dsvIndex` addresses every slice at once, which is what clearing wants. Drawing wants the
@@ -28,11 +25,6 @@ struct KUKI_ENGINE_API DXRenderTarget final : public RenderTarget {
   std::vector<uint32_t> layerDsvIndices;
   D3D12_RESOURCE_STATES state{D3D12_RESOURCE_STATE_COMMON};
   D3D12_GPU_DESCRIPTOR_HANDLE srvGPU{};
-  /// @brief GPU handle of the entity-id buffer's view, or zero when the target has no picking buffer.
-  ///
-  /// Sampled as `Texture2DMS` when the target is multisampled: entity ids must never be filtered,
-  /// since averaging two ids yields one belonging to neither object. Readers take a single sample.
-  D3D12_GPU_DESCRIPTOR_HANDLE idSrvGPU{};
 };
 } // namespace kuki
 #endif

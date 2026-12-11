@@ -15,9 +15,6 @@ using MeshObject = Archetype<Transform, Renderable>;
 using CameraObject = Archetype<Transform, Camera>;
 using LightObject = Archetype<Transform, Light>;
 using ParticleObject = Archetype<Transform, ParticleEmitter>;
-/// @brief A sky from a texture. `RenderingSystem` adopts a sun from it into a `Light` on the same
-/// entity when it has one, so a game that wants that declares the sky with a light of its own.
-using SkyboxObject = Archetype<Transform, SkyboxHandle>;
 /// @brief The settings a scene has one of, each on an entity of its own. A game that wants several
 /// on one entity -- a "sky" that is both the atmosphere and the lighting -- declares that archetype.
 using AtmosphereSkyObject = Archetype<Transform, AtmosphereSky>;
@@ -42,7 +39,7 @@ using ModelMeshObject = MeshObject;
 using ModelRoot = Archetype<Transform, BoundingBox, Animated>;
 /// @brief The archetypes the scene has, whatever its game declares besides.
 ///
-/// What the engine itself makes: the prefabs of models and meshes it places, the entities the
-/// builder's conveniences make, and the settings. A game's `World` adds its own to these.
-using EngineArchetypes = TypeList<EmptyNode, MeshObject, CameraObject, LightObject, ParticleObject, SkyboxObject, AtmosphereSkyObject, IndirectLightingObject, VolumetricCloudsObject, VolumetricFogObject, AntiAliasingObject, StylizationObject, PlanarReflectionObject, AmbientOcclusionObject, DepthOfFieldObject, WindObject, ModelNodeObject, ModelRoot>;
+/// What the engine itself makes: the models and meshes it places, the entities the builder's
+/// conveniences make, and the settings. A game's `World` adds its own to these.
+using EngineArchetypes = TypeList<EmptyNode, MeshObject, CameraObject, LightObject, ParticleObject, AtmosphereSkyObject, IndirectLightingObject, VolumetricCloudsObject, VolumetricFogObject, AntiAliasingObject, StylizationObject, PlanarReflectionObject, AmbientOcclusionObject, DepthOfFieldObject, WindObject, ModelNodeObject, ModelRoot>;
 } // namespace kuki

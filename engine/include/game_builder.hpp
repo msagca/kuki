@@ -9,9 +9,7 @@
 #include <glm/trigonometric.hpp>
 #include <id.hpp>
 #include <kuki_engine_export.h>
-#include <material_handle.hpp>
 #include <memory>
-#include <skybox_handle.hpp>
 #include <string>
 #include <transform.hpp>
 #include <utility>
@@ -147,13 +145,6 @@ public:
       builder::SetMaterial(*stack, asset);
     return *this;
   }
-  auto Skybox(const std::string &name) -> EntityBuilder {
-    static_assert(A::template Has<SkyboxHandle>, "Skybox: this entity's archetype has no SkyboxHandle -- make it as a `SkyboxObject`");
-    const auto asset = builder::ResolveAsset(stack->app, name);
-    if (auto *handle = Get<SkyboxHandle>(); handle && asset)
-      handle->assetId = asset;
-    return *this;
-  }
   /// @brief Sets the local position, marking the transform so the change is actually applied.
   ///
   /// `Transform` carries no dirty bit, so every mutator here calls `MarkTransformDirty`. Doing
@@ -267,8 +258,7 @@ public:
   ///
   /// The builders otherwise only ever create, which leaves anything that keeps its entities across
   /// a change writing components by hand. Editing in place is worth having a route to: an entity
-  /// destroyed and made again is a new id, and picking reads the id buffer the last frame left
-  /// behind -- so a scene that rebuilds itself answers a click with an id that no longer resolves.
+  /// destroyed and made again is a new id, which anything holding the old one no longer finds.
   template <IsArchetype A>
   auto Entity(const EntityID id) -> EntityBuilder<W, A, GameBuilder> {
     builder::ReopenEntity(*stack, A::Mask(), id);

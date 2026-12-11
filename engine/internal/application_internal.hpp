@@ -113,9 +113,8 @@ public:
   auto IsCursorShown() const -> bool;
   /// @brief The id of the overlay text under a point in window coordinates, or `Overlay::NoHit`.
   ///
-  /// The overlay's counterpart of `PickEntity`, and there for the same reason that one is: the
-  /// overlay is laid out in the render target's pixels and the mouse is reported in the window's,
-  /// and the two are only the same size by coincidence.
+  /// Here because the overlay is laid out in the render target's pixels and the mouse is reported in
+  /// the window's, and the two are only the same size by coincidence.
   auto PickOverlay(const glm::vec2 &position) -> int {
     return app.PickOverlay(position);
   }

@@ -166,10 +166,6 @@ auto Application::PreUpdate() -> void {
     KUKI_PROFILE_SCOPE("Input");
     glfwPollEvents();
   }
-  {
-    KUKI_PROFILE_SCOPE("Assets");
-    assetManager.Update();
-  }
   if (graphicsContext) {
     KUKI_PROFILE_SCOPE("BeginFrame");
     graphicsContext->BeginFrame();
@@ -228,7 +224,7 @@ auto Application::Status() -> bool {
   return window && !glfwWindowShouldClose(window);
 };
 auto Application::CreateWindow() -> bool {
-  graphicsContext = GraphicsContext::Create(desc.api);
+  graphicsContext = GraphicsContext::Create();
   if (!graphicsContext) {
     spdlog::error("[App] Failed to create graphics context");
     return false;
@@ -478,21 +474,13 @@ auto Application::RegisterBinding(const std::string &name, const Key key, std::s
 auto Application::RegisterBinding(const std::string &name, const Key key, const Key alternate, std::string description) -> void {
   inputManager.RegisterBinding(name, {InputManager::Trigger{std::to_underlying(key), 0}, InputManager::Trigger{std::to_underlying(alternate), 0}}, std::move(description), SavedBinding(name));
 }
-auto Application::PickEntity(const glm::vec2 &position) -> EntityID {
-  auto *renderingSystem = GetRenderingSystem();
-  if (!renderingSystem || !window)
-    return EntityID::Invalid;
-  int windowWidth{};
-  int windowHeight{};
-  glfwGetWindowSize(window, &windowWidth, &windowHeight);
-  if (windowWidth <= 0 || windowHeight <= 0)
-    return EntityID::Invalid;
-  const auto [targetWidth, targetHeight] = renderingSystem->GetResolution();
-  const auto x = static_cast<int>(position.x / windowWidth * targetWidth);
-  const auto y = static_cast<int>(position.y / windowHeight * targetHeight);
-  if (x < 0 || y < 0 || x >= targetWidth || y >= targetHeight)
-    return EntityID::Invalid;
-  return renderingSystem->PickEntity(x, y);
+auto Application::GetPointerRay() const -> std::optional<Ray> {
+  const auto *camera = GetCamera();
+  const auto size = GetWindowSize();
+  if (!camera || size.x <= 0 || size.y <= 0)
+    return std::nullopt;
+  const auto at = GetMousePosition();
+  return CameraRay(*camera, {at.x / static_cast<float>(size.x) * 2.f - 1.f, 1.f - at.y / static_cast<float>(size.y) * 2.f});
 }
 auto Application::PickOverlay(const glm::vec2 &position) -> int {
   auto *renderingSystem = GetRenderingSystem();

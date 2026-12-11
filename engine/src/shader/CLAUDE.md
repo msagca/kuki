@@ -1,7 +1,7 @@
 # Shaders
 
 HLSL, Shader Model 6, for Direct3D 12, with entry points named per stage (`VSMain`, `PSMain`,
-`CSTrace`). A later backend can take them through dxc (SPIR-V for Vulkan).
+`CSTrace`).
 
 `KukiShaderCompiler` (`engine/tools/compile_shaders.cpp`) compiles every entry point of every file
 here while the engine is built, and writes the DXIL into a generated source the engine is built

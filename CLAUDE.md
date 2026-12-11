@@ -135,7 +135,7 @@ game shows are in `games/CLAUDE.md`.
   in a Release build on the reference machine (RTX 3070, i5-3470) -- including the frames that open
   the application, build a scene, load assets or generate a map. The budget is split in shares that
   add up to no more than the whole (`frame_budget.hpp`): the engine's frame work
-  (`ENGINE_CPU_SHARE`: input, assets, presenting) and each system's `Tick`, `Update` and
+  (`ENGINE_CPU_SHARE`: input, presenting) and each system's `Tick`, `Update` and
   `LateUpdate` at one tick a frame (its `CPU_SHARE`, summed by `SystemApplication`, which refuses a
   system without one or a total over `FRAME_BUDGET_MS`) of the CPU, each render pass
   (`GPU_SHARES`) of the GPU. Each system runs in a profile scope of its own name. Work over its share is sliced across frames or moved to a worker thread while the window
@@ -256,7 +256,7 @@ entity's archetype at compile time
 `EntityID` and has no name: code keeps the ids it makes (the builder's `.Id()`) and finds the rest
 by query. `World::Instantiate<Root>(app, asset)` places a model: a root entity (`ModelRoot`, or a
 game's own like the duel's `Figure`) with `ModelNodeObject`/`MeshObject` children in the model's
-pools, its rig finding them by the model's node each was copied from.
+pools, its rig finding them by the model's node each was made for.
 
 `ForEach<Q...>` visits archetypes with every required component; `Optional<T>` gives a
 possibly-null pointer, `Without<T>` excludes. `World::ForEach<Q...>(app, f)` also refuses a query
@@ -310,7 +310,7 @@ scene is never saved: the game's setup and systems build it every time.
 
 `EngineConfig` (`kuki.config.json`) is shared by every game: backend, tone mapper, graphics
 settings. `Preferences` are per application, rebound keys included, loaded before `Start` and
-written after shutdown. Both, and the pipeline and texture caches, go under `GetUserDataPath()`:
+written after shutdown. Both, and the pipeline cache, go under `GetUserDataPath()`:
 beside the executable in the build tree, in `%LOCALAPPDATA%\Kuki` once installed (the install puts
 `kuki.installed` beside the executables), since Program Files cannot be written by a normal user.
 

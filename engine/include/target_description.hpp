@@ -46,7 +46,6 @@ struct TargetDescription {
   int samples{1};
   int mipmaps{1};
   int layers{1};
-  bool pickingBuffer{false};
   auto operator==(const TargetDescription &) const noexcept -> bool = default;
 };
 } // namespace kuki
@@ -62,7 +61,6 @@ struct hash<kuki::TargetDescription> {
     kuki::hash_combine(h, hash<int>{}(desc.samples));
     kuki::hash_combine(h, hash<int>{}(desc.mipmaps));
     kuki::hash_combine(h, hash<int>{}(desc.layers));
-    kuki::hash_combine(h, hash<bool>{}(desc.pickingBuffer));
     return h;
   }
 };

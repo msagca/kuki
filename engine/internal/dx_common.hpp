@@ -113,29 +113,11 @@ auto QueryDXCapabilities(ID3D12Device *) -> DXCapabilities;
 /// @brief Picks the first hardware adapter that gives a feature level 11_0 device, most capable
 /// first, skipping the software renderer.
 ///
-/// The choice is written once because it is asked twice, for different reasons. The context asks
-/// while bringing the backend up and keeps what it gets. `DXDeviceAvailable` asks before there is a
-/// backend at all, to find out whether choosing this one would work, and throws the device away. If
-/// those two ever disagreed the second would be answering about a device the first would not have
-/// picked, which is the one thing a probe must not do.
-///
 /// The software adapter is skipped deliberately. WARP will create a device on a machine with no
-/// usable GPU at all, so accepting it would have this report Direct3D 12 as available everywhere
-/// and default a headless build onto a software rasteriser.
+/// usable GPU at all, so accepting it would draw a headless build on a software rasteriser.
 ///
 /// @return False when no adapter provides a device, leaving both arguments empty.
 auto SelectDXDevice(IDXGIFactory6 *, ComPtr<IDXGIAdapter1> &, ComPtr<ID3D12Device> &) -> bool;
-/// @brief Whether this machine can actually run the Direct3D 12 backend, asked of the driver.
-///
-/// Compiling the backend in and being able to run it are different questions, and only the first
-/// has a compile-time answer. `KUKI_HAS_DIRECTX` says a Windows build with the SDK headers present
-/// produced these files; it says nothing about the machine the executable was then copied to, which
-/// may have a GPU too old for feature level 11_0, no D3D12 runtime, or no usable adapter at all.
-/// Answering the second question means asking the driver, which means creating a device.
-///
-/// Cached after the first call. Creating a throwaway device costs a few milliseconds, and the
-/// graphics panel asks this once per API per frame while its menu is open.
-auto DXDeviceAvailable() -> bool;
 /// @brief Formats a shader model as its `6_6` form, for logging.
 auto DXShaderModelToString(const D3D_SHADER_MODEL) -> std::string;
 } // namespace kuki

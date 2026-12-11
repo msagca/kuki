@@ -22,15 +22,9 @@
 [submodule "external/stb"]
 	path = external/stb
 	url = https://github.com/nothings/stb
-[submodule "external/tinyexr"]
-	path = external/tinyexr
-	url = https://github.com/syoyo/tinyexr
 [submodule "external/whereami"]
 	path = external/whereami
 	url = https://github.com/gpakosz/whereami.git
 [submodule "external/DirectX-Headers"]
 	path = external/DirectX-Headers
 	url = https://github.com/microsoft/DirectX-Headers
-[submodule "external/stb_image_resize"]
-	path = external/stb_image_resize
-	url = https://github.com/nothings/stb_image_resize
