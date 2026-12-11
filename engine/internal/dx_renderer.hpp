@@ -310,7 +310,6 @@ private:
   std::unordered_map<AssetID, DXMesh> assetToMesh;
   std::unordered_map<AssetID, DXTexture> assetToTexture;
   std::unordered_map<AssetID, std::unordered_map<size_t, DXMesh>> modelToMeshes;
-  std::unordered_map<AssetID, std::unordered_map<size_t, DXTexture>> modelToTextures;
   std::unordered_map<std::string, DXRenderTarget> nameToTarget;
   std::unordered_map<std::string, EntityID> nameToId;
   DXTexture dummyTexture;
@@ -504,7 +503,6 @@ private:
   /// Zero when they came from an atmosphere instead, which `environmentAtmosphere` then identifies.
   /// Exactly one of the two is set, and which one decides what a change has to be compared against
   /// before the maps are rebuilt.
-  AssetID environmentAsset{};
   /// @brief Hash of the atmosphere and sun the current environment maps were computed from.
   ///
   /// A hash rather than a copy of the component because that is all it is ever asked: whether the
@@ -689,21 +687,14 @@ private:
   /// Model geometry lives inside `ModelAsset::meshes` rather than as standalone `MeshAsset`
   /// objects, so it cannot go through `EnsureMesh`.
   auto EnsureModelMesh(const AssetID, const size_t) -> DXMesh *;
-  /// @brief Uploads one texture out of a model asset, keyed on the model and its index within it.
-  auto EnsureModelTexture(const AssetID, const size_t) -> DXTexture *;
   /// @brief Creates vertex and index buffers for raw mesh data. Shared by both mesh paths.
   auto UploadMeshData(const Mesh &, const std::string &) -> DXMesh;
-  /// @brief Creates a texture resource and shader resource view for raw pixels. Shared by both texture paths.
-  ///
-  /// Handles both byte and floating-point pixel data. Three-channel sources are expanded to four
-  /// on the way up, because Direct3D has no three-channel texture formats at all — unlike OpenGL,
-  /// where `GL_RGB` is a legal internal format and the driver does the padding.
+  /// @brief Creates a texture resource and shader resource view for a texture's four-byte texels.
   ///
   /// The staging buffer outlives this call: it goes into the open upload batch, which either the
   /// budget or the end of the frame closes. Because closing a batch flushes, this must not run
   /// once a pass has bound pipeline state.
   auto UploadTextureData(const Texture &, const std::string &) -> DXTexture;
-  auto UploadCompressedTextureData(const Texture &, const std::string &) -> DXTexture;
   /// @brief Adds a staging buffer to the open batch, ending the batch if it no longer fits.
   ///
   /// The batch is measured in bytes rather than in textures because bytes are what it costs. A
@@ -919,31 +910,27 @@ private:
   /// which are contradictory states for one resource. Barriers are per subresource for exactly this
   /// reason, so the levels can disagree while the build is in flight.
   auto TransitionMip(ID3D12Resource *, const uint32_t, const uint32_t, const uint32_t, const D3D12_RESOURCE_STATES, const D3D12_RESOURCE_STATES) -> void;
-  /// @brief Builds the environment maps the ambient term samples, from a skybox texture.
+  /// @brief Builds the environment maps the ambient term samples, from the computed sky.
   ///
-  /// Projects the equirectangular source onto a cube, filters its mip chain, reduces it to nine
+  /// Marches the atmosphere into a cube, filters its mip chain, reduces it to nine
   /// spherical harmonic coefficients for the diffuse irradiance, prefilters it by roughness for the
   /// specular reflection, and integrates the split-sum lookup table.
   ///
   /// Dispatches are recorded and then waited on in one go, so this stalls the pipeline. It happens
-  /// once per skybox texture, at load time.
+  /// each time the sky or the sun changes.
   ///
   /// @return False when anything failed, leaving the ambient term on its analytic fallback.
-  /// @param equirect Fills the cubemap from a photograph, or null to fill it by scattering.
-  /// @param atmosphere Fills it by scattering, or null to fill it from `equirect`. Exactly one of
-  ///        the two is expected; the rest of the chain is identical either way, which is the whole
-  ///        reason the procedural sky is a different first dispatch rather than a second pipeline.
-  /// @param sunDirection Direction towards the sun, unit length. Read only for an atmosphere.
-  auto BuildEnvironmentMaps(const AssetID, const DXTexture *, const AtmosphereSky *, const glm::vec3 &) -> bool;
-  /// @brief Asks for every pipeline `BuildEnvironmentMaps` dispatches, from a photograph or from an
-  /// atmosphere, and says whether all of them are there yet.
+  /// @param sunDirection Direction towards the sun, unit length.
+  auto BuildEnvironmentMaps(const AtmosphereSky &, const glm::vec3 &) -> bool;
+  /// @brief Asks for every pipeline `BuildEnvironmentMaps` dispatches, and says whether all of them
+  /// are there yet.
   ///
   /// Asked first, because the chain is a dozen dispatches with textures made and the GPU waited on
   /// before the first: started without them, it would stop at whichever pipeline was still being
   /// made, every frame until the last arrived, and ask for each one only once the one before it
   /// had come. Until they are all there the scene keeps the sky it has -- the analytic one on the
   /// first frames.
-  auto EnvironmentPipelinesReady(const bool atmosphere) -> bool;
+  auto EnvironmentPipelinesReady() -> bool;
   /// @brief Creates a plain non-square table a compute shader writes and another samples.
   ///
   /// `CreateComputeTexture` cannot: it takes one extent for both axes and gives every mip its own
@@ -961,7 +948,7 @@ private:
   /// @param table The `u0` plain table this dispatch writes, or null when it writes the cubemap.
   /// @param cubemap The `u1` cube face array this dispatch writes, or null when it writes a table.
   auto BindAtmosphereResources(const std::array<uint32_t, ATMOSPHERE_SRV_SLOTS> &, const uint32_t, const uint32_t) -> bool;
-  /// @brief Fills the sky cubemap by marching the atmosphere, in place of the equirect unpack.
+  /// @brief Fills the sky cubemap by marching the atmosphere.
   ///
   /// Records three dispatches against the open command list and nothing else: the transmittance
   /// table, the multiple-scattering estimate that samples it, and the sky that samples both. The
@@ -1010,12 +997,11 @@ private:
   /// only the sky that shows is shaded; the see-through pools, which blend over it, come after.
   /// It binds its own root signature, so the scene pass binds its own again after it.
   ///
-  /// Samples the cubemap the compute path builds rather than the equirectangular source it was
-  /// built from, so the background and the ambient light reflecting off the scene can only ever
-  /// come from the same texels.
+  /// Samples the cubemap the compute path builds, so the background and the ambient light
+  /// reflecting off the scene can only ever come from the same texels.
   ///
-  /// Falls back to the procedural gradient when the scene has a skybox entity but no environment
-  /// map, and to flat grey when it has no skybox entity at all.
+  /// Falls back to the procedural gradient while a scene's `AtmosphereSky` has no environment map
+  /// yet, and to `IndirectLighting::backgroundColor` when the scene has no sky at all.
   auto DrawSkybox(const Camera &, const DXRenderTarget &) -> void;
   /// @brief Builds the light-space view-projection the shadow pass renders with.
   ///

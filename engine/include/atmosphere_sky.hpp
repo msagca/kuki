@@ -14,15 +14,12 @@ namespace kuki {
 /// A scene singleton, as `IndirectLighting` is: "this scene is at eight kilometres under a setting
 /// sun" describes the scene, not the entity that holds it.
 ///
-/// Present is what switches the procedural sky on. A scene with this component gets its sky from
-/// here and ignores any `SkyboxHandle` texture; a scene without one behaves exactly as before.
-/// Removing the component is how you go back to the photograph.
+/// Present is what switches the computed sky on; a scene without one has the flat background of
+/// `IndirectLighting::backgroundColor`.
 ///
 /// The sun is not here. It is the scene's first directional `Light`, because a scene that has a sun
 /// already has one of those and two places to set its direction is one place to get them out of
-/// step. What this means in practice is that rotating the light moves the sky, which is the right
-/// way round and the opposite of what `RenderingSystem::UpdateSkyboxLight` does for a photographed
-/// sky -- that reads a light out of the brightest part of an image, and there is no image here.
+/// step. What this means in practice is that rotating the light moves the sky.
 struct AtmosphereSky {
   /// @brief Radius of the planet, which is where the ground is and what casts the night side.
   ///

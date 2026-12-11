@@ -310,7 +310,7 @@ scene is never saved: the game's setup and systems build it every time.
 
 `EngineConfig` (`kuki.config.json`) is shared by every game: backend, tone mapper, graphics
 settings. `Preferences` are per application, rebound keys included, loaded before `Start` and
-written after shutdown. Both, and the pipeline and texture caches, go under `GetUserDataPath()`:
+written after shutdown. Both, and the pipeline cache, go under `GetUserDataPath()`:
 beside the executable in the build tree, in `%LOCALAPPDATA%\Kuki` once installed (the install puts
 `kuki.installed` beside the executables), since Program Files cannot be written by a normal user.
 

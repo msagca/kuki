@@ -16,7 +16,6 @@
 #include <pool.hpp>
 #include <screen_effects.hpp>
 #include <skeleton.hpp>
-#include <skybox_handle.hpp>
 #include <string>
 #include <stylization.hpp>
 #include <transform.hpp>

@@ -46,7 +46,6 @@ auto LoadFighter(Application &app, const Character &character) -> void {
   alternate->materials = model->materials;
   alternate->meshes = model->meshes;
   alternate->nodes = model->nodes;
-  alternate->textures = model->textures;
   alternate->animations = model->animations;
   // The materials are called `<Fighter>_<Part>`, and it is the part that says what to wear.
   const std::unordered_map<std::string, glm::vec3> colours{{"Jacket", character.jacket}, {"Trousers", character.trousers}, {"Band", character.band}, {"Gloves", character.gloves}};

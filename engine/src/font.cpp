@@ -117,7 +117,6 @@ auto Font::Load(const std::filesystem::path &path, const int pixelHeight) -> boo
   atlas = {};
   atlas.content = TextureContent::Albedo;
   atlas.color = DefaultColorSpace(TextureContent::Albedo);
-  atlas.channels = 4;
   atlas.width = edge;
   atlas.height = edge;
   atlas.data = std::move(pixels);

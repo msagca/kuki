@@ -10,7 +10,7 @@
 #include <material_type.hpp>
 #include <mesh.hpp>
 #include <string>
-#include <texture.hpp>
+#include <vector>
 namespace kuki {
 struct ModelNode {
   BoundingBox bounds{};
@@ -25,7 +25,6 @@ struct ModelMaterial {
   MaterialFallback fallback;
   MaterialType type{MaterialType::Unlit};
   std::string name;
-  std::vector<unsigned int> textures;
 };
 struct Bone {
   std::string name;
@@ -39,11 +38,6 @@ struct ModelMesh {
   unsigned int material;
   unsigned int parent;
   std::vector<Bone> bones;
-};
-struct ModelTexture {
-  EntityID resourceId{};
-  Texture texture;
-  std::string name;
 };
 struct PositionKey {
   float time{};
@@ -75,7 +69,6 @@ struct KUKI_ENGINE_API ModelAsset final : public Asset {
   std::vector<ModelMaterial> materials;
   std::vector<ModelMesh> meshes;
   std::vector<ModelNode> nodes;
-  std::vector<ModelTexture> textures;
   std::vector<AnimationClip> animations;
 };
 } // namespace kuki

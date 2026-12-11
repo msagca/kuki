@@ -81,7 +81,6 @@ KUKI_ENGINE_COMPONENT(PlanarReflection)
 KUKI_ENGINE_COMPONENT(Pooled)
 KUKI_ENGINE_COMPONENT(ScreenEffects)
 KUKI_ENGINE_COMPONENT(Skeleton)
-KUKI_ENGINE_COMPONENT(SkyboxHandle)
 KUKI_ENGINE_COMPONENT(Stylization)
 KUKI_ENGINE_COMPONENT(Transform)
 KUKI_ENGINE_COMPONENT(VolumetricClouds)
@@ -93,7 +92,7 @@ KUKI_ENGINE_COMPONENT(WorldMatrix)
 /// What the run-time questions about a component -- its name, a pointer to it as a variant -- are
 /// generated from, so that a component added to the enum and declared above is found everywhere
 /// those are asked without a switch to extend. `component.hpp` checks this list against the enum.
-using EngineComponents = TypeList<AmbientOcclusion, Animator, AntiAliasing, AtmosphereSky, BoundingBox, Camera, DepthOfField, IndirectLighting, Light, ParticleEmitter, PlanarReflection, Pooled, ScreenEffects, Skeleton, SkyboxHandle, Stylization, Transform, VolumetricClouds, VolumetricFog, Wind, WorldMatrix>;
+using EngineComponents = TypeList<AmbientOcclusion, Animator, AntiAliasing, AtmosphereSky, BoundingBox, Camera, DepthOfField, IndirectLighting, Light, ParticleEmitter, PlanarReflection, Pooled, ScreenEffects, Skeleton, Stylization, Transform, VolumetricClouds, VolumetricFog, Wind, WorldMatrix>;
 static_assert(EngineComponents::size == ENGINE_COMPONENT_COUNT, "a component is in ComponentType but not in EngineComponents, or the other way round");
 template <typename List>
 inline constexpr bool InIdOrder = false;

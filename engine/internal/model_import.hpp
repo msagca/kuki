@@ -16,11 +16,10 @@ struct aiScene;
 /// or writes any `AssetManager` state. They take what they need, call each other, and hand back a
 /// filled-in `ModelAsset`.
 ///
-/// Only the two entry points the asset manager calls are declared here. The rest -- the material,
-/// mesh and texture importers and two small conversions -- stay inside `model_import.cpp`, because
-/// their signatures name `aiMatrix4x4` and `aiTextureType`: a typedef of a template and an
-/// unscoped enum, neither of which can be forward declared, so declaring them here would drag
-/// Assimp's headers back in and undo the point of the move.
+/// Only the two entry points the asset manager calls are declared here. The rest -- the material and
+/// mesh importers and a small conversion -- stay inside `model_import.cpp`, because their
+/// signatures name `aiMatrix4x4`, a typedef of a template that cannot be forward declared, so
+/// declaring them here would drag Assimp's headers back in and undo the point of the move.
 ///
 /// Internal either way. This header is not part of the installed public API.
 namespace kuki {

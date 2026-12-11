@@ -16,7 +16,6 @@
 #include <assimp/types.h>
 #include <bounding_box.hpp>
 #include <cmath>
-#include <color.hpp>
 #include <filesystem>
 #include <fstream>
 #include <glm/ext/matrix_float4x4.hpp>
@@ -38,11 +37,8 @@
 #include <scene.hpp>
 #include <skeleton.hpp>
 #include <spdlog/spdlog.h>
-#include <stb_image.h>
 #include <string>
-#include <texture.hpp>
 #include <texture_asset.hpp>
-#include <texture_content.hpp>
 #include <transform.hpp>
 #include <typeindex>
 #include <unordered_map>
@@ -211,23 +207,7 @@ auto AssetManager::Load(std::unique_ptr<Asset> asset) -> void {
   const auto typeIndex = asset->GetTypeIndex();
   const auto id = asset->id;
   typeIndexToAssetSet[typeIndex].insert(id);
-  const auto modelAsset = asset->As<ModelAsset>();
   idToAsset.insert_or_assign(id, std::move(asset));
-  if (modelAsset)
-    RegisterModelTextures(*modelAsset);
-}
-auto AssetManager::RegisterModelTextures(const ModelAsset &modelAsset) -> void {
-  const auto modelName = GetName(modelAsset.id);
-  for (size_t i = 0; i < modelAsset.textures.size(); ++i) {
-    const auto &modelTexture = modelAsset.textures[i];
-    auto textureAsset = std::make_unique<TextureAsset>(AssetID::Generate());
-    textureAsset->modelAssetId = modelAsset.id;
-    textureAsset->modelTextureIndex = i;
-    auto stem = std::filesystem::path(modelTexture.name).stem().string();
-    if (stem.empty())
-      stem = modelTexture.name;
-    Add(std::move(textureAsset), modelName.empty() ? stem : modelName + "/" + stem);
-  }
 }
 auto AssetManager::SetName(const AssetID id, std::string name) -> void {
   if (name.empty())
@@ -248,9 +228,6 @@ auto AssetManager::ResolveNodeReferences(ModelAsset &model) -> void {
       if (auto it = nameToNodeIndex.find(channel.nodeName); it != nameToNodeIndex.end())
         channel.nodeIndex = it->second;
 }
-/// @brief Marks a `visited` entry as a texture that could not be loaded, so it is not retried.
-///
-/// Distinct from an absent entry, which means "not seen yet", and from any real index.
 template <>
 auto AssetManager::Load<ModelAsset>(const AssetID id, const std::filesystem::path &path) -> std::unique_ptr<Asset> {
   const auto pathNormStr = path.lexically_normal().string();
@@ -333,21 +310,5 @@ auto AssetManager::Load<MaterialAsset>(const AssetID id, const std::filesystem::
     material->type = MaterialType::Unlit;
   spdlog::info("[AssetManager] Loaded material: {}", pathNormStr);
   return material;
-}
-template <>
-auto AssetManager::Load<TextureAsset>(const AssetID id, const std::filesystem::path &path) -> std::unique_ptr<Asset> {
-  const auto pathNormStr = path.lexically_normal().string();
-  auto textureAsset = std::make_unique<TextureAsset>(id);
-  auto &texture = textureAsset->texture;
-  texture.source = pathNormStr;
-  if (!ReadTexturePixels(texture))
-    return textureAsset;
-  if (texture.range == ColorRange::HDR) {
-    texture.content = TextureContent::Skybox;
-    if (path.extension() == ".exr")
-      texture.flipY = true;
-  }
-  spdlog::info("[AssetManager] Loaded texture: {}", pathNormStr);
-  return textureAsset;
 }
 } // namespace kuki

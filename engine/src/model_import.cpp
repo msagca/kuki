@@ -23,49 +23,21 @@
 #include <model_asset.hpp>
 #include <model_import.hpp>
 #include <spdlog/spdlog.h>
-#include <stb_image.h>
 #include <string>
 #include <string_view>
-#include <texture.hpp>
-#include <texture_content.hpp>
 #include <unordered_map>
 #include <utility>
 namespace kuki {
-/// @brief Cache entry meaning "this slot was looked at and there was no usable texture".
-///
-/// Distinguished from an absent entry so a failed load is not retried once per material that
-/// references it.
-constexpr auto MISSING_TEXTURE = std::numeric_limits<unsigned int>::max();
-// Declared here rather than in the header: their signatures name `aiMatrix4x4` and `aiTextureType`,
-// which cannot be forward declared, and they are only ever called from this file. The declarations
-// carry the default arguments, since the definitions below do not repeat them.
+// Declared here rather than in the header: their signatures name `aiMatrix4x4`, which cannot be
+// forward declared, and they are only ever called from this file. The declarations carry the
+// default arguments, since the definitions below do not repeat them.
 auto AssimpToGlmMat4(const aiMatrix4x4 &) -> glm::mat4;
-auto AssimpTexToContent(const aiTextureType) -> TextureContent;
-auto LoadMaterial(std::unordered_map<std::string, unsigned int> &, const aiMaterial &, ModelAsset &, const aiScene &, const std::filesystem::path & = {}, const std::string & = {}) -> unsigned int;
+auto LoadMaterial(std::unordered_map<std::string, unsigned int> &, const aiMaterial &, ModelAsset &, const std::filesystem::path & = {}) -> unsigned int;
 auto LoadMesh(const aiMesh &, ModelAsset &, BoundingBox &, unsigned int, const std::string & = {}) -> unsigned int;
-auto LoadTexture(std::unordered_map<std::string, unsigned int> &, const aiMaterial &, const aiTextureType, ModelMaterial &, ModelAsset &, const aiScene &, const std::filesystem::path &, const std::string & = {}) -> void;
 auto AssimpToGlmMat4(const aiMatrix4x4 &m) -> glm::mat4 {
   return {m.a1, m.b1, m.c1, m.d1, m.a2, m.b2, m.c2, m.d2, m.a3, m.b3, m.c3, m.d3, m.a4, m.b4, m.c4, m.d4};
 }
-auto AssimpTexToContent(const aiTextureType t) -> TextureContent {
-  switch (t) {
-  case aiTextureType_NORMALS:
-    return TextureContent::Normal;
-  case aiTextureType_METALNESS:
-    return TextureContent::Metalness;
-  case aiTextureType_AMBIENT_OCCLUSION:
-    return TextureContent::Occlusion;
-  case aiTextureType_DIFFUSE_ROUGHNESS:
-    return TextureContent::Roughness;
-  case aiTextureType_SPECULAR:
-    return TextureContent::Specular;
-  case aiTextureType_EMISSIVE:
-    return TextureContent::Emissive;
-  default:
-    return TextureContent::Albedo;
-  }
-}
-auto LoadMaterial(std::unordered_map<std::string, unsigned int> &visited, const aiMaterial &aiMaterial, ModelAsset &model, const aiScene &aiScene, const std::filesystem::path &path, const std::string &fallbackName) -> unsigned int {
+auto LoadMaterial(std::unordered_map<std::string, unsigned int> &visited, const aiMaterial &aiMaterial, ModelAsset &model, const std::filesystem::path &path) -> unsigned int {
   const auto aiName = aiMaterial.GetName();
   const auto name = aiName.Empty() ? path.lexically_normal().string() : aiName.C_Str();
   if (auto it = visited.find(name); it != visited.end())
@@ -118,15 +90,8 @@ auto LoadMaterial(std::unordered_map<std::string, unsigned int> &visited, const 
     material.fallback.attenuation.w = std::max(value, .0f);
   if (aiColor3D attenuation; aiMaterial.Get(AI_MATKEY_VOLUME_ATTENUATION_COLOR, attenuation) == AI_SUCCESS)
     material.fallback.attenuation = {attenuation.r, attenuation.g, attenuation.b, material.fallback.attenuation.w};
-  if (!path.empty()) {
-    LoadTexture(visited, aiMaterial, aiTextureType_AMBIENT_OCCLUSION, material, model, aiScene, path, fallbackName);
-    LoadTexture(visited, aiMaterial, aiTextureType_DIFFUSE, material, model, aiScene, path, fallbackName);
-    LoadTexture(visited, aiMaterial, aiTextureType_DIFFUSE_ROUGHNESS, material, model, aiScene, path, fallbackName);
-    LoadTexture(visited, aiMaterial, aiTextureType_EMISSIVE, material, model, aiScene, path, fallbackName);
-    LoadTexture(visited, aiMaterial, aiTextureType_METALNESS, material, model, aiScene, path, fallbackName);
-    LoadTexture(visited, aiMaterial, aiTextureType_NORMALS, material, model, aiScene, path, fallbackName);
-    LoadTexture(visited, aiMaterial, aiTextureType_SPECULAR, material, model, aiScene, path, fallbackName);
-  }
+  // The texture maps it names are not read: a surface is coloured by its vertices and these
+  // values, and no image comes in with a model.
   return index;
 }
 auto LoadMesh(const aiMesh &aiMesh, ModelAsset &model, BoundingBox &bounds, unsigned int parent, const std::string &fallbackName) -> unsigned int {
@@ -255,7 +220,7 @@ auto LoadNode(std::unordered_map<std::string, unsigned int> &visited, const aiNo
     const auto matId = aiMesh->mMaterialIndex;
     if (matId >= 0 && matId < aiScene.mNumMaterials) {
       const auto aiMaterial = aiScene.mMaterials[matId];
-      const auto materialIndex = LoadMaterial(visited, *aiMaterial, model, aiScene, path, fallbackName);
+      const auto materialIndex = LoadMaterial(visited, *aiMaterial, model, path);
       mesh.material = materialIndex;
     }
   }
@@ -297,66 +262,6 @@ auto ParseAnimations(const aiScene &aiScene, ModelAsset &model) -> void {
         channel.scales.push_back({.time = static_cast<float>(key.mTime), .value = glm::vec3(key.mValue.x, key.mValue.y, key.mValue.z)});
       }
     }
-  }
-}
-auto LoadTexture(std::unordered_map<std::string, unsigned int> &visited, const aiMaterial &aiMaterial, const aiTextureType aiTextureType, ModelMaterial &material, ModelAsset &model, const aiScene &aiScene, const std::filesystem::path &path, const std::string &fallbackName) -> void {
-  const auto count = aiMaterial.GetTextureCount(aiTextureType);
-  const auto content = AssimpTexToContent(aiTextureType);
-  for (auto i = 0; i < count; ++i) {
-    const unsigned int index = model.textures.size();
-    aiString texPath;
-    if (aiMaterial.GetTexture(aiTextureType, i, &texPath) != AI_SUCCESS || texPath.Empty())
-      continue;
-    const auto embedded = aiScene.GetEmbeddedTexture(texPath.C_Str());
-    const auto resolved = embedded ? std::filesystem::path{} : ResolveTexturePath(path, texPath.C_Str());
-    const std::string recordedPath = texPath.C_Str();
-    const auto cacheKey = embedded ? path.lexically_normal().string() + "#" + recordedPath : (resolved.empty() ? recordedPath : resolved.string());
-    if (auto it = visited.find(cacheKey); it != visited.end()) {
-      if (it->second == MISSING_TEXTURE)
-        continue;
-      material.textures.push_back(it->second);
-      material.fallback.textureMask.set(static_cast<int>(content));
-      continue;
-    }
-    if (!embedded && resolved.empty()) {
-      spdlog::warn("[AssetManager] Texture '{}' is not next to the model or in any texture folder around it, skipping", recordedPath.substr(recordedPath.find_last_of("/\\") + 1));
-      visited.insert({cacheKey, MISSING_TEXTURE});
-      continue;
-    }
-    ModelTexture modelTexture{};
-    modelTexture.name = embedded ? fallbackName : cacheKey;
-    modelTexture.texture.content = content;
-    modelTexture.texture.color = DefaultColorSpace(content);
-    auto loaded = false;
-    if (embedded) {
-      if (embedded->mHeight == 0) {
-        if (auto *data = stbi_load_from_memory(reinterpret_cast<const unsigned char *>(embedded->pcData), static_cast<int>(embedded->mWidth), &modelTexture.texture.width, &modelTexture.texture.height, &modelTexture.texture.channels, 0); data) {
-          const auto size = static_cast<size_t>(modelTexture.texture.width) * modelTexture.texture.height * modelTexture.texture.channels;
-          auto &pixels = modelTexture.texture.data.emplace<std::vector<unsigned char>>();
-          pixels.assign(data, data + size);
-          stbi_image_free(data);
-          loaded = true;
-        }
-      } else
-        spdlog::warn("[AssetManager] Embedded texture '{}' uses uncompressed raw texel data, which is not currently supported", texPath.C_Str());
-    } else {
-      modelTexture.texture.source = cacheKey;
-      // takes the baked chain when there is one, which skips decode, mips and compression outright
-      loaded = PrepareTextureCached(modelTexture.texture);
-    }
-    if (!loaded) {
-      // remembered as a failure, not left absent: `index` is claimed by whatever loads next, so a
-      // key inserted before the load succeeded would send every later reference to another texture
-      visited.insert({cacheKey, MISSING_TEXTURE});
-      continue;
-    }
-    if (embedded)
-      PrepareTexturePixels(modelTexture.texture);
-    visited.insert({cacheKey, index});
-    material.textures.push_back(index);
-    material.fallback.textureMask.set(static_cast<int>(modelTexture.texture.content));
-    // moved, not copied: the pixels are the whole cost of this object, and this is its last use
-    model.textures.push_back(std::move(modelTexture));
   }
 }
 } // namespace kuki

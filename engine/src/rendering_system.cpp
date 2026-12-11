@@ -32,14 +32,10 @@
 #include <renderer.hpp>
 #include <rendering_system.hpp>
 #include <scene.hpp>
-#include <skybox_handle.hpp>
-#include <skybox_light.hpp>
 #include <spdlog/spdlog.h>
 #include <string>
 #include <system.hpp>
 #include <target_description.hpp>
-#include <texture.hpp>
-#include <texture_asset.hpp>
 #include <transform.hpp>
 #include <utility>
 #include <vector>
@@ -283,9 +279,6 @@ auto RenderingSystem::Update(float deltaTime) -> void {
   // It belongs here regardless of that. The world matrices are an input to drawing in the same way
   // the camera's view matrix is, they have to be current at this exact point in the frame, and the
   // dirty tracking in `EntityManager` makes a flush after another system's almost free.
-  //
-  // After the sky's light is adopted, which aims that light by its entity's transform.
-  UpdateSkyboxLight(*scene);
   scene->Entities().UpdateComponents<Transform>();
   // Here because this system is in every application and runs every frame, which is all a sweep
   // asks of where it is done: a model removed during the frame keeps its rig until the next.
@@ -686,53 +679,6 @@ auto RenderingSystem::SetRenderer() -> void {
   spdlog::error("[RenderingSystem] There is no renderer in this build");
   activeRenderer = nullptr;
 #endif
-}
-auto RenderingSystem::UpdateSkyboxLight(Scene &scene) -> void {
-  // Nothing to derive from a sky that is computed, and the dependency runs the other way besides.
-  // This reads a light out of the brightest region of an image; an atmosphere has no image, and it
-  // is the light that decides what the sky looks like rather than the reverse. Adopting a light
-  // here would mean the sun moved because the sky changed, which is backwards, and the guard below
-  // could not catch it -- there is no asset id to have already been handled.
-  if (scene.Entities().GetAny<AtmosphereSky>())
-    return;
-  AssetID skyboxAsset{};
-  EntityID skyboxEntity{};
-  scene.Entities().ForEach<SkyboxHandle>([&](const EntityID id, const SkyboxHandle *handle) {
-    if (skyboxAsset || !handle->assetId)
-      return;
-    skyboxAsset = handle->assetId;
-    skyboxEntity = id;
-  });
-  if (!skyboxAsset || skyboxAsset == derivedSkyboxAsset || !Internal(app).Assets().IsLoaded(skyboxAsset))
-    return;
-  auto textureAsset = app.GetAsset<TextureAsset>(skyboxAsset);
-  if (!textureAsset)
-    return;
-  derivedSkyboxAsset = skyboxAsset;
-  // Into a light the sky's entity already has, and not one added to it: an entity's components are
-  // its archetype's. It used to be added, which made this the renderer changing a scene's entities.
-  auto light = scene.Entities().GetComponent<Light>(skyboxEntity);
-  if (!light) {
-    spdlog::info("[RenderingSystem] The sky's entity has no light to adopt a sun into; give its archetype one for that");
-    return;
-  }
-  const auto hadPixels = HasTexturePixels(textureAsset->texture);
-  EnsureTexturePixels(textureAsset->texture);
-  const auto dominant = ExtractDominantLight(textureAsset->texture);
-  if (!hadPixels)
-    ReleaseTexturePixels(textureAsset->texture);
-  if (!dominant)
-    return;
-  light->type = LightType::Directional;
-  // The light shines down its entity's -Z, so it is the entity that is turned. Nothing else reads
-  // a sky's transform: the image is not turned with it.
-  if (auto *transform = scene.Entities().GetComponent<Transform>(skyboxEntity)) {
-    transform->rotation = LookRotation(dominant->direction);
-    scene.Entities().MarkTransformDirty(skyboxEntity);
-  }
-  light->diffuse = dominant->color;
-  light->specular = dominant->color;
-  spdlog::info("[RenderingSystem] Adopted a directional light from the skybox");
 }
 auto RenderingSystem::NearlyEqual(const int a, const int b) -> bool {
   return std::abs(a - b) < RESOLUTION_CHANGE_THRESHOLD;

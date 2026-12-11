@@ -24,7 +24,6 @@ enum class ComponentType : uint8_t {
   Pooled,
   ScreenEffects,
   Skeleton,
-  SkyboxHandle,
   Stylization,
   Transform,
   VolumetricClouds,

@@ -1,7 +1,6 @@
 static const float EPSILON = 1.0e-6;
 static const float PI = 3.14159265359;
 static const uint BRDF_SAMPLE_COUNT = 1024;
-static const float2 INV_ATAN = float2(0.1591, 0.3183);
 cbuffer IBLConstants : register(b0) {
   uint u_size;
   uint u_mipLevels;
@@ -12,7 +11,6 @@ cbuffer IBLConstants : register(b0) {
   uint u_faceSize;
   uint u_padding;
 };
-Texture2D g_equirect : register(t0);
 TextureCube g_cubemap : register(t1);
 Texture2DArray g_sourceMip : register(t2);
 StructuredBuffer<float4> g_shRead : register(t3);
@@ -46,13 +44,6 @@ float3 CubeDirectionFromCoord(uint3 coord, uint size) {
   }
   return normalize(direction);
 }
-float2 SampleSphericalMap(float3 direction) {
-  float2 uv = float2(atan2(direction.z, direction.x), asin(clamp(direction.y, -1.0, 1.0)));
-  uv *= INV_ATAN;
-  uv += 0.5;
-  uv.y = 1.0 - uv.y;
-  return uv;
-}
 float RadicalInverseVdC(uint bits) {
   bits = (bits << 16) | (bits >> 16);
   bits = ((bits & 0x55555555) << 1) | ((bits & 0xAAAAAAAA) >> 1);
@@ -81,14 +72,6 @@ float DistributionGGX(float3 N, float3 H, float roughness) {
   float NdotH = max(dot(N, H), 0.0);
   float denom = NdotH * NdotH * (a2 - 1.0) + 1.0;
   return a2 / (PI * denom * denom);
-}
-[numthreads(8, 8, 1)]
-void CSEquirectToCubemap(uint3 id : SV_DispatchThreadID) {
-  if (id.x >= u_size || id.y >= u_size || id.z >= 6)
-    return;
-  float3 direction = CubeDirectionFromCoord(id, u_size);
-  float3 color = g_equirect.SampleLevel(g_sampler, SampleSphericalMap(direction), 0).rgb;
-  g_destination[id] = float4(color, 1.0);
 }
 [numthreads(8, 8, 1)]
 void CSDownsampleCubemap(uint3 id : SV_DispatchThreadID) {

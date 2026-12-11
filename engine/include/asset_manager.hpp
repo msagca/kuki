@@ -1,7 +1,6 @@
 #pragma once
 #include <asset.hpp>
 #include <bounding_box.hpp>
-#include <color.hpp>
 #include <concepts.hpp>
 #include <engine_archetypes.hpp>
 #include <entity_manager.hpp>
@@ -18,7 +17,6 @@
 #include <string>
 #include <string_view>
 #include <texture_asset.hpp>
-#include <texture_content.hpp>
 #include <typeindex>
 #include <unordered_map>
 #include <unordered_set>
@@ -90,7 +88,6 @@ private:
   /// @brief The pool a mesh of a model is drawn from, made with the mesh's bounds if it is new.
   auto ModelPool(Scene &, const AssetID, const ModelAsset &, const int meshIndex) -> PoolKey;
   auto Load(std::unique_ptr<Asset>) -> void;
-  auto RegisterModelTextures(const ModelAsset &) -> void;
   auto ResolveNodeReferences(ModelAsset &) -> void;
   auto SetName(const AssetID, std::string) -> void;
   template <IsAsset T>
@@ -190,8 +187,6 @@ auto KUKI_ENGINE_API AssetManager::Load<ModelAsset>(const AssetID id, const std:
 /// `MaterialFallback` already declares, so a description only states what it changes.
 template <>
 auto KUKI_ENGINE_API AssetManager::Load<MaterialAsset>(const AssetID id, const std::filesystem::path &path) -> std::unique_ptr<Asset>;
-template <>
-auto KUKI_ENGINE_API AssetManager::Load<TextureAsset>(const AssetID id, const std::filesystem::path &path) -> std::unique_ptr<Asset>;
 template <IsAsset T>
 auto AssetManager::Register(const std::filesystem::path &path, const std::string &name, const AssetID forcedId) -> AssetID {
   if (path.empty())

@@ -10,7 +10,6 @@
 #include <id.hpp>
 #include <kuki_engine_export.h>
 #include <memory>
-#include <skybox_handle.hpp>
 #include <string>
 #include <transform.hpp>
 #include <utility>
@@ -144,13 +143,6 @@ public:
     static_assert(A::template Has<Pooled>, "Material: this entity's archetype is not drawn and has nowhere to hold a material -- make it with `Renderable` in it, as `MeshObject` is");
     if (asset)
       builder::SetMaterial(*stack, asset);
-    return *this;
-  }
-  auto Skybox(const std::string &name) -> EntityBuilder {
-    static_assert(A::template Has<SkyboxHandle>, "Skybox: this entity's archetype has no SkyboxHandle -- make it as a `SkyboxObject`");
-    const auto asset = builder::ResolveAsset(stack->app, name);
-    if (auto *handle = Get<SkyboxHandle>(); handle && asset)
-      handle->assetId = asset;
     return *this;
   }
   /// @brief Sets the local position, marking the transform so the change is actually applied.

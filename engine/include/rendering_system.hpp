@@ -176,7 +176,6 @@ private:
   size_t fps{};
   size_t frameCounter{};
   size_t pendingSinceFrame{};
-  AssetID derivedSkyboxAsset{};
   int pendingWidth{};
   int pendingHeight{};
   bool hasPending{};
@@ -234,15 +233,6 @@ private:
   /// `DesktopSize`.
   int screenWidth{DesktopWidth()};
   int screenHeight{DesktopHeight()};
-  /// @brief Derives a directional light from the scene's skybox and writes it into the scene.
-  ///
-  /// Runs before the renderer loads the scene, and must: a backend may free a texture's pixel data
-  /// once it has been uploaded (OpenGL's did), so the environment map is only certain to be readable
-  /// on the CPU until that point.
-  ///
-  /// Does nothing when the skybox has no region meaningfully brighter than the rest, leaving any
-  /// light authored in the scene authoritative. A smooth gradient sky is exactly that case.
-  auto UpdateSkyboxLight(Scene &) -> void;
   /// @brief Whether two edge lengths are close enough to count as unchanged.
   static auto NearlyEqual(const int, const int) -> bool;
   /// @brief Feeds a requested resolution into the debounce, committing it once it settles.

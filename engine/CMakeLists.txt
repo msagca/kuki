@@ -67,7 +67,7 @@ target_link_libraries(KukiEngineInternal INTERFACE ${PROJECT_NAME})
 # in GLFW's numbers, link it for themselves.
 #
 # The rest became private when `asset_manager.hpp` stopped declaring Assimp types and defining its
-# loaders inline; before that, assimp, nlohmann, stb and tinyexr were all reachable from any header
+# loaders inline; before that, assimp, nlohmann and stb were all reachable from any header
 # that reached the asset manager, which was almost all of them.
 target_link_libraries(
   ${PROJECT_NAME}
@@ -79,7 +79,6 @@ target_link_libraries(
     kaitai_struct_cpp_stl_runtime
     nlohmann_json
     stb
-    tinyexr
     whereami
 )
 if(WIN32)
