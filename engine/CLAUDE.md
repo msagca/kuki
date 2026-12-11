@@ -53,6 +53,12 @@ A screenshot (`Renderer::RequestScreenshot`) is copied into a readback buffer of
 `PresentTarget` -- mapped once its frame's slot comes round, and composed and written on a worker
 (`WriteScreenshot`); `--capture` is one too.
 
+A pick (`Application::RequestPick`) is drawn only on a frame that asks for one: after the depth
+prepass, its vertex stage draws the same pools and figures again into one `R32G32_UINT` texel, with
+the viewport moved so the picked pixel falls on it, writing each draw's number and instance
+(`PSPick`). The texel is copied to a readback placement per frame in flight and read once that
+slot comes round (`DXRenderer::ReadPick`), against the entities the frame drew, which it kept.
+
 A disabled pass runs a bypass instead of leaving the graph, so nothing reads a stale image. First,
 `Sky` remakes the scene's `Sky` into a small sky-view table and nine spherical harmonics, only on
 a frame the sky (or, for an atmosphere, the sun) changed: the skybox, the clouds and the fog
@@ -88,6 +94,13 @@ Constants shared with C++ are `SHADER_DEFINITIONS` (`shader_definitions.hpp`).
 much of it a surface takes. Both are displaced in the vertex shader by `Displace`, kept word for
 word in `scene.hlsl` and `shadow.hlsl` so shadows and the prepass (and so the ink) move too; the
 depth passes set them as root constants per pool.
+
+A texture read from a file -- `LoadAsset<TextureAsset>`, or a map a model's material names, which
+the importer finds beside the model (`ResolveTexturePath`) or in it and makes a `TextureAsset` of
+its own (`ModelTexture`) -- is block-compressed into a mip chain (`PrepareTexturePixels`: BC1, BC3,
+BC4 or BC5 by what it is for and what it holds, its mips averaged in its own colour space) and baked
+in cache/texture under `GetUserDataPath()`, keyed on its path, its use and `TEXTURE_CACHE_VERSION`,
+and made again once the file's size or time changes.
 
 A `MeshAsset` whose `revision` rises is uploaded again and its ray-tracing structure dropped: that
 cache is keyed by `DXMesh` address, and a stale entry reads freed memory.

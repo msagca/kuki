@@ -16,6 +16,7 @@
 #include <memory>
 #include <optional>
 #include <overlay.hpp>
+#include <pick.hpp>
 #include <preferences.hpp>
 #include <primitive.hpp>
 #include <rig.hpp>
@@ -172,6 +173,20 @@ public:
   ///
   /// What it meets is the game's to answer, against its own shapes. See `CameraRay`.
   auto GetPointerRay() const -> std::optional<Ray>;
+  /// @brief Asks which entity is drawn under a point in window coordinates (the space
+  /// `GetMousePosition` reports in), and returns the request's number for `GetPick` to answer, or
+  /// nought where there is no window or renderer to ask.
+  ///
+  /// Exact where a ray is not: what it finds is what was drawn at that pixel, a detailed or skinned
+  /// shape by its own triangles, moved by the wind as it is drawn. It is answered late and without
+  /// waiting: the frame being drawn draws the entities' ids into that one pixel, and the pixel is
+  /// read once the GPU has finished with it, a few frames on. Nothing is drawn for it on a frame that
+  /// asks for no pick. A game that must answer on the frame of the press casts `GetPointerRay` against
+  /// its own shapes instead.
+  auto RequestPick(const glm::vec2 &) -> uint32_t;
+  /// @brief The latest pick to have come back, with the number of the request it answers. Polled:
+  /// a pick asked for this frame answers a few frames on. See `RequestPick`.
+  auto GetPick() -> Pick;
   /// @brief The network system, if this application has one, and null if it does not.
   ///
   /// Set by the system when it starts and cleared when it shuts down. A game that wants to be played
@@ -268,6 +283,7 @@ private:
   NetworkSystem *network{};
   PlayState playState{PlayState::Playing};
   int exitCode{};
+  uint32_t pickRequests{};
   bool fixedStep{};
   /// @brief Private and virtual: `SystemApplication` says what it is, and only the
   /// engine asks, through `ApplicationInternal`. Overriding does not need access.

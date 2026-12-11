@@ -275,6 +275,17 @@ PSInput VSMain(uint id : SV_VertexID) {
 ///
 /// Writes what the air scatters towards the camera in colour and what it hides in alpha -- one less
 /// its transmittance, so that a buffer nobody wrote is clear air rather than a wall.
+// A pixel's view ray. Through a perspective camera every ray starts at the camera; through an
+// orthographic one each starts where its pixel is on the camera's plane, and all run the same way.
+// The near point taken back along the ray to the camera's plane is both: for a perspective camera it
+// is the camera itself.
+void ViewRay(float2 ndc, out float3 origin, out float3 direction) {
+  float4 nearPoint = mul(u_inverseViewProjection, float4(ndc, 0.0, 1.0));
+  float4 farPoint = mul(u_inverseViewProjection, float4(ndc, 1.0, 1.0));
+  float3 nearPosition = nearPoint.xyz / nearPoint.w;
+  direction = normalize(farPoint.xyz / farPoint.w - nearPosition);
+  origin = nearPosition - direction * dot(nearPosition - u_cameraPosition, direction);
+}
 float4 PSScatter(PSInput input) : SV_TARGET {
   uint2 fullSize;
   g_depth.GetDimensions(fullSize.x, fullSize.y);
@@ -284,14 +295,14 @@ float4 PSScatter(PSInput input) : SV_TARGET {
   float2 ndc = float2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
   // The far end of this pixel's view ray, and how far away it is. A depth of one is the clear value,
   // so nothing was drawn and the ray runs to the sky.
-  float4 unprojectedFar = mul(u_inverseViewProjection, float4(ndc, 1.0, 1.0));
-  float3 farPoint = unprojectedFar.xyz / unprojectedFar.w;
-  float3 direction = normalize(farPoint - u_cameraPosition);
+  float3 origin;
+  float3 direction;
+  ViewRay(ndc, origin, direction);
   float distanceToSurface = u_maxDistance;
   if (depth < 1.0) {
     float4 unprojected = mul(u_inverseViewProjection, float4(ndc, depth, 1.0));
     float3 surface = unprojected.xyz / unprojected.w;
-    distanceToSurface = length(surface - u_cameraPosition);
+    distanceToSurface = length(surface - origin);
   }
   // The sun as the air sees it: through the atmosphere above the scene, and through whatever cloud
   // is standing in front of it. Both are single texels written by earlier passes -- see the notes on
@@ -315,13 +326,13 @@ float4 PSScatter(PSInput input) : SV_TARGET {
   uint spotMask = 0;
   [unroll] for (uint p = 0; p < MAX_POINT_LIGHTS; ++p) {
     pointReach[p] = LampReach(u_pointLights[p].attenuation.xyz);
-    if (p < pointCount && RayNearLamp(u_pointLights[p].position.xyz, pointReach[p], u_cameraPosition, direction, span))
+    if (p < pointCount && RayNearLamp(u_pointLights[p].position.xyz, pointReach[p], origin, direction, span))
       pointMask |= 1u << p;
     pointReach[p] *= pointReach[p];
   }
   [unroll] for (uint s = 0; s < MAX_SPOT_LIGHTS; ++s) {
     spotReach[s] = LampReach(u_spotLights[s].attenuation.xyz);
-    if (s < spotCount && RayNearLamp(u_spotLights[s].position.xyz, spotReach[s], u_cameraPosition, direction, span))
+    if (s < spotCount && RayNearLamp(u_spotLights[s].position.xyz, spotReach[s], origin, direction, span))
       spotMask |= 1u << s;
     spotReach[s] *= spotReach[s];
   }
@@ -337,7 +348,7 @@ float4 PSScatter(PSInput input) : SV_TARGET {
   float phase = HenyeyGreenstein(cosSun, u_anisotropy);
   float3 albedo = saturate(u_albedo);
   for (uint index = 0; index < steps; ++index) {
-    float3 position = u_cameraPosition + direction * (stepLength * ((float)index + offset));
+    float3 position = origin + direction * (stepLength * ((float)index + offset));
     float density = FogDensity(position.y);
     if (density <= 0.0)
       continue;
@@ -433,15 +444,15 @@ float4 UpsampleFog(float2 uv, float depth) {
 float4 PSMain(PSInput input) : SV_TARGET {
   float3 sceneColor = g_scene.SampleLevel(g_pointSampler, input.uv, 0).rgb;
   float depth = g_depth.SampleLevel(g_pointSampler, input.uv, 0).r;
-  float4 unprojectedFar = mul(u_inverseViewProjection, float4(input.ndc, 1.0, 1.0));
-  float3 farPoint = unprojectedFar.xyz / unprojectedFar.w;
-  float3 direction = normalize(farPoint - u_cameraPosition);
+  float3 origin;
+  float3 direction;
+  ViewRay(input.ndc, origin, direction);
   bool isSky = depth >= 1.0;
   float distanceToSurface = u_maxDistance;
   if (!isSky) {
     float4 unprojected = mul(u_inverseViewProjection, float4(input.ndc, depth, 1.0));
     float3 surface = unprojected.xyz / unprojected.w;
-    distanceToSurface = length(surface - u_cameraPosition);
+    distanceToSurface = length(surface - origin);
   }
   // Whatever this pixel is looking at, with the cloud in front of it where it is looking at sky.
   //

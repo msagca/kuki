@@ -52,6 +52,10 @@ public:
   auto Shutdown() -> void override;
   auto GetFPS() const -> size_t;
   auto GetResolution() const -> std::pair<int, int>;
+  /// @brief See `Application::RequestPick`; the point as a fraction of the picture, from its top left.
+  auto RequestPick(const float x, const float y, const uint32_t request) -> void;
+  /// @brief See `Application::GetPick`.
+  auto GetPick() const -> Pick;
   auto GetTarget(std::string = "") -> RenderTarget *;
   auto ForEachTarget(auto &&) const -> void;
   auto LoadAssets(const AssetType) -> void;

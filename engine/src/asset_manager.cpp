@@ -36,7 +36,9 @@
 #include <skeleton.hpp>
 #include <spdlog/spdlog.h>
 #include <string>
+#include <texture.hpp>
 #include <texture_asset.hpp>
+#include <texture_content.hpp>
 #include <transform.hpp>
 #include <typeindex>
 #include <unordered_map>
@@ -228,5 +230,26 @@ auto AssetManager::Load<ModelAsset>(const AssetID id, const std::filesystem::pat
   ResolveNodeReferences(*model.get());
   spdlog::info("[AssetManager] Loaded model: {}", pathNormStr);
   return model;
+}
+template <>
+auto AssetManager::Load<TextureAsset>(const AssetID id, const std::filesystem::path &path) -> std::unique_ptr<Asset> {
+  auto asset = std::make_unique<TextureAsset>(id);
+  asset->texture.content = TextureContent::Albedo;
+  asset->texture.color = DefaultColorSpace(TextureContent::Albedo);
+  if (!PrepareTextureCached(asset->texture, path))
+    return nullptr;
+  spdlog::info("[AssetManager] Loaded texture: {}", path.lexically_normal().string());
+  return asset;
+}
+auto AssetManager::AddModelTextures(ModelAsset &model, const std::string &modelName) -> void {
+  // The texels go to the texture asset; the model keeps only the id its materials are drawn with.
+  for (auto &modelTexture : model.textures) {
+    modelTexture.id = MakeAssetID(modelName + "/" + modelTexture.name);
+    auto asset = std::make_unique<TextureAsset>(modelTexture.id);
+    asset->texture = std::move(modelTexture.texture);
+    modelTexture.texture = {};
+    if (!idToAsset.contains(modelTexture.id))
+      Add(std::move(asset));
+  }
 }
 } // namespace kuki

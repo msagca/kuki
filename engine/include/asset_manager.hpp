@@ -2,6 +2,7 @@
 #include <asset.hpp>
 #include <bounding_box.hpp>
 #include <concepts.hpp>
+#include <concepts>
 #include <engine_archetypes.hpp>
 #include <entity_manager.hpp>
 #include <filesystem>
@@ -75,6 +76,10 @@ public:
   /// @brief Loads a file, named by its path relative to the executable (`model/pawn.glb`), which is
   /// what its id is the hash of. Resolved against the executable's directory, never the working one.
   ///
+  /// A `ModelAsset` brings the maps its materials name, each made a `TextureAsset` of its own (see
+  /// `ModelTexture`). A `TextureAsset` is an image file read as a colour map (`TextureContent::Albedo`),
+  /// block-compressed into a mip chain and baked under `GetUserDataPath()` the first time.
+  ///
   /// @return Its id, at once if it is already loaded; invalid if it could not be.
   template <IsAsset T>
   auto Load(const std::filesystem::path &) -> AssetID;
@@ -91,6 +96,8 @@ private:
   /// @brief The pool a mesh of a model is drawn from, made with the mesh's bounds if it is new.
   auto ModelPool(Scene &, const AssetID, const ModelAsset &, const int meshIndex) -> PoolKey;
   auto ResolveNodeReferences(ModelAsset &) -> void;
+  /// @brief Moves a model's maps into `TextureAsset`s named after the model, keeping their ids.
+  auto AddModelTextures(ModelAsset &, const std::string &modelName) -> void;
   template <IsAsset T>
   auto Load(const AssetID, const std::filesystem::path &) -> std::unique_ptr<Asset>;
 };
@@ -155,10 +162,15 @@ auto AssetManager::Get(this auto &self, const std::string_view name) -> decltype
 }
 template <IsAsset T>
 auto AssetManager::Load(const std::filesystem::path &path) -> AssetID {
-  const auto id = MakeAssetID(path.lexically_normal().generic_string());
+  const auto name = path.lexically_normal().generic_string();
+  const auto id = MakeAssetID(name);
   if (idToAsset.contains(id))
     return id;
-  if (!Add(Load<T>(id, ResolvePath(path))))
+  auto asset = Load<T>(id, ResolvePath(path));
+  if constexpr (std::same_as<T, ModelAsset>)
+    if (asset)
+      AddModelTextures(static_cast<ModelAsset &>(*asset), name);
+  if (!Add(std::move(asset)))
     return AssetID::Invalid;
   return id;
 }
@@ -168,4 +180,6 @@ auto AssetManager::Load(const AssetID, const std::filesystem::path &) -> std::un
 }
 template <>
 auto KUKI_ENGINE_API AssetManager::Load<ModelAsset>(const AssetID id, const std::filesystem::path &path) -> std::unique_ptr<Asset>;
+template <>
+auto KUKI_ENGINE_API AssetManager::Load<TextureAsset>(const AssetID id, const std::filesystem::path &path) -> std::unique_ptr<Asset>;
 } // namespace kuki

@@ -4,12 +4,14 @@
 // it. One file because they share one block of constants and one root signature, and are tuned from
 // one component.
 //
-// Mirrors DXStylizeConstants in dx_pipeline.hpp, nine float4 rows. Every float3 starts a row.
+// Mirrors DXStylizeConstants in dx_pipeline.hpp, ten float4 rows. Every float3 starts a row.
 cbuffer StylizeConstants : register(b0) {
   float2 u_texelSize;
-  // The two terms of the projection that turn a depth back into a distance: `distance = w / (d + z)`.
-  float u_projectionZ;
-  float u_projectionW;
+  // Nought through a perspective camera. Through an orthographic one, the distance at which the
+  // default perspective camera (45 degrees) sees the height it does: what the ink's tests are
+  // measured against there, since how far away a thing is says nothing about its size on screen.
+  float u_orthoDistance;
+  float u_stylizePadding;
   float u_inkThickness;
   float u_inkDepthThreshold;
   float u_inkCreaseThreshold;
@@ -33,6 +35,9 @@ cbuffer StylizeConstants : register(b0) {
   float u_bloom;
   float u_exposure;
   uint u_raw;
+  // The inverse projection's third and fourth rows as they reach a depth: the distance along the
+  // view axis is `-(x * d + y) / (z * d + w)`, for either kind of camera.
+  float4 u_depthTerms;
 };
 Texture2D g_source : register(t0);
 // The scene as the scene pass drew it, for `PSInkResolve`, which reads it in place of `g_source`.
@@ -51,13 +56,17 @@ PSInput VSMain(uint id : SV_VertexID) {
   output.position = float4(output.texture0 * float2(2.0, -2.0) + float2(-1.0, 1.0), 0.0, 1.0);
   return output;
 }
-// The reciprocal of the distance along the view axis, which is what a depth buffer is an affine
-// function of. Kept as a reciprocal because that is the quantity that varies linearly across a
-// plane on the screen, so its second difference is nought on any flat surface whatever the angle --
-// which is what lets a fold be told from a floor seen at a glancing angle.
-float InverseDistance(int2 pixel) {
+// The distance along the view axis at a pixel, from the depth buffer.
+float Distance(int2 pixel) {
   float d = g_second.Load(int3(pixel, 0)).r;
-  return (d + u_projectionZ) / u_projectionW;
+  return max(-(u_depthTerms.x * d + u_depthTerms.y) / (u_depthTerms.z * d + u_depthTerms.w), 1.0e-6);
+}
+// What varies linearly across a plane on the screen: the reciprocal of the distance through a
+// perspective camera, the distance itself through an orthographic one. Its second difference is
+// nought on any flat surface whatever the angle, which is what lets a fold be told from a floor seen
+// at a glancing angle.
+float Planar(float distance) {
+  return u_orthoDistance > 0.0 ? distance : 1.0 / distance;
 }
 // The pixel with its line drawn over it, from the resolved colour `base`.
 float4 Ink(int2 pixel, float4 base) {
@@ -65,8 +74,13 @@ float4 Ink(int2 pixel, float4 base) {
   // The sky has nothing to outline, and its outline against the scene is drawn on the scene's side.
   if (centreDepth >= 1.0)
     return base;
-  float q = InverseDistance(pixel);
-  float distance = 1.0 / max(q, 1.0e-6);
+  float distance = Distance(pixel);
+  float q = Planar(distance);
+  // What a step in depth and a fold are measured against: the pixel's own distance through a
+  // perspective camera, where a thing's size on screen falls with it, and through an orthographic
+  // camera the one fixed distance that gives the same measure of the same shape.
+  bool orthographic = u_orthoDistance > 0.0;
+  float scale = orthographic ? u_orthoDistance : distance;
   // Thickness in pixels of a picture a thousand and eighty high, so the line keeps its weight
   // relative to the figure as the window is resized.
   int radius = max(1, int(round(u_inkThickness / (u_texelSize.y * 1080.0))));
@@ -75,12 +89,13 @@ float4 Ink(int2 pixel, float4 base) {
   float outline = 0.0;
   bool behind = false;
   [unroll] for (int i = 0; i < 8; ++i) {
-    samples[i] = InverseDistance(pixel + offsets[i] * radius);
+    float neighbour = Distance(pixel + offsets[i] * radius);
+    samples[i] = Planar(neighbour);
     // A neighbour further away than this pixel by more than the threshold puts this pixel on the
     // edge of something standing in front of it, so the line is drawn here -- on the near side,
     // which is the side a pen would draw it on. A neighbour much nearer means this is the background
     // the edge stands against, which gets no line of its own and none of the fold test below.
-    float relative = q / max(samples[i], 1.0e-6) - 1.0;
+    float relative = (neighbour - distance) / scale;
     outline = max(outline, saturate((relative - u_inkDepthThreshold) / u_inkDepthThreshold));
     behind = behind || -relative > u_inkDepthThreshold;
   }
@@ -91,7 +106,7 @@ float4 Ink(int2 pixel, float4 base) {
     // at: a right angle seen corner on comes to about one.
     float folded = max(abs(samples[0] + samples[1] - 2.0 * q), abs(samples[2] + samples[3] - 2.0 * q));
     folded = max(folded, 0.7 * max(abs(samples[4] + samples[5] - 2.0 * q), abs(samples[6] + samples[7] - 2.0 * q)));
-    float measure = folded / max(q, 1.0e-6) / float(radius) * 1000.0;
+    float measure = folded / max(orthographic ? scale : q, 1.0e-6) / float(radius) * 1000.0;
     crease = saturate((measure - u_inkCreaseThreshold) / max(u_inkCreaseThreshold, 1.0e-3));
   }
   float weight = max(outline, crease * 0.85);

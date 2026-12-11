@@ -13,6 +13,7 @@
 #include <lighting_quality.hpp>
 #include <material_type.hpp>
 #include <optional>
+#include <pick.hpp>
 #include <pool_policy.hpp>
 #include <post_process.hpp>
 #include <render_graph.hpp>
@@ -147,6 +148,18 @@ public:
   }
   /// @brief Says the frame `GetScreenshot` gave is written and its memory can go back.
   virtual auto ReleaseScreenshot() -> void {}
+  /// @brief Asks for the entity drawn at a point of the picture, given from its top left as a
+  /// fraction of its width and height, to be found by this frame and read back without waiting.
+  /// The latest asked for in a frame is the one drawn. By default nothing answers.
+  virtual auto RequestPick(const float x, const float y, const uint32_t request) -> void {
+    (void)x;
+    (void)y;
+    (void)request;
+  }
+  /// @brief The latest pick to have come back from the GPU.
+  virtual auto GetPick() const -> Pick {
+    return {};
+  }
   /// @brief Reads a target as it stands into eight-bit RGBA, top row first, waiting for the frame so
   /// far to be drawn, and says how big it was. The buffer is resized only when the target's size
   /// changes, so a caller reading every frame, as `RECORD_FLAG` does, allocates once. False where

@@ -544,10 +544,10 @@ auto DXPipelineCache::GetShadowRootSignature(ID3D12Device *device) -> ID3D12Root
     return nullptr;
   return shadowRootSignature.Get();
 }
-auto DXPipelineCache::GetShadowPipeline(ID3D12Device *device, const bool skinned) -> const DXPipeline * {
+auto DXPipelineCache::GetShadowPipeline(ID3D12Device *device, const bool skinned, const bool pick) -> const DXPipeline * {
   if (!device)
     return nullptr;
-  const auto key = std::hash<std::string>{}(skinned ? "shadowSkinned" : "shadow");
+  const auto key = std::hash<std::string>{}(std::string(pick ? "pick" : "shadow") + (skinned ? "Skinned" : ""));
   if (auto it = pipelines.find(key); it != pipelines.end())
     return Poll(key, it->second);
   auto &pipeline = pipelines[key];
@@ -572,8 +572,8 @@ auto DXPipelineCache::GetShadowPipeline(ID3D12Device *device, const bool skinned
   desc.VS = vertexShader;
   desc.RasterizerState = CD3DX12_RASTERIZER_DESC(D3D12_DEFAULT);
   desc.RasterizerState.FrontCounterClockwise = TRUE;
-  desc.RasterizerState.DepthBias = 1000;
-  desc.RasterizerState.SlopeScaledDepthBias = 1.5f;
+  desc.RasterizerState.DepthBias = pick ? 0 : 1000;
+  desc.RasterizerState.SlopeScaledDepthBias = pick ? .0f : 1.5f;
   desc.BlendState = CD3DX12_BLEND_DESC(D3D12_DEFAULT);
   desc.DepthStencilState = CD3DX12_DEPTH_STENCIL_DESC(D3D12_DEFAULT);
   desc.DSVFormat = DXGI_FORMAT_D32_FLOAT;
@@ -581,7 +581,15 @@ auto DXPipelineCache::GetShadowPipeline(ID3D12Device *device, const bool skinned
   desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
   desc.NumRenderTargets = 0;
   desc.SampleDesc.Count = 1;
-  return Submit(device, key, pipeline, desc, std::format("{} shadow pipeline", skinned ? "skinned" : "static"));
+  if (pick) {
+    const auto pixelShader = FindShader("shadow", "PSPick");
+    if (!pixelShader.BytecodeLength)
+      return nullptr;
+    desc.PS = pixelShader;
+    desc.NumRenderTargets = 1;
+    desc.RTVFormats[0] = DXGI_FORMAT_R32G32_UINT;
+  }
+  return Submit(device, key, pipeline, desc, std::format("{} {} pipeline", skinned ? "skinned" : "static", pick ? "pick" : "shadow"));
 }
 auto DXPipelineCache::GetSkyboxRootSignature(ID3D12Device *device) -> ID3D12RootSignature * {
   if (skyboxRootSignature)

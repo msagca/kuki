@@ -1,6 +1,7 @@
 #pragma once
 #include <animator.hpp>
 #include <anti_aliasing.hpp>
+#include <camera_type.hpp>
 #include <debug_view.hpp>
 #include <light_type.hpp>
 #include <material_type.hpp>
@@ -17,6 +18,13 @@ template <>
 struct EnumTraits<IKKind> {
   static const std::vector<const char *> &GetNames() {
     static const std::vector<const char *> names = {"Reach", "Aim"};
+    return names;
+  }
+};
+template <>
+struct EnumTraits<CameraType> {
+  static const std::vector<const char *> &GetNames() {
+    static const std::vector<const char *> names = {"Perspective", "Orthographic"};
     return names;
   }
 };

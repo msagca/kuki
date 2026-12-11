@@ -162,13 +162,15 @@ struct DXOverlayConstants {
   float projection[16]{};
   float color[4]{};
 };
-/// @brief Root constants for the ink and composite passes, read by `stylize.hlsl`. Nine float4 rows,
+/// @brief Root constants for the ink and composite passes, read by `stylize.hlsl`. Ten float4 rows,
 /// with every three-float colour at the start of one so HLSL inserts no padding this side does not
 /// have.
 struct DXStylizeConstants {
   float texelSize[2]{};
-  float projectionZ{};
-  float projectionW{};
+  /// @brief Nought for a perspective camera; for an orthographic one, the distance the ink measures
+  /// against (`u_orthoDistance` in `stylize.hlsl`).
+  float orthoDistance{};
+  float padding{};
   float inkThickness{};
   float inkDepthThreshold{};
   float inkCreaseThreshold{};
@@ -195,8 +197,10 @@ struct DXStylizeConstants {
   /// @brief Hands the scene pass's picture on as it is: no bloom, exposure, curve or grade. Set
   /// while a lighting debug view is up, for the reason `DXPostConstants::raw` gives.
   uint32_t raw{};
+  /// @brief The inverse projection's terms that turn a depth into a distance, for either camera.
+  float depthTerms[4]{};
 };
-static_assert(sizeof(DXStylizeConstants) == 144, "DXStylizeConstants must stay nine float4 rows to match the HLSL cbuffer");
+static_assert(sizeof(DXStylizeConstants) == 160, "DXStylizeConstants must stay ten float4 rows to match the HLSL cbuffer");
 /// @brief Root constants for the planar reflection pass, read by `reflect.hlsl`. Twelve float4 rows.
 struct DXReflectionConstants {
   float viewProjection[16]{};
@@ -615,8 +619,9 @@ struct DXShadowConstants {
   float wind[4]{};
   float gust[4]{};
   float waves[4]{};
-  /// @brief The pool being drawn: its material's sway and waves, then two floats free. Set alone,
-  /// per draw, with an offset into these constants (`DRAW_OFFSET`).
+  /// @brief The pool being drawn: its material's sway and waves, then, for a pick, the draw's number
+  /// as a `uint32_t`'s bits, and a float free. Set alone, per draw, with an offset into these
+  /// constants (`DRAW_OFFSET`).
   float draw[4]{};
   static constexpr uint32_t DRAW_OFFSET = 28;
 };
@@ -711,7 +716,10 @@ public:
   /// Bound with no render target and no pixel shader: the pass exists purely to populate a depth
   /// buffer from the light's point of view, so rasterising colour would be wasted work. `skinned`
   /// is the variant that poses a figure by its bones first, for the same passes.
-  auto GetShadowPipeline(ID3D12Device *, const bool = false) -> const DXPipeline *;
+  /// @brief The depth passes' pipeline, for skinned meshes or not; with `pick`, the same vertex
+  /// stage writing each pixel's draw number and instance (`PSPick`) into an `R32G32_UINT` texel,
+  /// with no depth bias.
+  auto GetShadowPipeline(ID3D12Device *, const bool skinned = false, const bool pick = false) -> const DXPipeline *;
   /// @brief Returns the compute pipeline that traces rays against the scene, building it once.
   ///
   /// The one pipeline here built above Shader Model 6.0: `RayQuery` entered the language at 6.5, so
