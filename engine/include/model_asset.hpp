@@ -10,6 +10,7 @@
 #include <material_type.hpp>
 #include <mesh.hpp>
 #include <string>
+#include <texture.hpp>
 #include <vector>
 namespace kuki {
 struct ModelNode {
@@ -24,6 +25,18 @@ struct ModelMaterial {
   EntityID resourceId{};
   MaterialFallback fallback;
   MaterialType type{MaterialType::Unlit};
+  std::string name;
+  /// @brief The maps it is drawn with, as indices into `ModelAsset::textures`.
+  std::vector<unsigned int> textures;
+};
+/// @brief A map a model's materials name, read from beside the model or out of it.
+///
+/// Once the model is loaded the texels are in a `TextureAsset` of their own under `id`, which is
+/// what a material is drawn with: `name` is the path the model recorded (`*0` for its first
+/// embedded image), and the asset's name the model's followed by a slash and that.
+struct ModelTexture {
+  AssetID id{};
+  Texture texture;
   std::string name;
 };
 struct Bone {
@@ -69,6 +82,7 @@ struct KUKI_ENGINE_API ModelAsset final : public Asset {
   std::vector<ModelMaterial> materials;
   std::vector<ModelMesh> meshes;
   std::vector<ModelNode> nodes;
+  std::vector<ModelTexture> textures;
   std::vector<AnimationClip> animations;
 };
 } // namespace kuki

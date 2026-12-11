@@ -24,7 +24,10 @@
 #include <model_import.hpp>
 #include <spdlog/spdlog.h>
 #include <string>
+#include <stb_image.h>
 #include <string_view>
+#include <texture.hpp>
+#include <texture_content.hpp>
 #include <unordered_map>
 #include <utility>
 namespace kuki {
@@ -32,12 +35,32 @@ namespace kuki {
 // forward declared, and they are only ever called from this file. The declarations carry the
 // default arguments, since the definitions below do not repeat them.
 auto AssimpToGlmMat4(const aiMatrix4x4 &) -> glm::mat4;
-auto LoadMaterial(std::unordered_map<std::string, unsigned int> &, const aiMaterial &, ModelAsset &, const std::filesystem::path & = {}) -> unsigned int;
+auto LoadMaterial(std::unordered_map<std::string, unsigned int> &, const aiMaterial &, ModelAsset &, const aiScene &, const std::filesystem::path & = {}) -> unsigned int;
+auto LoadTextures(std::unordered_map<std::string, unsigned int> &, const aiMaterial &, const aiTextureType, ModelMaterial &, ModelAsset &, const aiScene &, const std::filesystem::path &) -> void;
+/// @brief A `visited` entry for a map that was looked for and could not be read, so it is not
+/// tried again for each material naming it. Distinct from an absent entry and from any index.
+constexpr auto MISSING_TEXTURE = std::numeric_limits<unsigned int>::max();
+auto TextureContentOf(const aiTextureType type) -> TextureContent {
+  switch (type) {
+  case aiTextureType_NORMALS:
+    return TextureContent::Normal;
+  case aiTextureType_METALNESS:
+    return TextureContent::Metalness;
+  case aiTextureType_AMBIENT_OCCLUSION:
+    return TextureContent::Occlusion;
+  case aiTextureType_DIFFUSE_ROUGHNESS:
+    return TextureContent::Roughness;
+  case aiTextureType_EMISSIVE:
+    return TextureContent::Emissive;
+  default:
+    return TextureContent::Albedo;
+  }
+}
 auto LoadMesh(const aiMesh &, ModelAsset &, BoundingBox &, unsigned int, const std::string & = {}) -> unsigned int;
 auto AssimpToGlmMat4(const aiMatrix4x4 &m) -> glm::mat4 {
   return {m.a1, m.b1, m.c1, m.d1, m.a2, m.b2, m.c2, m.d2, m.a3, m.b3, m.c3, m.d3, m.a4, m.b4, m.c4, m.d4};
 }
-auto LoadMaterial(std::unordered_map<std::string, unsigned int> &visited, const aiMaterial &aiMaterial, ModelAsset &model, const std::filesystem::path &path) -> unsigned int {
+auto LoadMaterial(std::unordered_map<std::string, unsigned int> &visited, const aiMaterial &aiMaterial, ModelAsset &model, const aiScene &aiScene, const std::filesystem::path &path) -> unsigned int {
   const auto aiName = aiMaterial.GetName();
   const auto name = aiName.Empty() ? path.lexically_normal().string() : aiName.C_Str();
   if (auto it = visited.find(name); it != visited.end())
@@ -78,9 +101,77 @@ auto LoadMaterial(std::unordered_map<std::string, unsigned int> &visited, const 
     material.fallback.roughness = value;
   else if (aiMaterial.Get(AI_MATKEY_SHININESS, value) == AI_SUCCESS)
     material.fallback.roughness = std::sqrt(2.f / (value + 2.f));
-  // The texture maps it names are not read: a surface is coloured by its vertices and these
-  // values, and no image comes in with a model.
+  // The maps it names, each read once however many materials name it. `material` is not held
+  // across these: reading a map does not add a material, but the reference is taken again to be sure.
+  if (!path.empty())
+    for (const auto type : {aiTextureType_DIFFUSE, aiTextureType_BASE_COLOR, aiTextureType_NORMALS, aiTextureType_METALNESS, aiTextureType_DIFFUSE_ROUGHNESS, aiTextureType_AMBIENT_OCCLUSION, aiTextureType_EMISSIVE})
+      LoadTextures(visited, aiMaterial, type, model.materials[index], model, aiScene, path);
   return index;
+}
+auto LoadTextures(std::unordered_map<std::string, unsigned int> &visited, const aiMaterial &aiMaterial, const aiTextureType type, ModelMaterial &material, ModelAsset &model, const aiScene &aiScene, const std::filesystem::path &folder) -> void {
+  const auto content = TextureContentOf(type);
+  // glTF's base colour is reported both as diffuse and as base colour: one slot, read once.
+  if (material.fallback.textureMask.test(static_cast<size_t>(content)))
+    return;
+  for (unsigned int i = 0; i < aiMaterial.GetTextureCount(type); ++i) {
+    aiString recorded;
+    if (aiMaterial.GetTexture(type, i, &recorded) != AI_SUCCESS || recorded.Empty())
+      continue;
+    const std::string name = recorded.C_Str();
+    const auto *embedded = aiScene.GetEmbeddedTexture(recorded.C_Str());
+    const auto resolved = embedded ? std::filesystem::path{} : ResolveTexturePath(folder, name);
+    // Keyed on what the texels become as well as where they come from: one image bound as a colour
+    // and as a mask is read twice, since it is compressed and filtered differently for each.
+    const auto key = (embedded || resolved.empty() ? name : resolved.generic_string()) + "#" + std::to_string(static_cast<int>(content));
+    if (auto it = visited.find(key); it != visited.end()) {
+      if (it->second != MISSING_TEXTURE) {
+        material.textures.push_back(it->second);
+        material.fallback.textureMask.set(static_cast<size_t>(content));
+      }
+      return;
+    }
+    ModelTexture modelTexture{.name = name + (content == TextureContent::Albedo ? "" : "#" + std::to_string(static_cast<int>(content)))};
+    modelTexture.texture.content = content;
+    modelTexture.texture.color = DefaultColorSpace(content);
+    auto loaded = false;
+    if (embedded && embedded->mHeight == 0) {
+      // A file's bytes, its format named by `achFormatHint`, which stb_image does not need. Not baked:
+      // with no file of its own there is nothing to tell a stale bake by.
+      loaded = ReadTexturePixels(modelTexture.texture, reinterpret_cast<const unsigned char *>(embedded->pcData), embedded->mWidth);
+      if (loaded)
+        PrepareTexturePixels(modelTexture.texture);
+    } else if (embedded) {
+      // Raw texels, blue first.
+      auto &texture = modelTexture.texture;
+      texture.width = static_cast<int>(embedded->mWidth);
+      texture.height = static_cast<int>(embedded->mHeight);
+      texture.data.resize(static_cast<size_t>(texture.width) * texture.height * 4);
+      for (size_t t = 0; t < static_cast<size_t>(texture.width) * texture.height; ++t) {
+        const auto &texel = embedded->pcData[t];
+        texture.data[t * 4 + 0] = texel.r;
+        texture.data[t * 4 + 1] = texel.g;
+        texture.data[t * 4 + 2] = texel.b;
+        texture.data[t * 4 + 3] = texel.a;
+      }
+      PrepareTexturePixels(texture);
+      loaded = true;
+    } else if (resolved.empty())
+      spdlog::warn("[AssetManager] Texture '{}' is neither beside the model nor in a texture folder around it, so it is left out", std::filesystem::path(name).filename().string());
+    else
+      // The bake when there is one, which skips the decode, the mips and the compression.
+      loaded = PrepareTextureCached(modelTexture.texture, resolved);
+    if (!loaded) {
+      visited.insert({key, MISSING_TEXTURE});
+      return;
+    }
+    const auto textureIndex = static_cast<unsigned int>(model.textures.size());
+    visited.insert({key, textureIndex});
+    material.textures.push_back(textureIndex);
+    material.fallback.textureMask.set(static_cast<size_t>(content));
+    model.textures.push_back(std::move(modelTexture));
+    // One map a slot: the shader reads one.
+    return;
+  }
 }
 auto LoadMesh(const aiMesh &aiMesh, ModelAsset &model, BoundingBox &bounds, unsigned int parent, const std::string &fallbackName) -> unsigned int {
   const unsigned int index = model.meshes.size();
@@ -208,7 +299,7 @@ auto LoadNode(std::unordered_map<std::string, unsigned int> &visited, const aiNo
     const auto matId = aiMesh->mMaterialIndex;
     if (matId >= 0 && matId < aiScene.mNumMaterials) {
       const auto aiMaterial = aiScene.mMaterials[matId];
-      const auto materialIndex = LoadMaterial(visited, *aiMaterial, model, path);
+      const auto materialIndex = LoadMaterial(visited, *aiMaterial, model, aiScene, path);
       mesh.material = materialIndex;
     }
   }

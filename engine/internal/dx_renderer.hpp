@@ -694,6 +694,8 @@ private:
   /// budget or the end of the frame closes. Because closing a batch flushes, this must not run
   /// once a pass has bound pipeline state.
   auto UploadTextureData(const Texture &, const std::string &) -> DXTexture;
+  /// @brief Uploads a block-compressed mip chain as one resource of a subresource a level.
+  auto UploadCompressedTextureData(const Texture &, const std::string &) -> DXTexture;
   /// @brief Adds a staging buffer to the open batch, ending the batch if it no longer fits.
   ///
   /// The batch is measured in bytes rather than in textures because bytes are what it costs. A

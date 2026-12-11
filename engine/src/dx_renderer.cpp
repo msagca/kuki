@@ -624,6 +624,8 @@ auto DXRenderer::UploadTextureData(const Texture &source, const std::string &nam
   auto context = GetContext();
   if (!context)
     return texture;
+  if (source.compression != TextureCompression::None)
+    return UploadCompressedTextureData(source, name);
   if (source.width <= 0 || source.height <= 0 || source.data.size() < static_cast<size_t>(source.width) * source.height * 4) {
     spdlog::warn("[DXRenderer] Texture {} does not hold four bytes for each of its texels", name);
     return texture;
@@ -674,6 +676,90 @@ auto DXRenderer::UploadTextureData(const Texture &source, const std::string &nam
   texture.srvGPU = srvHeap.GetGPUHandle(texture.srvIndex);
   texture.format = format;
   spdlog::info("[DXRenderer] Uploaded texture: {} ({}x{})", name, source.width, source.height);
+  return texture;
+}
+/// The chain arrives finished, so this only describes it: a subresource a level, each with the row
+/// pitch its block rows imply rather than the texel rows a raw texture would have.
+auto DXRenderer::UploadCompressedTextureData(const Texture &source, const std::string &name) -> DXTexture {
+  DXTexture texture;
+  auto context = GetContext();
+  const auto levels = GetTextureLevels(source);
+  if (!context || levels.empty())
+    return texture;
+  const auto srgb = source.color == ColorSpace::sRGB;
+  DXGI_FORMAT format{};
+  auto mapping = static_cast<uint32_t>(D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING);
+  switch (source.compression) {
+  case TextureCompression::BC1:
+    format = srgb ? DXGI_FORMAT_BC1_UNORM_SRGB : DXGI_FORMAT_BC1_UNORM;
+    break;
+  case TextureCompression::BC3:
+    format = srgb ? DXGI_FORMAT_BC3_UNORM_SRGB : DXGI_FORMAT_BC3_UNORM;
+    break;
+  case TextureCompression::BC4:
+    // Red spread across the colour channels, so a mask read from green or blue lands on it.
+    format = DXGI_FORMAT_BC4_UNORM;
+    mapping = D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING(0, 0, 0, D3D12_SHADER_COMPONENT_MAPPING_FORCE_VALUE_1);
+    break;
+  case TextureCompression::BC5:
+    format = DXGI_FORMAT_BC5_UNORM;
+    break;
+  default:
+    spdlog::warn("[DXRenderer] Texture {} has a compression this cannot upload", name);
+    return texture;
+  }
+  auto *device = context->GetDevice();
+  auto *commandList = context->GetCommandList();
+  if (!device || !commandList)
+    return texture;
+  texture.content = source.content;
+  const auto mipLevels = static_cast<UINT16>(levels.size());
+  auto desc = CD3DX12_RESOURCE_DESC::Tex2D(format, static_cast<UINT64>(source.width), static_cast<UINT>(source.height), 1, mipLevels);
+  const auto defaultHeap = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_DEFAULT);
+  if (DXFailed(device->CreateCommittedResource(&defaultHeap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&texture.resource)), "CreateCommittedResource for a compressed texture"))
+    return texture;
+  std::vector<D3D12_SUBRESOURCE_DATA> subresources(levels.size());
+  for (size_t level = 0; level < levels.size(); ++level) {
+    const auto &entry = levels[level];
+    if (entry.offset + entry.bytes > source.data.size()) {
+      spdlog::warn("[DXRenderer] Compressed texture {} is shorter than its levels say", name);
+      texture.resource.Reset();
+      return texture;
+    }
+    const auto blocksHigh = static_cast<LONG_PTR>((entry.height + 3) / 4);
+    subresources[level].pData = source.data.data() + entry.offset;
+    subresources[level].RowPitch = static_cast<LONG_PTR>(entry.bytes) / blocksHigh;
+    subresources[level].SlicePitch = static_cast<LONG_PTR>(entry.bytes);
+  }
+  const auto uploadSize = GetRequiredIntermediateSize(texture.resource.Get(), 0, mipLevels);
+  ComPtr<ID3D12Resource> staging;
+  const auto uploadHeap = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_UPLOAD);
+  auto uploadDesc = CD3DX12_RESOURCE_DESC::Buffer(uploadSize);
+  if (DXFailed(device->CreateCommittedResource(&uploadHeap, D3D12_HEAP_FLAG_NONE, &uploadDesc, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&staging)), "CreateCommittedResource for compressed texture staging")) {
+    texture.resource.Reset();
+    return texture;
+  }
+  UpdateSubresources(commandList, texture.resource.Get(), staging.Get(), 0, 0, mipLevels, subresources.data());
+  const auto toShaderResource = CD3DX12_RESOURCE_BARRIER::Transition(texture.resource.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+  commandList->ResourceBarrier(1, &toShaderResource);
+  RetireStaging(std::move(staging), static_cast<size_t>(uploadSize));
+  auto &srvHeap = context->GetSRVHeap();
+  texture.srvIndex = srvHeap.Allocate();
+  if (texture.srvIndex == DXDescriptorHeap::InvalidIndex) {
+    texture.resource.Reset();
+    return texture;
+  }
+  D3D12_SHADER_RESOURCE_VIEW_DESC srvDesc{};
+  srvDesc.Format = format;
+  srvDesc.Shader4ComponentMapping = mapping;
+  srvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+  srvDesc.Texture2D.MipLevels = mipLevels;
+  device->CreateShaderResourceView(texture.resource.Get(), &srvDesc, srvHeap.GetCPUHandle(texture.srvIndex));
+  texture.srvGPU = srvHeap.GetGPUHandle(texture.srvIndex);
+  texture.format = format;
+  texture.mipLevels = mipLevels;
+  texture.shaderMapping = mapping;
+  spdlog::info("[DXRenderer] Uploaded compressed texture: {} ({}x{}, {} levels, {} KB)", name, source.width, source.height, mipLevels, source.data.size() / 1024);
   return texture;
 }
 auto DXRenderer::EnsureUploadBudget() -> void {
@@ -2540,7 +2626,11 @@ auto DXRenderer::ResolvePoolMaterial(const PoolKey &pool) -> const DXMaterial * 
     if (!modelAsset || pool.materialIndex >= modelAsset->materials.size())
       return nullptr;
     const auto &modelMaterial = modelAsset->materials[pool.materialIndex];
+    for (const auto textureIndex : modelMaterial.textures)
+      if (textureIndex < modelAsset->textures.size())
+        Place(EnsureTexture(modelAsset->textures[textureIndex].id));
     fallback = modelMaterial.fallback;
+    fallback.textureMask = MaskForTextures(textures);
     type = modelMaterial.type;
     index = pool.materialIndex;
   }
