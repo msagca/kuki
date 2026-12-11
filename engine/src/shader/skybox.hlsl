@@ -12,7 +12,6 @@ cbuffer SkyboxConstants : register(b0) {
 TextureCube g_skybox : register(t0);
 Texture2D g_sunTransmittance : register(t1);
 SamplerState g_sampler : register(s0);
-static const float4 ENTITY_ID_INVALID = float4(1.0, 1.0, 1.0, 1.0);
 struct PSInput {
   float4 position : SV_POSITION;
   float2 ndc : TEXCOORD0;
@@ -26,7 +25,6 @@ PSInput VSMain(uint id : SV_VertexID) {
 }
 struct PSOutput {
   float4 color : SV_TARGET0;
-  float4 entityId : SV_TARGET1;
 };
 PSOutput PSMain(PSInput input) {
   PSOutput output;
@@ -57,6 +55,5 @@ PSOutput PSMain(PSInput input) {
     float disc = smoothstep(u_sunCosRadius - edge, u_sunCosRadius + edge, cosAngle);
     output.color.rgb += u_sunRadiance * g_sunTransmittance.SampleLevel(g_sampler, float2(0.5, 0.5), 0.0).rgb * disc;
   }
-  output.entityId = ENTITY_ID_INVALID;
   return output;
 }

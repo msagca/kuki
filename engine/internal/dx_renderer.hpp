@@ -61,7 +61,6 @@ struct DXPoolDraw {
   bool skinned{};
   /// @brief Filled in by `PreparePools`, once a frame, at the first pass that draws.
   D3D12_GPU_VIRTUAL_ADDRESS matrices{};
-  D3D12_GPU_VIRTUAL_ADDRESS entities{};
 };
 /// @brief What is kept of a pool between frames, worked out again only when the pool's version
 /// says its entities came, went or moved.
@@ -104,7 +103,6 @@ struct DXDeferredDraw {
   const DXMaterial *material{};
   D3D12_GPU_VIRTUAL_ADDRESS instances{};
   D3D12_GPU_VIRTUAL_ADDRESS bones{};
-  D3D12_GPU_VIRTUAL_ADDRESS entities{};
   uint32_t count{};
   bool skinned{};
   bool blended{};
@@ -113,8 +111,8 @@ struct DXDeferredDraw {
 /// @brief One skinned mesh, which is always drawn alone, already in the frame's instance arena.
 ///
 /// Skinned meshes cannot be batched: the bone palette is per entity, so two entities sharing a
-/// mesh still pose it differently. The world matrix is uploaded anyway, for a mesh with no weights,
-/// and the entity for the picking buffer. Uploaded once a frame (`PrepareSkinned`) and drawn by
+/// mesh still pose it differently. The world matrix is uploaded anyway, for a mesh with no weights.
+/// Uploaded once a frame (`PrepareSkinned`) and drawn by
 /// every pass that draws figures, as many times as it has views -- a spot light's shadow map draws
 /// the same figures into every layer.
 struct DXSkinnedDraw {
@@ -123,7 +121,6 @@ struct DXSkinnedDraw {
   /// @brief Where the mesh's origin is, for sorting it among the see-through draws.
   glm::vec3 position{};
   D3D12_GPU_VIRTUAL_ADDRESS instance{};
-  D3D12_GPU_VIRTUAL_ADDRESS entity{};
   D3D12_GPU_VIRTUAL_ADDRESS bones{};
 };
 /// @brief One emitter's particles on the GPU, and the little the processor keeps about them.
@@ -184,7 +181,7 @@ struct DXParticleDraw {
 ///
 /// The engine's one backend. The scene draw is physically based and instanced a pool at a time,
 /// with directional, point and spot lights, shadow maps, skinning, the skybox, the post-processing
-/// passes, the outline, picking readback and asset previews.
+/// passes, the outline and asset previews.
 ///
 /// Image-based lighting is precomputed: the environment is projected onto a cubemap, reduced to
 /// spherical harmonics for the diffuse irradiance, prefiltered by roughness for the specular
@@ -213,17 +210,6 @@ public:
   /// @brief Resolves the scene's pools into this frame's draws (`ResolvePools`), uploading the meshes,
   /// materials and textures they name.
   auto LoadScene(Scene &) -> void override;
-  /// @brief Reads back the entity id written at a pixel of the scene pass's picking buffer.
-  ///
-  /// Synchronous: the id buffer is resolved, one pixel is copied to a readback heap, and the GPU
-  /// is waited on before the value can be mapped. OpenGL hides this behind `glReadPixels`; here the
-  /// stall is explicit and unavoidable without accepting a frame or two of latency.
-  ///
-  /// The resolve averages samples, so a pixel exactly on a silhouette can yield an id belonging to
-  /// neither object. Only ever wrong on edge pixels.
-  ///
-  /// @return The entity under the pixel, or an invalid id when nothing was hit.
-  auto PickEntity(const int, const int) -> EntityID override;
   auto RenderScene(std::span<std::string>, std::span<std::string>) -> void override;
   /// @brief Per-frame reset hook, called by the render graph before it recreates its targets.
   ///
@@ -562,13 +548,6 @@ private:
   uint64_t uploadEpoch{};
   uint32_t spotShadowCount{};
   std::array<glm::mat4, MAX_SPOT_LIGHTS> spotShadowViewProjection{};
-  /// @brief Where the pick shader writes the one id it read, and where that id is read back from.
-  ///
-  /// Four bytes apiece and sized once: a pick asks about a single texel, so neither of these has
-  /// anything to do with how big the target is. The pair replaces a full-size resolve texture,
-  /// which was both larger than the question and wrong -- see `DXRenderer::PickEntity`.
-  ComPtr<ID3D12Resource> pickResultBuffer;
-  ComPtr<ID3D12Resource> pickReadbackBuffer;
   /// @brief Where `ReadTarget` copies a target to, kept between calls so that reading every frame
   /// does not make a committed resource every frame; grown, never shrunk, as a larger target asks.
   ComPtr<ID3D12Resource> targetReadbackBuffer;
@@ -680,8 +659,6 @@ private:
   auto BlitOrResolve(std::span<std::string>, std::span<std::string>) -> void;
   /// @brief Creates the depth buffer a colour target draws against, sized to match it.
   auto EnsureDepthBuffer(DXRenderTarget &) -> bool;
-  /// @brief Creates the result and readback buffers picking reads through, once for the process.
-  auto EnsurePickResources() -> bool;
   /// @brief Uploads a mesh asset's geometry, reusing the existing buffers when already resident.
   auto EnsureMesh(const AssetID) -> DXMesh *;
   /// @brief Uploads a texture asset into a default-heap resource and creates its shader resource view.
@@ -796,8 +773,6 @@ private:
   auto AllocateUpload(const void *, const uint64_t) -> D3D12_GPU_VIRTUAL_ADDRESS;
   /// @brief Copies world matrices into the frame's instance arena: what `g_instances` reads.
   auto AllocateInstances(std::span<const glm::mat4>) -> D3D12_GPU_VIRTUAL_ADDRESS;
-  /// @brief Copies entities into the frame's instance arena: what `g_entityIds` reads.
-  auto AllocateEntities(std::span<const EntityID>) -> D3D12_GPU_VIRTUAL_ADDRESS;
   /// @brief Grows the instance arena to hold at least the requested number of bytes.
   ///
   /// Growing discards the old buffer, which the GPU may still be reading from an earlier frame, so

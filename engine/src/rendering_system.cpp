@@ -140,7 +140,7 @@ auto RenderingSystem::Start() -> void {
                   .AddInput("ShadowMap")
                   .AddInput("SpotShadowMap")
                   .AddInput("AmbientOcclusion")
-                  .AddOutput("SceneMulti", {.type = TargetType::Texture2DMulti, .width = screenWidth, .height = screenHeight, .samples = 4, .pickingBuffer = true})
+                  .AddOutput("SceneMulti", {.type = TargetType::Texture2DMulti, .width = screenWidth, .height = screenHeight, .samples = 4})
                   .EndPass()
                   // Half the viewport on each axis, which is the one place a resolution is chosen
                   // here rather than inherited. A cloud has no edges of its own -- it is a smooth
@@ -536,9 +536,6 @@ auto RenderingSystem::GetTarget(std::string name) -> RenderTarget * {
   if (name.empty() && renderGraph)
     name = renderGraph->GetFinalOutputName();
   return activeRenderer->GetTarget(name);
-}
-auto RenderingSystem::PickEntity(const int x, const int y) -> EntityID {
-  return activeRenderer ? activeRenderer->PickEntity(x, y) : EntityID::Invalid;
 }
 auto RenderingSystem::LoadAssets(const AssetType type) -> void {
   if (activeRenderer)

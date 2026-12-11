@@ -61,7 +61,6 @@ public:
   /// reading a target nobody filled.
   virtual auto ApplyOverlay(std::span<std::string>, std::span<std::string>) -> void = 0;
   virtual auto LoadScene(Scene &) -> void = 0;
-  virtual auto PickEntity(const int, const int) -> EntityID = 0;
   virtual auto RenderScene(std::span<std::string>, std::span<std::string>) -> void = 0;
   /// @brief Fills the irradiance probe field for this frame, where the backend keeps one.
   ///

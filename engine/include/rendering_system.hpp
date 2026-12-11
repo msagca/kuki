@@ -56,7 +56,6 @@ public:
   auto GetTarget(std::string = "") -> RenderTarget *;
   auto ForEachTarget(auto &&) const -> void;
   auto LoadAssets(const AssetType) -> void;
-  auto PickEntity(const int, const int) -> EntityID;
   /// @brief Which step of the indirect lighting the scene pass draws instead of the finished pixel.
   ///
   /// The render graph's targets cover the steps that end in a resource and can already be picked one

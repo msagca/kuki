@@ -26,6 +26,7 @@
 #include <memory>
 #include <mesh.hpp>
 #include <mesh_asset.hpp>
+#include <optional>
 #include <orbit_camera_system.hpp>
 #include <overlay.hpp>
 #include <particle_emitter.hpp>
@@ -77,44 +78,51 @@ auto ShapeOf(const PieceType type) -> PieceShape {
     return {"king", .33f, 1.36f};
   }
 }
-/// @brief Whether an upright cylinder stands between the eye and a point.
+/// @brief How far along a ray it first meets an upright cylinder, as a multiple of `ray`, if it does
+/// before `last` of them.
 ///
-/// The line of sight is clipped to the slab of height the cylinder occupies and then tested against
-/// its footprint in plan, which is a ray through a disc. Two cheap tests in place of anything that
-/// would need the projection: nothing here depends on where the window's edges are, so it holds
-/// whatever the camera is doing.
-auto Blocks(const glm::vec3 &eye, const glm::vec3 &target, const glm::vec3 &centre, const float radius, const float bottom, const float top) -> bool {
+/// The ray is clipped to the slab of height the cylinder occupies and then tested against its
+/// footprint in plan, which is a ray through a disc. Two cheap tests in place of anything that would
+/// need the projection: nothing here depends on where the window's edges are, so it holds whatever
+/// the camera is doing.
+auto Entry(const glm::vec3 &eye, const glm::vec3 &ray, const glm::vec3 &centre, const float radius, const float bottom, const float top, const float last) -> std::optional<float> {
   constexpr auto EPSILON = 1e-6f;
-  const auto ray = target - eye;
   auto first = .0f;
-  auto last = 1.f;
+  auto end = last;
   if (std::abs(ray.y) < EPSILON) {
     if (eye.y < bottom || eye.y > top)
-      return false;
+      return std::nullopt;
   } else {
     auto low = (bottom - eye.y) / ray.y;
     auto high = (top - eye.y) / ray.y;
     if (low > high)
       std::swap(low, high);
     first = std::max(first, low);
-    last = std::min(last, high);
-    if (first > last)
-      return false;
+    end = std::min(end, high);
+    if (first > end)
+      return std::nullopt;
   }
   const auto offsetX = eye.x - centre.x;
   const auto offsetZ = eye.z - centre.z;
   const auto a = ray.x * ray.x + ray.z * ray.z;
   const auto b = 2.f * (offsetX * ray.x + offsetZ * ray.z);
   const auto c = offsetX * offsetX + offsetZ * offsetZ - radius * radius;
-  // A line of sight straight down the cylinder's own axis has no horizontal extent to solve for,
-  // and blocks exactly when the eye is already over the footprint.
+  // A ray straight down the cylinder's own axis has no horizontal extent to solve for, and meets it
+  // exactly when the eye is already over the footprint.
   if (a < EPSILON)
-    return c <= .0f;
+    return c <= .0f ? std::optional(first) : std::nullopt;
   const auto discriminant = b * b - 4.f * a * c;
   if (discriminant < .0f)
-    return false;
+    return std::nullopt;
   const auto root = std::sqrt(discriminant);
-  return std::max(first, (-b - root) / (2.f * a)) <= std::min(last, (-b + root) / (2.f * a));
+  const auto enter = std::max(first, (-b - root) / (2.f * a));
+  if (enter > std::min(end, (-b + root) / (2.f * a)))
+    return std::nullopt;
+  return enter;
+}
+/// @brief Whether an upright cylinder stands between the eye and a point.
+auto Blocks(const glm::vec3 &eye, const glm::vec3 &target, const glm::vec3 &centre, const float radius, const float bottom, const float top) -> bool {
+  return Entry(eye, target - eye, centre, radius, bottom, top, 1.f).has_value();
 }
 /// @brief The red the squares take when something can be captured there, which a clock that is
 /// running out is printed in too.
@@ -1025,28 +1033,60 @@ auto GameManager::UpdateOcclusion() -> bool {
   hidden = next;
   return true;
 }
-auto GameManager::SquareOfEntity(const EntityID id) const -> int {
-  if (!id)
+auto GameManager::SquareUnder(const Ray &ray, bool &onPiece) -> int {
+  onPiece = false;
+  auto *app = GetApp();
+  if (!app)
     return -1;
-  for (auto square = 0; square < Board::SquareCount; ++square)
-    if (pieces[square] == id || squares[square] == id)
-      return square;
-  return -1;
+  // The pieces first, by the cylinders `ShapeOf` bounds them with, stood wherever each is drawn --
+  // a selected piece is lifted -- and the nearest one the ray enters is the one under the pointer.
+  // A cylinder is a little more than the piece, so a click just off a pawn's shoulder still takes
+  // it, which is the generous side to be wrong on.
+  auto nearest = std::numeric_limits<float>::max();
+  auto square = -1;
+  for (auto at = 0; at < Board::SquareCount; ++at) {
+    if (!pieces[at])
+      continue;
+    const auto *world = app->GetEntityComponent<WorldMatrix>(pieces[at]);
+    const auto piece = board.Get(at);
+    // Drawn on a square the board has already emptied while a capture lands; its shape is the
+    // arriving piece's then, and a pawn's is a fair stand-in when neither is known.
+    const auto shape = ShapeOf(piece.Occupied() ? piece.type : arriveTo >= 0 ? board.Get(arriveTo).type
+                                                                             : PieceType::Pawn);
+    if (!world)
+      continue;
+    const auto standing = glm::vec3(world->matrix[3]);
+    if (const auto entry = Entry(ray.origin, ray.direction, standing, shape.radius, standing.y, standing.y + shape.height, nearest); entry && *entry < nearest) {
+      nearest = *entry;
+      square = at;
+    }
+  }
+  if (square >= 0) {
+    onPiece = true;
+    return square;
+  }
+  // Then the board's upper face, which every square shares. The cursor's frame stands inside its
+  // square, so a click on it lands on that square too.
+  if (ray.direction.y >= .0f || ray.origin.y <= .0f)
+    return -1;
+  const auto hit = ray.origin + ray.direction * (-ray.origin.y / ray.direction.y);
+  const auto file = static_cast<int>(std::floor(hit.x / SQUARE_SIZE + 4.f));
+  const auto rank = static_cast<int>(std::floor(4.f - hit.z / SQUARE_SIZE));
+  if (file < 0 || file >= Board::Size || rank < 0 || rank >= Board::Size)
+    return -1;
+  return Board::SquareOf(file, rank);
 }
 auto GameManager::OnPress() -> void {
   auto *app = GetApp();
   if (!app)
     return;
-  const auto picked = app->PickEntity(app->GetMousePosition());
-  auto square = SquareOfEntity(picked);
-  // The cursor's frame was on the board last frame, which is the frame picking reads, so a click on
-  // it is a click on its square.
-  if (picked && std::ranges::find(cursorBars, picked) != cursorBars.end())
-    square = cursor;
+  const auto ray = app->GetPointerRay();
+  auto onPiece = false;
+  auto square = ray ? SquareUnder(*ray, onPiece) : -1;
   // A see-through piece does not take the click. It is drawn that way to say the square behind it
   // is reachable, and handing the click on is the other half of saying so -- tested against the
   // piece rather than the square, so the slab it stands on is still its own thing to click.
-  if (square >= 0 && pieces[square] == picked && hidden[square] >= 0)
+  if (square >= 0 && onPiece && hidden[square] >= 0)
     square = hidden[square];
   if (Choose(square))
     return;

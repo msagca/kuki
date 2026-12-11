@@ -267,8 +267,7 @@ public:
   ///
   /// The builders otherwise only ever create, which leaves anything that keeps its entities across
   /// a change writing components by hand. Editing in place is worth having a route to: an entity
-  /// destroyed and made again is a new id, and picking reads the id buffer the last frame left
-  /// behind -- so a scene that rebuilds itself answers a click with an id that no longer resolves.
+  /// destroyed and made again is a new id, which anything holding the old one no longer finds.
   template <IsArchetype A>
   auto Entity(const EntityID id) -> EntityBuilder<W, A, GameBuilder> {
     builder::ReopenEntity(*stack, A::Mask(), id);

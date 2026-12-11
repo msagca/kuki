@@ -117,7 +117,7 @@ auto DXPipelineCache::GetSceneRootSignature(ID3D12Device *device) -> ID3D12RootS
   sceneColorRange.Init(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, MATERIAL_TEXTURE_SLOTS + 10);
   CD3DX12_DESCRIPTOR_RANGE occlusionRange{};
   occlusionRange.Init(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, MATERIAL_TEXTURE_SLOTS + 12);
-  CD3DX12_ROOT_PARAMETER parameters[14]{};
+  CD3DX12_ROOT_PARAMETER parameters[13]{};
   // Visible to the vertex stage too, which reads the material's sway and waves from them.
   parameters[0].InitAsConstants(sizeof(DXSceneConstants) / sizeof(uint32_t), 0, 0, D3D12_SHADER_VISIBILITY_ALL);
   parameters[1].InitAsConstantBufferView(1, 0, D3D12_SHADER_VISIBILITY_ALL);
@@ -131,10 +131,8 @@ auto DXPipelineCache::GetSceneRootSignature(ID3D12Device *device) -> ID3D12RootS
   parameters[9].InitAsShaderResourceView(MATERIAL_TEXTURE_SLOTS + 8, 0, D3D12_SHADER_VISIBILITY_PIXEL);
   parameters[10].InitAsShaderResourceView(MATERIAL_TEXTURE_SLOTS + 9, 0, D3D12_SHADER_VISIBILITY_PIXEL);
   parameters[11].InitAsDescriptorTable(1, &sceneColorRange, D3D12_SHADER_VISIBILITY_PIXEL);
-  // The entities of the pool being drawn, beside its matrices in parameter 5.
-  parameters[12].InitAsShaderResourceView(MATERIAL_TEXTURE_SLOTS + 11, 0, D3D12_SHADER_VISIBILITY_VERTEX);
   // The shade in the creases, from the occlusion pass, read pixel for pixel.
-  parameters[13].InitAsDescriptorTable(1, &occlusionRange, D3D12_SHADER_VISIBILITY_PIXEL);
+  parameters[12].InitAsDescriptorTable(1, &occlusionRange, D3D12_SHADER_VISIBILITY_PIXEL);
   CD3DX12_STATIC_SAMPLER_DESC samplers[3]{};
   samplers[0] = CD3DX12_STATIC_SAMPLER_DESC(0, D3D12_FILTER_MIN_MAG_MIP_LINEAR, D3D12_TEXTURE_ADDRESS_MODE_WRAP, D3D12_TEXTURE_ADDRESS_MODE_WRAP, D3D12_TEXTURE_ADDRESS_MODE_WRAP);
   samplers[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
@@ -207,9 +205,8 @@ auto DXPipelineCache::GetScenePipeline(ID3D12Device *device, const DXGI_FORMAT f
   desc.DSVFormat = DXGI_FORMAT_D32_FLOAT;
   desc.SampleMask = UINT_MAX;
   desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
-  desc.NumRenderTargets = 2;
+  desc.NumRenderTargets = 1;
   desc.RTVFormats[0] = format;
-  desc.RTVFormats[1] = DXGI_FORMAT_R8G8B8A8_UNORM;
   desc.SampleDesc.Count = samples > 0 ? samples : 1;
   return Submit(device, key, pipeline, desc, std::format("{} {} scene pipeline{} (format {}, {}x MSAA)", skinned ? "skinned" : "static", blended ? "blended" : "opaque", views ? " with debug views" : "", static_cast<int>(format), samples));
 }
@@ -649,9 +646,8 @@ auto DXPipelineCache::GetSkyboxPipeline(ID3D12Device *device, const DXGI_FORMAT 
   desc.DSVFormat = DXGI_FORMAT_D32_FLOAT;
   desc.SampleMask = UINT_MAX;
   desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
-  desc.NumRenderTargets = 2;
+  desc.NumRenderTargets = 1;
   desc.RTVFormats[0] = format;
-  desc.RTVFormats[1] = DXGI_FORMAT_R8G8B8A8_UNORM;
   desc.SampleDesc.Count = samples > 0 ? samples : 1;
   return Submit(device, key, pipeline, desc, std::format("skybox pipeline (format {}, {}x MSAA)", static_cast<int>(format), samples));
 }
@@ -1019,47 +1015,6 @@ auto DXPipelineCache::GetComputePipeline(ID3D12Device *device, const char *entry
   desc.CS = computeShader;
   return Submit(device, key, pipeline, desc, std::format("compute pipeline: {}", entryPoint));
 }
-auto DXPipelineCache::GetPickRootSignature(ID3D12Device *device) -> ID3D12RootSignature * {
-  if (pickRootSignature)
-    return pickRootSignature.Get();
-  CD3DX12_DESCRIPTOR_RANGE srvRange{};
-  srvRange.Init(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 0);
-  CD3DX12_ROOT_PARAMETER parameters[3]{};
-  parameters[0].InitAsConstants(sizeof(DXPickConstants) / sizeof(uint32_t), 0);
-  parameters[1].InitAsDescriptorTable(1, &srvRange);
-  parameters[2].InitAsUnorderedAccessView(0);
-  CD3DX12_ROOT_SIGNATURE_DESC desc{};
-  desc.Init(3, parameters);
-  ComPtr<ID3DBlob> serialized;
-  ComPtr<ID3DBlob> errors;
-  if (FAILED(D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, &serialized, &errors))) {
-    const auto log = errors ? std::string(static_cast<const char *>(errors->GetBufferPointer()), errors->GetBufferSize()) : std::string("no output");
-    spdlog::error("[DX12] Failed to serialise the pick root signature: {}", log);
-    return nullptr;
-  }
-  if (DXFailed(device->CreateRootSignature(0, serialized->GetBufferPointer(), serialized->GetBufferSize(), IID_PPV_ARGS(&pickRootSignature)), "CreateRootSignature"))
-    return nullptr;
-  return pickRootSignature.Get();
-}
-auto DXPipelineCache::GetPickPipeline(ID3D12Device *device) -> const DXPipeline * {
-  if (!device)
-    return nullptr;
-  const auto key = std::hash<std::string>{}("pick:CSPick");
-  if (auto it = pipelines.find(key); it != pipelines.end())
-    return Poll(key, it->second);
-  auto &pipeline = pipelines[key];
-  auto *rootSignature = GetPickRootSignature(device);
-  if (!rootSignature)
-    return nullptr;
-  pipeline.rootSignature = pickRootSignature;
-  const auto computeShader = FindShader("pick", "CSPick");
-  if (!computeShader.BytecodeLength)
-    return nullptr;
-  D3D12_COMPUTE_PIPELINE_STATE_DESC desc{};
-  desc.pRootSignature = rootSignature;
-  desc.CS = computeShader;
-  return Submit(device, key, pipeline, desc, "pick pipeline");
-}
 auto DXPipelineCache::GetRayProbeRootSignature(ID3D12Device *device) -> ID3D12RootSignature * {
   if (rayProbeRootSignature)
     return rayProbeRootSignature.Get();
@@ -1284,9 +1239,8 @@ auto DXPipelineCache::GetProbeDebugPipeline(ID3D12Device *device, const DXGI_FOR
   desc.DSVFormat = DXGI_FORMAT_D32_FLOAT;
   desc.SampleMask = UINT_MAX;
   desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
-  desc.NumRenderTargets = 2;
+  desc.NumRenderTargets = 1;
   desc.RTVFormats[0] = format;
-  desc.RTVFormats[1] = DXGI_FORMAT_R8G8B8A8_UNORM;
   desc.SampleDesc.Count = samples > 0 ? samples : 1;
   return Submit(device, key, pipeline, desc, std::format("probe debug pipeline (format {}, {}x MSAA)", static_cast<int>(format), samples));
 }
@@ -1499,7 +1453,6 @@ auto DXPipelineCache::Clear() -> void {
   volumetricRootSignature.Reset();
   particleUpdateRootSignature.Reset();
   particleDrawRootSignature.Reset();
-  pickRootSignature.Reset();
   rayProbeRootSignature.Reset();
   probeAuditRootSignature.Reset();
   probeTraceRootSignature.Reset();

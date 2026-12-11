@@ -5,6 +5,7 @@
 #include <frustum.hpp>
 #include <glm/ext/matrix_float4x4.hpp>
 #include <glm/ext/quaternion_float.hpp>
+#include <glm/ext/vector_float2.hpp>
 #include <glm/ext/vector_float3.hpp>
 #include <kuki_engine_export.h>
 #include <plane.hpp>
@@ -56,6 +57,20 @@ struct Camera {
   LightingDebugView lightingDebugView{};
   ProbeDebugView probeDebugView{};
 };
+/// @brief A half-line from a point, as asked of a scene to find what lies under the pointer.
+struct Ray {
+  glm::vec3 origin{};
+  /// @brief Unit length.
+  glm::vec3 direction{.0f, .0f, -1.f};
+};
+/// @brief The ray from a camera through a point of its picture, given in normalised device
+/// coordinates: x to the right and y up, each from -1 to 1, so the middle of the picture is zero.
+///
+/// From the camera's own place, through what it saw when its transform was last worked out. What
+/// the ray meets is the game's question -- a board's squares, a map's cells -- and the game answers
+/// it against its own shapes: the engine keeps no geometry on the CPU to cast against, and reading
+/// back what the GPU drew would stall the frame for it.
+KUKI_ENGINE_API auto CameraRay(const Camera &, const glm::vec2 &ndc) -> Ray;
 /// @brief The view, projection, place and frustum of a camera placed by a world matrix.
 KUKI_ENGINE_API auto ComputeCameraTransform(const Camera &, const glm::mat4 &world) -> CameraTransform;
 /// @brief Whether a box is at least partly inside what the camera saw when last worked out.

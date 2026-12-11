@@ -384,37 +384,6 @@ auto DXRenderer::AllocateTarget(DXRenderTarget &target, const TargetDescription 
       device->CreateRenderTargetView(target.resource.Get(), &rtvDesc, rtvHeap.GetCPUHandle(target.rtvIndex));
     }
   }
-  if (desc.pickingBuffer && !depth) {
-    const auto samples = static_cast<UINT>(desc.samples > 0 ? desc.samples : 1);
-    auto idDesc = CD3DX12_RESOURCE_DESC::Tex2D(DXGI_FORMAT_R8G8B8A8_UNORM, width, height, 1, 1, samples, 0, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
-    D3D12_CLEAR_VALUE idClear{};
-    idClear.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-    if (DXFailed(device->CreateCommittedResource(&heapProperties, D3D12_HEAP_FLAG_NONE, &idDesc, D3D12_RESOURCE_STATE_RENDER_TARGET, &idClear, IID_PPV_ARGS(&target.idResource)), "CreateCommittedResource for entity id buffer " + name))
-      return false;
-    auto &idRtvHeap = context->GetRTVHeap();
-    target.idRtvIndex = idRtvHeap.Allocate();
-    if (target.idRtvIndex != DXDescriptorHeap::InvalidIndex) {
-      D3D12_RENDER_TARGET_VIEW_DESC idRtv{};
-      idRtv.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-      idRtv.ViewDimension = samples > 1 ? D3D12_RTV_DIMENSION_TEXTURE2DMS : D3D12_RTV_DIMENSION_TEXTURE2D;
-      device->CreateRenderTargetView(target.idResource.Get(), &idRtv, idRtvHeap.GetCPUHandle(target.idRtvIndex));
-    }
-    target.idSrvIndex = srvHeap.Allocate();
-    if (target.idSrvIndex != DXDescriptorHeap::InvalidIndex) {
-      D3D12_SHADER_RESOURCE_VIEW_DESC idSrv{};
-      idSrv.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-      idSrv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-      if (samples > 1)
-        idSrv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DMS;
-      else {
-        idSrv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
-        idSrv.Texture2D.MipLevels = 1;
-      }
-      device->CreateShaderResourceView(target.idResource.Get(), &idSrv, srvHeap.GetCPUHandle(target.idSrvIndex));
-      target.idSrvGPU = srvHeap.GetGPUHandle(target.idSrvIndex);
-    }
-    spdlog::debug("[DXRenderer] Created entity id buffer for {} ({}x MSAA)", name, samples);
-  }
   spdlog::debug("[DXRenderer] Created render target: {} ({}x{})", name, desc.width, desc.height);
   return true;
 }
@@ -424,14 +393,10 @@ auto DXRenderer::ReleaseTarget(DXRenderTarget &target) -> void {
     context->GetSRVHeap().Free(target.srvIndex);
     context->GetRTVHeap().Free(target.rtvIndex);
     context->GetDSVHeap().Free(target.dsvIndex);
-    context->GetSRVHeap().Free(target.idSrvIndex);
-    context->GetRTVHeap().Free(target.idRtvIndex);
   }
   target.srvIndex = DXDescriptorHeap::InvalidIndex;
   target.rtvIndex = DXDescriptorHeap::InvalidIndex;
   target.dsvIndex = DXDescriptorHeap::InvalidIndex;
-  target.idSrvIndex = DXDescriptorHeap::InvalidIndex;
-  target.idRtvIndex = DXDescriptorHeap::InvalidIndex;
   if (context) {
     context->GetDSVHeap().Free(target.depthDsvIndex);
     for (const auto layerIndex : target.layerDsvIndices)
@@ -440,9 +405,7 @@ auto DXRenderer::ReleaseTarget(DXRenderTarget &target) -> void {
   target.layerDsvIndices.clear();
   target.depthDsvIndex = DXDescriptorHeap::InvalidIndex;
   target.srvGPU = {};
-  target.idSrvGPU = {};
   target.resource.Reset();
-  target.idResource.Reset();
   target.depthResource.Reset();
 }
 auto DXRenderer::Transition(DXRenderTarget &target, const D3D12_RESOURCE_STATES state) -> void {
@@ -2825,10 +2788,6 @@ auto DXRenderer::AllocateUpload(const void *data, const uint64_t bytes) -> D3D12
 auto DXRenderer::AllocateInstances(std::span<const glm::mat4> matrices) -> D3D12_GPU_VIRTUAL_ADDRESS {
   return AllocateUpload(matrices.data(), matrices.size_bytes());
 }
-auto DXRenderer::AllocateEntities(std::span<const EntityID> entities) -> D3D12_GPU_VIRTUAL_ADDRESS {
-  static_assert(sizeof(EntityID) == 8, "g_entityIds reads each entity as two words, of which the first is the low one");
-  return AllocateUpload(entities.data(), entities.size_bytes());
-}
 auto DXRenderer::AllocateOverlayVertices(const std::vector<Vertex> &vertices) -> D3D12_GPU_VIRTUAL_ADDRESS {
   auto context = GetContext();
   if (!context || vertices.empty())
@@ -2860,7 +2819,7 @@ auto DXRenderer::PrepareSkinned(Scene &scene) -> std::span<const DXSkinnedDraw> 
     if (!worlds)
       continue;
     // Reserved for the pool in one go, so the arena grows once rather than part way through it.
-    EnsureInstanceCapacity(instanceCursor + pool.table->entities.size() * (sizeof(glm::mat4) + sizeof(EntityID) + modelMesh.bones.size() * sizeof(glm::mat4) + 3 * D3D12_RAW_UAV_SRV_BYTE_ALIGNMENT));
+    EnsureInstanceCapacity(instanceCursor + pool.table->entities.size() * (sizeof(glm::mat4) + modelMesh.bones.size() * sizeof(glm::mat4) + 2 * D3D12_RAW_UAV_SRV_BYTE_ALIGNMENT));
     for (size_t row = 0; row < pool.table->entities.size(); ++row) {
       const auto id = pool.table->entities[row];
       // Not culled. A skinned mesh's vertices are put where they are by its bones, not by its own
@@ -2891,9 +2850,8 @@ auto DXRenderer::PrepareSkinned(Scene &scene) -> std::span<const DXSkinnedDraw> 
         }
       DXSkinnedDraw draw{.mesh = pool.mesh, .material = pool.material, .position = glm::vec3(world[3])};
       draw.instance = AllocateInstances(std::span(&world, 1));
-      draw.entity = AllocateEntities(std::span(&id, 1));
       draw.bones = bonePalette.empty() ? draw.instance : AllocateUpload(bonePalette.data(), bonePalette.size() * sizeof(glm::mat4));
-      if (draw.instance && draw.entity && draw.bones)
+      if (draw.instance && draw.bones)
         skinnedDraws.push_back(draw);
     }
   }
@@ -3021,7 +2979,7 @@ auto DXRenderer::PreparePools() -> std::span<const DXPoolDraw> {
   auto required = instanceCursor;
   for (const auto &draw : poolDraws)
     if (!draw.skinned)
-      required += draw.count * (sizeof(glm::mat4) + sizeof(EntityID)) + 2 * D3D12_RAW_UAV_SRV_BYTE_ALIGNMENT;
+      required += draw.count * sizeof(glm::mat4) + D3D12_RAW_UAV_SRV_BYTE_ALIGNMENT;
   EnsureInstanceCapacity(required);
   for (auto &draw : poolDraws) {
     if (draw.skinned)
@@ -3034,7 +2992,6 @@ auto DXRenderer::PreparePools() -> std::span<const DXPoolDraw> {
     if (!worlds)
       continue;
     draw.matrices = AllocateUpload(worlds->components.data(), worlds->components.size() * sizeof(glm::mat4));
-    draw.entities = AllocateEntities(draw.table->entities);
   }
   return poolDraws;
 }
@@ -3812,14 +3769,8 @@ auto DXRenderer::RenderScene(std::span<std::string> inputs, std::span<std::strin
   ++volumetricFrame;
   Transition(target, D3D12_RESOURCE_STATE_RENDER_TARGET);
   const auto dsv = context->GetDSVHeap().GetCPUHandle(target.depthDsvIndex);
-  const auto hasIdBuffer = target.idResource && target.idRtvIndex != DXDescriptorHeap::InvalidIndex;
-  D3D12_CPU_DESCRIPTOR_HANDLE rtvs[2]{context->GetRTVHeap().GetCPUHandle(target.rtvIndex)};
-  if (hasIdBuffer) {
-    rtvs[1] = context->GetRTVHeap().GetCPUHandle(target.idRtvIndex);
-    constexpr float ID_CLEAR[4]{1.f, 1.f, 1.f, 1.f};
-    commandList->ClearRenderTargetView(rtvs[1], ID_CLEAR, 0, nullptr);
-  }
-  commandList->OMSetRenderTargets(hasIdBuffer ? 2 : 1, rtvs, FALSE, &dsv);
+  const auto rtv = context->GetRTVHeap().GetCPUHandle(target.rtvIndex);
+  commandList->OMSetRenderTargets(1, &rtv, FALSE, &dsv);
   commandList->ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH, 1.f, 0, 0, nullptr);
   // Bound here, and again after the sky, which binds a root signature of its own between the opaque
   // pools and the see-through ones and so clears every argument set against this one.
@@ -3832,7 +3783,7 @@ auto DXRenderer::RenderScene(std::span<std::string> inputs, std::span<std::strin
     commandList->SetGraphicsRootDescriptorTable(4, spotShadowSrv);
     commandList->SetGraphicsRootDescriptorTable(7, environmentReady ? environmentTable : fallbackEnvironmentTable);
     commandList->SetGraphicsRootDescriptorTable(11, fallbackTexture->srvGPU);
-    commandList->SetGraphicsRootDescriptorTable(13, occlusion ? occlusion->srvGPU : fallbackTexture->srvGPU);
+    commandList->SetGraphicsRootDescriptorTable(12, occlusion ? occlusion->srvGPU : fallbackTexture->srvGPU);
     BindProbeVolume(frameConstantAddress);
   };
   BindSceneRoot();
@@ -3893,7 +3844,7 @@ auto DXRenderer::RenderScene(std::span<std::string> inputs, std::span<std::strin
       continue;
     ++drawnPools;
     if (Blended(draw.material) || Transmissive(draw.material)) {
-      deferred.push_back({draw.mesh, draw.material, draw.matrices, draw.matrices, draw.entities, draw.count, false, Blended(draw.material), Distance(draw)});
+      deferred.push_back({draw.mesh, draw.material, draw.matrices, draw.matrices, draw.count, false, Blended(draw.material), Distance(draw)});
       continue;
     }
     opaqueOrder.emplace_back(Distance(draw), &draw);
@@ -3903,13 +3854,12 @@ auto DXRenderer::RenderScene(std::span<std::string> inputs, std::span<std::strin
       commandList->SetPipelineState(skinnedPipeline->pipelineState.Get());
       for (const auto &draw : skinnedDraws) {
         if (Blended(draw.material) || Transmissive(draw.material)) {
-          deferred.push_back({draw.mesh, draw.material, draw.instance, draw.bones, draw.entity, 1u, true, Blended(draw.material), glm::distance(draw.position, camera->transform.position)});
+          deferred.push_back({draw.mesh, draw.material, draw.instance, draw.bones, 1u, true, Blended(draw.material), glm::distance(draw.position, camera->transform.position)});
           continue;
         }
         ApplyMaterial(draw.material);
         commandList->SetGraphicsRootShaderResourceView(5, draw.instance);
         commandList->SetGraphicsRootShaderResourceView(6, draw.bones);
-        commandList->SetGraphicsRootShaderResourceView(12, draw.entity);
         DrawMesh(draw.mesh, 1);
         ++drawnInstances;
       }
@@ -3936,7 +3886,6 @@ auto DXRenderer::RenderScene(std::span<std::string> inputs, std::span<std::strin
     ApplyMaterial(draw.material);
     commandList->SetGraphicsRootShaderResourceView(5, draw.matrices);
     commandList->SetGraphicsRootShaderResourceView(6, draw.matrices);
-    commandList->SetGraphicsRootShaderResourceView(12, draw.entities);
     DrawMesh(draw.mesh, draw.count);
     drawnInstances += static_cast<int>(draw.count);
   }
@@ -3964,7 +3913,6 @@ auto DXRenderer::RenderScene(std::span<std::string> inputs, std::span<std::strin
       ApplyMaterial(draw.material);
       commandList->SetGraphicsRootShaderResourceView(5, draw.instances);
       commandList->SetGraphicsRootShaderResourceView(6, draw.bones);
-      commandList->SetGraphicsRootShaderResourceView(12, draw.entities);
       DrawMesh(draw.mesh, draw.count);
       drawnInstances += static_cast<int>(draw.count);
     }
@@ -4310,8 +4258,6 @@ auto DXRenderer::Clear() -> void {
   rayScene.Clear();
   ReleaseAllTargets();
   pipelines.Clear();
-  pickResultBuffer.Reset();
-  pickReadbackBuffer.Reset();
   targetReadbackBuffer.Reset();
   targetReadbackSize = 0;
   timestampHeap.Reset();
@@ -4475,135 +4421,6 @@ auto DXRenderer::LoadScene(Scene &scene) -> void {
   windTime += std::clamp(app.DeltaTime(), .0f, .25f);
   EnsureSceneResources(scene);
   ResolvePools(scene);
-}
-auto DXRenderer::EnsurePickResources() -> bool {
-  if (pickResultBuffer && pickReadbackBuffer)
-    return true;
-  auto context = GetContext();
-  if (!context)
-    return false;
-  auto *device = context->GetDevice();
-  if (!device)
-    return false;
-  // Both are the smallest buffer the API will hand out, and neither depends on the target: a pick
-  // reads one texel, so there is nothing here to resize when the window is.
-  if (!pickResultBuffer) {
-    const auto defaultHeap = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_DEFAULT);
-    auto resultDesc = CD3DX12_RESOURCE_DESC::Buffer(sizeof(uint32_t), D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
-    if (DXFailed(device->CreateCommittedResource(&defaultHeap, D3D12_HEAP_FLAG_NONE, &resultDesc, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr, IID_PPV_ARGS(&pickResultBuffer)), "CreateCommittedResource for pick result"))
-      return false;
-  }
-  if (!pickReadbackBuffer) {
-    const auto readbackHeap = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_READBACK);
-    // A texel copy lands here as well as the shader's four bytes, and a texture copy's destination
-    // has to be padded to the API's row-pitch alignment however little of it is written.
-    auto bufferDesc = CD3DX12_RESOURCE_DESC::Buffer(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT);
-    if (DXFailed(device->CreateCommittedResource(&readbackHeap, D3D12_HEAP_FLAG_NONE, &bufferDesc, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&pickReadbackBuffer)), "CreateCommittedResource for pick readback"))
-      return false;
-  }
-  return true;
-}
-auto DXRenderer::PickEntity(const int x, const int y) -> EntityID {
-  auto context = GetContext();
-  if (!context)
-    return EntityID::Invalid;
-  // A pick is answered from wherever it is asked, and that is not always inside a frame: a game
-  // reads it from an input callback, and input is polled before the frame opens. Inside a frame the
-  // frame's list is borrowed; outside one, a list is opened here and closed before returning. What
-  // is read either way is the id buffer the last frame left behind, which is the picture the click
-  // was aimed at.
-  auto *commandList = context->GetCommandList();
-  const auto immediate = commandList == nullptr;
-  if (immediate)
-    commandList = context->BeginImmediate();
-  if (!commandList)
-    return EntityID::Invalid;
-  // One exit for every path below, so the list opened above is closed however the pick ends.
-  const auto Finish = [&](const EntityID result) {
-    if (immediate)
-      context->EndImmediate();
-    return result;
-  };
-  DXRenderTarget *pickTarget{};
-  for (auto &[name, target] : nameToTarget)
-    if (target.idResource && target.desc.pickingBuffer) {
-      pickTarget = &target;
-      break;
-    }
-  if (!pickTarget)
-    return Finish(EntityID::Invalid);
-  if (x < 0 || y < 0 || x >= pickTarget->desc.width || y >= pickTarget->desc.height)
-    return Finish(EntityID::Invalid);
-  if (!EnsurePickResources())
-    return Finish(EntityID::Invalid);
-  const auto samples = static_cast<uint32_t>(pickTarget->desc.samples > 0 ? pickTarget->desc.samples : 1);
-  // Multisampled ids are read by a shader rather than resolved. A resolve averages, and the average
-  // of two ids is a third belonging to no entity at all, which is what made a click anywhere along
-  // an object's silhouette select nothing. See `pick.hlsl`.
-  //
-  // A target with one sample has nothing to choose between and is copied straight out. That path
-  // also needs no pipeline, which is what makes it worth keeping rather than folding into a shader
-  // that would load sample zero of a texture with only one.
-  const auto multisampled = samples > 1;
-  if (multisampled) {
-    auto *device = context->GetDevice();
-    const auto *pipeline = device ? pipelines.GetPickPipeline(device) : nullptr;
-    if (!pipeline || !*pipeline || !pickTarget->idSrvGPU.ptr)
-      return Finish(EntityID::Invalid);
-    const auto idToShaderResource = CD3DX12_RESOURCE_BARRIER::Transition(pickTarget->idResource.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-    commandList->ResourceBarrier(1, &idToShaderResource);
-    DXPickConstants constants{};
-    constants.coord[0] = static_cast<uint32_t>(x);
-    constants.coord[1] = static_cast<uint32_t>(y);
-    constants.samples = samples;
-    commandList->SetComputeRootSignature(pipeline->rootSignature.Get());
-    commandList->SetPipelineState(pipeline->pipelineState.Get());
-    commandList->SetComputeRoot32BitConstants(0, sizeof(DXPickConstants) / sizeof(uint32_t), &constants, 0);
-    commandList->SetComputeRootDescriptorTable(1, pickTarget->idSrvGPU);
-    commandList->SetComputeRootUnorderedAccessView(2, pickResultBuffer->GetGPUVirtualAddress());
-    commandList->Dispatch(1, 1, 1);
-    const auto idBack = CD3DX12_RESOURCE_BARRIER::Transition(pickTarget->idResource.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
-    const auto resultToCopySource = CD3DX12_RESOURCE_BARRIER::Transition(pickResultBuffer.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
-    commandList->ResourceBarrier(1, &idBack);
-    commandList->ResourceBarrier(1, &resultToCopySource);
-    commandList->CopyBufferRegion(pickReadbackBuffer.Get(), 0, pickResultBuffer.Get(), 0, sizeof(uint32_t));
-    const auto resultBack = CD3DX12_RESOURCE_BARRIER::Transition(pickResultBuffer.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-    commandList->ResourceBarrier(1, &resultBack);
-  } else {
-    const auto idToCopySource = CD3DX12_RESOURCE_BARRIER::Transition(pickTarget->idResource.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
-    commandList->ResourceBarrier(1, &idToCopySource);
-    D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint{};
-    footprint.Offset = 0;
-    footprint.Footprint.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-    footprint.Footprint.Width = 1;
-    footprint.Footprint.Height = 1;
-    footprint.Footprint.Depth = 1;
-    footprint.Footprint.RowPitch = D3D12_TEXTURE_DATA_PITCH_ALIGNMENT;
-    const CD3DX12_TEXTURE_COPY_LOCATION destination(pickReadbackBuffer.Get(), footprint);
-    const CD3DX12_TEXTURE_COPY_LOCATION source(pickTarget->idResource.Get(), 0);
-    const CD3DX12_BOX box(x, y, x + 1, y + 1);
-    commandList->CopyTextureRegion(&destination, 0, 0, 0, &source, &box);
-    const auto idBack = CD3DX12_RESOURCE_BARRIER::Transition(pickTarget->idResource.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
-    commandList->ResourceBarrier(1, &idBack);
-  }
-  context->FlushCommandList();
-  void *mapped{};
-  const CD3DX12_RANGE readRange(0, sizeof(uint32_t));
-  if (DXFailed(pickReadbackBuffer->Map(0, &readRange, &mapped), "Map pick readback"))
-    return Finish(EntityID::Invalid);
-  // The shader writes the id already decoded; a texel copy arrives as the three bytes it was encoded
-  // into, and is decoded here the way `pick.hlsl` and the outline pass decode it.
-  const auto *bytes = static_cast<const uint8_t *>(mapped);
-  uint32_t value{};
-  if (multisampled)
-    memcpy(&value, bytes, sizeof(value));
-  else
-    value = static_cast<uint32_t>(bytes[0]) | (static_cast<uint32_t>(bytes[1]) << 8) | (static_cast<uint32_t>(bytes[2]) << 16);
-  const CD3DX12_RANGE writeRange(0, 0);
-  pickReadbackBuffer->Unmap(0, &writeRange);
-  if (value == ENTITY_ID_ENCODED_INVALID)
-    return Finish(EntityID::Invalid);
-  return Finish(static_cast<EntityID>(value));
 }
 auto DXRenderer::SetResolution(const int width, const int height) -> void {
   if (width <= 0 || height <= 0)

@@ -1,6 +1,7 @@
 #pragma once
 #include <array>
 #include <board.hpp>
+#include <camera.hpp>
 #include <glm/ext/vector_float2.hpp>
 #include <glm/ext/vector_float3.hpp>
 #include <id.hpp>
@@ -322,8 +323,9 @@ private:
   static constexpr const char *RESTART_BINDING = "Chess.Restart";
   /// @brief Centre of a square in world space, with `y` on the board's surface.
   static auto SquareCenter(const int) -> glm::vec3;
-  /// @brief Which square an entity stands on, or -1 when it is neither a piece nor a square.
-  auto SquareOfEntity(const kuki::EntityID) const -> int;
+  /// @brief The square a ray from the camera reaches first, through a piece standing on it or onto
+  /// its top, or -1 when it misses the board. `onPiece` says which.
+  auto SquareUnder(const kuki::Ray &, bool &onPiece) -> int;
   /// @brief Draws the board and the pieces the way the position and the selection say they are.
   auto Refresh() -> void;
   /// @brief Places every square, creating the slabs the first time through.

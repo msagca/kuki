@@ -19,6 +19,7 @@
 #include <material_handle.hpp>
 #include <mesh_asset.hpp>
 #include <mesh_builder.hpp>
+#include <optional>
 #include <particle_emitter.hpp>
 #include <props.hpp>
 #include <settings_menu.hpp>
@@ -772,20 +773,14 @@ auto MapSystem::Raycast(const glm::vec3 &origin, const glm::vec3 &direction) con
   return std::nullopt;
 }
 auto MapSystem::CursorRay() const -> std::pair<glm::vec3, glm::vec3> {
+  // Through the pointer, or through the middle of the picture where the cursor is the screen's
+  // centre rather than the mouse.
   const auto *camera = app.GetCamera();
-  const auto window = app.GetWindowSize();
-  if (!camera || window.x <= 0 || window.y <= 0)
+  const auto ray = pointerCursor ? app.GetPointerRay() : camera ? std::optional(CameraRay(*camera, glm::vec2(.0f)))
+                                                                : std::nullopt;
+  if (!ray)
     return {{}, {.0f, -1.f, .0f}};
-  const auto at = app.GetMousePosition();
-  const auto ndc = pointerCursor ? glm::vec2(at.x / static_cast<float>(window.x) * 2.f - 1.f, 1.f - at.y / static_cast<float>(window.y) * 2.f) : glm::vec2(.0f);
-  const auto inverse = glm::inverse(camera->transform.projection * camera->transform.view);
-  // Two depths that are inside the frustum under either clip convention, so the line through them
-  // is the cursor's whichever the backend projects with.
-  auto near = inverse * glm::vec4(ndc, .1f, 1.f);
-  auto far = inverse * glm::vec4(ndc, .9f, 1.f);
-  near /= near.w;
-  far /= far.w;
-  return {camera->transform.position, glm::normalize(glm::vec3(far - near))};
+  return {ray->origin, ray->direction};
 }
 auto MapSystem::NextMap() -> void {
   seed = seed * 6364136223846793005ull % 1000003ull + 1u;
