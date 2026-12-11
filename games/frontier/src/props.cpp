@@ -419,7 +419,6 @@ auto AddMaterial(Application &app, const std::string &name, const Paint &paint) 
   material->fallback.emissive = glm::vec4(paint.emissive, 1.f);
   material->fallback.roughness = paint.roughness;
   material->fallback.metalness = paint.metalness;
-  material->fallback.specular = glm::vec4(1.f);
   material->fallback.toon = paint.toon;
   material->fallback.sway = paint.sway;
   material->fallback.waves = paint.waves;

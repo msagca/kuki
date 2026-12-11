@@ -1611,8 +1611,8 @@ auto DXRenderer::DrawParticles(std::span<std::string> inputs, std::span<std::str
   const auto sunDirection = SunDirection(*scene);
   // With its pulse, as the scene pass lights the surface they come from, or a flash of lightning
   // would light the surface and not what breaks off it.
-  const auto sunRadiance = sun ? sun->diffuse * sun->pulse * sun->intensity * glm::one_over_pi<float>() : glm::vec3(.0f);
-  const auto ambient = sun ? sun->ambient : glm::vec3(1.f);
+  const auto sunRadiance = sun ? sun->color * sun->pulse * sun->intensity * glm::one_over_pi<float>() : glm::vec3(.0f);
+  const auto ambient = sun ? indirect.ambient : glm::vec3(1.f);
   auto computeBound = false;
   scene->Entities().ForEach<ParticleEmitter, WorldMatrix>([&](const EntityID id, const ParticleEmitter *emitter, const WorldMatrix *transform) {
     const auto capacity = std::clamp(emitter->capacity, 1u, PARTICLE_MAX_CAPACITY);
@@ -2828,8 +2828,7 @@ auto DXRenderer::BuildFrameConstants(Scene &scene, const Camera &camera, const b
   scene.Entities().ForEach<Light, WorldMatrix>([&](const EntityID, const Light *light, const WorldMatrix *world) {
     const auto position = WorldPosition(world->matrix);
     const auto forward = WorldForward(world->matrix);
-    const auto diffuse = light->diffuse * Pulse(*light);
-    const auto specular = light->specular * Pulse(*light);
+    const auto color = light->color * Pulse(*light);
     switch (light->type) {
     case LightType::Directional:
       directional = light;
@@ -2839,8 +2838,7 @@ auto DXRenderer::BuildFrameConstants(Scene &scene, const Camera &camera, const b
       if (pointCount < MAX_POINT_LIGHTS) {
         auto &target = constants.pointLights[pointCount++];
         memcpy(target.position, glm::value_ptr(position), sizeof(float) * 3);
-        memcpy(target.diffuse, glm::value_ptr(diffuse), sizeof(float) * 3);
-        memcpy(target.specular, glm::value_ptr(specular), sizeof(float) * 3);
+        memcpy(target.color, glm::value_ptr(color), sizeof(float) * 3);
         target.attenuation[0] = light->constant;
         target.attenuation[1] = light->linear;
         target.attenuation[2] = light->quadratic;
@@ -2852,8 +2850,7 @@ auto DXRenderer::BuildFrameConstants(Scene &scene, const Camera &camera, const b
         auto &target = constants.spotLights[spotCount++];
         memcpy(target.position, glm::value_ptr(position), sizeof(float) * 3);
         memcpy(target.direction, glm::value_ptr(forward), sizeof(float) * 3);
-        memcpy(target.diffuse, glm::value_ptr(diffuse), sizeof(float) * 3);
-        memcpy(target.specular, glm::value_ptr(specular), sizeof(float) * 3);
+        memcpy(target.color, glm::value_ptr(color), sizeof(float) * 3);
         target.attenuation[0] = light->constant;
         target.attenuation[1] = light->linear;
         target.attenuation[2] = light->quadratic;
@@ -2868,11 +2865,8 @@ auto DXRenderer::BuildFrameConstants(Scene &scene, const Camera &camera, const b
   });
   if (directional) {
     memcpy(constants.directionalDirection, glm::value_ptr(directionalForward), sizeof(float) * 3);
-    memcpy(constants.directionalAmbient, glm::value_ptr(directional->ambient), sizeof(float) * 3);
-    const auto diffuse = directional->diffuse * Pulse(*directional);
-    const auto specular = directional->specular * Pulse(*directional);
-    memcpy(constants.directionalDiffuse, glm::value_ptr(diffuse), sizeof(float) * 3);
-    memcpy(constants.directionalSpecular, glm::value_ptr(specular), sizeof(float) * 3);
+    const auto color = directional->color * Pulse(*directional);
+    memcpy(constants.directionalColor, glm::value_ptr(color), sizeof(float) * 3);
     constants.directionalIntensity[0] = directional->intensity;
     // Sent as the tangent of the half angle, which is the only form the shader uses it in: how far
     // a penumbra's edge moves sideways for each unit its shadow falls. Held short of a hemisphere,
@@ -2898,7 +2892,7 @@ auto DXRenderer::BuildFrameConstants(Scene &scene, const Camera &camera, const b
   // is not to be shown. The ground's bounce is not the trace's, so `Low` leaves it alone.
   constants.indirectScale[0] = GetLightingQuality() == LightingQuality::Low && probeVolume.IsReady() ? .0f : indirect.bounceIntensity;
   constants.indirectScale[1] = indirect.skyIntensity;
-  constants.indirectScale[2] = indirect.ambientFallback;
+  memcpy(constants.ambient, glm::value_ptr(indirect.ambient), sizeof(float) * 3);
   constants.probeTuning[0] = indirect.probeSurfaceBias;
   constants.probeTuning[1] = indirect.probeWeightFloor;
   constants.probeTuning[2] = indirect.probeVisibilitySharpness;
@@ -3387,7 +3381,6 @@ auto DXRenderer::RenderScene(std::span<std::string> inputs, std::span<std::strin
     DXSceneConstants constants{};
     const auto fallback = material ? material->fallback : MaterialFallback{};
     memcpy(constants.albedo, glm::value_ptr(fallback.albedo), sizeof(constants.albedo));
-    memcpy(constants.specular, glm::value_ptr(fallback.specular), sizeof(constants.specular));
     memcpy(constants.emissive, glm::value_ptr(fallback.emissive), sizeof(constants.emissive));
     constants.surface[0] = fallback.metalness;
     constants.surface[1] = fallback.occlusion;

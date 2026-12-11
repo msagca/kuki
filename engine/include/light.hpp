@@ -11,9 +11,9 @@ namespace kuki {
 /// `LookRotation`, or the builder's `Facing`.
 struct Light {
   LightType type{LightType::Directional};
-  glm::vec3 ambient{.2f};
-  glm::vec3 diffuse{.5f};
-  glm::vec3 specular{1.f};
+  /// @brief The light's colour, for what it lights and for the highlights it makes alike. The
+  /// scene's ambient, which no light sends, is `IndirectLighting::ambient`.
+  glm::vec3 color{1.f};
   float intensity{1.f};
   float constant{1.f};
   float linear{.09f};
@@ -45,18 +45,17 @@ struct Light {
   /// Nought is a point, with the fixed-width shadow. Read only by a spot light; a point light casts
   /// no shadow at all.
   float sourceRadius{.05f};
-  /// @brief A quick swing in the light, as a factor on its `diffuse` and `specular`, that the
-  /// picture shows and a probe field does not follow: a flame's flicker, a beacon's blink, a bolt
-  /// of lightning.
+  /// @brief A quick swing in the light, as a factor on its `color`, that the picture shows and a
+  /// probe field does not follow: a flame's flicker, a beacon's blink, a bolt of lightning.
   ///
   /// Matters only where a graph traces a probe field (`RenderPass::ProbeTrace`), which the default
-  /// graph does not; without one, a swing here and one in the colour look the same. A field gathers the light at `intensity`, `diffuse` and `specular` alone. Any change to those
+  /// graph does not; without one, a swing here and one in the colour look the same. A field gathers the light at `intensity` and `color` alone. Any change to those
   /// winds back every probe in the volume, since a light reaches all of them, and a probe wound back
   /// is traced again until it settles. The duel's lamps changed them every frame and its lightning
   /// every few seconds, so its field never settled: 150 wind-backs in 1,080 traced frames on the
   /// select screen, and the trace's full cost on a stage that stood still. A swing this fast is gone
   /// before the field could follow it anyway, so the field keeps the light it swings around, and that
-  /// is what a game should leave in the three: the light's mean (a beacon lit a fifth of the time
+  /// is what a game should leave in the two: the light's mean (a beacon lit a fifth of the time
   /// bounces a fifth of its light), with the swing about it here. One, the default, is no swing.
   /// The direct light, the fog and the particles shaded by the sun all take it.
   glm::vec3 pulse{1.f};

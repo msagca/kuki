@@ -30,7 +30,7 @@ namespace kuki {
 ///   is the same treatment a light moving gets, and it happens on its own: the trace hash covers
 ///   this group.
 ///
-/// `bounceIntensity`, `groundAlbedo`, `skyIntensity` and `ambientFallback` are read by every
+/// `bounceIntensity`, `groundAlbedo`, `skyIntensity` and `ambient` are read by every
 /// scene. Everything from `probeSurfaceBias` down describes a probe field, which the
 /// graph `RenderingSystem` builds does not trace (it has no `RenderPass::ProbeTrace`), and is read
 /// only where a graph does. The settings menu hides what nothing reads rather than listing the row
@@ -64,13 +64,14 @@ struct IndirectLighting {
   /// want more of one and less of the other. Having both is also how the balance between them is
   /// found, which no single overall indirect scale would let you do.
   float skyIntensity{1.f};
-  /// @brief The flat ambient a scene falls back on with no `Sky`, no sun's ambient and no volume.
+  /// @brief The flat ambient light, as radiance, of a scene with no `Sky` to light it, and of the
+  /// frames before its sky is first worked out.
   ///
-  /// Replaces the bare `0.03` that both scene shaders had written into them. It shades nothing in
-  /// a scene that has any of the three, so it is last in the group and mostly of interest while
-  /// setting one of them up. One of the two values every backend reads, being the one case that
-  /// needs no probe field and no sky to arrive by.
-  float ambientFallback{.03f};
+  /// The one answer to what lights a surface no light reaches when there is no sky, whether or not
+  /// there is a sun: no light carries an ambient of its own. Also what the particles a sun shades
+  /// are lifted by on their shaded side. A scene with a sky is lit by the sky instead, so this
+  /// shades nothing there once the sky is ready.
+  glm::vec3 ambient{.2f};
   /// @brief A step off the surface before the field is sampled, as a fraction of the leaf spacing.
   ///
   /// `PROBE_SURFACE_BIAS`. Read both by the shading pass and by the trace's own sampling of the

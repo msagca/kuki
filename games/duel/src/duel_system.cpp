@@ -238,8 +238,7 @@ auto DuelSystem::EnterSelect() -> void {
                 .Entity<LightObject>()
                 .With<Light>([](Light &light) {
                   light.type = LightType::Spot;
-                  light.diffuse = {1.f, .92f, .82f};
-                  light.specular = light.diffuse;
+                  light.color = {1.f, .92f, .82f};
                   light.intensity = 22.f;
                   light.constant = 1.f;
                   light.linear = .25f;

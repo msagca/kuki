@@ -41,15 +41,13 @@ static const float EPSILON = 1.0e-6;
 static const float VOLUMETRIC_SHADOW_BIAS = 0.0008;
 struct PointLight {
   float4 position;
-  float4 diffuse;
-  float4 specular;
+  float4 color;
   float4 attenuation;
 };
 struct SpotLight {
   float4 position;
   float4 direction;
-  float4 diffuse;
-  float4 specular;
+  float4 color;
   float4 attenuation;
   float4 cutoff;
 };
@@ -98,9 +96,8 @@ cbuffer FrameConstants : register(b1) {
   float4x4 u_spotLightViewProjection[MAX_SPOT_LIGHTS];
   float4 u_viewPosition;
   float4 u_directionalDirection;
-  float4 u_directionalAmbient;
-  float4 u_directionalDiffuse;
-  float4 u_directionalSpecular;
+  float4 u_sceneAmbient;
+  float4 u_directionalColor;
   float4 u_directionalIntensity;
   PointLight u_pointLights[MAX_POINT_LIGHTS];
   SpotLight u_spotLights[MAX_SPOT_LIGHTS];
@@ -351,7 +348,7 @@ float4 PSScatter(PSInput input) : SV_TARGET {
     float3 gathered = u_ambient;
     if (u_counts.z != 0) {
       float visibility = DirectionalVisibility(position);
-      gathered += visibility * u_directionalDiffuse.rgb * u_directionalIntensity.x * sunAttenuation * phase * u_lightScale;
+      gathered += visibility * u_directionalColor.rgb * u_directionalIntensity.x * sunAttenuation * phase * u_lightScale;
     }
     [unroll] for (uint p = 0; p < MAX_POINT_LIGHTS; ++p) {
       if ((pointMask & (1u << p)) == 0)
@@ -367,7 +364,7 @@ float4 PSScatter(PSInput input) : SV_TARGET {
       // glow whether or not anything stands in front of it, which is wrong and is a good deal
       // less wrong than leaving the lamp out of the air entirely.
       float pointPhase = HenyeyGreenstein(dot(direction, offsetToLight / max(distanceToLight, EPSILON)), u_anisotropy);
-      gathered += u_pointLights[p].diffuse.rgb * attenuation * pointPhase * u_lightScale;
+      gathered += u_pointLights[p].color.rgb * attenuation * pointPhase * u_lightScale;
     }
     [unroll] for (uint s = 0; s < MAX_SPOT_LIGHTS; ++s) {
       if ((spotMask & (1u << s)) == 0)
@@ -385,7 +382,7 @@ float4 PSScatter(PSInput input) : SV_TARGET {
         continue;
       float attenuation = u_spotLights[s].attenuation.w * cone * LampWindow(distanceSquared, spotReach[s]) / (a.x + a.y * distanceToLight + a.z * distanceSquared);
       float spotPhase = HenyeyGreenstein(dot(direction, L), u_anisotropy);
-      gathered += SpotVisibility(s, position) * u_spotLights[s].diffuse.rgb * attenuation * spotPhase * u_lightScale;
+      gathered += SpotVisibility(s, position) * u_spotLights[s].color.rgb * attenuation * spotPhase * u_lightScale;
     }
     // Integrated across the step rather than sampled at its middle, so that a thick medium does
     // not change brightness with the step count. The albedo is what separates this from the cloud

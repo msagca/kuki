@@ -285,7 +285,6 @@ auto AssetManager::Load<MaterialAsset>(const AssetID id, const std::filesystem::
       target[static_cast<glm::length_t>(i)] = value[i].get<float>();
   };
   ReadColor("albedo", material->fallback.albedo);
-  ReadColor("specular", material->fallback.specular);
   ReadColor("emissive", material->fallback.emissive);
   const auto alphaMode = description.value("alphaMode", std::string{});
   if (alphaMode == "mask")

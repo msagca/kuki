@@ -6,6 +6,7 @@
 #include <frontier_world.hpp>
 #include <glm/geometric.hpp>
 #include <glm/trigonometric.hpp>
+#include <indirect_lighting.hpp>
 #include <light.hpp>
 #include <light_type.hpp>
 #include <material_asset.hpp>
@@ -105,10 +106,10 @@ auto AmbienceSystem::Sun() -> void {
   // Warm and weak near the horizon, white overhead.
   const auto height = std::sin(elevation);
   const auto colour = Mix({1.f, .5f, .28f}, {1.f, .95f, .88f}, height * 2.2f);
-  sun->diffuse = colour;
-  sun->specular = colour;
+  sun->color = colour;
   sun->intensity = 1.2f + 2.4f * std::clamp(height * 2.f, .0f, 1.f);
-  sun->ambient = Mix({.12f, .08f, .12f}, {.16f, .17f, .2f}, height * 2.f);
+  if (auto *lighting = app.GetSceneSingleton<IndirectLighting>())
+    lighting->ambient = Mix({.12f, .08f, .12f}, {.16f, .17f, .2f}, height * 2.f);
   if (auto *sky = app.GetSceneSingleton<Sky>())
     sky->atmosphere.sunIntensity = 6.f + 8.f * std::clamp(height * 2.f, .0f, 1.f);
 }

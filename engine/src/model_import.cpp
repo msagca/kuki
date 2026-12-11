@@ -70,8 +70,6 @@ auto LoadMaterial(std::unordered_map<std::string, unsigned int> &visited, const 
     material.fallback.alphaMode = AlphaMode::Blend;
   if (aiMaterial.Get(AI_MATKEY_GLTF_ALPHACUTOFF, value) == AI_SUCCESS)
     material.fallback.alphaCutoff = value;
-  if (aiMaterial.Get(AI_MATKEY_COLOR_SPECULAR, color) == AI_SUCCESS)
-    material.fallback.specular = {color.r, color.g, color.b, color.a};
   if (aiMaterial.Get(AI_MATKEY_COLOR_EMISSIVE, color) == AI_SUCCESS)
     material.fallback.emissive = {color.r, color.g, color.b, color.a};
   if (aiMaterial.Get(AI_MATKEY_METALLIC_FACTOR, value) == AI_SUCCESS || aiMaterial.Get(AI_MATKEY_REFLECTIVITY, value) == AI_SUCCESS)

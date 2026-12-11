@@ -50,7 +50,7 @@ auto SetupFrontier(Application &app) -> void {
     // casts it: the soft light of a miniature rather than the hard one of a cel.
     .With<Light>([](Light &light) {
       light.type = LightType::Directional;
-      light.diffuse = {1.f, .91f, .8f};
+      light.color = {1.f, .91f, .8f};
       light.intensity = 3.f;
       light.angularDiameter = 4.f;
     })
@@ -64,7 +64,7 @@ auto SetupFrontier(Application &app) -> void {
     // it the map went cold, the grass grey-green and the rocks blue, under a sky this bright.
     .With<IndirectLighting>([](IndirectLighting &lighting) {
       lighting.skyIntensity = .5f;
-      lighting.ambientFallback = .2f;
+      lighting.ambient = glm::vec3(.2f);
       // The bounce off the grass most of the island is (`ground/grass` in props.cpp), so the eaves
       // and the birds' bellies are lifted green rather than grey.
       lighting.groundAlbedo = {.34f, .58f, .2f};

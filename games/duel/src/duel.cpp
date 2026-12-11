@@ -88,8 +88,7 @@ auto SetupDuel(Application &app) -> void {
     .Facing({-.4f, -1.f, -.55f})
     .With<Light>([](Light &light) {
       light.type = LightType::Directional;
-      light.diffuse = {1.f, .96f, .9f};
-      light.specular = {1.f, 1.f, 1.f};
+      light.color = {1.f, .96f, .9f};
       light.intensity = 3.f;
       // Wider than the sun, so the shadows of the limbs soften as they leave the feet.
       light.angularDiameter = 2.f;
@@ -97,7 +96,7 @@ auto SetupDuel(Application &app) -> void {
     .Entity<Lighting>()
     .With<Sky>([](Sky &sky) { sky.kind = SkyKind::Atmosphere; })
     .With<IndirectLighting>([](IndirectLighting &lighting) {
-      lighting.ambientFallback = .18f;
+      lighting.ambient = glm::vec3(.18f);
     })
     .Entity<Look>()
     .With<Stylization>([](Stylization &) {})

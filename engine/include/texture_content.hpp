@@ -12,7 +12,6 @@ enum class TextureContent : uint8_t {
   Metalness,
   Occlusion,
   Roughness,
-  Specular,
   Emissive,
   Skybox
 };

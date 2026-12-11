@@ -89,8 +89,7 @@ auto SetupChess(Application &app) -> void {
     .Facing({-.35f, -1.f, -.45f})
     .With<Light>([](Light &light) {
       light.type = LightType::Directional;
-      light.diffuse = {1.f, .97f, .92f};
-      light.specular = {1.f, 1.f, 1.f};
+      light.color = {1.f, .97f, .92f};
       light.intensity = 3.f;
     })
     .Entity<Settings>()
@@ -163,9 +162,9 @@ auto SetupChess(Application &app) -> void {
       fog.kilometresPerUnit = .01f;
     })
     .With<IndirectLighting>([](IndirectLighting &lighting) {
-      // Shades nothing while the sky above lights the board, and is kept for the case where it is
-      // removed: the flat fallback of 0.03 leaves this board's shadows black without a sky.
-      lighting.ambientFallback = .18f;
+      // Shades nothing once the sky above lights the board, and is kept for the frames before it
+      // does and the case where it is removed, which would leave the board's shadows black.
+      lighting.ambient = glm::vec3(.18f);
     });
 }
 } // namespace chess
