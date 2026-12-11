@@ -213,7 +213,8 @@ set(
 #   kuki_add_game(<target>
 #     SOURCES <file>...         the game's sources
 #     [INCLUDE <dir>...]        its own headers, private to it; `include/` beside the call if absent
-#     [ASSETS <dir>...]         directories staged beside the executable under their own names
+#     [ASSETS <dir>...]         directories of ready-made files (an imported model) staged
+#                               beside the executable under their own names
 #     [ICON <file.ico>]         the executable's and its window's icon, beside the call if
 #                               relative; Kuki's if absent
 #     [FONTS])                  stages `KUKI_FONTS` in `fonts/`

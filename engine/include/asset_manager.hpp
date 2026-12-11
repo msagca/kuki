@@ -180,13 +180,6 @@ auto AssetManager::Load(const AssetID, const std::filesystem::path &) -> std::un
 }
 template <>
 auto KUKI_ENGINE_API AssetManager::Load<ModelAsset>(const AssetID id, const std::filesystem::path &path) -> std::unique_ptr<Asset>;
-/// @brief Reads a material from a small JSON description of its untextured surface values.
-///
-/// Materials otherwise only ever arrive inside a model file, which leaves no way to author one for
-/// a scene that is built from primitives. Every field is optional and falls back to the value
-/// `MaterialFallback` already declares, so a description only states what it changes.
-template <>
-auto KUKI_ENGINE_API AssetManager::Load<MaterialAsset>(const AssetID id, const std::filesystem::path &path) -> std::unique_ptr<Asset>;
 template <IsAsset T>
 auto AssetManager::Register(const std::filesystem::path &path, const std::string &name, const AssetID forcedId) -> AssetID {
   if (path.empty())

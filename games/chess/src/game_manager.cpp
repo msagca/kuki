@@ -127,9 +127,6 @@ auto Blocks(const glm::vec3 &eye, const glm::vec3 &target, const glm::vec3 &cent
 /// @brief The red the squares take when something can be captured there, which a clock that is
 /// running out is printed in too.
 ///
-/// The `.mat` files carry the board's numbers as albedo. They are data and cannot include a header,
-/// so a colour changed here has to be changed there too.
-///
 /// Worth knowing when reading the values: a material's albedo is lit and tone mapped before anyone
 /// sees it, while overlay colours are written straight onto the finished picture. The same number
 /// therefore arrives lighter on the board than it does in the settings' swatches, which is what
@@ -139,10 +136,12 @@ constexpr glm::vec3 HIGHLIGHT_RED{.66f, .16f, .14f};
 ///
 /// Mixed rather than flat, because a flat green over both shades would say where the piece may go
 /// and take the board's pattern away while it said it, which is most of what tells one square from
-/// the next. These are the numbers the blue theme's `.mat` files were drawn with before themes
-/// existed, worked back out of them -- so the blue board looks exactly as it did.
+/// the next. The blue theme's highlighted squares are these, mixed in by `HIGHLIGHT_MIX`.
 constexpr glm::vec3 MOVE_GREEN{.24f, .58f, .28f};
 constexpr auto HIGHLIGHT_MIX = .7f;
+/// @brief The pieces' albedo, white's and black's: their materials', and the dissolving grains'.
+constexpr glm::vec3 PIECE_WHITE{.92f, .9f, .86f};
+constexpr glm::vec3 PIECE_BLACK{.11f, .11f, .13f};
 /// @brief A look for the board: its two shades of square and its frame.
 ///
 /// The settings menu shows each as its name beside a pair of its squares, light then dark.
@@ -157,7 +156,7 @@ struct BoardTheme {
 /// @brief The themes on offer, first being the default.
 ///
 /// Blue is the board the game shipped with. Walnut is a club board: maple and walnut, with a frame
-/// in the darker wood and a satin finish -- flat colour, since a `.mat` cannot carry the grain.
+/// in the darker wood and a satin finish -- flat colour, the grain left out.
 /// Slate is a stone board, cool and polished, and Violet is there for a look none of the others
 /// gives. Green, the commonest tournament colour, is missing on purpose: a move is shown by mixing
 /// toward green, and on a green board that says nothing.
@@ -369,7 +368,7 @@ auto GameManager::Begin(Application &application) -> void {
     return;
   LoadSettings(application);
   clocks = {StartSeconds(), StartSeconds()};
-  CreateThemeMaterials();
+  CreateMaterials();
   CreateFrame();
   CreateLabels();
   CreateClock();
@@ -784,22 +783,34 @@ auto GameManager::CreateFrame() -> void {
   // it is placed at the origin and the squares drop into it as they are.
   frame = ChessWorld::Game(*app).Entity<MeshObject>().Mesh("board").Material(FrameMaterial(THEMES[themeOption])).At({.0f, .0f, .0f}).Id();
 }
-auto GameManager::CreateThemeMaterials() -> void {
+auto GameManager::CreateMaterials() -> void {
   auto *app = GetApp();
   if (!app)
     return;
-  const auto Add = [&](const std::string &name, const glm::vec3 &albedo, const glm::vec3 &emissive, const float roughness) {
+  const auto Add = [&](const std::string &name, const glm::vec3 &albedo, const glm::vec3 &emissive, const float roughness, const float alpha = 1.f) {
     // Registered once per run. A second `Start` -- a cloned scene -- finds them already there.
     if (app->GetAsset(name))
       return;
     auto material = std::make_unique<MaterialAsset>(MakeBuiltInAssetID("chess/" + name));
     material->type = MaterialType::Lit;
-    material->fallback.albedo = {albedo, 1.f};
+    material->fallback.albedo = {albedo, alpha};
     material->fallback.emissive = {emissive, 1.f};
     material->fallback.metalness = .0f;
     material->fallback.roughness = roughness;
+    if (alpha < 1.f)
+      material->fallback.alphaMode = AlphaMode::Blend;
     app->AddAsset(std::move(material), name);
   };
+  // The pieces, and what a king turns in check, checkmate and a draw: lit from within a little, so
+  // the warning reads on the shaded side of the piece too. A ghost is a piece being dragged away
+  // from its square, left there at a third.
+  Add("piece_white", PIECE_WHITE, glm::vec3(.0f), .45f);
+  Add("piece_black", PIECE_BLACK, glm::vec3(.0f), .35f);
+  Add("piece_white_ghost", PIECE_WHITE, glm::vec3(.0f), .45f, .3f);
+  Add("piece_black_ghost", PIECE_BLACK, glm::vec3(.0f), .35f, .3f);
+  Add("piece_check", {.95f, .52f, .16f}, {.22f, .08f, .0f}, .4f);
+  Add("piece_checkmate", {.86f, .2f, .16f}, {.18f, .01f, .01f}, .4f);
+  Add("piece_draw", {.88f, .8f, .14f}, {.18f, .15f, .0f}, .4f);
   // The cursor's frame, warm and lit from within so it reads on either shade of every board and on
   // the green and red of a move.
   Add("cursor", {.95f, .82f, .45f}, {.35f, .26f, .08f}, .5f);
@@ -1263,9 +1274,7 @@ auto GameManager::Dissolve(const int square, const Piece &piece) -> void {
   // where its surface was.
   const auto center = SquareCenter(square);
   ChessWorld::Game(*app).Entity<ParticleObject>(dissolveGrains).At({center.x, .0f, center.z}).RotateEuler({.0f, white ? .0f : 180.f, .0f}).Scale(1.f);
-  // The albedo of `piece_white.mat` and `piece_black.mat`, which are data and cannot be read from
-  // here; a colour changed there has to be changed here too.
-  const auto color = white ? glm::vec3(.92f, .9f, .86f) : glm::vec3(.11f, .11f, .13f);
+  const auto color = white ? PIECE_WHITE : PIECE_BLACK;
   emitter->mesh = mesh->id;
   emitter->startColor = color;
   emitter->endColor = color;

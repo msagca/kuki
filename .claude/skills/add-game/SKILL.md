@@ -20,7 +20,7 @@ building. The steps below are the same there, with `game/` in place of `games/<n
    makes the library and the launcher, takes `include/` as the game's headers, and stages the
    engine's DLLs and the font beside the executable.
    `FONTS` if anything is written on screen, the settings menu included; `ASSETS <dir>` for a
-   directory loaded at run time (chess's `material`). Anything else about the game's code goes on
+   directory of ready-made files loaded at run time, such as an imported model. Anything else about the game's code goes on
    `${KUKI_GAME_CODE}`, not on the executable. It is found without registration
    (`games/CMakeLists.txt` globs for it). Link nothing but the engine.
 2. `games/<name>/include/<name>_world.hpp` -- the game's archetypes and `using <Name>World = kuki::World<...>`,
