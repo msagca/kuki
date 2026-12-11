@@ -50,3 +50,21 @@ TEST(Camera, SeesFromItsEntitysPlace) {
   EXPECT_TRUE(IntersectsFrustum(*camera, Box({.0f, 2.f, .0f}))) << "in front of it";
   EXPECT_FALSE(IntersectsFrustum(*camera, Box({.0f, 2.f, 10.f}))) << "behind it";
 }
+TEST(Camera, OrthographicSeesTheSameSizeAtAnyDistance) {
+  Camera camera;
+  camera.type = CameraType::Orthographic;
+  camera.orthoSize = 2.f;
+  camera.aspectRatio = 2.f;
+  camera.farPlane = 100.f;
+  // At the origin looking down -Z: the picture is four units high and eight wide however far away.
+  camera.transform = ComputeCameraTransform(camera, glm::mat4(1.f));
+  for (const auto depth : {-1.f, -50.f}) {
+    EXPECT_TRUE(IntersectsFrustum(camera, Box({3.f, 1.f, depth}))) << "inside at " << depth;
+    EXPECT_FALSE(IntersectsFrustum(camera, Box({.0f, 3.f, depth}))) << "above at " << depth;
+  }
+  // A ray at the picture's corner starts at the corner of the camera's plane, not at the camera, and
+  // runs straight ahead, as every one of its rays does.
+  const auto ray = CameraRay(camera, {1.f, 1.f});
+  ExpectNear(ray.origin, {4.f, 2.f, .0f}, "the corner's origin");
+  ExpectNear(ray.direction, {.0f, .0f, -1.f}, "the corner's direction");
+}

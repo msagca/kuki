@@ -1966,8 +1966,16 @@ auto DXRenderer::ApplyInk(std::span<std::string> inputs, std::span<std::string> 
     return;
   }
   DXStylizeConstants constants{};
-  constants.projectionZ = camera->transform.projection[2][2];
-  constants.projectionW = camera->transform.projection[3][2];
+  const auto inverse = glm::inverse(camera->transform.projection);
+  constants.depthTerms[0] = inverse[2][2];
+  constants.depthTerms[1] = inverse[3][2];
+  constants.depthTerms[2] = inverse[2][3];
+  constants.depthTerms[3] = inverse[3][3];
+  // The default perspective camera's half-angle: an orthographic camera is measured as one would be
+  // that saw the same height from this far away.
+  const auto DEFAULT_HALF_FOV = glm::radians(Camera{}.fov * .5f);
+  if (camera->type == CameraType::Orthographic)
+    constants.orthoDistance = std::max(camera->orthoSize, 1.0e-3f) / std::tan(DEFAULT_HALF_FOV);
   constants.inkThickness = style->inkThickness;
   constants.inkDepthThreshold = std::max(style->inkDepthThreshold, 1.0e-3f);
   constants.inkCreaseThreshold = std::max(style->inkCreaseThreshold, .0f);
@@ -2468,7 +2476,7 @@ auto DXRenderer::PrepareSkinned(Scene &scene) -> std::span<const DXSkinnedDraw> 
           if (auto boneTransform = scene.Entities().GetComponent<WorldMatrix>(boneEntityId); boneTransform)
             bonePalette[i] = boneTransform->matrix * bone.offsetMatrix;
         }
-      DXSkinnedDraw draw{.mesh = pool.mesh, .material = pool.material, .position = glm::vec3(world[3])};
+      DXSkinnedDraw draw{.entity = id, .mesh = pool.mesh, .material = pool.material, .position = glm::vec3(world[3])};
       draw.instance = AllocateInstances(std::span(&world, 1));
       draw.bones = bonePalette.empty() ? draw.instance : AllocateUpload(bonePalette.data(), bonePalette.size() * sizeof(glm::mat4));
       if (draw.instance && draw.bones)
@@ -3594,6 +3602,181 @@ auto DXRenderer::CreateDepthPrepass(std::span<std::string>, std::span<std::strin
   // Drawn from the camera, so a pool it cannot see has nothing to give the depth it keeps.
   DrawPoolDepth(true);
   DrawSkinnedDepth(*scene, nullptr);
+  DrawPick(*scene, target);
+}
+auto DXRenderer::RequestPick(const float x, const float y, const uint32_t request) -> void {
+  pickRequested = true;
+  pickX = x;
+  pickY = y;
+  pickRequest = request;
+}
+auto DXRenderer::GetPick() const -> Pick {
+  return pick;
+}
+auto DXRenderer::EnsurePickTargets() -> bool {
+  if (pickColor && pickDepth && pickReadback)
+    return true;
+  auto *context = GetContext();
+  auto *device = context ? context->GetDevice() : nullptr;
+  if (!device)
+    return false;
+  const CD3DX12_HEAP_PROPERTIES defaultHeap(D3D12_HEAP_TYPE_DEFAULT);
+  const auto colorDesc = CD3DX12_RESOURCE_DESC::Tex2D(DXGI_FORMAT_R32G32_UINT, 1, 1, 1, 1, 1, 0, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
+  D3D12_CLEAR_VALUE colorClear{.Format = DXGI_FORMAT_R32G32_UINT, .Color = {}};
+  const auto depthDesc = CD3DX12_RESOURCE_DESC::Tex2D(DXGI_FORMAT_D32_FLOAT, 1, 1, 1, 1, 1, 0, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL);
+  D3D12_CLEAR_VALUE depthClear{.Format = DXGI_FORMAT_D32_FLOAT, .DepthStencil = {1.f, 0}};
+  // A texel's copy lands at a placement aligned to 512 bytes, with its row padded to 256.
+  const CD3DX12_HEAP_PROPERTIES readbackHeap(D3D12_HEAP_TYPE_READBACK);
+  const auto readbackDesc = CD3DX12_RESOURCE_DESC::Buffer(D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT * DX_FRAME_COUNT);
+  if (DXFailed(device->CreateCommittedResource(&defaultHeap, D3D12_HEAP_FLAG_NONE, &colorDesc, D3D12_RESOURCE_STATE_RENDER_TARGET, &colorClear, IID_PPV_ARGS(&pickColor)), "CreateCommittedResource for the pick's texel") ||
+      DXFailed(device->CreateCommittedResource(&defaultHeap, D3D12_HEAP_FLAG_NONE, &depthDesc, D3D12_RESOURCE_STATE_DEPTH_WRITE, &depthClear, IID_PPV_ARGS(&pickDepth)), "CreateCommittedResource for the pick's depth") ||
+      DXFailed(device->CreateCommittedResource(&readbackHeap, D3D12_HEAP_FLAG_NONE, &readbackDesc, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&pickReadback)), "CreateCommittedResource for the pick's readback")) {
+    ReleasePick();
+    return false;
+  }
+  pickColor->SetName(L"Pick");
+  pickDepth->SetName(L"Pick depth");
+  pickReadback->SetName(L"Pick readback");
+  pickRTV = context->GetRTVHeap().Allocate();
+  pickDSV = context->GetDSVHeap().Allocate();
+  if (pickRTV == DXDescriptorHeap::InvalidIndex || pickDSV == DXDescriptorHeap::InvalidIndex) {
+    ReleasePick();
+    return false;
+  }
+  device->CreateRenderTargetView(pickColor.Get(), nullptr, context->GetRTVHeap().GetCPUHandle(pickRTV));
+  device->CreateDepthStencilView(pickDepth.Get(), nullptr, context->GetDSVHeap().GetCPUHandle(pickDSV));
+  return true;
+}
+auto DXRenderer::ReleasePick() -> void {
+  // Called with the GPU idle (`Clear`) or before the resources were ever used.
+  if (auto *context = GetContext(); context) {
+    context->GetRTVHeap().Free(pickRTV);
+    context->GetDSVHeap().Free(pickDSV);
+  }
+  pickRTV = DXDescriptorHeap::InvalidIndex;
+  pickDSV = DXDescriptorHeap::InvalidIndex;
+  pickColor.Reset();
+  pickDepth.Reset();
+  pickReadback.Reset();
+  for (auto &frame : pickFrames)
+    frame.drawn = false;
+}
+auto DXRenderer::DrawPick(Scene &scene, const DXRenderTarget &prepass) -> void {
+  // Nothing at all on a frame that asks for no pick: the ids are a question asked once a click, and
+  // drawing them every frame made every frame pay for it.
+  if (!pickRequested)
+    return;
+  KUKI_PROFILE_SCOPE("DrawPick");
+  auto *context = GetContext();
+  auto *commandList = context ? context->GetCommandList() : nullptr;
+  if (!commandList)
+    return;
+  const auto pipeline = pipelines.GetShadowPipeline(context->GetDevice(), false, true);
+  const auto skinnedPipeline = pipelines.GetShadowPipeline(context->GetDevice(), true, true);
+  // Waits for its pipelines, made off the frame, with the request kept: the pick is answered a
+  // frame or two later than it would have been, never wrongly.
+  if (!pipeline || !*pipeline || !skinnedPipeline || !*skinnedPipeline || !EnsurePickTargets())
+    return;
+  pickRequested = false;
+  const auto slot = context->GetFrameIndex() % DX_FRAME_COUNT;
+  auto &frame = pickFrames[slot];
+  frame.firstOfDraw.clear();
+  frame.entities.clear();
+  const auto width = static_cast<float>(prepass.desc.width);
+  const auto height = static_cast<float>(prepass.desc.height);
+  const auto x = std::clamp(std::floor(pickX * width), .0f, width - 1.f);
+  const auto y = std::clamp(std::floor(pickY * height), .0f, height - 1.f);
+  const auto rtv = context->GetRTVHeap().GetCPUHandle(pickRTV);
+  const auto dsv = context->GetDSVHeap().GetCPUHandle(pickDSV);
+  commandList->OMSetRenderTargets(1, &rtv, FALSE, &dsv);
+  constexpr float none[4]{};
+  commandList->ClearRenderTargetView(rtv, none, 0, nullptr);
+  commandList->ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH, 1.f, 0, 0, nullptr);
+  // The picture's viewport moved so the picked pixel falls on the one texel there is: the camera's
+  // projection, rasterized exactly as the prepass rasterized it, over one pixel of it.
+  const D3D12_VIEWPORT viewport{.TopLeftX = -x, .TopLeftY = -y, .Width = width, .Height = height, .MinDepth = .0f, .MaxDepth = 1.f};
+  const auto scissor = CD3DX12_RECT(0, 0, 1, 1);
+  commandList->RSSetViewports(1, &viewport);
+  commandList->RSSetScissorRects(1, &scissor);
+  commandList->SetPipelineState(pipeline->pipelineState.Get());
+  // Each draw is numbered from one, so the cleared nought is nothing drawn. The prepass's choices are
+  // kept: what it culled or left out as see-through is not picked either.
+  const auto Draw = [&](const DXMesh &mesh, const uint32_t instances) {
+    commandList->IASetVertexBuffers(0, 1, &mesh.vertexBufferView);
+    if (mesh.indexCount > 0) {
+      commandList->IASetIndexBuffer(&mesh.indexBufferView);
+      commandList->DrawIndexedInstanced(mesh.indexCount, instances, 0, 0, 0);
+    } else
+      commandList->DrawInstanced(mesh.vertexCount, instances, 0, 0);
+  };
+  for (const auto &draw : PreparePools()) {
+    if (draw.skinned || !draw.matrices || !draw.visible)
+      continue;
+    if (draw.material && draw.material->fallback.alphaMode == AlphaMode::Blend)
+      continue;
+    const auto number = static_cast<uint32_t>(frame.firstOfDraw.size()) + 1;
+    frame.firstOfDraw.push_back(static_cast<uint32_t>(frame.entities.size()));
+    frame.entities.insert(frame.entities.end(), draw.table->entities.begin(), draw.table->entities.begin() + draw.count);
+    const auto fallback = draw.material ? draw.material->fallback : MaterialFallback{};
+    float constants[4]{std::max(fallback.sway, .0f), std::clamp(fallback.waves, .0f, 1.f), .0f, .0f};
+    memcpy(&constants[2], &number, sizeof(number));
+    commandList->SetGraphicsRoot32BitConstants(0, 4, constants, DXShadowConstants::DRAW_OFFSET);
+    commandList->SetGraphicsRootShaderResourceView(1, draw.matrices);
+    Draw(*draw.mesh, draw.count);
+  }
+  commandList->SetPipelineState(skinnedPipeline->pipelineState.Get());
+  for (const auto &draw : PrepareSkinned(scene)) {
+    if (draw.material && draw.material->fallback.alphaMode == AlphaMode::Blend)
+      continue;
+    const auto number = static_cast<uint32_t>(frame.firstOfDraw.size()) + 1;
+    frame.firstOfDraw.push_back(static_cast<uint32_t>(frame.entities.size()));
+    frame.entities.push_back(draw.entity);
+    float constants[4]{};
+    memcpy(&constants[2], &number, sizeof(number));
+    commandList->SetGraphicsRoot32BitConstants(0, 4, constants, DXShadowConstants::DRAW_OFFSET);
+    commandList->SetGraphicsRootShaderResourceView(1, draw.instance);
+    commandList->SetGraphicsRootShaderResourceView(2, draw.bones);
+    Draw(*draw.mesh, 1);
+  }
+  const auto toCopy = CD3DX12_RESOURCE_BARRIER::Transition(pickColor.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
+  commandList->ResourceBarrier(1, &toCopy);
+  D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint{};
+  footprint.Offset = D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT * slot;
+  footprint.Footprint = {.Format = DXGI_FORMAT_R32G32_UINT, .Width = 1, .Height = 1, .Depth = 1, .RowPitch = D3D12_TEXTURE_DATA_PITCH_ALIGNMENT};
+  const CD3DX12_TEXTURE_COPY_LOCATION destination(pickReadback.Get(), footprint);
+  const CD3DX12_TEXTURE_COPY_LOCATION source(pickColor.Get(), 0);
+  commandList->CopyTextureRegion(&destination, 0, 0, 0, &source, nullptr);
+  const auto toTarget = CD3DX12_RESOURCE_BARRIER::Transition(pickColor.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET);
+  commandList->ResourceBarrier(1, &toTarget);
+  frame.drawn = true;
+  frame.request = pickRequest;
+}
+auto DXRenderer::ReadPick() -> void {
+  auto *context = GetContext();
+  if (!context || !pickReadback)
+    return;
+  // This slot's last frame is done: `BeginFrame` waited on its fence before this one was recorded.
+  const auto slot = context->GetFrameIndex() % DX_FRAME_COUNT;
+  auto &frame = pickFrames[slot];
+  if (!frame.drawn)
+    return;
+  frame.drawn = false;
+  const auto offset = static_cast<SIZE_T>(D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT) * slot;
+  const CD3DX12_RANGE readRange(offset, offset + sizeof(uint32_t) * 2);
+  void *mapped{};
+  if (DXFailed(pickReadback->Map(0, &readRange, &mapped), "Map the pick"))
+    return;
+  uint32_t texel[2]{};
+  memcpy(texel, static_cast<const uint8_t *>(mapped) + offset, sizeof(texel));
+  const CD3DX12_RANGE noWrite(0, 0);
+  pickReadback->Unmap(0, &noWrite);
+  pick = {.request = frame.request, .entity = EntityID::Invalid};
+  const auto number = texel[0];
+  if (number == 0 || number > frame.firstOfDraw.size())
+    return;
+  const auto index = static_cast<size_t>(frame.firstOfDraw[number - 1]) + texel[1];
+  if (index < frame.entities.size())
+    pick.entity = frame.entities[index];
 }
 auto DXRenderer::ApplyBlurEffect(std::span<std::string> inputs, std::span<std::string> outputs) -> void {
   if (inputs.size() != 1 || outputs.empty()) {
@@ -3785,6 +3968,7 @@ auto DXRenderer::Clear() -> void {
   timestampHeap.Reset();
   timestampReadback.Reset();
   timestampsResolved.fill(false);
+  ReleasePick();
   timestampsFailed = false;
   timingOpen = false;
   // Everything from here down runs with the GPU idle: `ReleaseAllTargets` above flushes the command
@@ -3890,6 +4074,7 @@ auto DXRenderer::LoadScene(Scene &scene) -> void {
   // which is the same thing it draws with.
   if (const auto camera = scene.GetActiveCamera(); camera)
     exposure = camera->exposure;
+  ReadPick();
   // Once a frame, here, because every pass that moves a surface by the wind has to see one clock.
   windTime += std::clamp(app.DeltaTime(), .0f, .25f);
   EnsureSceneResources(scene);

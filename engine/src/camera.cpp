@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <bounding_box.hpp>
 #include <camera.hpp>
+#include <camera_type.hpp>
 #include <cmath>
 #include <frustum.hpp>
 #include <glm/ext/matrix_clip_space.hpp>
@@ -16,7 +17,14 @@
 namespace kuki {
 namespace {
   auto ComputeProjection(const Camera &camera) -> glm::mat4 {
-    return glm::perspective(glm::radians(camera.fov), camera.aspectRatio, camera.nearPlane, camera.farPlane);
+    if (camera.type == CameraType::Perspective)
+      return glm::perspective(glm::radians(camera.fov), camera.aspectRatio, camera.nearPlane, camera.farPlane);
+    // Depth from nought to one, as Direct3D clips it: the default convention's minus one to one would
+    // put the near half of what the camera sees behind the near clip, which a perspective camera's
+    // depth, crowded towards its near plane, hardly shows but an orthographic camera's, spread evenly,
+    // does.
+    const auto halfWidth = camera.orthoSize * camera.aspectRatio;
+    return glm::orthoRH_ZO(-halfWidth, halfWidth, -camera.orthoSize, camera.orthoSize, camera.nearPlane, camera.farPlane);
   }
   auto ComputeFrustum(const glm::mat4 &viewProjection) -> Frustum {
     const auto row0 = glm::row(viewProjection, 0);
@@ -41,7 +49,13 @@ auto CameraRay(const Camera &camera, const glm::vec2 &ndc) -> Ray {
   auto far = inverse * glm::vec4(ndc, .9f, 1.f);
   near /= near.w;
   far /= far.w;
-  return {camera.transform.position, glm::normalize(glm::vec3(far - near))};
+  const auto direction = glm::normalize(glm::vec3(far - near));
+  if (camera.type == CameraType::Perspective)
+    return {camera.transform.position, direction};
+  // Every ray of an orthographic camera runs the same way, from a different place on the camera's
+  // plane: the point under the pointer, taken back along the ray to where the camera stands.
+  const auto point = glm::vec3(near);
+  return {point - direction * glm::dot(point - camera.transform.position, direction), direction};
 }
 auto ComputeCameraTransform(const Camera &camera, const glm::mat4 &world) -> CameraTransform {
   CameraTransform transform;

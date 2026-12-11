@@ -108,6 +108,8 @@ struct DXDeferredDraw {
 /// every pass that draws figures, as many times as it has views -- a spot light's shadow map draws
 /// the same figures into every layer.
 struct DXSkinnedDraw {
+  /// @brief The entity drawn, for a pick to name.
+  EntityID entity{EntityID::Invalid};
   const DXMesh *mesh{};
   const DXMaterial *material{};
   /// @brief Where the mesh's origin is, for sorting it among the see-through draws.
@@ -216,6 +218,8 @@ public:
   auto RequestScreenshot(const bool) -> bool override;
   auto GetScreenshot() -> std::optional<ScreenshotPixels> override;
   auto ReleaseScreenshot() -> void override;
+  auto RequestPick(const float, const float, const uint32_t) -> void override;
+  auto GetPick() const -> Pick override;
   auto ReadTarget(const std::string &, std::vector<uint8_t> &, int &, int &) -> bool override;
   auto Reset() -> void override;
   /// @brief Bytes of upload staging allowed in flight before the upload path stops and waits.
@@ -554,6 +558,36 @@ private:
   const uint8_t *screenshotData{};
   /// @brief Records the copy of a target into the screenshot's buffer, if one is asked for.
   auto CopyScreenshot(DXRenderTarget &) -> void;
+  /// @brief A pick drawn on a frame in flight: who was drawn, in the order the pass numbered them,
+  /// so the answer names the entity it saw even if rows have moved by the time it is read.
+  struct DXPickFrame {
+    bool drawn{};
+    uint32_t request{};
+    /// @brief Where each draw's entities start in `entities`; a draw's number is its place here.
+    std::vector<uint32_t> firstOfDraw;
+    std::vector<EntityID> entities;
+  };
+  std::array<DXPickFrame, DX_FRAME_COUNT> pickFrames{};
+  bool pickRequested{};
+  float pickX{};
+  float pickY{};
+  uint32_t pickRequest{};
+  Pick pick{};
+  /// @brief One texel of draw number and instance, and its depth: the pass's viewport is moved so the
+  /// picked pixel falls on it, so nothing the size of the picture is kept for a click.
+  ComPtr<ID3D12Resource> pickColor;
+  ComPtr<ID3D12Resource> pickDepth;
+  /// @brief A texel for each frame in flight, each at its own placement.
+  ComPtr<ID3D12Resource> pickReadback;
+  uint32_t pickRTV{DXDescriptorHeap::InvalidIndex};
+  uint32_t pickDSV{DXDescriptorHeap::InvalidIndex};
+  auto EnsurePickTargets() -> bool;
+  /// @brief Draws what the prepass drew into the pick's texel and copies it out, if a pick is asked
+  /// for. Called from the prepass with its constants and root signature bound.
+  auto DrawPick(Scene &, const DXRenderTarget &prepass) -> void;
+  /// @brief Reads the pick this frame's slot drew when it last came round, if it drew one.
+  auto ReadPick() -> void;
+  auto ReleasePick() -> void;
   EntityID nextTargetId{1};
   /// @brief Staging buffers whose copies are recorded into the open command list but not yet run.
   std::vector<ComPtr<ID3D12Resource>> pendingStaging;

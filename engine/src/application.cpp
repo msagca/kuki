@@ -474,6 +474,23 @@ auto Application::RegisterBinding(const std::string &name, const Key key, std::s
 auto Application::RegisterBinding(const std::string &name, const Key key, const Key alternate, std::string description) -> void {
   inputManager.RegisterBinding(name, {InputManager::Trigger{std::to_underlying(key), 0}, InputManager::Trigger{std::to_underlying(alternate), 0}}, std::move(description), SavedBinding(name));
 }
+auto Application::RequestPick(const glm::vec2 &position) -> uint32_t {
+  auto *renderingSystem = GetRenderingSystem();
+  const auto size = GetWindowSize();
+  if (!renderingSystem || size.x <= 0 || size.y <= 0)
+    return 0;
+  // Nought is no request at all, so the count steps over it when it wraps.
+  if (++pickRequests == 0)
+    ++pickRequests;
+  // As a fraction of the window, which is the same fraction of the picture whatever size that is
+  // drawn at: the two are the same size only by coincidence.
+  renderingSystem->RequestPick(position.x / static_cast<float>(size.x), position.y / static_cast<float>(size.y), pickRequests);
+  return pickRequests;
+}
+auto Application::GetPick() -> Pick {
+  const auto *renderingSystem = GetRenderingSystem();
+  return renderingSystem ? renderingSystem->GetPick() : Pick{};
+}
 auto Application::GetPointerRay() const -> std::optional<Ray> {
   const auto *camera = GetCamera();
   const auto size = GetWindowSize();

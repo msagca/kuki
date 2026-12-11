@@ -1,5 +1,6 @@
 #pragma once
 #include <bounding_box.hpp>
+#include <camera_type.hpp>
 #include <debug_view.hpp>
 #include <exposure.hpp>
 #include <frustum.hpp>
@@ -33,11 +34,16 @@ struct CameraTransform {
 /// read what it sees from `transform`. Only `aspectRatio` is the engine's to write, from the size
 /// of what it draws into.
 struct Camera {
+  CameraType type{CameraType::Perspective};
   CameraTransform transform;
+  /// @brief The vertical field of view in degrees, read by a perspective camera.
   float fov{45.f};
   float aspectRatio{1.f};
   float nearPlane{.1f};
   float farPlane{100.f};
+  /// @brief Half the height of what an orthographic camera sees, in scene units; its width follows
+  /// from the aspect ratio. Read only by an orthographic camera.
+  float orthoSize{10.f};
   /// @brief How much light this camera gathers, in stops: a scale on the scene's radiance before
   /// the tone curve.
   ///
@@ -66,7 +72,8 @@ struct Ray {
 /// @brief The ray from a camera through a point of its picture, given in normalised device
 /// coordinates: x to the right and y up, each from -1 to 1, so the middle of the picture is zero.
 ///
-/// From the camera's own place, through what it saw when its transform was last worked out. What
+/// From the camera's own place (for an orthographic camera, the point of its plane under `ndc`),
+/// through what it saw when its transform was last worked out. What
 /// the ray meets is the game's question -- a board's squares, a map's cells -- and the game answers
 /// it against its own shapes: the engine keeps no geometry on the CPU to cast against, and reading
 /// back what the GPU drew would stall the frame for it.

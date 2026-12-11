@@ -529,6 +529,13 @@ auto RenderingSystem::GetFPS() const -> size_t {
 auto RenderingSystem::GetResolution() const -> std::pair<int, int> {
   return {screenWidth, screenHeight};
 }
+auto RenderingSystem::RequestPick(const float x, const float y, const uint32_t request) -> void {
+  if (activeRenderer)
+    activeRenderer->RequestPick(x, y, request);
+}
+auto RenderingSystem::GetPick() const -> Pick {
+  return activeRenderer ? activeRenderer->GetPick() : Pick{};
+}
 auto RenderingSystem::GetTarget(std::string name) -> RenderTarget * {
   if (!activeRenderer)
     return nullptr;

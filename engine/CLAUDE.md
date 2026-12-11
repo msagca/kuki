@@ -53,6 +53,12 @@ A screenshot (`Renderer::RequestScreenshot`) is copied into a readback buffer of
 `PresentTarget` -- mapped once its frame's slot comes round, and composed and written on a worker
 (`WriteScreenshot`); `--capture` is one too.
 
+A pick (`Application::RequestPick`) is drawn only on a frame that asks for one: after the depth
+prepass, its vertex stage draws the same pools and figures again into one `R32G32_UINT` texel, with
+the viewport moved so the picked pixel falls on it, writing each draw's number and instance
+(`PSPick`). The texel is copied to a readback placement per frame in flight and read once that
+slot comes round (`DXRenderer::ReadPick`), against the entities the frame drew, which it kept.
+
 A disabled pass runs a bypass instead of leaving the graph, so nothing reads a stale image. First,
 `Sky` remakes the scene's `Sky` into a small sky-view table and nine spherical harmonics, only on
 a frame the sky (or, for an atmosphere, the sun) changed: the skybox, the clouds and the fog
