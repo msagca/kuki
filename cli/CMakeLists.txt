@@ -22,6 +22,7 @@ target_compile_definitions(
 if(KUKI_ENABLE_LINTING AND CLANG_TIDY_EXE)
   enable_clang_tidy(${PROJECT_NAME})
 endif()
+kuki_add_icon(${PROJECT_NAME} "${KUKI_ICON}")
 # Beside the engine in `bin`, the directory the Windows installer offers to put on the PATH
 # (`cmake/installer_path.iss`).
 install(

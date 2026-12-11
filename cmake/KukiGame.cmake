@@ -152,6 +152,43 @@ function(kuki_stage_assets target destination)
   add_custom_target(${target}Assets_${suffix} ALL ${commands} VERBATIM)
   add_dependencies(${target}Assets_${suffix} ${target})
 endfunction()
+# Gives a Windows executable an icon: what Explorer, the taskbar and the window's title bar show.
+#
+# One resource does all three. Explorer shows an executable's first icon group, and a named one
+# sorts before any numbered one. GLFW, when it registers its window class, looks in the executable
+# for an icon named `GLFW_ICON` and gives every window that, falling back to Windows' blank
+# application icon. So naming the resource `GLFW_ICON` puts the icon on the window from its first
+# frame, before the engine runs any code of its own, with no file staged beside the executable to
+# be lost (`ApplicationDescription::iconPath` can still set another at run time). The `.ico` holds
+# every size Windows asks for, and Windows picks the one it needs for each place.
+#
+# Nothing where the resource compiler is not enabled, which on Windows is only a toolchain without
+# one: the executable then shows Windows' blank icon, as it did before.
+function(kuki_add_icon target icon)
+  get_property(languages GLOBAL PROPERTY ENABLED_LANGUAGES)
+  if(NOT WIN32 OR NOT "RC" IN_LIST languages)
+    return()
+  endif()
+  set(resource "${CMAKE_CURRENT_BINARY_DIR}/${target}_icon.rc")
+  file(CONFIGURE OUTPUT "${resource}" CONTENT "GLFW_ICON ICON \"${icon}\"\n")
+  target_sources(${target} PRIVATE "${resource}")
+  # The resource compiler does not see the `.ico` as something the `.rc` depends on, so an icon
+  # changed in place would not reach an executable that had already been built.
+  set_source_files_properties("${resource}" PROPERTIES OBJECT_DEPENDS "${icon}")
+endfunction()
+# The icon `kuki_add_game` gives a game unless it names its own, and `kuki`'s: Kuki, the cat the
+# engine is named after, drawn by `tools/icon/make_icon.py`.
+cmake_path(
+  SET kuki_icon
+  NORMALIZE
+  "${CMAKE_CURRENT_LIST_DIR}/../assets/icon/kuki.ico"
+)
+set(
+  KUKI_ICON
+  "${kuki_icon}"
+  CACHE INTERNAL
+  "The icon a game's executable has unless it names its own"
+)
 # The fonts `kuki_add_game(... FONTS)` stages in `fonts/`, for a game to pass to `SetOverlayFont` as
 # `fonts/<a file's name>`: today one, Inter's static Regular, which every game writes its text in.
 # The static cut rather than the variable font Inter also ships: `Font` bakes through stb_truetype,
@@ -177,11 +214,13 @@ set(
 #     SOURCES <file>...         the game's sources
 #     [INCLUDE <dir>...]        its own headers, private to it; `include/` beside the call if absent
 #     [ASSETS <dir>...]         directories staged beside the executable under their own names
+#     [ICON <file.ico>]         the executable's and its window's icon, beside the call if
+#                               relative; Kuki's if absent
 #     [FONTS])                  stages `KUKI_FONTS` in `fonts/`
 #
-# Everything a game needs to start comes with it: the launcher, the engine's DLLs beside it, the
-# console hidden in a release build, its install under a component named after it, and the line
-# saying where it landed. No HLSL compiler: the engine's shaders are compiled when it is built. A game's own CMakeLists.txt is then this call and
+# Everything a game needs to start comes with it: the launcher, the engine's DLLs beside it, an
+# icon (`kuki_add_icon`), the console hidden in a release build, its install under a component
+# named after it, and the line saying where it landed. No HLSL compiler: the engine's shaders are compiled when it is built. A game's own CMakeLists.txt is then this call and
 # whatever is particular to it -- `kuki_add_blender_models`, say.
 #
 # The library is the game. Under BUILD_SHARED_LIBS it is a shared one named `<target>Game`, which
@@ -194,9 +233,24 @@ set(
 # `KUKI_GAME_CODE` is set for the caller to the target the game's sources are compiled in, which is
 # where anything else about its code belongs.
 function(kuki_add_game target)
-  cmake_parse_arguments(PARSE_ARGV 1 GAME "FONTS" "" "SOURCES;INCLUDE;ASSETS")
+  cmake_parse_arguments(
+    PARSE_ARGV 1
+    GAME
+    "FONTS"
+    "ICON"
+    "SOURCES;INCLUDE;ASSETS"
+  )
   if(NOT GAME_SOURCES)
     message(FATAL_ERROR "kuki_add_game(${target}) was given no SOURCES")
+  endif()
+  if(GAME_ICON)
+    cmake_path(
+      ABSOLUTE_PATH GAME_ICON
+      BASE_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+      NORMALIZE
+    )
+  else()
+    set(GAME_ICON "${KUKI_ICON}")
   endif()
   if(NOT GAME_INCLUDE AND IS_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/include")
     set(GAME_INCLUDE "${CMAKE_CURRENT_SOURCE_DIR}/include")
@@ -244,6 +298,7 @@ function(kuki_add_game target)
     get_filename_component(name "${directory}" NAME)
     kuki_stage_assets(${target} ${name} "${directory}")
   endforeach()
+  kuki_add_icon(${target} "${GAME_ICON}")
   kuki_stage_runtime(${target})
   kuki_hide_console(${target})
   kuki_report_binary(${target})

@@ -431,6 +431,9 @@ if(WIN32)
   endif()
   set(CPACK_INNOSETUP_ARCHITECTURE x64)
   set(CPACK_INNOSETUP_USE_MODERN_WIZARD ON)
+  # Kuki's, on Setup and, since Inno Setup's uninstaller is Setup copied, on the uninstaller and
+  # its entry under Installed apps.
+  set(CPACK_INNOSETUP_ICON_FILE "${KUKI_ICON}")
   set(CPACK_INNOSETUP_SETUP_AppPublisherURL ${PROJECT_URL})
   # Setup broadcasts the change when it finishes, so a terminal opened afterwards sees the PATH.
   set(CPACK_INNOSETUP_SETUP_ChangesEnvironment ON)

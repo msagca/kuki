@@ -88,7 +88,9 @@ engine: a shader that does not compile fails the build.
 - `docs/` -- the documentation site (`docs/CLAUDE.md`): a manual for making a game, and an API
   reference written from the `///` comments in `engine/include/`.
 - `assets/` -- the overlay's font, and Kuki's icon (`assets/icon/`): drawn from a photo of Kuki, the
-  cat, by `tools/icon/make_icon.py`, run by hand with the photo, which is not committed.
+  cat, by `tools/icon/make_icon.py`, run by hand with the photo, which is not committed. It is
+  `kuki`'s, the installer's and every game's that names no `ICON` (`kuki_add_icon`), and the
+  documentation site's.
 - `external/` -- submodules, never patched; their quirks are worked around, and explained, in the
   root `CMakeLists.txt`.
 

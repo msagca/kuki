@@ -37,8 +37,9 @@ game is put together. Each game's own `CLAUDE.md` says what it is.
 ## How a game is made
 
 A game is a library plus the launcher every game shares, `cmake/game_main.cpp`, both made by
-`kuki_add_game(<Target> SOURCES ... [ASSETS <dir>...] [FONTS])`, which also stages and installs the
-engine's DLLs and the assets beside the executable. It links `KukiEngine` alone and keeps its tests
+`kuki_add_game(<Target> SOURCES ... [ASSETS <dir>...] [ICON <file.ico>] [FONTS])`, which also stages and
+installs the engine's DLLs and the assets beside the executable, and gives it Kuki's icon unless it
+names its own (`kuki_add_icon`). It links `KukiEngine` alone and keeps its tests
 in its own `tests/`, through `kuki_add_game_tests`, laid out as it would be in a repository of its
 own. Its sources define `Setup<Game>(Application &)`, `KUKI_GAME_MODULE(name, setup)` and
 `KUKI_GAME_MAIN(App)` (the `add-game` skill); a shared build makes `<Target>Game.dll` and
