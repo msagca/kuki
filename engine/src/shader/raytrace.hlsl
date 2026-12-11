@@ -10,13 +10,10 @@ struct GeometryInfo {
   uint textureMask;
   float4 albedo;
   float4 emissive;
-  float4 attenuation;
-  float transmission;
-  float thickness;
   float alphaCutoff;
   uint alphaMode;
   uint entityId;
-  uint3 padding;
+  uint padding;
 };
 static const uint INVALID_INDEX = 0xFFFFFFFF;
 static const float DISTANCE_SCALE = 1000.0;

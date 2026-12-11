@@ -117,17 +117,12 @@ struct DXFrameConstants {
 /// constants rather than a constant buffer so a batch needs no descriptor or heap allocation.
 ///
 /// Root constants are the scarcest thing in the signature: all of these count against the same
-/// 64-DWORD budget every other parameter draws from, so the volume values are packed into two
-/// vectors instead of being spelt out. `attenuation` is the volume tint with its distance in the
-/// fourth component, `volume` is the transmission factor, the thickness and the index of
-/// refraction.
+/// 64-DWORD budget every other parameter draws from.
 struct DXSceneConstants {
   float albedo[4]{};
   float specular[4]{};
   float emissive[4]{};
   float surface[4]{};
-  float attenuation[4]{};
-  float volume[4]{};
   uint32_t textureMask{};
   uint32_t unlit{};
   float alphaCutoff{};

@@ -2621,7 +2621,7 @@ auto DXRenderer::DrawPoolDepth(const bool culled) -> void {
     if (draw.skinned || !draw.matrices || (culled && !draw.visible))
       continue;
     // A see-through surface casts no shadow and hides nothing behind it.
-    if (draw.material && (draw.material->fallback.alphaMode == AlphaMode::Blend || draw.material->fallback.transmission > .0f))
+    if (draw.material && draw.material->fallback.alphaMode == AlphaMode::Blend)
       continue;
     const auto fallback = draw.material ? draw.material->fallback : MaterialFallback{};
     const float constants[4]{std::max(fallback.sway, .0f), std::clamp(fallback.waves, .0f, 1.f), .0f, .0f};
@@ -2657,9 +2657,7 @@ auto DXRenderer::BuildRayScene(const Camera &camera, std::span<const DXPoolDraw>
     auto key = reinterpret_cast<uintptr_t>(draw.mesh);
     HashWords(key, glm::value_ptr(fallback.albedo), sizeof(fallback.albedo));
     HashWords(key, glm::value_ptr(fallback.emissive), sizeof(fallback.emissive));
-    HashWords(key, glm::value_ptr(fallback.attenuation), sizeof(fallback.attenuation));
-    const float volume[3]{fallback.transmission, fallback.thickness, fallback.alphaCutoff};
-    HashWords(key, volume, sizeof(volume));
+    HashWords(key, &fallback.alphaCutoff, sizeof(fallback.alphaCutoff));
     hash_combine(key, static_cast<size_t>(fallback.alphaMode));
     hash_combine(key, fallback.textureMask.to_ulong());
     hash_combine(key, textures);
@@ -2676,9 +2674,6 @@ auto DXRenderer::BuildRayScene(const Camera &camera, std::span<const DXPoolDraw>
         memcpy(placement.transform, glm::value_ptr(worlds->components[row].matrix), sizeof(placement.transform));
         memcpy(placement.albedo, glm::value_ptr(fallback.albedo), sizeof(placement.albedo));
         memcpy(placement.emissive, glm::value_ptr(unlit ? fallback.albedo : fallback.emissive), sizeof(placement.emissive));
-        memcpy(placement.attenuation, glm::value_ptr(fallback.attenuation), sizeof(placement.attenuation));
-        placement.transmission = fallback.transmission;
-        placement.thickness = fallback.thickness;
         placement.alphaCutoff = fallback.alphaCutoff;
         placement.alphaMode = static_cast<uint32_t>(fallback.alphaMode);
         placement.materialTextures = textures;
@@ -3383,8 +3378,7 @@ auto DXRenderer::RenderScene(std::span<std::string> inputs, std::span<std::strin
     commandList->SetGraphicsRootDescriptorTable(3, shadowSrv);
     commandList->SetGraphicsRootDescriptorTable(4, spotShadowSrv);
     commandList->SetGraphicsRootShaderResourceView(7, shBuffer ? shBuffer->GetGPUVirtualAddress() : 0);
-    commandList->SetGraphicsRootDescriptorTable(11, fallbackTexture->srvGPU);
-    commandList->SetGraphicsRootDescriptorTable(12, occlusion ? occlusion->srvGPU : fallbackTexture->srvGPU);
+    commandList->SetGraphicsRootDescriptorTable(11, occlusion ? occlusion->srvGPU : fallbackTexture->srvGPU);
     BindProbeVolume(frameConstantAddress);
   };
   BindSceneRoot();
@@ -3398,10 +3392,6 @@ auto DXRenderer::RenderScene(std::span<std::string> inputs, std::span<std::strin
     constants.surface[0] = fallback.metalness;
     constants.surface[1] = fallback.occlusion;
     constants.surface[2] = fallback.roughness;
-    memcpy(constants.attenuation, glm::value_ptr(fallback.attenuation), sizeof(constants.attenuation));
-    constants.volume[0] = fallback.transmission;
-    constants.volume[1] = fallback.thickness;
-    constants.volume[2] = fallback.ior;
     const auto hasTable = material && material->textureTableGPU;
     constants.textureMask = hasTable ? static_cast<uint32_t>(fallback.textureMask.to_ulong()) : 0u;
     constants.unlit = material && material->type == MaterialType::Unlit ? 1u : 0u;
@@ -3425,9 +3415,6 @@ auto DXRenderer::RenderScene(std::span<std::string> inputs, std::span<std::strin
   const auto Blended = [](const DXMaterial *material) {
     return material && material->fallback.alphaMode == AlphaMode::Blend;
   };
-  const auto Transmissive = [](const DXMaterial *material) {
-    return material && material->fallback.transmission > .0f;
-  };
   // How far a see-through pool is, to sort it among the others by: the middle of its bounds, or for
   // one with none its first entity. Sorted a pool at a time, so two of its entities overlapping are
   // blended in the order they are in the pool.
@@ -3444,8 +3431,8 @@ auto DXRenderer::RenderScene(std::span<std::string> inputs, std::span<std::strin
     if (draw.skinned || !draw.visible || !draw.matrices)
       continue;
     ++drawnPools;
-    if (Blended(draw.material) || Transmissive(draw.material)) {
-      deferred.push_back({draw.mesh, draw.material, draw.matrices, draw.matrices, draw.count, false, Blended(draw.material), Distance(draw)});
+    if (Blended(draw.material)) {
+      deferred.push_back({draw.mesh, draw.material, draw.matrices, draw.matrices, draw.count, false, Distance(draw)});
       continue;
     }
     opaqueOrder.emplace_back(Distance(draw), &draw);
@@ -3454,8 +3441,8 @@ auto DXRenderer::RenderScene(std::span<std::string> inputs, std::span<std::strin
     if (const auto skinnedPipeline = pipelines.GetScenePipeline(context->GetDevice(), TargetFormatToRTVDXGI(target.desc.format), samples, true, false, views); skinnedPipeline && *skinnedPipeline) {
       commandList->SetPipelineState(skinnedPipeline->pipelineState.Get());
       for (const auto &draw : skinnedDraws) {
-        if (Blended(draw.material) || Transmissive(draw.material)) {
-          deferred.push_back({draw.mesh, draw.material, draw.instance, draw.bones, 1u, true, Blended(draw.material), glm::distance(draw.position, camera->transform.position)});
+        if (Blended(draw.material)) {
+          deferred.push_back({draw.mesh, draw.material, draw.instance, draw.bones, 1u, true, glm::distance(draw.position, camera->transform.position)});
           continue;
         }
         ApplyMaterial(draw.material);
@@ -3494,17 +3481,14 @@ auto DXRenderer::RenderScene(std::span<std::string> inputs, std::span<std::strin
   // was shaded in full across the whole target and then covered, which in the duel's alley, where
   // the facades hide all of it, was every sky pixel thrown away. Here the depth the geometry wrote
   // turns the covered samples away before they are shaded. It comes before the see-through pools,
-  // which blend over it, and before the scene colour they refract is captured, which has to hold it.
+  // which blend over it.
   DrawSkybox(*camera, target);
   if (!deferred.empty()) {
     BindSceneRoot();
     std::sort(deferred.begin(), deferred.end(), [](const DXDeferredDraw &first, const DXDeferredDraw &second) { return first.depth > second.depth; });
-    const auto refracts = std::any_of(deferred.begin(), deferred.end(), [&](const DXDeferredDraw &draw) { return Transmissive(draw.material); });
-    if (refracts && CaptureSceneColor(target))
-      commandList->SetGraphicsRootDescriptorTable(11, sceneColorTable);
     const DXPipeline *current{};
     for (const auto &draw : deferred) {
-      const auto deferredPipeline = pipelines.GetScenePipeline(context->GetDevice(), TargetFormatToRTVDXGI(target.desc.format), samples, draw.skinned, draw.blended, views);
+      const auto deferredPipeline = pipelines.GetScenePipeline(context->GetDevice(), TargetFormatToRTVDXGI(target.desc.format), samples, draw.skinned, true, views);
       if (!deferredPipeline || !*deferredPipeline)
         continue;
       if (deferredPipeline != current) {
@@ -3526,63 +3510,6 @@ auto DXRenderer::RenderScene(std::span<std::string> inputs, std::span<std::strin
     lastInstances = drawnInstances;
     spdlog::info("[DXRenderer] Scene pass drew {} instances from {} of {} pools plus {} skinned meshes", drawnInstances, drawnPools, pools.size(), skinnedDraws.size());
   }
-}
-auto DXRenderer::EnsureSceneColor(const DXRenderTarget &target) -> bool {
-  auto context = GetContext();
-  if (!context || !context->GetDevice() || !target.resource)
-    return false;
-  const auto format = TargetFormatToSRVDXGI(target.desc.format);
-  if (sceneColorCopy && sceneColorWidth == target.desc.width && sceneColorHeight == target.desc.height && sceneColorFormat == format)
-    return true;
-  auto *device = context->GetDevice();
-  if (sceneColorCopy)
-    context->WaitForGPU();
-  sceneColorCopy.Reset();
-  auto resourceDesc = CD3DX12_RESOURCE_DESC::Tex2D(format, static_cast<UINT64>(target.desc.width), static_cast<UINT>(target.desc.height), 1, 1);
-  const auto heapProperties = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_DEFAULT);
-  if (DXFailed(device->CreateCommittedResource(&heapProperties, D3D12_HEAP_FLAG_NONE, &resourceDesc, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, nullptr, IID_PPV_ARGS(&sceneColorCopy)), "CreateCommittedResource for SceneColor"))
-    return false;
-  sceneColorState = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-  sceneColorWidth = target.desc.width;
-  sceneColorHeight = target.desc.height;
-  sceneColorFormat = format;
-  auto &srvHeap = context->GetSRVHeap();
-  if (sceneColorSrvIndex == DXDescriptorHeap::InvalidIndex) {
-    sceneColorSrvIndex = srvHeap.Allocate();
-    if (sceneColorSrvIndex == DXDescriptorHeap::InvalidIndex)
-      return false;
-    sceneColorTable = srvHeap.GetGPUHandle(sceneColorSrvIndex);
-  }
-  D3D12_SHADER_RESOURCE_VIEW_DESC srvDesc{};
-  srvDesc.Format = format;
-  srvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-  srvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
-  srvDesc.Texture2D.MipLevels = 1;
-  device->CreateShaderResourceView(sceneColorCopy.Get(), &srvDesc, srvHeap.GetCPUHandle(sceneColorSrvIndex));
-  spdlog::info("[DXRenderer] Created scene colour copy ({}x{})", sceneColorWidth, sceneColorHeight);
-  return true;
-}
-auto DXRenderer::CaptureSceneColor(DXRenderTarget &target) -> bool {
-  auto context = GetContext();
-  if (!context || !EnsureSceneColor(target))
-    return false;
-  auto *commandList = context->GetCommandList();
-  if (!commandList)
-    return false;
-  const auto multisampled = target.desc.samples > 1;
-  const auto destination = multisampled ? D3D12_RESOURCE_STATE_RESOLVE_DEST : D3D12_RESOURCE_STATE_COPY_DEST;
-  Transition(target, multisampled ? D3D12_RESOURCE_STATE_RESOLVE_SOURCE : D3D12_RESOURCE_STATE_COPY_SOURCE);
-  auto barrier = CD3DX12_RESOURCE_BARRIER::Transition(sceneColorCopy.Get(), sceneColorState, destination);
-  commandList->ResourceBarrier(1, &barrier);
-  if (multisampled)
-    commandList->ResolveSubresource(sceneColorCopy.Get(), 0, target.resource.Get(), 0, sceneColorFormat);
-  else
-    commandList->CopyResource(sceneColorCopy.Get(), target.resource.Get());
-  barrier = CD3DX12_RESOURCE_BARRIER::Transition(sceneColorCopy.Get(), destination, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-  commandList->ResourceBarrier(1, &barrier);
-  sceneColorState = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-  Transition(target, D3D12_RESOURCE_STATE_RENDER_TARGET);
-  return true;
 }
 auto DXRenderer::EnsureProbeMesh() -> DXMesh * {
   if (probeMesh)
@@ -3918,15 +3845,6 @@ auto DXRenderer::Clear() -> void {
   skyboxTable = {};
   FreeSlots(fallbackSkyboxIndex, SKYBOX_SRV_SLOTS);
   fallbackSkyboxTable = {};
-  // The refraction copy, which nothing else releases: it is remade only when the viewport changes
-  // size, so without this it would outlive the backend that made it.
-  FreeSlot(sceneColorSrvIndex);
-  sceneColorTable = {};
-  sceneColorCopy.Reset();
-  sceneColorState = D3D12_RESOURCE_STATE_COMMON;
-  sceneColorWidth = 0;
-  sceneColorHeight = 0;
-  sceneColorFormat = DXGI_FORMAT_UNKNOWN;
   airKey = 0;
   skyKey = 0;
   skyLights = false;

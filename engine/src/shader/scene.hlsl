@@ -126,8 +126,6 @@ cbuffer DrawConstants : register(b0) {
   float4 u_specular;
   float4 u_emissive;
   float4 u_surface;
-  float4 u_attenuation;
-  float4 u_volume;
   uint u_textureMask;
   uint u_unlit;
   float u_alphaCutoff;
@@ -186,7 +184,6 @@ StructuredBuffer<float4> g_skyHarmonics : register(t11);
 StructuredBuffer<Probe> g_probes : register(t14);
 StructuredBuffer<OctreeNode> g_probeNodes : register(t15);
 StructuredBuffer<uint> g_probeLookup : register(t16);
-Texture2D g_sceneColor : register(t17);
 // How open each pixel is to the sky, from the occlusion pass; read only where `u_debug.y` says the
 // pass ran this frame.
 Texture2D<float> g_ambientOcclusion : register(t19);
@@ -735,25 +732,6 @@ ProbeSample SampleProbeVolume(float3 worldPosition, float3 N, uint2 pixel, bool 
   result.irradiance = plainWeight > 0.0 ? plainTotal / (plainWeight * PI) : 0.0;
   return result;
 }
-float3 VolumeAttenuation(float distance) {
-  if (u_attenuation.w <= 0.0 || distance <= 0.0)
-    return 1.0;
-  float3 coefficient = -log(max(u_attenuation.rgb, EPSILON)) / u_attenuation.w;
-  return exp(-coefficient * distance);
-}
-float3 SampleTransmission(float3 worldPosition, float3 N, float3 V, float3 A) {
-  float ior = max(u_volume.z, 1.0);
-  float thickness = max(u_volume.y, 0.0);
-  float3 direction = refract(-V, N, 1.0 / ior);
-  if (dot(direction, direction) < EPSILON)
-    direction = -V;
-  float4 clip = mul(u_viewProjection, float4(worldPosition + direction * thickness, 1.0));
-  if (clip.w <= EPSILON)
-    return 0.0;
-  float2 uv = saturate(clip.xy / clip.w * float2(0.5, -0.5) + 0.5);
-  float3 background = g_sceneColor.SampleLevel(g_clampSampler, uv, 0).rgb;
-  return background * VolumeAttenuation(thickness) * A;
-}
 float3 GetNormalFromTexture(float2 texCoords, float3 normal, float3 tangent) {
   // Only red and green are read, and z is rebuilt from them. Normal maps are block-compressed to
   // BC5, which keeps two channels and leaves blue at zero, and a unit tangent-space normal makes the
@@ -972,14 +950,14 @@ float SpotShadowAmount(uint index, float3 worldPosition, float3 N, float3 L, flo
   float search = clamp(spread * (positionLight.w - nearest) / max(nearest, EPSILON), SHADOW_MIN_RADIUS, SHADOW_MAX_RADIUS);
   return PenumbraShadowAmount(int(index), projected, gradient, texel, pixel, search, spread, depthLine, true);
 }
-float3 DirectContribution(float3 L, float3 radiance, float3 specularRadiance, float3 F0, float3 A, float3 N, float M, float R, float3 V, float diffuseScale) {
+float3 DirectContribution(float3 L, float3 radiance, float3 specularRadiance, float3 F0, float3 A, float3 N, float M, float R, float3 V) {
   float3 H = normalize(V + L);
   float NdotL = max(dot(N, L), 0.0);
   float NDF = DistributionGGX(N, H, R);
   float G = GeometrySmith(N, V, L, R);
   float3 F = FresnelSchlick(max(dot(H, V), 0.0), F0);
   float denominator = 4.0 * max(dot(N, V), 0.0) * NdotL + EPSILON;
-  float3 kD = (1.0 - F) * (1.0 - M) * diffuseScale;
+  float3 kD = (1.0 - F) * (1.0 - M);
   float3 diffuse = (A / PI) * radiance;
   float3 specular = (NDF * G * F / denominator) * specularRadiance;
   return (kD * diffuse + specular) * NdotL;
@@ -1079,14 +1057,11 @@ PSOutput Shade(PSInput input, bool views) {
   float M = useMetalness ? g_metalness.Sample(g_sampler, input.texture0).b : u_surface.x;
   float3 V = normalize(u_viewPosition.xyz - input.worldPosition);
   float3 reflectDirection = reflect(-V, N);
-  float dielectric = pow((max(u_volume.z, 1.0) - 1.0) / (max(u_volume.z, 1.0) + 1.0), 2.0);
-  float3 F0 = lerp(dielectric * S.rgb, A.rgb, M);
+  // What an index of refraction of 1.5 reflects head on, which is near enough every dielectric.
+  float3 F0 = lerp(0.04 * S.rgb, A.rgb, M);
   float NdotV = max(dot(N, V), 0.0);
   float3 F = FresnelSchlickRoughness(NdotV, F0, R);
   float3 kD = (1.0 - F) * (1.0 - M);
-  float transmissionWeight = saturate(u_volume.x) * (1.0 - M);
-  float diffuseScale = 1.0 - transmissionWeight;
-  float3 transmitted = transmissionWeight > 0.0 ? kD * transmissionWeight * SampleTransmission(input.worldPosition, N, V, A.rgb) : 0.0;
   ProbeSample probes = SampleProbeVolume(input.worldPosition, N, uint2(input.position.xy), u_alphaMode != ALPHA_MODE_MASK);
   // What the sky sends straight down, for the ground's bounce: the sky's irradiance where there is
   // a sky, the sun's flat ambient where there is only a sun, and the fallback where there is neither.
@@ -1098,7 +1073,7 @@ PSOutput Shade(PSInput input, bool views) {
   // the field actually holds. A view that moved with the slider could not answer the question it is
   // for -- whether the bounce is too dim because the field is dark or because it is being turned
   // down -- since both would look identical.
-  float3 bounced = kD * diffuseScale * bounce * u_indirectScale.x;
+  float3 bounced = kD * bounce * u_indirectScale.x;
   float3 ambient;
   // The reflection of the sky alone, kept apart so the cel half can take most of it away: a drawn
   // surface does not mirror its surroundings, and a cel band with the sky's gradient across it reads
@@ -1114,13 +1089,13 @@ PSOutput Shade(PSInput input, bool views) {
     float2 reflectance = SkyReflectance(NdotV, R);
     float3 specular = reflected * (F0 * reflectance.x + reflectance.y);
     ambientSpecular = specular * O;
-    ambient = ((kD * diffuseScale * irradiance + bounced) * A.rgb + specular) * O;
+    ambient = ((kD * irradiance + bounced) * A.rgb + specular) * O;
   } else if (u_counts.z != 0)
-    ambient = (u_directionalAmbient.rgb * diffuseScale + bounced) * A.rgb * O;
+    ambient = (u_directionalAmbient.rgb + bounced) * A.rgb * O;
   else if (u_probeCounts.w != 0)
     ambient = bounced * A.rgb * O;
   else
-    ambient = u_indirectScale.z * diffuseScale * A.rgb * O;
+    ambient = u_indirectScale.z * A.rgb * O;
   float3 Lo = 0.0;
   // The cel half of the shading, built beside the physical half and blended with it at the end by
   // how far the material asks for bands. Nothing here runs for a material that asks for none.
@@ -1135,7 +1110,7 @@ PSOutput Shade(PSInput input, bool views) {
     float3 L = normalize(-u_directionalDirection.xyz);
     float intensity = u_directionalIntensity.x;
     float shadow = DirectionalShadowAmount(input.worldPosition, GN, L, input.position.xy);
-    Lo += (1.0 - shadow) * DirectContribution(L, u_directionalDiffuse.rgb * intensity, u_directionalSpecular.rgb * intensity, F0, A.rgb, N, M, R, V, diffuseScale);
+    Lo += (1.0 - shadow) * DirectContribution(L, u_directionalDiffuse.rgb * intensity, u_directionalSpecular.rgb * intensity, F0, A.rgb, N, M, R, V);
     if (toon > 0.0) {
       LoToon += ToonContribution(L, u_directionalDiffuse.rgb * intensity, u_directionalSpecular.rgb * intensity, 1.0 - shadow, A.rgb, N, V, R, cel);
       sunCel = cel;
@@ -1149,7 +1124,7 @@ PSOutput Shade(PSInput input, bool views) {
     float3 a = u_pointLights[p].attenuation.xyz;
     float intensity = u_pointLights[p].attenuation.w;
     float attenuation = intensity / (a.x + a.y * distance + a.z * distance * distance);
-    Lo += DirectContribution(L, u_pointLights[p].diffuse.rgb * attenuation, u_pointLights[p].specular.rgb * attenuation, F0, A.rgb, N, M, R, V, diffuseScale);
+    Lo += DirectContribution(L, u_pointLights[p].diffuse.rgb * attenuation, u_pointLights[p].specular.rgb * attenuation, F0, A.rgb, N, M, R, V);
     if (toon > 0.0)
       LoToon += ToonContribution(L, u_pointLights[p].diffuse.rgb * attenuation, u_pointLights[p].specular.rgb * attenuation, 1.0, A.rgb, N, V, R, cel);
   }
@@ -1171,7 +1146,7 @@ PSOutput Shade(PSInput input, bool views) {
       continue;
     float attenuation = intensity * cone / (a.x + a.y * distance + a.z * distance * distance);
     float shadow = SpotShadowAmount(s, input.worldPosition, GN, L, input.position.xy);
-    Lo += (1.0 - shadow) * DirectContribution(L, u_spotLights[s].diffuse.rgb * attenuation, u_spotLights[s].specular.rgb * attenuation, F0, A.rgb, N, M, R, V, diffuseScale);
+    Lo += (1.0 - shadow) * DirectContribution(L, u_spotLights[s].diffuse.rgb * attenuation, u_spotLights[s].specular.rgb * attenuation, F0, A.rgb, N, M, R, V);
     if (toon > 0.0)
       LoToon += ToonContribution(L, u_spotLights[s].diffuse.rgb * attenuation, u_spotLights[s].specular.rgb * attenuation, 1.0 - shadow, A.rgb, N, V, R, cel);
   }
@@ -1235,7 +1210,7 @@ PSOutput Shade(PSInput input, bool views) {
     float3 rim = u_toonShade.w * rimEdge * (0.2 + 0.8 * behind) * 0.45 * rimLight * lerp(A.rgb, 1.0, 0.5);
     shaded = lerp(shaded, toonAmbient + LoToon + rim, toon);
   }
-  output.color = float4(shaded + transmitted + E.rgb, alpha);
+  output.color = float4(shaded + E.rgb, alpha);
   return output;
 }
 PSOutput PSMain(PSInput input) {

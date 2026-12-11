@@ -481,8 +481,8 @@ static_assert(sizeof(DXProbe) <= 2048, "a structured buffer element cannot be la
 /// apart over an island a few dozen across. Such a placement is still traced against and still
 /// re-measured where it moves; it only stops deciding how big the volume is.
 ///
-/// `look` is what the placement is made of to a ray, hashed: its material's colours, transmission,
-/// alpha and textures. A material edited in place changes what the probes around the placement see
+/// `look` is what the placement is made of to a ray, hashed: its material's colours, alpha and
+/// textures. A material edited in place changes what the probes around the placement see
 /// as surely as moving it does, so a placement whose look changes winds those probes back too. It is
 /// not a move: the placement still decides the volume's size.
 struct DXProbeGeometry {

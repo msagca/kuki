@@ -76,19 +76,12 @@ struct DXPoolCache {
   uint64_t probeVersion{~0ull};
   std::vector<DXProbeGeometry> probes;
 };
-/// @brief One draw held back until every opaque surface has been rasterised.
+/// @brief One blended draw held back until every opaque surface has been rasterised.
 ///
-/// Two unrelated kinds of surface end up here for the same reason. Blended ones cannot be drawn
-/// where they are found because the result depends on the order they reach the blend unit, so they
-/// are sorted back to front and issued after the depth buffer they test against exists.
-/// Transmissive ones are opaque as far as the blend unit is concerned, but they read the scene
-/// behind them out of a copy of the colour target, and that copy is only complete once everything
-/// opaque has been drawn.
-///
-/// `blended` decides which of the two a draw is, and with it which pipeline issues it: the blended
-/// variant with blending on, depth writes off and no culling, or the ordinary opaque one. A
-/// transmissive surface wants the opaque state, since it composites the background itself and
-/// drawing its back faces as well would refract the scene twice.
+/// A blended surface cannot be drawn where it is found because the result depends on the order it
+/// reaches the blend unit, so the deferred draws are sorted back to front and issued after the depth
+/// buffer they test against exists, with the blended pipeline: blending on, depth writes off and no
+/// culling.
 ///
 /// `depth` is the distance from the camera to the instance's origin, which is what the sort keys
 /// on. Sorting by origin is exact only for draws that do not intersect; two crossing transparent
@@ -105,7 +98,6 @@ struct DXDeferredDraw {
   D3D12_GPU_VIRTUAL_ADDRESS bones{};
   uint32_t count{};
   bool skinned{};
-  bool blended{};
   float depth{};
 };
 /// @brief One skinned mesh, which is always drawn alone, already in the frame's instance arena.
@@ -575,23 +567,6 @@ private:
   size_t uploadBudgetBytes{DEFAULT_UPLOAD_BUDGET};
   bool uploadBudgetChecked{};
   DXMesh probeMesh;
-  /// @brief A single-sampled copy of the colour target as it stood when the opaque phase ended.
-  ///
-  /// What a transmissive surface refracts. It cannot sample the target it is drawing into, so the
-  /// scene behind it has to be resolved out to a resource of its own first. Single-sampled because
-  /// it is read as an ordinary texture and because the resolve is the copy: on a multisampled
-  /// target one `ResolveSubresource` does both jobs at once.
-  ///
-  /// Holds no mip chain, so a rough transmissive surface refracts as sharply as a smooth one. The
-  /// blur that roughness should cause needs a filtered chain to sample into, which is a downsample
-  /// pass this does not yet have.
-  ComPtr<ID3D12Resource> sceneColorCopy;
-  D3D12_RESOURCE_STATES sceneColorState{D3D12_RESOURCE_STATE_COMMON};
-  uint32_t sceneColorSrvIndex{DXDescriptorHeap::InvalidIndex};
-  D3D12_GPU_DESCRIPTOR_HANDLE sceneColorTable{};
-  int sceneColorWidth{};
-  int sceneColorHeight{};
-  DXGI_FORMAT sceneColorFormat{DXGI_FORMAT_UNKNOWN};
   int screenWidth{DesktopWidth()};
   int screenHeight{DesktopHeight()};
   /// @brief The context downcast from the application, or null when running on another backend.
@@ -855,20 +830,6 @@ private:
   /// `PROBE_DEBUG_SPHERE_LEVEL` is round enough at that size and keeps the whole visualisation
   /// cheaper than a single character mesh.
   auto EnsureProbeMesh() -> DXMesh *;
-  /// @brief Creates the scene colour copy, or recreates it when the target's size or format moved.
-  ///
-  /// @return False when the copy could not be created, leaving transmission with nothing to read.
-  auto EnsureSceneColor(const DXRenderTarget &) -> bool;
-  /// @brief Resolves the colour target into that copy, mid-pass, and hands the target back.
-  ///
-  /// Runs between the opaque draws and the deferred ones, which is the only moment the copy is
-  /// both complete and not yet needed. The target is transitioned out of `RENDER_TARGET` and back
-  /// again around the resolve; the render target views stay bound throughout, since a barrier
-  /// changes a resource's state and not what is bound to the pipeline.
-  ///
-  /// Every deferred draw reads the same copy, so a transmissive surface behind another one refracts
-  /// what was there before either was drawn rather than the one in front of it.
-  auto CaptureSceneColor(DXRenderTarget &) -> bool;
   /// @brief Copies the overlay's quads into the frame's instance arena, to be bound as vertices.
   ///
   /// The arena rather than a buffer of its own, and an upload heap is a perfectly good place to

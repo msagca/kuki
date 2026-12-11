@@ -15,25 +15,19 @@ namespace kuki {
 /// `alphaCutoff` is only consulted when `alphaMode` is `Mask`, and the fourth component of `albedo`
 /// is only consulted at all when `alphaMode` is not `Opaque`.
 ///
-/// `attenuation` holds the volume's tint in its first three components and the distance light
-/// travels through that volume before reaching it in the fourth; a distance of zero means the
-/// volume does not absorb, whatever the tint says. `ior` also fixes the dielectric reflectance at
-/// normal incidence, so it matters to every material, not only the transmissive ones: the familiar
-/// 0.04 is what an index of 1.5 works out to.
+/// There is nothing for light passing through a surface (glTF's transmission and volume): a
+/// see-through surface is blended by its alpha, and the dielectric reflectance at normal incidence
+/// is the usual 0.04.
 struct MaterialFallback {
   glm::vec4 albedo{1.f};
   glm::vec4 specular{1.f};
   glm::vec4 emissive{.0f};
-  glm::vec4 attenuation{1.f, 1.f, 1.f, .0f};
   float metalness{.5f};
   float occlusion{1.f};
   float roughness{.5f};
   TextureMask textureMask{0};
   float alphaCutoff{.5f};
   AlphaMode alphaMode{AlphaMode::Opaque};
-  float transmission{.0f};
-  float thickness{.0f};
-  float ior{1.5f};
   /// @brief How far the surface is cel shaded rather than shaded physically, from nought to one.
   ///
   /// The shape of the bands is the scene's -- see `Stylization` -- and this is how much of them a

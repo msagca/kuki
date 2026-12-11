@@ -111,11 +111,9 @@ auto DXPipelineCache::GetSceneRootSignature(ID3D12Device *device) -> ID3D12RootS
   shadowRange.Init(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, MATERIAL_TEXTURE_SLOTS);
   CD3DX12_DESCRIPTOR_RANGE spotShadowRange{};
   spotShadowRange.Init(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, MATERIAL_TEXTURE_SLOTS + 1);
-  CD3DX12_DESCRIPTOR_RANGE sceneColorRange{};
-  sceneColorRange.Init(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, MATERIAL_TEXTURE_SLOTS + 10);
   CD3DX12_DESCRIPTOR_RANGE occlusionRange{};
   occlusionRange.Init(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, MATERIAL_TEXTURE_SLOTS + 12);
-  CD3DX12_ROOT_PARAMETER parameters[13]{};
+  CD3DX12_ROOT_PARAMETER parameters[12]{};
   // Visible to the vertex stage too, which reads the material's sway and waves from them.
   parameters[0].InitAsConstants(sizeof(DXSceneConstants) / sizeof(uint32_t), 0, 0, D3D12_SHADER_VISIBILITY_ALL);
   parameters[1].InitAsConstantBufferView(1, 0, D3D12_SHADER_VISIBILITY_ALL);
@@ -129,9 +127,8 @@ auto DXPipelineCache::GetSceneRootSignature(ID3D12Device *device) -> ID3D12RootS
   parameters[8].InitAsShaderResourceView(MATERIAL_TEXTURE_SLOTS + 7, 0, D3D12_SHADER_VISIBILITY_PIXEL);
   parameters[9].InitAsShaderResourceView(MATERIAL_TEXTURE_SLOTS + 8, 0, D3D12_SHADER_VISIBILITY_PIXEL);
   parameters[10].InitAsShaderResourceView(MATERIAL_TEXTURE_SLOTS + 9, 0, D3D12_SHADER_VISIBILITY_PIXEL);
-  parameters[11].InitAsDescriptorTable(1, &sceneColorRange, D3D12_SHADER_VISIBILITY_PIXEL);
   // The shade in the creases, from the occlusion pass, read pixel for pixel.
-  parameters[12].InitAsDescriptorTable(1, &occlusionRange, D3D12_SHADER_VISIBILITY_PIXEL);
+  parameters[11].InitAsDescriptorTable(1, &occlusionRange, D3D12_SHADER_VISIBILITY_PIXEL);
   CD3DX12_STATIC_SAMPLER_DESC samplers[3]{};
   samplers[0] = CD3DX12_STATIC_SAMPLER_DESC(0, D3D12_FILTER_MIN_MAG_MIP_LINEAR, D3D12_TEXTURE_ADDRESS_MODE_WRAP, D3D12_TEXTURE_ADDRESS_MODE_WRAP, D3D12_TEXTURE_ADDRESS_MODE_WRAP);
   samplers[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
