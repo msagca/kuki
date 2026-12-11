@@ -41,8 +41,8 @@ cozy style.
 - **Animation.** Skeletal animation with state machines, crossfades and inverse kinematics.
 - **Procedural generation.** Irregular grids, wave function collapse over any graph, noise,
   navigation meshes and flocking, all deterministic, so a map is shared by its seed.
-- **A render graph on Direct3D 12.** Physically based and cel-shaded lighting, shadows, a probe
-  field for indirect light, a computed sky with clouds and fog, bloom and anti-aliasing, each
+- **A render graph on Direct3D 12.** Physically based and cel-shaded lighting, shadows, light
+  from the sky and bounced off the ground, a computed sky with clouds and fog, bloom and anti-aliasing, each
   effect a graphics setting the player can turn down or off.
 - **A frame budget.** At most 16 ms of CPU and 16 ms of GPU a frame, split in shares that each
   system and render pass declares, checked by a run with `--budget-check`.

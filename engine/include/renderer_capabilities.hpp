@@ -25,7 +25,9 @@ struct RendererCapabilities {
   /// statement about the API but about this machine: the Direct3D 12 backend needs bindless
   /// descriptors and inline raytracing to fill the field, and reports false on hardware providing
   /// neither, which is the same thing the context already warns about at startup. A probe volume
-  /// whose passes are being skipped should not be offering knobs either.
+  /// whose passes are being skipped should not be offering knobs either, so
+  /// `RenderingSystem::GetCapabilities` also says false where the graph has no
+  /// `RenderPass::ProbeTrace` -- which the graph it builds does not.
   bool probeVolume{};
   /// @brief Whether the scene shader can write a step of its shading out in place of the pixel.
   ///

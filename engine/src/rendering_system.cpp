@@ -131,21 +131,14 @@ auto RenderingSystem::Start() -> void {
                   .AddOutput("AmbientOcclusion", {.format = TargetFormat::R8, .width = screenWidth, .height = screenHeight, .samples = 1})
                   .AddOutput("AmbientOcclusionBlur", {.format = TargetFormat::R8, .width = screenWidth, .height = screenHeight, .samples = 1})
                   .EndPass()
-                  // Sixty-four rays from every probe, shaded and averaged into the field the scene
-                  // pass reads its bounce out of. A pass like any other, and here for the reason any
-                  // of them are: what it fills is an input to shading, so it has to be finished
-                  // before shading starts, and the graph is where that is said.
-                  //
-                  // `AddResource` rather than `AddOutput` because the field is a structured buffer
-                  // the backend owns across frames, not a viewport-sized target the graph allocates.
-                  // The graph orders on the name without ever holding the thing behind it.
-                  .BeginPass(RenderPass::ProbeTrace)
-                  .AddResource("ProbeField")
-                  .EndPass()
+                  // No `ProbeTrace`: the scene pass's bounce is the ground's (`GroundBounce` in
+                  // scene.hlsl), worked out per pixel from the sun and the sky at no cost worth
+                  // timing. The probe field it replaced is kept for a game that inserts its trace
+                  // (`DXProbeVolume`), and ran a 1.2 ms share of the GPU budget for light a cel
+                  // look mostly bands away.
                   .BeginPass(RenderPass::Scene)
                   .AddInput("ShadowMap")
                   .AddInput("SpotShadowMap")
-                  .AddInput("ProbeField")
                   .AddInput("AmbientOcclusion")
                   .AddOutput("SceneMulti", {.type = TargetType::Texture2DMulti, .width = screenWidth, .height = screenHeight, .samples = 4, .pickingBuffer = true})
                   .EndPass()
@@ -589,7 +582,14 @@ auto RenderingSystem::SetIndirectLighting(const IndirectLighting &settings) -> v
     activeRenderer->SetIndirectLighting(settings);
 }
 auto RenderingSystem::GetCapabilities() const -> RendererCapabilities {
-  return activeRenderer ? activeRenderer->GetCapabilities() : RendererCapabilities{};
+  auto capabilities = activeRenderer ? activeRenderer->GetCapabilities() : RendererCapabilities{};
+  // A backend that could trace a probe field offers its knobs only where the graph traces one,
+  // which the default graph does not: they would move nothing on the screen.
+  auto traced = false;
+  if (renderGraph)
+    renderGraph->ForEachPass([&](const auto, const RenderPass pass) { traced = traced || pass == RenderPass::ProbeTrace; });
+  capabilities.probeVolume = capabilities.probeVolume && traced;
+  return capabilities;
 }
 auto RenderingSystem::GetGpuTimings() const -> const GpuTimings * {
   return activeRenderer && activeRenderer->GetCapabilities().gpuTimings ? &activeRenderer->GetGpuTimings() : nullptr;

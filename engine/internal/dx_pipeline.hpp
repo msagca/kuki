@@ -103,6 +103,12 @@ struct DXFrameConstants {
   float wind[4]{};
   float gust[4]{};
   float waves[4]{};
+  /// @brief The ground's albedo, from the scene's `IndirectLighting::groundAlbedo`: what the scene
+  /// pass throws the sun and the sky back up with where no probe field is bound (`GroundBounce`).
+  ///
+  /// Last, so the shaders that declare only the buffer's front (the shadow, fog and probe passes)
+  /// read what they did.
+  float ground[4]{};
 };
 /// @brief Root constants the scene pipeline takes, laid out to match `cbuffer DrawConstants`.
 ///

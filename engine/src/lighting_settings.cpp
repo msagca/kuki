@@ -12,6 +12,7 @@
 #include <rendering_system.hpp>
 #include <settings_menu.hpp>
 #include <string>
+#include <utility>
 #include <vector>
 namespace kuki {
 namespace {
@@ -36,9 +37,9 @@ auto SettingsMenu::AddLightingEntries(const SettingsPage target) -> void {
         lighting->*field = value; }, present);
   };
   // The terms first: how much bounce and sky reach the picture, which is the first question asked
-  // of indirect light and usually the only one. The sky's and the fallback are any backend's.
-  if (capabilities.probeVolume)
-    Value("Bounce", &IndirectLighting::bounceIntensity, {.0f, 4.f, .05f, 2});
+  // of indirect light and usually the only one. Every scene has all three, the bounce being the
+  // ground's where there is no probe field.
+  Value("Bounce", &IndirectLighting::bounceIntensity, {.0f, 4.f, .05f, 2});
   Value("Sky", &IndirectLighting::skyIntensity, {.0f, 4.f, .05f, 2});
   Value("Ambient fallback", &IndirectLighting::ambientFallback, {.0f, .5f, .005f, 3});
   if (capabilities.probeVolume) {
@@ -65,8 +66,13 @@ auto SettingsMenu::AddLightingEntries(const SettingsPage target) -> void {
   }
   // The views are the camera's, since they are a way of looking rather than part of the scene.
   const auto camera = [this] { return app.GetCamera() != nullptr; };
+  // The views from `ProbeVisibility` on read a probe field, and show nothing that means anything
+  // without one, so they are listed only where a graph traces one.
+  auto views = Options(EnumTraits<LightingDebugView>::GetNames());
+  if (!capabilities.probeVolume)
+    views.resize(static_cast<size_t>(LightingDebugView::ProbeVisibility));
   if (capabilities.lightingDebugViews || capabilities.probeVolume)
-    AddChoice(target, "Shading view", Options(EnumTraits<LightingDebugView>::GetNames()), [this] {
+    AddChoice(target, "Shading view", std::move(views), [this] {
       const auto *view = app.GetCamera();
       return view ? static_cast<size_t>(view->lightingDebugView) : size_t{0}; }, [this](const size_t index) {
       if (auto *view = app.GetCamera())
