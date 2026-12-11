@@ -2,7 +2,6 @@
 #include <ambient_occlusion.hpp>
 #include <animator.hpp>
 #include <anti_aliasing.hpp>
-#include <atmosphere_sky.hpp>
 #include <bounding_box.hpp>
 #include <camera.hpp>
 #include <component_traits.hpp>
@@ -16,6 +15,7 @@
 #include <pool.hpp>
 #include <screen_effects.hpp>
 #include <skeleton.hpp>
+#include <sky.hpp>
 #include <string>
 #include <stylization.hpp>
 #include <transform.hpp>
@@ -54,7 +54,7 @@ public:
   /// put so that it can be selected and edited like everything else, and two of them would be two
   /// answers to a question with one -- with nothing to say which the renderer should read.
   static constexpr auto IsSceneSingleton(const ComponentType type) -> bool {
-    return type == ComponentType::AmbientOcclusion || type == ComponentType::AntiAliasing || type == ComponentType::AtmosphereSky || type == ComponentType::DepthOfField || type == ComponentType::IndirectLighting || type == ComponentType::PlanarReflection || type == ComponentType::ScreenEffects || type == ComponentType::Stylization || type == ComponentType::VolumetricClouds || type == ComponentType::VolumetricFog || type == ComponentType::Wind;
+    return type == ComponentType::AmbientOcclusion || type == ComponentType::AntiAliasing || type == ComponentType::DepthOfField || type == ComponentType::IndirectLighting || type == ComponentType::PlanarReflection || type == ComponentType::ScreenEffects || type == ComponentType::Sky || type == ComponentType::Stylization || type == ComponentType::VolumetricClouds || type == ComponentType::VolumetricFog || type == ComponentType::Wind;
   }
 private:
   static const std::unordered_map<ComponentType, std::string> typeToName;

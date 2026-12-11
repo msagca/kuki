@@ -1,5 +1,6 @@
-// Rayleigh, Mie and ozone scattering through a spherical atmosphere, precomputed into the same
-// cubemap an equirectangular skybox would have filled.
+// The sky: Rayleigh, Mie and ozone scattering through a spherical atmosphere for a `Sky` of that
+// kind, a flat colour or a gradient otherwise, worked out into a small table of the sky as the scene
+// sees it and projected from there to the harmonics the scene is lit by.
 //
 // The medium is Bruneton and Neyret's: air that scatters by Rayleigh with an 8km scale height, an
 // aerosol layer that scatters forward by Mie with a 1.2km one, and an ozone layer that absorbs
@@ -7,13 +8,14 @@
 // the transmittance table is Bruneton's own, from the 2017 reference implementation, because
 // getting that mapping wrong is what puts a visible seam along the horizon.
 //
-// What is not Bruneton's is the shape of the precompute. His stores single and multiple scattering
-// in a four-dimensional table and reads the sky out of it per pixel per frame. Here the sky is
-// evaluated into a cubemap that is rebuilt only when the sun moves -- the engine already keeps that
-// cubemap, mips it, projects it to harmonics and prefilters it for reflections -- so the expensive
-// table would be a cache in front of a cache. The two tables that remain are the ones that earn
-// their keep inside a single march: transmittance, which the inner loop would otherwise integrate
-// per step, and Hillaire's multiple-scattering estimate, which nothing else here could supply.
+// The shape of the precompute is Hillaire's (2020). Transmittance and his multiple-scattering
+// estimate depend on the air alone, so they are remade only when the air changes. The sky itself
+// is marched into the sky-view table: one viewpoint, every direction, laid out by the angle from
+// the zenith and the azimuth from the sun -- the sky is the same either side of the sun's vertical
+// plane, so half the azimuths are enough -- with its rows crowded towards the horizon, where the
+// sky changes fastest. It is 192 by 108 texels, about twenty thousand rays, which is cheap enough
+// to remake every frame the sun moves, and it is all the background, the clouds and the harmonics
+// read.
 //
 // Everything is in kilometres and the planet is centred at the origin with the viewer on +Y. None
 // of that has to agree with the scene's units: the sky is a background at infinity, and
@@ -24,6 +26,14 @@ static const float GOLDEN_ANGLE = 2.39996323;
 static const uint MULTISCATTER_DIRECTIONS = 64;
 static const uint MULTISCATTER_STEPS = 20;
 static const float EPSILON = 1.0e-6;
+// Directions the harmonics are gathered over, spread over the upper hemisphere, and the threads
+// that share them. Enough that the second order, which is all nine coefficients can hold, is
+// settled: a sky has nothing sharper that would survive the projection anyway.
+static const uint HARMONIC_SAMPLES = 2048;
+static const uint HARMONIC_THREADS = 64;
+static const uint SKY_FLAT = 0;
+static const uint SKY_GRADIENT = 1;
+static const uint SKY_ATMOSPHERE = 2;
 cbuffer AtmosphereConstants : register(b0) {
   float u_bottomRadius;
   float u_topRadius;
@@ -44,14 +54,28 @@ cbuffer AtmosphereConstants : register(b0) {
   uint u_marchSteps;
   uint u_width;
   uint u_height;
-  uint u_size;
+  // `SkyKind`, and the zenith angle of the horizon the sky-view table's rows are crowded towards:
+  // the atmosphere's, a little below level from above the ground, or level for the other kinds.
+  uint u_kind;
+  float u_horizonZenith;
   uint u_padding0;
-  uint u_padding1;
+  float3 u_color;
+  float u_padding1;
+  float3 u_zenith;
+  float u_padding2;
+  float3 u_horizon;
+  float u_padding3;
+  float3 u_ground;
+  float u_padding4;
 };
+// The transmittance and the multiple-scattering tables, and the sky-view table the harmonics are
+// gathered from.
 Texture2D g_transmittance : register(t0);
 Texture2D g_multiscatter : register(t1);
+Texture2D g_skyView : register(t2);
+// The table a dispatch writes, and the nine coefficients.
 RWTexture2D<float4> g_lut : register(u0);
-RWTexture2DArray<float4> g_cubemap : register(u1);
+RWStructuredBuffer<float4> g_harmonics : register(u1);
 SamplerState g_sampler : register(s0);
 // The half-texel inset Bruneton's tables are addressed with. Without it the first and last texel of
 // each axis stands for a value just inside the range it is meant to bound, and the error lands
@@ -293,77 +317,149 @@ void CSMultiscatter(uint3 id : SV_DispatchThreadID) {
   transfer /= count;
   g_lut[id.xy] = float4(secondOrder / max(EPSILON, 1.0 - min(transfer, float3(0.999, 0.999, 0.999))), 1.0);
 }
-/// Face and axis conventions copied from `ibl.hlsl` deliberately: every consumer downstream -- the
-/// mip chain, the harmonics, the prefiltered reflections and the background draw -- already agrees
-/// with that one, and a second convention over the same cubemap is a sky that no longer matches the
-/// light coming off the scene.
-float3 CubeDirectionFromCoord(uint3 coord, uint size) {
-  float s = 2.0 * ((float)coord.x + 0.5) / (float)size - 1.0;
-  float t = 2.0 * ((float)coord.y + 0.5) / (float)size - 1.0;
-  float3 direction;
-  switch (coord.z) {
-  case 0:
-    direction = float3(1.0, -t, -s);
-    break;
-  case 1:
-    direction = float3(-1.0, -t, s);
-    break;
-  case 2:
-    direction = float3(s, 1.0, t);
-    break;
-  case 3:
-    direction = float3(s, -1.0, -t);
-    break;
-  case 4:
-    direction = float3(s, -t, 1.0);
-    break;
-  default:
-    direction = float3(-s, -t, -1.0);
-    break;
-  }
-  return normalize(direction);
+/// @brief Where a direction falls in the sky-view table.
+///
+/// Kept word for word in `skybox.hlsl`, which draws the background out of the same table: a second
+/// mapping over it would be a sky drawn where the light did not come from.
+///
+/// Rows by the angle from the zenith, the upper half of the table above the horizon and the lower
+/// half below it, each crowded towards the horizon by a square root, which is Hillaire's: the sky
+/// changes fastest there, and a table laid out evenly in angle bands across it. Columns by the
+/// azimuth from the sun, also square-rooted so the halo around the sun gets the most of them.
+float2 SkyViewUV(float3 direction, float3 sunDirection, float horizonZenith) {
+  float zenith = acos(clamp(direction.y, -1.0, 1.0));
+  float v = zenith < horizonZenith ? 0.5 * (1.0 - sqrt(saturate(1.0 - zenith / horizonZenith))) : 0.5 + 0.5 * sqrt(saturate((zenith - horizonZenith) / max(EPSILON, PI - horizonZenith)));
+  float across = dot(direction.xz, direction.xz);
+  float sunAcross = dot(sunDirection.xz, sunDirection.xz);
+  float cosAzimuth = across > EPSILON && sunAcross > EPSILON ? dot(direction.xz * rsqrt(across), sunDirection.xz * rsqrt(sunAcross)) : 1.0;
+  float u = sqrt(saturate(0.5 - 0.5 * cosAzimuth));
+  return float2(TexelFromUnit(u, (float)KUKI_SKY_VIEW_WIDTH), TexelFromUnit(v, (float)KUKI_SKY_VIEW_HEIGHT));
 }
-/// @brief One texel of the sky, written where an equirectangular skybox would have been unpacked.
-[numthreads(8, 8, 1)]
-void CSSkyToCubemap(uint3 id : SV_DispatchThreadID) {
-  if (id.x >= u_size || id.y >= u_size || id.z >= 6)
-    return;
-  float3 direction = CubeDirectionFromCoord(id, u_size);
+/// The direction a texel of the sky-view table stands for: `SkyViewUV` turned round.
+float3 SkyViewDirection(uint2 texel) {
+  float u = UnitFromTexel((float)texel.x + 0.5, (float)KUKI_SKY_VIEW_WIDTH);
+  float v = UnitFromTexel((float)texel.y + 0.5, (float)KUKI_SKY_VIEW_HEIGHT);
+  float zenith;
+  if (v < 0.5) {
+    float c = 1.0 - 2.0 * v;
+    zenith = u_horizonZenith * (1.0 - c * c);
+  } else {
+    float c = 2.0 * v - 1.0;
+    zenith = u_horizonZenith + (PI - u_horizonZenith) * c * c;
+  }
+  float cosAzimuth = 1.0 - 2.0 * u * u;
+  float sinAzimuth = sqrt(saturate(1.0 - cosAzimuth * cosAzimuth));
+  // Azimuth measured from the sun's side of the sky, either way round, since the table holds one
+  // half and the other is its mirror. A sun straight up or down has no side, and any will do.
+  float2 sunAcross = u_sunDirection.xz;
+  float2 towardsSun = dot(sunAcross, sunAcross) > EPSILON ? normalize(sunAcross) : float2(1.0, 0.0);
+  float2 across = towardsSun * cosAzimuth + float2(-towardsSun.y, towardsSun.x) * sinAzimuth;
+  return float3(across.x * sin(zenith), cos(zenith), across.y * sin(zenith));
+}
+/// @brief A graded sky: the horizon colour turning to the zenith's above it and the ground's below,
+/// fastest near the horizon, as a clear sky's does.
+float3 GradientSky(float height) {
+  return height >= 0.0 ? lerp(u_horizon, u_zenith, sqrt(saturate(height))) : lerp(u_horizon, u_ground, sqrt(saturate(-height)));
+}
+/// @brief The atmosphere's radiance arriving at the viewer from a direction.
+float3 AtmosphereSky(float3 direction) {
   float3 origin = float3(0.0, u_bottomRadius + max(0.0, u_viewAltitude), 0.0);
   float span = RaySpan(origin, direction);
   float3 luminance = float3(0.0, 0.0, 0.0);
   float3 throughput = float3(1.0, 1.0, 1.0);
-  if (span > 0.0) {
-    float cosSun = dot(direction, u_sunDirection);
-    float rayleighPhase = RayleighPhase(cosSun);
-    float miePhase = MiePhase(cosSun, u_mieAnisotropy);
-    uint steps = max(8u, u_marchSteps);
-    float stepLength = span / (float)steps;
-    for (uint index = 0; index < steps; ++index) {
-      float3 position = origin + direction * (stepLength * ((float)index + 0.5));
-      float positionRadius = length(position);
-      float3 rayleigh, extinction;
-      float mie;
-      SampleMedium(positionRadius - u_bottomRadius, rayleigh, mie, extinction);
-      float3 stepTransmittance = exp(-extinction * stepLength);
-      float3 integrated = (1.0 - stepTransmittance) / max(EPSILON, extinction);
-      float3 up = position / max(EPSILON, positionRadius);
-      float cosSunZenith = dot(up, u_sunDirection);
-      float3 sunTransmittance = PlanetBlocksSun(position) ? float3(0.0, 0.0, 0.0) : SampleTransmittance(positionRadius, cosSunZenith);
-      float3 single = (rayleigh * rayleighPhase + mie * miePhase) * sunTransmittance;
-      float3 multiple = (rayleigh + mie) * g_multiscatter.SampleLevel(g_sampler, MultiscatterUV(positionRadius, cosSunZenith), 0).rgb * u_multiscatterStrength;
-      luminance += throughput * (single + multiple) * integrated;
-      throughput *= stepTransmittance;
-    }
-    // What the ground adds when the ray meets it, which is most of the lower half of the cubemap
-    // and therefore most of what the irradiance and the reflections are gathered from. A Lambertian
-    // bounce of the sunlight reaching that point, so a scene over bright sand is lit from below and
-    // one over dark water is not.
-    if (IntersectSphere(origin, direction, u_bottomRadius) > 0.0) {
-      float3 ground = origin + direction * span;
-      float3 normal = normalize(ground);
-      luminance += throughput * SunTransmittance(ground) * max(0.0, dot(normal, u_sunDirection)) * u_groundAlbedo / PI;
-    }
+  if (span <= 0.0)
+    return luminance;
+  float cosSun = dot(direction, u_sunDirection);
+  float rayleighPhase = RayleighPhase(cosSun);
+  float miePhase = MiePhase(cosSun, u_mieAnisotropy);
+  uint steps = max(8u, u_marchSteps);
+  float stepLength = span / (float)steps;
+  for (uint index = 0; index < steps; ++index) {
+    float3 position = origin + direction * (stepLength * ((float)index + 0.5));
+    float positionRadius = length(position);
+    float3 rayleigh, extinction;
+    float mie;
+    SampleMedium(positionRadius - u_bottomRadius, rayleigh, mie, extinction);
+    float3 stepTransmittance = exp(-extinction * stepLength);
+    float3 integrated = (1.0 - stepTransmittance) / max(EPSILON, extinction);
+    float3 up = position / max(EPSILON, positionRadius);
+    float cosSunZenith = dot(up, u_sunDirection);
+    float3 sunTransmittance = PlanetBlocksSun(position) ? float3(0.0, 0.0, 0.0) : SampleTransmittance(positionRadius, cosSunZenith);
+    float3 single = (rayleigh * rayleighPhase + mie * miePhase) * sunTransmittance;
+    float3 multiple = (rayleigh + mie) * g_multiscatter.SampleLevel(g_sampler, MultiscatterUV(positionRadius, cosSunZenith), 0).rgb * u_multiscatterStrength;
+    luminance += throughput * (single + multiple) * integrated;
+    throughput *= stepTransmittance;
   }
-  g_cubemap[id] = float4(luminance * u_sunIntensity, 1.0);
+  // What the ground adds when the ray meets it, the lower half of the background: a Lambertian
+  // bounce of the sunlight reaching that point, so the far ground under a low sun is dim and warm.
+  if (IntersectSphere(origin, direction, u_bottomRadius) > 0.0) {
+    float3 ground = origin + direction * span;
+    float3 normal = normalize(ground);
+    luminance += throughput * SunTransmittance(ground) * max(0.0, dot(normal, u_sunDirection)) * u_groundAlbedo / PI;
+  }
+  return luminance;
+}
+/// @brief One texel of the sky-view table, whatever kind of sky it is.
+///
+/// A flat or graded sky goes through the table too, though either could be worked out where it is
+/// drawn: then the background, the clouds and the harmonics read one thing for every kind, and the
+/// kind is decided here alone.
+[numthreads(8, 8, 1)]
+void CSSkyView(uint3 id : SV_DispatchThreadID) {
+  if (id.x >= KUKI_SKY_VIEW_WIDTH || id.y >= KUKI_SKY_VIEW_HEIGHT)
+    return;
+  float3 direction = SkyViewDirection(id.xy);
+  float3 radiance;
+  if (u_kind == SKY_ATMOSPHERE)
+    radiance = AtmosphereSky(direction) * u_sunIntensity;
+  else if (u_kind == SKY_GRADIENT)
+    radiance = GradientSky(direction.y);
+  else
+    radiance = u_color;
+  g_lut[id.xy] = float4(radiance, 1.0);
+}
+groupshared float3 s_coefficients[HARMONIC_THREADS * 9];
+/// @brief The sky above the horizon, projected to second-order spherical harmonics.
+///
+/// The upper hemisphere only. What arrives from below is the ground's, and the scene works that out
+/// from its own ground (`GroundBounce` in `scene.hlsl`); counting the sky's ground too would light
+/// every underside twice. One group: two thousand directions of the table spread over a Fibonacci
+/// spiral, each thread summing its share and the first nine adding the shares up, which costs less
+/// than the dispatch around it.
+///
+/// The order and the constants are the ones `SkyIrradiance` in `probe_trace.hlsl` and `SkyHarmonics`
+/// in `scene.hlsl` and `clouds.hlsl` read back.
+[numthreads(HARMONIC_THREADS, 1, 1)]
+void CSSkyHarmonics(uint3 id : SV_GroupThreadID) {
+  float3 sum[9];
+  for (uint c = 0; c < 9; ++c)
+    sum[c] = float3(0.0, 0.0, 0.0);
+  for (uint i = id.x; i < HARMONIC_SAMPLES; i += HARMONIC_THREADS) {
+    // Even in the cosine of the zenith angle, which is even in area over the hemisphere, so every
+    // sample stands for the same solid angle.
+    float cosTheta = 1.0 - ((float)i + 0.5) / (float)HARMONIC_SAMPLES;
+    float sinTheta = sqrt(saturate(1.0 - cosTheta * cosTheta));
+    float phi = GOLDEN_ANGLE * (float)i;
+    float3 d = float3(sinTheta * cos(phi), cosTheta, sinTheta * sin(phi));
+    float3 radiance = g_skyView.SampleLevel(g_sampler, SkyViewUV(d, u_sunDirection, u_horizonZenith), 0).rgb;
+    sum[0] += radiance * 0.282095;
+    sum[1] += radiance * 0.488603 * d.y;
+    sum[2] += radiance * 0.488603 * d.z;
+    sum[3] += radiance * 0.488603 * d.x;
+    sum[4] += radiance * 1.092548 * d.x * d.y;
+    sum[5] += radiance * 1.092548 * d.y * d.z;
+    sum[6] += radiance * 0.315392 * (3.0 * d.z * d.z - 1.0);
+    sum[7] += radiance * 1.092548 * d.x * d.z;
+    sum[8] += radiance * 0.546274 * (d.x * d.x - d.y * d.y);
+  }
+  for (uint k = 0; k < 9; ++k)
+    s_coefficients[id.x * 9 + k] = sum[k];
+  GroupMemoryBarrierWithGroupSync();
+  if (id.x >= 9)
+    return;
+  float3 total = float3(0.0, 0.0, 0.0);
+  for (uint t = 0; t < HARMONIC_THREADS; ++t)
+    total += s_coefficients[t * 9 + id.x];
+  // Each sample stands for a hemisphere's two pi steradians shared between them.
+  g_harmonics[id.x] = float4(total * (2.0 * PI / (float)HARMONIC_SAMPLES), 0.0);
 }

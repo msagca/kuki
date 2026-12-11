@@ -3,7 +3,6 @@ static const uint ALPHA_MODE_MASK = 1;
 static const uint ALPHA_MODE_BLEND = 2;
 static const float EPSILON = 1.0e-6;
 static const float PI = 3.14159265359;
-static const float MAX_REFLECTION_LOD = 6.0;
 static const uint MAX_POINT_LIGHTS = KUKI_MAX_POINT_LIGHTS;
 static const uint MAX_SPOT_LIGHTS = KUKI_MAX_SPOT_LIGHTS;
 // Taps the shadow filter takes to each side of the centre, so two is a five by five kernel and
@@ -181,9 +180,9 @@ Texture2DArray g_spotShadowMap : register(t8);
 // A pool's world matrices, one per entity, as they lie in the pool's column.
 StructuredBuffer<float4x4> g_instances : register(t9);
 StructuredBuffer<float4x4> g_bones : register(t10);
-TextureCube g_irradiance : register(t11);
-TextureCube g_prefilter : register(t12);
-Texture2D g_brdfLUT : register(t13);
+// The sky above the horizon as nine spherical harmonics, from `RenderPass::Sky`; read only where
+// `u_flags.x` says the scene has a sky and they hold it.
+StructuredBuffer<float4> g_skyHarmonics : register(t11);
 StructuredBuffer<Probe> g_probes : register(t14);
 StructuredBuffer<OctreeNode> g_probeNodes : register(t15);
 StructuredBuffer<uint> g_probeLookup : register(t16);
@@ -323,15 +322,33 @@ float3 FresnelSchlick(float cosTheta, float3 F0) {
 float3 FresnelSchlickRoughness(float cosTheta, float3 F0, float R) {
   return F0 + (max((1.0 - R).xxx, F0) - F0) * pow(saturate(1.0 - cosTheta), 5.0);
 }
-float2 FallbackBRDF(float NdotV, float roughness) {
-  return float2(NdotV, 1.0 - roughness);
+// The scale and bias the reflected sky is taken by, Karis's fit to the split-sum table ("Physically
+// Based Shading on Mobile", 2014): a few multiplies rather than a table to precompute, for a
+// reflection of a sky that nine coefficients have already blurred.
+float2 SkyReflectance(float NdotV, float roughness) {
+  const float4 c0 = float4(-1.0, -0.0275, -0.572, 0.022);
+  const float4 c1 = float4(1.0, 0.0425, 1.04, -0.04);
+  float4 r = roughness * c0 + c1;
+  float a004 = min(r.x * r.x, exp2(-9.28 * NdotV)) * r.x + r.y;
+  return float2(-1.04, 1.04) * a004 + r.zw;
 }
-float3 FallbackSky(float3 direction) {
-  float t = saturate(normalize(direction).y * 0.5 + 0.5);
-  return lerp(float3(0.6, 0.7, 0.9), float3(0.0, 0.1, 0.4), t);
+// The sky's harmonics read back in a direction, each band weighted. With the weights a cosine
+// lobe's (two thirds and a quarter of the constant band) this is the irradiance a surface facing
+// that way receives, over pi -- which is what an albedo is multiplied by. With all of them one it
+// is the sky's own radiance as nine coefficients carry it, which is already blurred: a reflection
+// moves from one to the other as the surface roughens, which is as sharp as a sky held in nine
+// numbers can be reflected.
+//
+// The order and constants are the projection's, `CSSkyHarmonics` in `atmosphere.hlsl`.
+float3 SkyHarmonics(float3 d, float first, float second) {
+  float3 result = g_skyHarmonics[0].rgb * 0.282095;
+  result += first * 0.488603 * (g_skyHarmonics[1].rgb * d.y + g_skyHarmonics[2].rgb * d.z + g_skyHarmonics[3].rgb * d.x);
+  result += second * (1.092548 * (g_skyHarmonics[4].rgb * d.x * d.y + g_skyHarmonics[5].rgb * d.y * d.z + g_skyHarmonics[7].rgb * d.x * d.z) + 0.315392 * g_skyHarmonics[6].rgb * (3.0 * d.z * d.z - 1.0) + 0.546274 * g_skyHarmonics[8].rgb * (d.x * d.x - d.y * d.y));
+  // A second-order fit rings opposite a bright sky, and a negative here would take light away.
+  return max(result, 0.0);
 }
-float3 FallbackIrradiance(float3 direction) {
-  return FallbackSky(direction) / PI;
+float3 SkyIrradiance(float3 n) {
+  return SkyHarmonics(n, 2.0 / 3.0, 0.25);
 }
 // The light the ground throws back up, for a scene with no probe field bound: the ground taken as
 // an endless plane of the scene's albedo (`IndirectLighting::groundAlbedo`), lit by the sun and by
@@ -1073,8 +1090,7 @@ PSOutput Shade(PSInput input, bool views) {
   ProbeSample probes = SampleProbeVolume(input.worldPosition, N, uint2(input.position.xy), u_alphaMode != ALPHA_MODE_MASK);
   // What the sky sends straight down, for the ground's bounce: the sky's irradiance where there is
   // a sky, the sun's flat ambient where there is only a sun, and the fallback where there is neither.
-  float3 up = float3(0.0, 1.0, 0.0);
-  float3 skyAbove = u_flags.x != 0 ? (u_flags.z != 0 ? g_irradiance.SampleLevel(g_sampler, up, 0).rgb : FallbackIrradiance(up)) * u_indirectScale.y : (u_counts.z != 0 ? u_directionalAmbient.rgb : u_indirectScale.zzz);
+  float3 skyAbove = u_flags.x != 0 ? SkyIrradiance(float3(0.0, 1.0, 0.0)) * u_indirectScale.y : (u_counts.z != 0 ? u_directionalAmbient.rgb : u_indirectScale.zzz);
   // The field's bounce where a graph traces one, the ground's otherwise. A branch on a constant, so
   // the ground costs nothing where there is a field and the field nothing where there is not.
   float3 bounce = u_probeCounts.w != 0 ? probes.irradiance : GroundBounce(N, skyAbove);
@@ -1092,12 +1108,11 @@ PSOutput Shade(PSInput input, bool views) {
   // is the honest answer rather than a missing one.
   float3 skyIrradiance = 0.0;
   if (u_flags.x != 0) {
-    bool precomputed = u_flags.z != 0;
-    float3 irradiance = (precomputed ? g_irradiance.SampleLevel(g_sampler, N, 0).rgb : FallbackIrradiance(N)) * u_indirectScale.y;
+    float3 irradiance = SkyIrradiance(N) * u_indirectScale.y;
     skyIrradiance = irradiance;
-    float3 reflected = precomputed ? g_prefilter.SampleLevel(g_sampler, reflectDirection, R * MAX_REFLECTION_LOD).rgb : FallbackSky(reflectDirection);
-    float2 brdf = precomputed ? g_brdfLUT.SampleLevel(g_sampler, float2(NdotV, R), 0).rg : FallbackBRDF(NdotV, R);
-    float3 specular = reflected * (F * brdf.x + brdf.y);
+    float3 reflected = SkyHarmonics(reflectDirection, lerp(1.0, 2.0 / 3.0, R), lerp(1.0, 0.25, R)) * u_indirectScale.y;
+    float2 reflectance = SkyReflectance(NdotV, R);
+    float3 specular = reflected * (F0 * reflectance.x + reflectance.y);
     ambientSpecular = specular * O;
     ambient = ((kD * diffuseScale * irradiance + bounced) * A.rgb + specular) * O;
   } else if (u_counts.z != 0)

@@ -14,7 +14,7 @@
 // origin, the viewer sits on +Y, everything is scaled so the planet's radius is one, and the
 // scattering the march produces is in the same radiance the sky around it is. That is not tidiness.
 // The cloud is composited over a sky that was marched in those units, lit by a sun read out of that
-// sky's transmittance table, and filled in by that sky's cubemap -- three places where a second
+// sky's transmittance table, and filled in by that sky's own table -- three places where a second
 // convention would show as a cloud that does not belong to the sky behind it.
 //
 // What this file does not do is put a cloud's shadow on the ground. The scene is shaded before this
@@ -33,12 +33,10 @@ static const uint SCATTERING_OCTAVES = 3;
 static const float OCTAVE_EXTINCTION = 0.5;
 static const float OCTAVE_SCATTERING = 0.5;
 static const float OCTAVE_ECCENTRICITY = 0.5;
-/// @brief Mip of the sky cubemap the ambient term is read from.
-///
-/// High enough that what comes back is the average of a whole quadrant of sky rather than whatever
-/// happens to be in one direction. The cubemap is 1024 a side with a full chain, so six levels is a
-/// sixteen-texel face -- a blurred sky, which is what filling a cloud's shaded side wants.
-static const float AMBIENT_MIP = 6.0;
+/// @brief Where the sky-view table holds straight up and straight down: its first row and its last,
+/// whatever the column, since the azimuth means nothing at either pole.
+static const float2 SKY_ZENITH = float2(0.5, 0.0);
+static const float2 SKY_NADIR = float2(0.5, 1.0);
 /// @brief The range the dilated shape field occupies, which is nothing like its nominal one.
 ///
 /// Measured from the construction rather than tuned by eye -- see the note in `CloudDensity`, which
@@ -79,7 +77,7 @@ cbuffer CloudConstants : register(b0) {
 Texture3D g_shapeNoise : register(t0);
 Texture3D g_detailNoise : register(t1);
 Texture2D g_transmittance : register(t2);
-TextureCube g_sky : register(t3);
+Texture2D g_skyView : register(t3);
 Texture2D g_depth : register(t4);
 RWTexture3D<float4> g_volume : register(u0);
 RWTexture2D<float4> g_lut : register(u1);
@@ -477,10 +475,11 @@ float4 PSMain(PSInput input) : SV_TARGET {
   float stepLength = min(span / (float)steps, thickness / 6.0);
   float offset = Dither(input.position.xy, u_frame);
   float cosSun = dot(direction, u_sunDirection);
-  // Read once outside the loop. It is a blurred cubemap fetch standing for light arriving from the
-  // whole sky, and the sky does not change appreciably across the few kilometres one ray crosses.
-  float3 ambientSky = g_sky.SampleLevel(g_clampSampler, float3(0.0, 1.0, 0.0), AMBIENT_MIP).rgb * u_ambient;
-  float3 groundSky = g_sky.SampleLevel(g_clampSampler, float3(0.0, -1.0, 0.0), AMBIENT_MIP).rgb * u_ambient;
+  // Read once outside the loop: the sky overhead and the ground under it, standing for the light
+  // arriving from above and below, which does not change appreciably across the few kilometres one
+  // ray crosses.
+  float3 ambientSky = g_skyView.SampleLevel(g_clampSampler, SKY_ZENITH, 0).rgb * u_ambient;
+  float3 groundSky = g_skyView.SampleLevel(g_clampSampler, SKY_NADIR, 0).rgb * u_ambient;
   float3 scattering = float3(0.0, 0.0, 0.0);
   float transmittance = 1.0;
   for (uint index = 0; index < steps; ++index) {

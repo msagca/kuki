@@ -16,7 +16,7 @@ its `World` -- this skill is for the engine's. The column factory, the variants 
    compile error, not a silent misindex.
 3. `engine/include/component.hpp` -- the header's include. `engine/src/component.cpp` -- the display
    name, and `IsSceneSingleton` if it describes the scene rather than the entity holding it (as
-   `IndirectLighting`, `AtmosphereSky`, `Wind` do).
+   `IndirectLighting`, `Sky`, `Wind` do).
 4. An archetype that has it: `engine/include/engine_archetypes.hpp` (and `EngineArchetypes`), or a
    game's `World`. Nothing adds a component to an existing entity, so without an archetype the
    component exists on nothing.

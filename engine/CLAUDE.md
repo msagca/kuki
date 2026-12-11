@@ -53,7 +53,11 @@ A screenshot (`Renderer::RequestScreenshot`) is copied into a readback buffer of
 `PresentTarget` -- mapped once its frame's slot comes round, and composed and written on a worker
 (`WriteScreenshot`); `--capture` is one too.
 
-A disabled pass runs a bypass instead of leaving the graph, so nothing reads a stale image. Before
+A disabled pass runs a bypass instead of leaving the graph, so nothing reads a stale image. First,
+`Sky` remakes the scene's `Sky` into a small sky-view table and nine spherical harmonics, only on
+a frame the sky (or, for an atmosphere, the sun) changed: the skybox, the clouds and the fog
+sample the table, and the scene pass lights by the harmonics. Its tables are made once and the
+pass only orders on them, so nothing waits on the GPU. Before
 the scene pass, `AmbientOcclusion` finds the creases in the depth prepass, and the scene pass
 scales its indirect light by it. After the scene pass: `Ink` (the resolve, then the lines),
 `PlanarReflection`, `Particles`, the fog (`VolumetricScatter` marches the air at a fraction of the

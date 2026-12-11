@@ -75,6 +75,15 @@ enum class RenderPass : uint8_t {
   ProbeTrace,
   Scene,
   ShadowMap,
+  /// @brief The sky worked out from the scene's `Sky` and sun: a small table of it seen from the
+  /// scene, and the nine spherical harmonics it lights the scene by.
+  ///
+  /// First in the frame, ahead of everything that reads it -- the scene pass draws the sky from the
+  /// table and lights by the harmonics, the clouds and the fog light their air by both -- and only
+  /// when the sky or the sun has changed, so most frames it does nothing. It never waits on the GPU:
+  /// the tables are made once at a fixed size and written in the frame's own command list. Stood
+  /// down, it leaves what it last wrote, so the sky stops following the scene rather than vanishing.
+  Sky,
   SpotShadowMap,
   /// @brief A cloud layer marched through the atmosphere, where a scene has one of each.
   ///

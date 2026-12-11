@@ -1,10 +1,8 @@
 #include <algorithm>
 #include <ambience_system.hpp>
-#include <controls.hpp>
-#include <settings_menu.hpp>
 #include <application.hpp>
-#include <atmosphere_sky.hpp>
 #include <cmath>
+#include <controls.hpp>
 #include <frontier_world.hpp>
 #include <glm/geometric.hpp>
 #include <glm/trigonometric.hpp>
@@ -14,6 +12,8 @@
 #include <noise.hpp>
 #include <particle_emitter.hpp>
 #include <props.hpp>
+#include <settings_menu.hpp>
+#include <sky.hpp>
 #include <transform.hpp>
 #include <volumetric_clouds.hpp>
 #include <wind.hpp>
@@ -109,7 +109,7 @@ auto AmbienceSystem::Sun() -> void {
   sun->specular = colour;
   sun->intensity = 1.2f + 2.4f * std::clamp(height * 2.f, .0f, 1.f);
   sun->ambient = Mix({.12f, .08f, .12f}, {.16f, .17f, .2f}, height * 2.f);
-  if (auto *sky = app.GetSceneSingleton<AtmosphereSky>())
-    sky->sunIntensity = 6.f + 8.f * std::clamp(height * 2.f, .0f, 1.f);
+  if (auto *sky = app.GetSceneSingleton<Sky>())
+    sky->atmosphere.sunIntensity = 6.f + 8.f * std::clamp(height * 2.f, .0f, 1.f);
 }
 } // namespace frontier

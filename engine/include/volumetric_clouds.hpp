@@ -5,11 +5,11 @@ namespace kuki {
 /// @brief A layer of cloud in the atmosphere, marched rather than drawn.
 ///
 /// Everything here is a property of that layer, and the altitudes are in the same kilometres
-/// `AtmosphereSky` is written in, for the reason that component gives: the sky is a background at
+/// `Atmosphere` is written in, for the reason that struct gives: the sky is a background at
 /// infinity and has no conversion factor to the scene's units. A cloud base at one and a half is a
 /// cloud base at fifteen hundred metres above the ground, whatever a unit means down in the scene.
 ///
-/// Requires an `AtmosphereSky` on the same entity and does nothing without one. Not a limitation
+/// Does nothing unless the scene's `Sky` is a `SkyKind::Atmosphere`. Not a limitation
 /// worth working around: a cloud is lit by the sun that has already been filtered through the air
 /// above it and filled in by the sky around it, and both of those are integrals through a medium
 /// only the atmosphere describes. A cloud layer with no atmosphere would have to invent a sun
@@ -43,7 +43,7 @@ struct VolumetricClouds {
   float coverage{.45f};
   /// @brief Extinction of the cloud interior, per kilometre.
   ///
-  /// Large compared to anything in `AtmosphereSky`, and it should be: a cloud is optically thick
+  /// Large compared to anything in `Atmosphere`, and it should be: a cloud is optically thick
   /// across a few hundred metres where the clear air above it is not thick across a hundred
   /// kilometres. This is the number that decides whether a cloud is a solid white wall or something
   /// the sun comes through.
@@ -70,7 +70,7 @@ struct VolumetricClouds {
   float detailStrength{.35f};
   /// @brief How strongly the droplets scatter forward, from even to a beam.
   ///
-  /// Higher than the aerosol figure in `AtmosphereSky` and for the same physical reason carried
+  /// Higher than the aerosol figure in `Atmosphere` and for the same physical reason carried
   /// further: cloud droplets are enormous compared to a wavelength, so almost everything goes
   /// forward. This is what puts the silver lining on a cloud with the sun behind it.
   float anisotropy{.72f};
@@ -95,7 +95,7 @@ struct VolumetricClouds {
   float ambient{.9f};
   /// @brief What the whole layer's scattering is multiplied by before anything else sees it.
   ///
-  /// Here for the reason `AtmosphereSky::sunIntensity` is: the engine's lights carry bare
+  /// Here for the reason `Atmosphere::sunIntensity` is: the engine's lights carry bare
   /// multipliers rather than photometric units, so there is no absolute brightness to be correct
   /// about. One is the value the defaults were tuned at.
   float scatteringScale{1.f};
@@ -115,7 +115,7 @@ struct VolumetricClouds {
   /// @brief Steps the view march takes through the layer.
   ///
   /// The cost control, and the one that matters: this is per pixel per frame, unlike everything in
-  /// `AtmosphereSky`, which is per cubemap texel and only when the sun moves. The march is
+  /// `Atmosphere`, which is per texel of a small table and only when the sun moves. The march is
   /// distributed over the layer's thickness rather than over the whole ray, so a low count shows
   /// first as banding in the thick parts of a cloud.
   uint32_t steps{64};

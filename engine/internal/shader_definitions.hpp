@@ -5,6 +5,11 @@
 #include <particle_limits.hpp>
 #include <probe_limits.hpp>
 namespace kuki {
+/// @brief The sky-view table's extents: what `RenderPass::Sky` marches the sky into, and what the
+/// background, the clouds and the harmonics read it from. Hillaire's, which leave the horizon a
+/// fraction of a degree to a row.
+inline constexpr uint32_t SKY_VIEW_WIDTH = 192;
+inline constexpr uint32_t SKY_VIEW_HEIGHT = 108;
 /// @brief One preprocessor definition handed to a shader at compile time.
 struct ShaderDefinition {
   const char *name;
@@ -43,6 +48,8 @@ inline constexpr ShaderDefinition SHADER_DEFINITIONS[]{
   {"KUKI_PROBE_OCTREE_MAX_DEPTH", PROBE_OCTREE_MAX_DEPTH},
   {"KUKI_PROBE_MEASURE_LINES_PER_THREAD", PROBE_MEASURE_LINES_PER_THREAD},
   {"KUKI_PARTICLE_GROUP_SIZE", PARTICLE_GROUP_SIZE},
+  {"KUKI_SKY_VIEW_WIDTH", SKY_VIEW_WIDTH},
+  {"KUKI_SKY_VIEW_HEIGHT", SKY_VIEW_HEIGHT},
   // An enumerator and not a count, but the shader compares a `uint` against it all the same.
   {"KUKI_PARTICLE_SHAPE_MESH", static_cast<uint32_t>(ParticleShape::Mesh)},
   {"KUKI_PARTICLE_SHAPE_BOX", static_cast<uint32_t>(ParticleShape::Box)},

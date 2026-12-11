@@ -564,7 +564,7 @@ float3 SkyIrradiance(float3 normal) {
 // two cases that matter -- open ground, where it escapes, and a sealed room, where it does not --
 // and this is light that has already bounced once, where a coarse answer costs little.
 float3 SkyLight(float3 position, float3 normal) {
-  if (u_flags.x == 0 || u_flags.z == 0)
+  if (u_flags.x == 0)
     return 0.0;
   float3 open = Transmittance(position, normal, u_params.y);
   return open * SkyIrradiance(normal);

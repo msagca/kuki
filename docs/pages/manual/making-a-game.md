@@ -40,8 +40,8 @@ nothing adds or removes a component later.
 ```cpp title="game/include/my_game_world.hpp"
 namespace my_game {
 using Spinner = kuki::Archetype<kuki::Transform, kuki::Renderable, Spin>;
-using Sky = kuki::Archetype<kuki::Transform, kuki::AtmosphereSky, kuki::IndirectLighting>;
-using MyGameWorld = kuki::World<Spinner, Sky>;
+using Lighting = kuki::Archetype<kuki::Transform, kuki::Sky, kuki::IndirectLighting>;
+using MyGameWorld = kuki::World<Spinner, Lighting>;
 } // namespace my_game
 ```
 
@@ -188,7 +188,7 @@ MyGameWorld::Game(app, "My Game")
     light.type = LightType::Directional;
     light.intensity = 3.f;
   })
-  .Entity<Sky>()
+  .Entity<Lighting>()
   .Entity<MeshObject>()
   .Mesh("Ground")
   .Material("Painted")

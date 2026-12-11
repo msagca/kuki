@@ -16,12 +16,12 @@ KUKI_COMPONENT(duel::Seat, 0);
 namespace duel {
 /// @brief A figure: a placed model that can play its clips, and the seat it is drawn for.
 using Figure = kuki::Archetype<kuki::Transform, kuki::BoundingBox, kuki::Animated, Seat>;
-/// @brief The sky, which is both the atmosphere and the light it throws back on the scene.
-using Sky = kuki::Archetype<kuki::Transform, kuki::AtmosphereSky, kuki::IndirectLighting>;
+/// @brief The sky, and the light it and the ground throw on the scene.
+using Lighting = kuki::Archetype<kuki::Transform, kuki::Sky, kuki::IndirectLighting>;
 /// @brief How the picture is drawn -- cel bands, ink, a grade -- and what the fight is doing to it
 /// this instant: the flash and the speed lines of a blow landing. And how wet the ground is, which
 /// is a matter of how the picture is drawn too: the street mirrors what the camera sees of it.
 using Look = kuki::Archetype<kuki::Transform, kuki::Stylization, kuki::ScreenEffects, kuki::PlanarReflection>;
 /// @brief Everything a scene of the duel can be made of: the engine's archetypes, and these.
-using DuelWorld = kuki::World<Figure, Sky, Look>;
+using DuelWorld = kuki::World<Figure, Lighting, Look>;
 } // namespace duel

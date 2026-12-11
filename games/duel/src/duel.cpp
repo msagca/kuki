@@ -1,4 +1,3 @@
-#include <atmosphere_sky.hpp>
 #include <camera.hpp>
 #include <duel.hpp>
 #include <duel_world.hpp>
@@ -16,6 +15,7 @@
 #include <planar_reflection.hpp>
 #include <roster.hpp>
 #include <screen_effects.hpp>
+#include <sky.hpp>
 #include <spdlog/spdlog.h>
 #include <stage.hpp>
 #include <stylization.hpp>
@@ -94,8 +94,8 @@ auto SetupDuel(Application &app) -> void {
       // Wider than the sun, so the shadows of the limbs soften as they leave the feet.
       light.angularDiameter = 2.f;
     })
-    .Entity<Sky>()
-    .With<AtmosphereSky>([](AtmosphereSky &) {})
+    .Entity<Lighting>()
+    .With<Sky>([](Sky &sky) { sky.kind = SkyKind::Atmosphere; })
     .With<IndirectLighting>([](IndirectLighting &lighting) {
       lighting.ambientFallback = .18f;
     })

@@ -16,9 +16,9 @@ KUKI_COMPONENT(my_game::Spin, 0);
 namespace my_game {
 /// @brief Something drawn that turns.
 using Spinner = kuki::Archetype<kuki::Transform, kuki::Renderable, Spin>;
-/// @brief The sky, and the light it throws back on the scene.
-using Sky = kuki::Archetype<kuki::Transform, kuki::AtmosphereSky, kuki::IndirectLighting>;
+/// @brief The sky, and the light it and the ground throw on the scene.
+using Lighting = kuki::Archetype<kuki::Transform, kuki::Sky, kuki::IndirectLighting>;
 /// @brief Every archetype the game's scenes hold, besides the engine's own (`MeshObject`,
 /// `CameraObject`, `LightObject`, ...), which come with every world.
-using MyGameWorld = kuki::World<Spinner, Sky>;
+using MyGameWorld = kuki::World<Spinner, Lighting>;
 } // namespace my_game

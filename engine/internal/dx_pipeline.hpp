@@ -253,46 +253,19 @@ struct DXFocusConstants {
   float maxBlur{};
 };
 static_assert(sizeof(DXFocusConstants) == 48, "DXFocusConstants must stay three float4 rows to match the HLSL cbuffer");
-/// @brief Number of shader resource and unordered access slots the shared compute signature binds.
-///
-/// Every image-based lighting shader is compiled against one root signature, so the tables are
-/// sized for the union of what any of them needs. A dispatch fills the slots it uses and points
-/// the rest at stand-in resources, because a descriptor a table can reach has to be a real one
-/// even when the shader never reads it.
-inline constexpr uint32_t COMPUTE_SRV_SLOTS = 4;
-inline constexpr uint32_t COMPUTE_UAV_SLOTS = 3;
-/// @brief Root constants shared by the image-based lighting compute shaders.
-///
-/// One struct for all of them rather than one per shader: they are dispatched in a fixed sequence
-/// from a single place, and a shared layout keeps that sequence readable. Each shader reads the
-/// few fields that mean something to it.
-struct DXIBLConstants {
-  uint32_t size{};
-  uint32_t mipLevels{};
-  uint32_t sourceSize{};
-  uint32_t reserved{};
-  float roughness{};
-  float mipLevel{};
-  uint32_t faceSize{};
-  uint32_t padding{};
-};
-/// @brief Views the skybox pass binds: the sky cubemap, and the sun's transmitted colour.
+/// @brief Views the skybox pass binds: the sky-view table, and the sun's transmitted colour.
 inline constexpr uint32_t SKYBOX_SRV_SLOTS = 2;
-/// @brief Slots the atmosphere root signature binds: the two tables, and the two write targets.
-inline constexpr uint32_t ATMOSPHERE_SRV_SLOTS = 2;
+/// @brief Slots the sky's root signature binds: the transmittance, multiple-scattering and sky-view
+/// tables, and the two write targets -- a table, and the harmonics.
+inline constexpr uint32_t ATMOSPHERE_SRV_SLOTS = 3;
 inline constexpr uint32_t ATMOSPHERE_UAV_SLOTS = 2;
-/// @brief Root constants describing an atmosphere, for all three of its compute passes.
+/// @brief Root constants describing the sky, for every dispatch of `RenderPass::Sky`.
 ///
 /// A mirror of `AtmosphereConstants` in `atmosphere.hlsl`, and the field order is load-bearing: the
 /// layout is arranged so every `float3` starts on a sixteen byte boundary, which is what stops HLSL
-/// inserting padding the C++ side does not have. Seven `float4` rows, twenty-eight dwords, no gaps.
+/// inserting padding the C++ side does not have. Eleven `float4` rows, forty-four dwords, no gaps.
 /// Reordering these to read more nicely is how the sky ends up with somebody's ozone width in its
 /// sun direction.
-///
-/// Separate from `DXIBLConstants` rather than bolted onto it, even though these passes sit in the
-/// middle of that chain. Twenty-eight dwords in every image-based lighting dispatch would be paid
-/// by twenty-one dispatches that read eight of them, and the two sets have nothing in common beyond
-/// running on the compute queue.
 struct DXAtmosphereConstants {
   float bottomRadius{};
   float topRadius{};
@@ -313,10 +286,20 @@ struct DXAtmosphereConstants {
   uint32_t marchSteps{};
   uint32_t width{};
   uint32_t height{};
-  uint32_t size{};
-  uint32_t padding[2]{};
+  /// @brief `SkyKind`, and the zenith angle of the horizon the sky-view table is laid out around.
+  uint32_t kind{};
+  float horizonZenith{};
+  uint32_t padding0{};
+  float color[3]{};
+  float padding1{};
+  float zenith[3]{};
+  float padding2{};
+  float horizon[3]{};
+  float padding3{};
+  float ground[3]{};
+  float padding4{};
 };
-static_assert(sizeof(DXAtmosphereConstants) == 112, "DXAtmosphereConstants must stay seven float4 rows to match the HLSL cbuffer");
+static_assert(sizeof(DXAtmosphereConstants) == 176, "DXAtmosphereConstants must stay eleven float4 rows to match the HLSL cbuffer");
 /// @brief Views the cloud pipelines bind: the two noise volumes, the sun table, the sky, the depth.
 inline constexpr uint32_t CLOUD_SRV_SLOTS = 5;
 /// @brief What they write: a noise volume while it is being built, and the sun transmittance texel.
@@ -408,7 +391,7 @@ struct DXVolumetricConstants {
   /// Constants rather than a march, because a scene is tens of units across where the Rayleigh scale
   /// height is eight kilometres: the medium does not measurably change between the near plane and
   /// the far one, which turns the integral through it into one that can be written down. Evaluated
-  /// on the processor from `AtmosphereSky`, whose density profile is two exponentials and a tent.
+  /// on the processor from `Atmosphere`, whose density profile is two exponentials and a tent.
   float rayleighScattering[3]{};
   float mieScattering{};
   float extinction[3]{};
@@ -519,17 +502,21 @@ static_assert(sizeof(DXParticleDrawConstants) == 144, "DXParticleDrawConstants m
 /// the ray is the same wherever the camera stands, which is what makes the sky look infinitely far.
 struct DXSkyboxConstants {
   float inverseViewProjection[16]{};
-  uint32_t useTexture{};
-  uint32_t useGradient{};
-  /// @brief Carries `background` onto the sixteen-byte boundary an HLSL `float4` has to start on.
+  /// @brief Whether the sky-view table holds the sky yet, and the horizon it is laid out around.
+  uint32_t ready{};
+  float horizonZenith{};
   uint32_t padding[2]{};
+  /// @brief The sun the sky-view table was laid out around, which is the table's and not the frame's.
+  float tableSun[3]{};
+  float padding1{};
+  /// @brief What is drawn until the table holds the sky: the sky's flat colour.
   float background[4]{};
   /// @brief Direction towards the sun, and the cosine of the angular radius of its disc.
   ///
-  /// The disc is drawn here rather than written into the sky cubemap, and the reason is not its
-  /// size. The cubemap is projected to spherical harmonics and prefiltered for reflections, and
-  /// both of those are how the sky lights the scene -- but the scene already has a directional
-  /// light standing for the sun. A disc in the cubemap would be the same sun counted twice.
+  /// The disc is drawn here rather than written into the sky-view table, and the reason is not its
+  /// size. The table is projected to the harmonics the sky lights the scene by, and the scene
+  /// already has a directional light standing for the sun: a disc in the table would be the same sun
+  /// counted twice.
   float sunDirection[3]{};
   float sunCosRadius{};
   /// @brief What the disc is worth, after the air between the viewer and space has taken its share.
@@ -730,14 +717,6 @@ public:
   ///
   /// Shares the scene target's sample count so it can draw into the same multisampled target.
   auto GetSkyboxPipeline(ID3D12Device *, const DXGI_FORMAT, const uint32_t) -> const DXPipeline *;
-  /// @brief Returns an image-based lighting compute pipeline by entry point, building it once.
-  ///
-  /// All of them share a root signature, so a dispatch can swap pipelines without rebinding
-  /// anything it did not change.
-  ///
-  /// @param entryPoint Compute entry point in the shared image-based lighting HLSL.
-  /// @return Null when compilation or creation failed; the caller should skip the dispatch.
-  auto GetComputePipeline(ID3D12Device *, const char *) -> const DXPipeline *;
   /// @brief Returns the depth-only pipeline the shadow pass renders with, building it once.
   ///
   /// Bound with no render target and no pixel shader: the pass exists purely to populate a depth
@@ -879,7 +858,6 @@ private:
   ComPtr<ID3D12RootSignature> overlayRootSignature;
   ComPtr<ID3D12RootSignature> shadowRootSignature;
   ComPtr<ID3D12RootSignature> skyboxRootSignature;
-  ComPtr<ID3D12RootSignature> computeRootSignature;
   ComPtr<ID3D12RootSignature> atmosphereRootSignature;
   ComPtr<ID3D12RootSignature> cloudRootSignature;
   ComPtr<ID3D12RootSignature> volumetricRootSignature;
@@ -918,10 +896,8 @@ private:
   auto GetOverlayRootSignature(ID3D12Device *) -> ID3D12RootSignature *;
   /// @brief Root signature for the shadow pass: a single light-space matrix.
   auto GetShadowRootSignature(ID3D12Device *) -> ID3D12RootSignature *;
-  /// @brief Root signature for the skybox pass: the view ray transform and the environment map.
+  /// @brief Root signature for the skybox pass: the view ray transform and the sky-view table.
   auto GetSkyboxRootSignature(ID3D12Device *) -> ID3D12RootSignature *;
-  /// @brief Root signature shared by every image-based lighting compute shader.
-  auto GetComputeRootSignature(ID3D12Device *) -> ID3D12RootSignature *;
   auto GetAtmosphereRootSignature(ID3D12Device *) -> ID3D12RootSignature *;
   /// @brief Root signature for the ray probe: the camera, the scene, its geometry, and a result.
   ///

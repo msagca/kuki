@@ -468,7 +468,7 @@ float4 PSMain(PSInput input) : SV_TARGET {
   // What is approximated is the shadowing, which this does not have and the march does; a shaft is
   // the scene's own medium's job and the haze is this one's.
   //
-  // Surfaces only. A sky pixel is looking at a cubemap that was marched through this very medium
+  // Surfaces only. A sky pixel is looking at a sky that was marched through this very medium
   // from this very altitude, and the cloud in front of it was marched through the layer it sits in
   // -- so both already carry their own air, and hazing them again would be the same kilometres
   // counted twice. What that looks like is a grey veil over the whole background that gets worse

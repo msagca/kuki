@@ -55,6 +55,7 @@ inline constexpr std::array<float, RENDER_PASS_COUNT> GPU_SHARES = [] {
   Set(RenderPass::PlanarReflection, 2.2f);
   Set(RenderPass::Scene, 4.f);
   Set(RenderPass::ShadowMap, .3f);
+  Set(RenderPass::Sky, .1f);
   Set(RenderPass::SpotShadowMap, .1f);
   Set(RenderPass::VolumetricClouds, 2.2f);
   Set(RenderPass::VolumetricFog, .3f);

@@ -16,10 +16,10 @@ namespace kuki {
 /// Unlike `VolumetricClouds` this needs no atmosphere and describes none. The medium here is a
 /// height fog with a density and a colour, which is a scene's air rather than a planet's: a sealed
 /// room has air in it, and a spot light in a sealed room throws a cone that this is what draws.
-/// Where a scene does carry an `AtmosphereSky`, `aerialPerspective` below hands the distance haze
-/// over to that component's medium instead, so the two do not both describe the same air.
+/// Where a scene's `Sky` is an `Atmosphere`, `aerialPerspective` below hands the distance haze
+/// over to that medium instead, so the two do not both describe the same air.
 ///
-/// A scene singleton, on the same footing as `AtmosphereSky` and for the same reason: how thick a
+/// A scene singleton, on the same footing as `Sky` and for the same reason: how thick a
 /// room's air is describes the scene rather than the entity holding it.
 struct VolumetricFog {
   /// @brief Extinction of the medium at `baseHeight`, per unit of scene distance.
@@ -57,7 +57,7 @@ struct VolumetricFog {
   glm::vec3 ambient{.16f, .18f, .22f};
   /// @brief What the in-scattered light from the scene's lights is multiplied by.
   ///
-  /// A viewing decision rather than a fact about the air, like `AtmosphereSky::sunDiscIntensity`:
+  /// A viewing decision rather than a fact about the air, like `Atmosphere::sunDiscIntensity`:
   /// the physically right shaft is often a faint one, and a scene that wants the beam to be the
   /// subject needs to be able to say so without lying about the density.
   float lightScale{1.f};
@@ -70,7 +70,7 @@ struct VolumetricFog {
   float maxDistance{60.f};
   /// @brief How much of the atmosphere's own distance haze is applied, where a scene has one.
   ///
-  /// Nothing to do with the medium above. A scene carrying an `AtmosphereSky` has air described in
+  /// Nothing to do with the medium above. A scene whose `Sky` is an atmosphere has air described in
   /// kilometres of Rayleigh and Mie, and a surface a long way off is seen through it -- which is
   /// what turns a far hillside blue and is the only reason distance reads as distance at all.
   /// This applies that, using the same figures the sky was marched from, so the haze in front of a
@@ -81,7 +81,7 @@ struct VolumetricFog {
   float aerialPerspective{1.f};
   /// @brief How many kilometres one unit of the scene is, for the haze above and nothing else.
   ///
-  /// `AtmosphereSky` says plainly that none of it has to agree with the scene's units, and that is
+  /// `Atmosphere` says plainly that none of it has to agree with the scene's units, and that is
   /// true of a sky: it is a background at infinity, so no distance in it is a distance to anything
   /// you could stand next to. Aerial perspective is the one thing that breaks that, because it is
   /// the air in front of something the scene does contain, and how blue a far wall goes depends on
