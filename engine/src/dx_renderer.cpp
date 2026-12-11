@@ -2276,7 +2276,7 @@ auto DXRenderer::ApplyInk(std::span<std::string> inputs, std::span<std::string> 
   const auto *camera = scene ? scene->GetActiveCamera() : nullptr;
   // No lines over a debug view, which is a picture of a number: a line across it would be a second
   // number nobody asked for. Nor with no camera to say what the depth means, or nothing to draw.
-  if (!style || !camera || style->inkThickness <= .0f || lightingDebugView != LightingDebugView::None || camera->type != CameraType::Perspective) {
+  if (!style || !camera || style->inkThickness <= .0f || lightingDebugView != LightingDebugView::None) {
     BypassCopy(inputs, outputs);
     return;
   }
@@ -4470,7 +4470,7 @@ auto DXRenderer::LoadScene(Scene &scene) -> void {
   // is handed target names and nothing else. A scene with no camera keeps whatever was last set,
   // which is the same thing it draws with.
   if (const auto camera = scene.GetActiveCamera(); camera)
-    exposure = GetExposureStops(*camera);
+    exposure = camera->exposure;
   // Once a frame, here, because every pass that moves a surface by the wind has to see one clock.
   windTime += std::clamp(app.DeltaTime(), .0f, .25f);
   EnsureSceneResources(scene);

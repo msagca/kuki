@@ -50,14 +50,3 @@ TEST(Camera, SeesFromItsEntitysPlace) {
   EXPECT_TRUE(IntersectsFrustum(*camera, Box({.0f, 2.f, .0f}))) << "in front of it";
   EXPECT_FALSE(IntersectsFrustum(*camera, Box({.0f, 2.f, 10.f}))) << "behind it";
 }
-TEST(Camera, FramingSeesTheWholeBox) {
-  Camera camera;
-  camera.farPlane = 1.f;
-  const auto box = Box({3.f, .0f, .0f});
-  const auto framing = Frame(camera, box, {3.f, .0f, .0f});
-  camera.farPlane = framing.farPlane;
-  camera.transform = ComputeCameraTransform(camera, glm::translate(glm::mat4(1.f), framing.position) * glm::toMat4(framing.rotation));
-  EXPECT_GT(framing.farPlane, 1.f) << "pushed out to reach the box";
-  for (const auto corner : {box.min, box.max})
-    EXPECT_TRUE(IntersectsFrustum(camera, Box(corner))) << "corner (" << corner.x << ", " << corner.y << ", " << corner.z << ")";
-}

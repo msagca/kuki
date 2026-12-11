@@ -30,7 +30,7 @@ never saved into it; a goal's `target` is saved as an entity index and resolved 
 - `GraphicsContext` (`graphics_context.hpp`) owns the surface: device, `WaitForFrame`,
   `BeginFrame`, `Present`, resize. A frame begins with `WaitForFrame`, before input is polled, so
   what the display has queued is waited out on input not yet read; on Direct3D 12 it is the swap
-  chain's frame latency (two, or one under `SetLowestLatency`), set only when the swap chain is made. `Create(RenderingAPI)` returns null, stopping the application, for a backend not built.
+  chain's frame latency (two, or one under `SetLowestLatency`), set only when the swap chain is made. `GraphicsContext::Create` returns null, stopping the application, where Direct3D 12 is not built.
 - `Renderer` (`renderer.hpp`) has one method per pass plus target management; `DXRenderer`
   (`dx_*.cpp`) is the only one. `GetCapabilities()` (by default nothing) lets the settings
   menu hide entries that reach nothing.
@@ -68,10 +68,8 @@ Direct3D 12 draws a pool as one instanced draw from its `WorldMatrix` column and
 skinned meshes are not culled.
 
 A new pass follows the `add-render-pass` skill, and a new graphics setting the
-`add-graphics-setting` skill. A new backend (Vulkan) is its own `GraphicsContext` and `Renderer`,
-cases in `GraphicsContext::Create`, `RenderingSystem::SetRenderer` and `IsAvailable`
-(`engine_config.cpp`), and its `RendererCapabilities`; the HLSL
-reaches it through dxc `-spirv`, given `SHADER_DEFINITIONS`.
+`add-graphics-setting` skill. There is no backend choice: `GraphicsContext::Create` and
+`RenderingSystem::SetRenderer` make the Direct3D 12 ones.
 
 Shaders are HLSL (Shader Model 6) in `src/shader/`, compiled to DXIL while the engine is built
 (`src/shader/CLAUDE.md`) and looked up by file and entry point with `FindCompiledShader`.

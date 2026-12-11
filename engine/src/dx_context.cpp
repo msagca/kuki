@@ -88,8 +88,6 @@ auto DXContext::CreateDeviceAndQueue() -> bool {
   BOOL allowTearing = FALSE;
   if (SUCCEEDED(factory->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, &allowTearing, sizeof(allowTearing))))
     tearingSupported = allowTearing == TRUE;
-  // The same choice `DXDeviceAvailable` made before the backend was picked, so what runs is what
-  // was probed rather than a second opinion about the same machine.
   if (!SelectDXDevice(factory.Get(), adapter, device)) {
     spdlog::error("[DX12] No adapter supports feature level 11_0");
     return false;

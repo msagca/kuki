@@ -19,7 +19,6 @@
 #include <primitive.hpp>
 #include <rig.hpp>
 #include <settings_menu.hpp>
-#include <shader_asset.hpp>
 #include <span>
 #include <string_view>
 #include <system.hpp>

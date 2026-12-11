@@ -103,22 +103,6 @@ auto SelectDXDevice(IDXGIFactory6 *factory, ComPtr<IDXGIAdapter1> &adapter, ComP
   device.Reset();
   return false;
 }
-auto DXDeviceAvailable() -> bool {
-  // Asked once and remembered. A device is created and dropped to find the answer, so this is not
-  // free, and the caller is a menu that redraws every frame.
-  static const auto available = [] {
-    ComPtr<IDXGIFactory6> factory;
-    if (FAILED(CreateDXGIFactory2(0, IID_PPV_ARGS(&factory))))
-      return false;
-    ComPtr<IDXGIAdapter1> adapter;
-    ComPtr<ID3D12Device> device;
-    const auto found = SelectDXDevice(factory.Get(), adapter, device);
-    if (!found)
-      spdlog::info("[DX12] No adapter provides a feature level 11_0 device, so nothing can draw here");
-    return found;
-  }();
-  return available;
-}
 auto QueryDXCapabilities(ID3D12Device *device) -> DXCapabilities {
   DXCapabilities capabilities;
   if (!device)

@@ -4,7 +4,6 @@
 #include <filesystem>
 #include <key.hpp>
 #include <optional>
-#include <rendering_api.hpp>
 #include <string>
 #include <type_traits>
 namespace kuki {
@@ -37,7 +36,6 @@ struct ApplicationDescription {
   std::optional<Key> screenshotKey;
   std::filesystem::path path;
   std::filesystem::path iconPath;
-  RenderingAPI api{ConfiguredAPI()};
   /// @brief Size of the window, in screen coordinates, when it is neither maximised nor fullscreen.
   ///
   /// Ignored under `fullscreen`, which takes the monitor's current video mode instead, and largely

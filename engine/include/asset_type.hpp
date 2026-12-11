@@ -6,10 +6,8 @@ enum class AssetType : uint8_t {
   Material,
   Mesh,
   Model,
-  Shader,
   Texture,
-  /// @brief An animator's states (`AnimatorController`). Last, so that the numbers saved scene
-  /// manifests hold for the types before it stay what they were.
+  /// @brief An animator's states (`AnimatorController`). Last, as `AssetMask` is sized from it.
   Controller
 };
 using AssetMask = std::bitset<static_cast<uint8_t>(AssetType::Controller) + 1>;

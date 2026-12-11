@@ -55,7 +55,7 @@ RenderingSystem::RenderingSystem(Application &app)
 RenderingSystem::RenderingSystem(RenderingSystem &&) noexcept = default;
 RenderingSystem::~RenderingSystem() = default;
 auto RenderingSystem::Start() -> void {
-  SetRenderer(Internal(app).GetDescription().api);
+  SetRenderer();
   {
     const auto arguments = GetCommandLineArguments();
     serialPassesFlag = HasFlag(arguments, SERIAL_PASSES_FLAG);
@@ -521,9 +521,8 @@ auto RenderingSystem::Shutdown() -> void {
   if (screenshotPending && activeRenderer)
     activeRenderer->ReleaseScreenshot();
   screenshotPending = false;
-  for (auto &renderer : renderers)
-    if (renderer)
-      renderer->Clear();
+  if (renderer)
+    renderer->Clear();
 }
 auto RenderingSystem::GetFPS() const -> size_t {
   return fps;
@@ -679,28 +678,17 @@ auto RenderingSystem::SetUploadBudget(const size_t bytes) -> void {
   (void)bytes;
 #endif
 }
-auto RenderingSystem::SetRenderer(const RenderingAPI api) -> void {
-  switch (api) {
+auto RenderingSystem::SetRenderer() -> void {
 #ifdef KUKI_HAS_DIRECTX
-  case RenderingAPI::DirectX: {
-    const auto index = static_cast<uint8_t>(RenderingAPI::DirectX);
-    if (!renderers.at(index))
-      renderers[index] = std::make_unique<DXRenderer>(app);
-    activeRenderer = renderers[index].get();
-    break;
-  }
+  if (!renderer)
+    renderer = std::make_unique<DXRenderer>(app);
+  activeRenderer = renderer.get();
 #else
-  case RenderingAPI::DirectX:
-    [[fallthrough]];
+  // No renderer, so nothing is drawn. Not reached in practice: `GraphicsContext::Create` refuses
+  // too, and the application stops before any system starts.
+  spdlog::error("[RenderingSystem] There is no renderer in this build");
+  activeRenderer = nullptr;
 #endif
-  case RenderingAPI::Vulkan:
-    // No renderer, so nothing is drawn. Not reached in practice: `GraphicsContext::Create` refuses
-    // the same APIs, and the application stops before any system starts. A second backend adds its
-    // renderer here, beside its context there.
-    spdlog::error("[RenderingSystem] There is no renderer for {} in this build", ToString(api));
-    activeRenderer = nullptr;
-    break;
-  }
 }
 auto RenderingSystem::UpdateSkyboxLight(Scene &scene) -> void {
   // Nothing to derive from a sky that is computed, and the dependency runs the other way besides.

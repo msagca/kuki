@@ -1,5 +1,6 @@
 #pragma once
 #include <array>
+#include <asset_type.hpp>
 #include <buffer_object.hpp>
 #include <cstdint>
 #include <debug_view.hpp>
@@ -19,10 +20,10 @@
 #include <render_target.hpp>
 #include <renderer_capabilities.hpp>
 #include <shader.hpp>
-#include <shader_asset.hpp>
 #include <string>
 #include <target_description.hpp>
 #include <tone_mapper.hpp>
+#include <typeindex>
 #include <vector>
 namespace kuki {
 class Application;

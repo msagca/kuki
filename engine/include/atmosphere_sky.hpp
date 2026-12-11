@@ -79,7 +79,7 @@ struct AtmosphereSky {
   /// @brief What the whole sky is multiplied by before anything else sees it.
   ///
   /// Not a physical quantity, and it cannot be: this engine's lights carry bare multipliers rather
-  /// than photometric units -- see `ExposureMode::Physical` -- so there is no illuminance for the
+  /// than photometric units -- see `Camera::exposure` -- so there is no illuminance for the
   /// sun that would make the sky come out at a defensible absolute brightness. The default is
   /// chosen to land the sky in the same range the analytic gradient it replaces occupied, so a
   /// scene's exposure does not have to move when this component is added.

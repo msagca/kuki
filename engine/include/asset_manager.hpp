@@ -16,7 +16,6 @@
 #include <mesh_asset.hpp>
 #include <model_asset.hpp>
 #include <queue>
-#include <shader_asset.hpp>
 #include <skybox_handle.hpp>
 #include <string>
 #include <string_view>
@@ -130,11 +129,7 @@ auto AssetManager::ForEach(this auto &self, const AssetType type, auto &&func) -
   if (auto it = self.typeIndexToAssetSet.find(typeIndex); it != self.typeIndexToAssetSet.end())
     for (const auto &id : it->second)
       if (auto it2 = self.idToAsset.find(id); it2 != self.idToAsset.end()) {
-        auto asset = it2->second.get();
-        if (type == AssetType::Shader)
-          if (auto shaderAsset = asset->template As<ShaderAsset>(); shaderAsset && shaderAsset->shaderType == ShaderType::Vertex)
-            continue;
-        func(asset);
+        func(it2->second.get());
       }
 }
 auto AssetManager::ForEachType(this auto &self, auto &&func) -> void {
@@ -286,8 +281,6 @@ auto AssetManager::Load(const AssetID, const std::filesystem::path &) -> std::un
 }
 template <>
 auto KUKI_ENGINE_API AssetManager::Load<ModelAsset>(const AssetID id, const std::filesystem::path &path) -> std::unique_ptr<Asset>;
-template <>
-auto KUKI_ENGINE_API AssetManager::Load<ShaderAsset>(const AssetID id, const std::filesystem::path &path) -> std::unique_ptr<Asset>;
 /// @brief Reads a material from a small JSON description of its untextured surface values.
 ///
 /// Materials otherwise only ever arrive inside a model file, which leaves no way to author one for

@@ -22,9 +22,7 @@
 #include <render_graph_builder.hpp>
 #include <render_pass.hpp>
 #include <renderer.hpp>
-#include <rendering_api.hpp>
 #include <screenshot_content.hpp>
-#include <shader_asset.hpp>
 #include <system.hpp>
 #include <target_description.hpp>
 #include <tone_mapper.hpp>
@@ -89,7 +87,7 @@ public:
   /// @brief Curve the composite pass fits the scene's radiance onto the display with.
   ///
   /// The exposure feeding that curve is not here: it belongs to the active camera, which the
-  /// renderer reads every frame. See `Camera::exposureMode`.
+  /// renderer reads every frame. See `Camera::exposure`.
   auto GetToneMapper() const -> ToneMapper;
   /// @brief A sample count that replaces whatever the scene's `AntiAliasing` asks for, or none to
   /// leave it to the scene.
@@ -145,7 +143,7 @@ public:
   /// @brief What a screenshot keeps besides the picture, from the settings menu. See
   /// `ScreenshotContent`.
   auto SetScreenshotContent(const ScreenshotContent) -> void;
-  auto SetRenderer(const RenderingAPI = RenderingAPI::DirectX) -> void;
+  auto SetRenderer() -> void;
   /// @brief Requests a render resolution, reallocating only once the request stops moving.
   ///
   /// Asked for every frame at the window's size. A window being dragged to a new size sweeps the
@@ -167,7 +165,7 @@ private:
   RenderGraphBuilder graphBuilder;
   std::unique_ptr<RenderGraph> renderGraph;
   Renderer *activeRenderer{};
-  std::array<std::unique_ptr<Renderer>, static_cast<uint8_t>(RenderingAPI::Vulkan) + 1> renderers;
+  std::unique_ptr<Renderer> renderer;
   std::optional<AntiAliasingMode> antiAliasingOverride;
   LightingQuality lightingQuality{LightingQuality::High};
   FogQuality fogQuality{FogQuality::Medium};

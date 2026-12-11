@@ -39,8 +39,6 @@
 #include <model_import.hpp>
 #include <nlohmann/json.hpp>
 #include <scene.hpp>
-#include <shader_asset.hpp>
-#include <shader_type.hpp>
 #include <skeleton.hpp>
 #include <spdlog/spdlog.h>
 #include <stb_image.h>
@@ -59,7 +57,6 @@ const std::unordered_map<std::type_index, AssetType> AssetManager::typeIndexToAs
   {typeid(MaterialAsset), AssetType::Material},
   {typeid(MeshAsset), AssetType::Mesh},
   {typeid(ModelAsset), AssetType::Model},
-  {typeid(ShaderAsset), AssetType::Shader},
   {typeid(TextureAsset), AssetType::Texture},
   {typeid(AnimatorController), AssetType::Controller}};
 AssetManager::AssetManager(Application &app)
@@ -76,11 +73,8 @@ auto AssetManager::Add(std::unique_ptr<Asset> asset, std::string name) -> bool {
   if (auto it = idToAsset.find(id); it != idToAsset.end())
     return false;
   typeIndexToAssetSet[asset->GetTypeIndex()].insert(id);
-  const auto shaderAsset = asset->As<ShaderAsset>();
-  const auto isVertexShader = shaderAsset && shaderAsset->shaderType == ShaderType::Vertex;
   idToAsset.emplace(id, std::move(asset));
-  if (!isVertexShader)
-    spdlog::info("[AssetManager] Created: {}", name);
+  spdlog::info("[AssetManager] Created: {}", name);
   SetName(id, std::move(name));
   return true;
 }
@@ -126,9 +120,6 @@ auto AssetManager::CreatePrefab(const AssetID assetId) -> EntityID {
       break;
     case AssetType::Model:
       prefabId = CreatePrefab<ModelAsset>(assetId);
-      break;
-    case AssetType::Shader:
-      prefabId = CreatePrefab<ShaderAsset>(assetId);
       break;
     case AssetType::Texture:
       prefabId = CreatePrefab<TextureAsset>(assetId);
@@ -364,39 +355,6 @@ auto AssetManager::Load<ModelAsset>(const AssetID id, const std::filesystem::pat
   ResolveNodeReferences(*model.get());
   spdlog::info("[AssetManager] Loaded model: {}", pathNormStr);
   return model;
-}
-template <>
-auto AssetManager::Load<ShaderAsset>(const AssetID id, const std::filesystem::path &path) -> std::unique_ptr<Asset> {
-  const auto pathNormStr = path.lexically_normal().string();
-  auto shader = std::make_unique<ShaderAsset>(id);
-  const auto ext = path.extension().string();
-  if (ext == ".vert" || ext == ".vs")
-    shader->shaderType = ShaderType::Vertex;
-  else if (ext == ".frag" || ext == ".fs")
-    shader->shaderType = ShaderType::Fragment;
-  else if (ext == ".geom" || ext == ".gs")
-    shader->shaderType = ShaderType::Geometry;
-  else if (ext == ".comp")
-    shader->shaderType = ShaderType::Compute;
-  else {
-    spdlog::warn("[AssetManager] Unable to infer shader type for file: {}", pathNormStr);
-    return shader;
-  }
-  std::ifstream fs(path);
-  if (!fs) {
-    spdlog::error("[AssetManager] Failed to open shader file: {}", pathNormStr);
-    return shader;
-  }
-  std::stringstream ss;
-  ss << fs.rdbuf();
-  if (fs.fail()) {
-    spdlog::error("[AssetManager] Failed to read shader file: {}", pathNormStr);
-    return shader;
-  }
-  fs.close();
-  shader->text = ss.str();
-  spdlog::info("[AssetManager] Loaded shader: {}", pathNormStr);
-  return shader;
 }
 template <>
 auto AssetManager::Load<MaterialAsset>(const AssetID id, const std::filesystem::path &path) -> std::unique_ptr<Asset> {

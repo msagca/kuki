@@ -1,9 +1,7 @@
 #pragma once
 #include <animator.hpp>
 #include <anti_aliasing.hpp>
-#include <camera_type.hpp>
 #include <debug_view.hpp>
-#include <exposure.hpp>
 #include <light_type.hpp>
 #include <material_type.hpp>
 #include <particle_emitter.hpp>
@@ -24,13 +22,6 @@ struct EnumTraits<IKKind> {
   }
 };
 template <>
-struct EnumTraits<CameraType> {
-  static const std::vector<const char *> &GetNames() {
-    static const std::vector<const char *> names = {"Perspective", "Orthographic"};
-    return names;
-  }
-};
-template <>
 struct EnumTraits<LightingDebugView> {
   static const std::vector<const char *> &GetNames() {
     static const std::vector<const char *> names = {"None", "Indirect Diffuse", "Sky Irradiance", "Direct Light", "Surface Occlusion", "Probe Visibility", "Probe Weight", "Probe Fallback", "Probe Cell", "Probe Blend"};
@@ -41,13 +32,6 @@ template <>
 struct EnumTraits<ProbeDebugView> {
   static const std::vector<const char *> &GetNames() {
     static const std::vector<const char *> names = {"Off", "Irradiance", "Distance", "Variance", "Trust", "Relocation", "Classification", "Samples"};
-    return names;
-  }
-};
-template <>
-struct EnumTraits<ExposureMode> {
-  static const std::vector<const char *> &GetNames() {
-    static const std::vector<const char *> names = {"Manual", "Physical"};
     return names;
   }
 };

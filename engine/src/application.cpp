@@ -228,7 +228,7 @@ auto Application::Status() -> bool {
   return window && !glfwWindowShouldClose(window);
 };
 auto Application::CreateWindow() -> bool {
-  graphicsContext = GraphicsContext::Create(desc.api);
+  graphicsContext = GraphicsContext::Create();
   if (!graphicsContext) {
     spdlog::error("[App] Failed to create graphics context");
     return false;

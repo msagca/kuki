@@ -5,7 +5,6 @@
 #include <material_asset.hpp>
 #include <mesh_asset.hpp>
 #include <model_asset.hpp>
-#include <shader_asset.hpp>
 #include <string>
 #include <texture_asset.hpp>
 #include <typeindex>
@@ -16,21 +15,18 @@ const std::unordered_map<AssetType, std::string> Asset::typeToName = {
   {AssetType::Material, "Material"},
   {AssetType::Mesh, "Mesh"},
   {AssetType::Model, "Model"},
-  {AssetType::Shader, "Shader"},
   {AssetType::Texture, "Texture"},
   {AssetType::Controller, "Controller"}};
 const std::unordered_map<AssetType, std::type_index> Asset::typeToTypeIndex = {
   {AssetType::Material, typeid(MaterialAsset)},
   {AssetType::Mesh, typeid(MeshAsset)},
   {AssetType::Model, typeid(ModelAsset)},
-  {AssetType::Shader, typeid(ShaderAsset)},
   {AssetType::Texture, typeid(TextureAsset)},
   {AssetType::Controller, typeid(AnimatorController)}};
 const std::unordered_map<std::type_index, AssetType> Asset::typeIndexToType = {
   {typeid(MaterialAsset), AssetType::Material},
   {typeid(MeshAsset), AssetType::Mesh},
   {typeid(ModelAsset), AssetType::Model},
-  {typeid(ShaderAsset), AssetType::Shader},
   {typeid(TextureAsset), AssetType::Texture},
   {typeid(AnimatorController), AssetType::Controller}};
 auto Asset::GetType() const -> AssetType {

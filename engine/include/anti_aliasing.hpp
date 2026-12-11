@@ -3,8 +3,8 @@
 namespace kuki {
 /// @brief How many samples the scene is rasterised at before it is resolved for display.
 ///
-/// The order is load-bearing in the same way `ExposureMode`'s is: `EnumTraits<AntiAliasingMode>`
-/// names these by index, so inserting one in the middle changes what an existing selection means.
+/// The order is load-bearing: `EnumTraits<AntiAliasingMode>` names these by index, so inserting one
+/// in the middle changes what an existing selection means.
 ///
 /// Multisampling is the only method here because it is the only one the pipeline has: the
 /// `AntiAliasing` pass is a resolve of the multisampled scene target rather than a filter with an
