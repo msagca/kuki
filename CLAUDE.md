@@ -87,6 +87,8 @@ engine: a shader that does not compile fails the build.
 - `tests/` -- gtest, the engine's and the CLI's; it names no game.
 - `docs/` -- the documentation site (`docs/CLAUDE.md`): a manual for making a game, and an API
   reference written from the `///` comments in `engine/include/`.
+- `assets/` -- the overlay's font, and Kuki's icon (`assets/icon/`): drawn from a photo of Kuki, the
+  cat, by `tools/icon/make_icon.py`, run by hand with the photo, which is not committed.
 - `external/` -- submodules, never patched; their quirks are worked around, and explained, in the
   root `CMakeLists.txt`.
 

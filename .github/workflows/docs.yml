@@ -18,7 +18,10 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
+      # With LFS, for the favicon in assets/icon (a .ico, kept in LFS like every binary).
       - uses: actions/checkout@v7
+        with:
+          lfs: true
       - uses: actions/setup-python@v6
         with:
           python-version: "3.13"

@@ -1,5 +1,7 @@
 # Kuki
 
+<img src="assets/icon/kuki.svg" alt="Kuki, the cat the engine is named after" width="128" align="right">
+
 A game engine written in C++23, made up of:
 
 - **KukiEngine**, the engine library: an archetype-based ECS fixed at compile time, a fixed-tick game loop with rebindable buttons and a gesture recognizer, skeletal animation with state machines and inverse kinematics, rollback networking, procedural generation (irregular grids, wave function collapse over any graph, noise), navigation meshes, flocking, and a render graph with a Direct3D 12 backend (physically based lighting, image-based lighting, shadows, bloom, a computed sky with clouds and fog, anti-aliasing).
