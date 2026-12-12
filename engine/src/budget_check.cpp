@@ -3,8 +3,10 @@
 #include <application_internal.hpp>
 #include <budget_check.hpp>
 #include <enum_traits.hpp>
+#include <format>
 #include <frame_budget.hpp>
 #include <gpu_timings.hpp>
+#include <optional>
 #include <profiler.hpp>
 #include <render_pass.hpp>
 #include <rendering_system.hpp>
@@ -26,13 +28,28 @@ namespace {
         return &profiler.GetNodes()[child];
     return nullptr;
   }
-  auto Millis(const ProfileNode *node) -> float {
-    return node ? static_cast<float>(node->lastMillis) : .0f;
+  /// @brief What some of a frame took of the processor, and by the clock.
+  struct Cost {
+    float processor{};
+    float elapsed{};
+    auto operator+(const Cost &other) const -> Cost {
+      return {processor + other.processor, elapsed + other.elapsed};
+    }
+    auto operator-(const Cost &other) const -> Cost {
+      return {std::max(processor - other.processor, .0f), std::max(elapsed - other.elapsed, .0f)};
+    }
+  };
+  auto CostOf(const ProfileNode *node) -> Cost {
+    return node ? Cost{static_cast<float>(node->lastProcessorMillis), static_cast<float>(node->lastMillis)} : Cost{};
   }
 } // namespace
 BudgetCheck::BudgetCheck(Application &app, const uint32_t frames)
   : app(app), frames(frames) {
   overruns.reserve(64);
+  Profiler::Get().SetProcessorTiming(true);
+}
+BudgetCheck::~BudgetCheck() {
+  Profiler::Get().SetProcessorTiming(false);
 }
 auto BudgetCheck::Frame() -> bool {
   // The first call has no finished frame behind it: what came before it was the startup, which no
@@ -48,21 +65,24 @@ auto BudgetCheck::CheckCpu() -> void {
   const auto &profiler = Profiler::Get();
   const auto *ticks = FindRoot(profiler, "Ticks");
   const auto *systems = FindRoot(profiler, "Systems");
-  auto inSystems = .0f;
-  auto work = .0f;
+  Cost inSystems;
+  Cost work;
   for (const auto &share : Internal(app).GetSystemShares()) {
     const auto *tick = FindChild(profiler, ticks, share.name);
-    const auto perTick = tick && tick->lastCalls > 0 ? Millis(tick) / static_cast<float>(tick->lastCalls) : .0f;
-    const auto update = Millis(FindChild(profiler, systems, share.name));
-    inSystems += update;
-    work += perTick + update;
-    Note(share.name, share.cpu, perTick + update, seen);
+    auto cost = CostOf(tick);
+    if (tick && tick->lastCalls > 1)
+      cost = {cost.processor / static_cast<float>(tick->lastCalls), cost.elapsed / static_cast<float>(tick->lastCalls)};
+    const auto update = CostOf(FindChild(profiler, systems, share.name));
+    inSystems = inSystems + update;
+    cost = cost + update;
+    work = work + cost;
+    Note(share.name, share.cpu, cost.processor, cost.elapsed, seen);
   }
-  const auto engine = Millis(FindRoot(profiler, "Input")) + std::max(Millis(systems) - inSystems, .0f);
+  const auto engine = CostOf(FindRoot(profiler, "Input")) + CostOf(FindRoot(profiler, "Assets")) + (CostOf(systems) - inSystems);
   // Within the frame's budget but nobody's share: the work queue is what is left of the frame.
-  work += engine + Millis(FindRoot(profiler, "Work"));
-  Note("engine", ENGINE_CPU_SHARE, engine, seen);
-  Note("CPU", FRAME_BUDGET_MS, work, seen);
+  work = work + engine + CostOf(FindRoot(profiler, "Work"));
+  Note("engine", ENGINE_CPU_SHARE, engine.processor, engine.elapsed, seen);
+  Note("CPU", FRAME_BUDGET_MS, work.processor, work.elapsed, seen);
 }
 auto BudgetCheck::CheckGpu() -> void {
   const auto *rendering = Internal(app).GetRenderingSystem();
@@ -77,16 +97,16 @@ auto BudgetCheck::CheckGpu() -> void {
   for (auto age = fresh; age-- > 0;) {
     const auto &frame = gpu->GetFrame(static_cast<size_t>(age));
     const auto index = recorded - age;
-    Note("GPU", FRAME_BUDGET_MS, frame.frame, index);
+    Note("GPU", FRAME_BUDGET_MS, frame.frame, std::nullopt, index);
     if (!frame.serialized)
       continue;
     for (size_t pass = 0; pass < RENDER_PASS_COUNT; ++pass)
       if (frame.timed[pass])
-        Note(names[pass], GPU_SHARES[pass], frame.passes[pass], index);
+        Note(names[pass], GPU_SHARES[pass], frame.passes[pass], std::nullopt, index);
   }
   gpuSeen = recorded;
 }
-auto BudgetCheck::Note(const std::string_view what, const float share, const float millis, const uint64_t frame) -> void {
+auto BudgetCheck::Note(const std::string_view what, const float share, const float millis, const std::optional<float> elapsed, const uint64_t frame) -> void {
   if (millis <= share)
     return;
   auto found = std::ranges::find(overruns, what, &BudgetOverrun::what);
@@ -96,7 +116,10 @@ auto BudgetCheck::Note(const std::string_view what, const float share, const flo
   }
   ++found->frames;
   found->last = frame;
-  found->worst = std::max(found->worst, millis);
+  if (millis > found->worst) {
+    found->worst = millis;
+    found->worstElapsed = elapsed;
+  }
 }
 auto BudgetCheck::Report() const -> bool {
   if (overruns.empty()) {
@@ -105,7 +128,7 @@ auto BudgetCheck::Report() const -> bool {
   }
   spdlog::error("[Budget] {} frames, and these went over their shares (GPU frames are counted as they were read back):", seen);
   for (const auto &over : overruns)
-    spdlog::error("[Budget]   {} over its {:.2f} ms in {} frames, from frame {} to {}, worst {:.2f} ms", over.what, over.share, over.frames, over.first, over.last, over.worst);
+    spdlog::error("[Budget]   {} over its {:.2f} ms in {} frames, from frame {} to {}, worst {:.2f} ms{}", over.what, over.share, over.frames, over.first, over.last, over.worst, over.worstElapsed ? std::format(" ({:.2f} by the clock)", *over.worstElapsed) : "");
   return false;
 }
 auto BudgetCheck::GetOverruns() const -> const std::vector<BudgetOverrun> & {

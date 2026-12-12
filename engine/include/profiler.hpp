@@ -2,6 +2,7 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <kuki_engine_export.h>
 #include <macros.hpp>
 #include <string>
@@ -34,6 +35,9 @@ struct ProfileNode {
   uint32_t lastCalls{};
   /// @brief Inclusive milliseconds the scope took over the last completed frame.
   double lastMillis{};
+  /// @brief How much of `lastMillis` the thread had a processor for, where that is measured
+  /// (`Profiler::SetProcessorTiming`), else all of it.
+  double lastProcessorMillis{};
   /// @brief Mean of `lastMillis` across the frames the scope was actually entered in.
   ///
   /// Frames that never touch the scope are left out of the divisor. Averaging a load-time cost over
@@ -52,6 +56,7 @@ struct ProfileNode {
   /// @brief Accumulators for the frame in progress, folded into the fields above by `EndFrame`.
   uint32_t calls{};
   int64_t nanos{};
+  double processorMillis{};
   uint32_t recursion{};
 };
 /// @brief A named instant within a frame, for questions a scope cannot answer.
@@ -94,6 +99,13 @@ public:
   /// @brief Freezes the statistics for reading. Scopes become no-ops until it is cleared.
   auto IsPaused() const -> bool;
   auto SetPaused(bool) -> void;
+  /// @brief Measures from now on, beside the time each scope took, how much of it the thread had a
+  /// processor for: what its work cost, less its waits and whatever else the machine was doing.
+  ///
+  /// Asked for by a check of that cost rather than always on, since each reading is a call into the
+  /// system. From the thread the frames are on, and outside any scope's timing: what is open when it
+  /// changes counts wholly as work.
+  auto SetProcessorTiming(bool) -> void;
   auto GetNodes() const -> const std::vector<ProfileNode> &;
   auto GetRoots() const -> const std::vector<size_t> &;
   /// @brief Marks from the most recent frame that recorded any, which is not necessarily the last one.
@@ -111,6 +123,8 @@ private:
     size_t node{PROFILE_ROOT};
     Clock::time_point start{};
     bool reentrant{};
+    /// @brief Where the processor's time stood, or below nought where it was not being measured.
+    double processorStart{-1.};
   };
   Profiler();
   auto Sampling() const -> bool;
@@ -123,6 +137,8 @@ private:
   std::array<StackEntry, PROFILE_MAX_DEPTH> stack{};
   Clock::time_point frameStart{};
   std::thread::id owner{};
+  /// @brief None while processor time is not measured.
+  std::function<double()> processorClock;
   uint64_t frameIndex{};
   uint64_t markFrame{};
   size_t historyOffset{};
