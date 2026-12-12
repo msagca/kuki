@@ -624,12 +624,13 @@ auto DuelSystem::DrawHud() -> void {
   // Sized against a picture a thousand and eighty high, so the bars keep their place on any window.
   const auto unit = static_cast<float>(surfaceHeight) / 1080.f;
   auto &overlay = app.GetOverlay();
-  // A quarter of the width each, so the two take half of it between them, and held into the top
-  // corners -- as far in from the side as from the top -- with the middle left clear, where the
-  // fight is.
-  const auto barWidth = width * .25f;
+  // The two meet in the middle, with one gap all round: between their frames as at each side of the
+  // window and above.
+  const auto gap = 33.f * unit;
+  const auto border = 3.f * unit;
+  const auto barWidth = (width - 3.f * gap - 4.f * border) * .5f;
   const auto barHeight = 22.f * unit;
-  const auto top = 36.f * unit;
+  const auto top = gap + border;
   const auto margin = top;
   const auto deltaTime = app.DeltaTime();
   for (auto index = 0; index < DuelSim::PLAYERS; ++index) {
@@ -644,8 +645,8 @@ auto DuelSystem::DrawHud() -> void {
     const auto edge = right ? width - margin - barWidth : margin + barWidth;
     // An anchor is a corner of the window and the offset is measured from it, so what is held by its
     // right edge is placed by how far that edge is from the window's.
-    const auto frameLeft = right ? edge - 3.f * unit : edge - barWidth - 3.f * unit;
-    overlay.DrawRect({frameLeft, top - 3.f * unit}, {barWidth + 6.f * unit, barHeight + 6.f * unit}, {.02f, .02f, .04f, .85f}, TextAnchor::TopLeft);
+    const auto frameLeft = (right ? edge : edge - barWidth) - border;
+    overlay.DrawRect({frameLeft, gap}, {barWidth + 2.f * border, barHeight + 2.f * border}, {.02f, .02f, .04f, .85f}, TextAnchor::TopLeft);
     const auto Fill = [&](const float share, const glm::vec4 &colour) {
       const auto length = barWidth * std::clamp(share, .0f, 1.f);
       const auto start = right ? edge + barWidth - length : edge - barWidth;
