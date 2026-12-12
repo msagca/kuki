@@ -34,6 +34,11 @@ namespace {
 /// asset it finds -- so no material may share one: the clock's are `clock_case_<theme>` and so on
 /// (`ClockMaterial`).
 constexpr const char *MODELS[]{"pawn", "knight", "bishop", "rook", "queen", "king", "board", "clock_body", "clock_screen", "clock_rocker"};
+/// Where the camera opens, looking at the middle of the board: 14.5 units from it. That is far enough
+/// for the whole of the near edge, the frame's front face included, to stay in the picture from any
+/// height the camera can be raised or lowered to while it is square to the board. Any nearer than
+/// about 14 and the edge is cut off, first when it looks down from about 65 degrees.
+constexpr glm::vec3 CAMERA_PLACE{.0f, 10.8f, 9.67f};
 } // namespace
 // Lowest latency, because a frame of chess is cheap enough on the CPU and GPU together to fit one
 // refresh: on the reference machine a click reached the screen in one refresh instead of two.
@@ -69,8 +74,8 @@ auto SetupChess(Application &app) -> void {
   // one another without a closing call between them. See `kuki::Game`.
   ChessWorld::Game(app, "Chess")
     .Entity<CameraObject>()
-    .At({.0f, 9.5f, 8.5f})
-    .Facing(-glm::vec3(.0f, 9.5f, 8.5f))
+    .At(CAMERA_PLACE)
+    .Facing(-CAMERA_PLACE)
     .With<Camera>([](Camera &camera) {
       camera.fov = 40.f;
       camera.farPlane = 60.f;
