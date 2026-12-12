@@ -11,6 +11,7 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include <work_queue.hpp>
 namespace {
 // A glTF of two nodes, a top one with a triangle below it, its buffer in the file as a data URI so
 // the test writes one file. The three positions, then the three indices.
@@ -37,9 +38,11 @@ protected:
   // Frames until the load is taken in, as the application's loop would run them.
   auto UpdateUntilSettled(const kuki::AssetID id) -> kuki::AssetState {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-    while (Assets().GetState(id) == kuki::AssetState::Loading && std::chrono::steady_clock::now() < deadline) {
+    // Past the load itself, to the models placed while it was read, which are steps of their own.
+    while ((Assets().GetState(id) == kuki::AssetState::Loading || !app.GetWorkQueue().IsEmpty()) && std::chrono::steady_clock::now() < deadline) {
       std::this_thread::sleep_for(std::chrono::milliseconds(1));
       Assets().Update(Scene());
+      app.GetWorkQueue().Run(app.GetWorkQueue().Now());
     }
     return Assets().GetState(id);
   }

@@ -34,7 +34,18 @@ never saved into it; a goal's `target` is saved as an entity index and resolved 
 - The device is created on a worker (`GraphicsContext::Prepare`) while the window is made and every
   `Start` and `PostStart` runs; `Application::InitializeGraphics` waits for it after them and makes
   the swap chain. So nothing in a `Start` or `PostStart` may use the device. The window is made
-  hidden and shown once it has a picture (`FRAMES_BEFORE_SHOWN`).
+  hidden and shown once it has a picture (`Renderer::HasPicture`).
+- **What can wait is queued.** Anything made on the main thread that need not be in this frame --
+  render targets, mesh and texture uploads, a pass's own resources, an asset arriving, a map's
+  entities -- is a job of `Application::GetWorkQueue` (`WorkQueue`), run after the drawing and before
+  the present for as long as the next step is expected to end before the display's next refresh. A
+  job is a step called until it says it is done, each the least that can be done at once; how long a
+  kind of step takes is learned as it runs. So nothing is split by a count, a size or a time measured
+  on some machine. A step that is long in itself (generating, reading, building a mesh) belongs on a
+  worker, with a step to bring in what it made.
+- Render targets asked for (`RequestTarget`) are swapped in together once all are made
+  (`CommitTargets`), the last ones drawn to until then; until the first are there
+  `RenderGraph::Execute` runs no pass.
 - `Renderer` (`renderer.hpp`) has one method per pass plus target management; `DXRenderer`
   (`dx_*.cpp`) is the only one. `GetCapabilities()` (by default nothing) lets the settings
   menu hide entries that reach nothing.
@@ -108,11 +119,15 @@ and made again once the file's size or time changes.
 
 A file loaded in the background (`AssetManager::LoadInBackground`) is registered as
 `AssetState::Loading` when it is asked for, read on one of two long-lived workers, and taken in by
-`AssetManager::Update` at the start of a frame, which also places the nodes of every model placed
-while it loaded (`Instantiate` made only its root then, with the built-in `"Cube"` under it in a
-pool keyed by the model, which holds no `MeshAsset` and so draws the cube). A model's meshes are
-written into upload memory at most `MESH_UPLOAD_BYTES_PER_FRAME` a frame, the cube standing in until
-each is done; a `MeshAsset` is always written whole, since a change made in code must show at once.
+the work queue, which also places the nodes of every model placed while it loaded (`Instantiate`
+made only its root then, with the built-in `"Cube"` under it in a pool keyed by the model, which
+holds no `MeshAsset` and so draws the cube).
+
+Meshes and textures are uploaded by the queue too, a mesh a page of upload memory a step
+(`UPLOAD_PAGE_BYTES`): one is not drawn until it is there, and one changed is drawn as it was. To
+change one thing for another with nothing between, poll `Application::PrepareAsset` on the new one
+and swap when it is true, as the duel does its stages and fighters. A mesh in a pool made
+`PoolSettings::dynamic` is uploaded at once when it changes, so a highlight keeps up with the pointer.
 
 A `MeshAsset` whose `revision` rises is uploaded again and its ray-tracing structure dropped: that
 cache is keyed by `DXMesh` address, and a stale entry reads freed memory.

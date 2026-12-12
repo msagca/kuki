@@ -124,13 +124,15 @@ auto RenderGraph::EndPass() -> RenderGraph & {
   passId = PassID::Invalid;
   return *this;
 }
-auto RenderGraph::Execute(Renderer &renderer) -> void {
+auto RenderGraph::Execute(Renderer &renderer) -> bool {
   if (dirty)
     Compile();
   renderer.Reset();
   ForEachTarget([&](const std::string &name, const TargetDescription &desc) {
-    renderer.CreateTarget(desc, name);
+    renderer.RequestTarget(name, desc);
   });
+  if (!renderer.CommitTargets())
+    return false;
   renderer.BeginFrameTiming();
   ForEachPass([&](const PassID id, const RenderPass pass) {
     KUKI_PROFILE_SCOPE(EnumTraits<RenderPass>::GetNames()[static_cast<size_t>(pass)]);
@@ -141,6 +143,7 @@ auto RenderGraph::Execute(Renderer &renderer) -> void {
     renderer.EndPassTiming(pass);
   });
   renderer.EndFrameTiming();
+  return true;
 }
 auto RenderGraph::GetFinalOutputName() -> std::string {
   if (graphFlat.empty())
@@ -179,7 +182,7 @@ auto RenderGraph::ResizeTargets(Renderer &renderer, const int width, const int h
       continue;
     desc.width = scaledWidth;
     desc.height = scaledHeight;
-    renderer.UpdateTarget(name, desc);
+    renderer.RequestTarget(name, desc);
   }
 }
 auto RenderGraph::SetTargetSamples(Renderer &renderer, const std::string &name, const int samples) -> void {
@@ -188,7 +191,7 @@ auto RenderGraph::SetTargetSamples(Renderer &renderer, const std::string &name, 
   if (it == nameToDesc.end() || it->second.samples == wanted)
     return;
   it->second.samples = wanted;
-  renderer.UpdateTarget(name, it->second);
+  renderer.RequestTarget(name, it->second);
 }
 auto RenderGraph::AreConnected(const PassID src, const PassID dst) -> bool {
   if (src == dst)

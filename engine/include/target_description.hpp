@@ -46,6 +46,9 @@ struct TargetDescription {
   int samples{1};
   int mipmaps{1};
   int layers{1};
+  /// @brief Whether a colour target brings a depth buffer of its own, for the pass that draws the
+  /// scene into it.
+  bool ownDepth{};
   auto operator==(const TargetDescription &) const noexcept -> bool = default;
 };
 } // namespace kuki
@@ -61,6 +64,7 @@ struct hash<kuki::TargetDescription> {
     kuki::hash_combine(h, hash<int>{}(desc.samples));
     kuki::hash_combine(h, hash<int>{}(desc.mipmaps));
     kuki::hash_combine(h, hash<int>{}(desc.layers));
+    kuki::hash_combine(h, hash<bool>{}(desc.ownDepth));
     return h;
   }
 };

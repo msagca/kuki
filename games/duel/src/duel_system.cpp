@@ -200,11 +200,23 @@ auto DuelSystem::DressFighter(const size_t index) -> void {
   dressed[index] = true;
 }
 auto DuelSystem::TakeInFighters() -> void {
-  for (size_t index = 0; index < ROSTER.size(); ++index)
-    if (!dressed[index] && app.GetAssetState(MakeAssetID(ModelName(ROSTER[index]))) == AssetState::Ready) {
-      DressFighter(index);
-      return;
+  for (size_t index = 0; index < ROSTER.size(); ++index) {
+    if (ready[index])
+      continue;
+    const auto model = MakeAssetID(ModelName(ROSTER[index]));
+    if (dressed[index]) {
+      // Both asked for, whichever is there first: two players may pick the same fighter.
+      const auto own = app.PrepareAsset(model);
+      const auto alternate = app.PrepareAsset(MakeAssetID(ModelName(ROSTER[index], true)));
+      ready[index] = own && alternate;
+    } else if (!dressing[index] && app.GetAssetState(model) == AssetState::Ready) {
+      dressing[index] = true;
+      app.GetWorkQueue().Add("fighter", [this, index] {
+        DressFighter(index);
+        return true;
+      });
     }
+  }
 }
 auto DuelSystem::DrawOpponent(const size_t pick) -> size_t {
   const auto count = ROSTER.size();
@@ -400,10 +412,10 @@ auto DuelSystem::ApplyWanted() -> void {
   if (wanted == picks && !matchPending)
     return;
   for (const auto pick : wanted) {
-    if (dressed[pick])
+    if (ready[pick])
       continue;
-    // Still being read, which is the first moments of a run: the match goes on as it is, and the
-    // change is made as soon as it can be.
+    // Still being read or uploaded, which is the first moments of a run: the match goes on as it is,
+    // and the change is made as soon as it can be, rather than with a frame of nobody there.
     if (app.GetAssetState(MakeAssetID(ModelName(ROSTER[pick]))) != AssetState::Failed)
       return;
     spdlog::warn("[Duel] {} did not load, so nobody can fight as them", ROSTER[pick].name);

@@ -103,7 +103,7 @@ public:
   template <IsAsset T>
   auto Load(const std::filesystem::path &) -> AssetID;
   /// @brief Loads a file as `Load` does, on a worker, so that no frame waits for it: its id at once,
-  /// `AssetState::Loading` until a frame's `Update` takes it in, then `Ready` or `Failed`.
+  /// `AssetState::Loading` until the work queue takes it in, then `Ready` or `Failed`.
   ///
   /// Placing a model still loading makes its root at once, wherever the game puts it, with the
   /// built-in `"Cube"` drawn under it in its place; its nodes, and its rig, come in under that root
@@ -112,8 +112,8 @@ public:
   template <IsAsset T>
   auto LoadInBackground(const std::filesystem::path &) -> AssetID;
   auto GetState(const AssetID) const -> AssetState;
-  /// @brief Takes in the loads the workers finished and places what was waiting on them. Once a
-  /// frame, before the ticks.
+  /// @brief Has the work queue take in the loads the workers finished, and place what was waiting on
+  /// them. Once a frame.
   auto Update(Scene &) -> void;
 private:
   /// @brief A file to read on a worker, and what reads it.
@@ -142,9 +142,10 @@ private:
   std::condition_variable_any loadReady;
   std::deque<LoadJob> loadJobs;
   std::vector<LoadResult> loadResults;
-  /// @brief Swapped with `loadResults` under the lock, so a frame takes the finished loads without
-  /// holding it while it adds them, and without allocating once both have grown.
-  std::vector<LoadResult> arrived;
+  /// @brief Taken from `loadResults` under the lock, so that it is not held while the work queue
+  /// adds them, and whether it is adding them.
+  std::deque<LoadResult> arrived;
+  bool takingIn{};
   std::vector<std::jthread> loadWorkers;
   std::unordered_set<AssetID> loading;
   std::unordered_set<AssetID> failed;

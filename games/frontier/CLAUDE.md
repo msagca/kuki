@@ -3,8 +3,9 @@
 A strategy map with no units yet, all made in code. `GenerateMap` (`terrain.cpp`, windowless and
 tested in `tests/terrain_test.cpp`) grows a grid, collapses nine terrains over it biased by an island field and ridges rising from
 the shore, raises terraces and peaks, lays resource sites (stone and ore over two or three cells), and
-builds the movement layer and navmesh. `MapSystem` builds the scene (a mesh per terrain, step faces,
-the sea in three tints, shore foam, props as entities) and draws the layers and a debug path (two
+builds the movement layer and navmesh. `LayOutMap` (`map_scene.cpp`, windowless too) lays the scene
+out as data (a mesh per terrain, step faces, the sea in three tints, shore foam, props, weather).
+Both run on a worker; `MapSystem` has the work queue place what they made, an entity a step, and draws the layers and a debug path (two
 right clicks, or P twice). The map has one cursor, the pointer's once the mouse moves and the
 middle of the picture once a movement key is pressed (`MapSystem::CursorRay`), so every action
 on a cell is played from the keys as well. Nothing is drawn over the picture but the settings menu. `PlacementSystem` places

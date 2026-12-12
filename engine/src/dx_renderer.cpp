@@ -671,61 +671,109 @@ auto DXRenderer::UploadMeshData(const Mesh &source, const std::string &name, con
   ContinueMeshUpload(upload, mesh, whole);
   return mesh;
 }
-auto DXRenderer::EnsureMesh(const AssetID assetId) -> DXMesh * {
-  auto meshAsset = app.GetAsset<MeshAsset>(assetId);
-  auto it = assetToMesh.find(assetId);
-  if (it != assetToMesh.end() && (!meshAsset || it->second.revision == meshAsset->revision))
-    return it->second ? &it->second : nullptr;
-  if (!meshAsset)
-    return nullptr;
-  auto &mesh = assetToMesh[assetId];
-  // A mesh rebuilt since it was uploaded. The batches this frame are collected after this and find
-  // the new copy in the same slot; the old one may still be read by a frame in flight, and goes
-  // the way a spent upload buffer does, once that frame is done.
+auto DXRenderer::FindMeshSource(const AssetID assetId, const uint32_t index) -> DXMeshSource {
+  if (index == PoolKey::NONE) {
+    const auto *asset = app.GetAsset<MeshAsset>(assetId);
+    return asset ? DXMeshSource{.mesh = &asset->mesh, .name = std::format("{:016x}", assetId.value), .revision = asset->revision} : DXMeshSource{};
+  }
+  const auto *model = app.GetAsset<ModelAsset>(assetId);
+  if (!model || index >= model->meshes.size())
+    return {};
+  const auto &mesh = model->meshes[index];
+  return {.mesh = &mesh.mesh, .name = mesh.name, .skinned = !mesh.bones.empty()};
+}
+auto DXRenderer::ReplaceMesh(DXMesh &mesh, DXMesh made, const DXMeshSource &source) -> void {
+  // The batches are collected each frame after this and find the new copy in the same slot; the old
+  // one may still be read by a frame in flight, and goes the way a spent upload buffer does, once
+  // that frame is done.
   if (auto released = rayScene.Forget(&mesh)) {
     RetireUploadBuffer(std::move(released->structure));
     RetireDescriptorRange(released->vertexBuffer, 1);
     RetireDescriptorRange(released->indexBuffer, 1);
   }
-  // One made again is likely to be made again soon, and would leave holes in the heap the meshes that
-  // stay are placed in.
-  const auto lasting = !mesh.vertexBuffer;
   RetireUploadBuffer(std::move(mesh.vertexBuffer));
   RetireUploadBuffer(std::move(mesh.indexBuffer));
-  mesh = UploadMeshData(meshAsset->mesh, std::format("{:016x}", assetId.value), lasting);
-  mesh.revision = meshAsset->revision;
+  const auto queued = mesh.queued;
+  mesh = std::move(made);
+  mesh.revision = source.revision;
+  mesh.skinned = source.skinned;
+  mesh.made = true;
+  mesh.queued = queued;
+}
+auto DXRenderer::QueueMesh(DXMesh &mesh, const AssetID assetId, const uint32_t index) -> void {
+  if (mesh.queued)
+    return;
+  mesh.queued = true;
+  // The slot by reference: the maps holding them keep an entry where it is, and lose none before
+  // the queue is emptied.
+  app.GetWorkQueue().Add("mesh upload", [this, &mesh, assetId, index, upload = std::optional<DXMeshUpload>{}, revision = uint32_t{}]() mutable {
+    const auto source = FindMeshSource(assetId, index);
+    if (!source.mesh || (mesh.made && mesh.revision == source.revision)) {
+      mesh.queued = false;
+      return true;
+    }
+    // Its memory first, and then a page of it at a time; from the start again for one changed
+    // meanwhile, whose vertices are no longer where they were.
+    if (!upload || revision != source.revision) {
+      // One made again is likely to be made again soon, and would leave holes in the heap the meshes
+      // that stay are placed in.
+      upload = BeginMeshUpload(*source.mesh, source.name, !mesh.made);
+      revision = source.revision;
+      return false;
+    }
+    DXMesh made;
+    if (auto page = UPLOAD_PAGE_BYTES; !ContinueMeshUpload(*upload, made, page))
+      return false;
+    ReplaceMesh(mesh, std::move(made), source);
+    mesh.queued = false;
+    return true;
+  });
+}
+auto DXRenderer::EnsureMesh(const AssetID assetId, const bool atOnce) -> DXMesh * {
+  const auto *asset = app.GetAsset<MeshAsset>(assetId);
+  if (!asset)
+    return nullptr;
+  auto &mesh = assetToMesh[assetId];
+  if (!mesh.made || mesh.revision != asset->revision) {
+    if (atOnce && mesh.made) {
+      const auto source = FindMeshSource(assetId, PoolKey::NONE);
+      ReplaceMesh(mesh, UploadMeshData(*source.mesh, source.name, false), source);
+    } else
+      QueueMesh(mesh, assetId, PoolKey::NONE);
+  }
   return mesh ? &mesh : nullptr;
 }
 auto DXRenderer::EnsureModelMesh(const AssetID modelAssetId, const size_t meshIndex) -> DXMesh * {
-  auto &meshes = modelToMeshes[modelAssetId];
-  if (auto it = meshes.find(meshIndex); it != meshes.end()) {
-    auto &mesh = it->second;
-    const auto upload = meshUploads.find(&mesh);
-    if (upload == meshUploads.end())
-      return mesh ? &mesh : nullptr;
-    if (!ContinueMeshUpload(upload->second, mesh, uploadBytesLeft))
-      return nullptr;
-    meshUploads.erase(upload);
-    return mesh ? &mesh : nullptr;
-  }
-  auto modelAsset = app.GetAsset<ModelAsset>(modelAssetId);
-  if (!modelAsset || meshIndex >= modelAsset->meshes.size())
-    return nullptr;
-  auto &mesh = meshes[meshIndex];
-  const auto &source = modelAsset->meshes[meshIndex];
-  mesh.skinned = !source.bones.empty();
-  auto upload = BeginMeshUpload(source.mesh, source.name, true);
-  if (ContinueMeshUpload(upload, mesh, uploadBytesLeft))
-    return mesh ? &mesh : nullptr;
-  meshUploads.emplace(&mesh, std::move(upload));
-  return nullptr;
+  auto &mesh = modelToMeshes[modelAssetId][meshIndex];
+  if (!mesh.made)
+    QueueMesh(mesh, modelAssetId, static_cast<uint32_t>(meshIndex));
+  return mesh ? &mesh : nullptr;
 }
-auto DXRenderer::IsModelMeshUploading(const AssetID modelAssetId, const size_t meshIndex) -> bool {
-  const auto model = modelToMeshes.find(modelAssetId);
-  if (model == modelToMeshes.end())
+auto DXRenderer::PrepareAsset(const AssetID assetId) -> bool {
+  if (Internal(app).Assets().GetState(assetId) == AssetState::Loading)
     return false;
-  const auto mesh = model->second.find(meshIndex);
-  return mesh != model->second.end() && meshUploads.contains(&mesh->second);
+  if (const auto *asset = app.GetAsset<MeshAsset>(assetId)) {
+    EnsureMesh(assetId, false);
+    const auto &mesh = assetToMesh[assetId];
+    return mesh.made && mesh.revision == asset->revision;
+  }
+  if (app.GetAsset<TextureAsset>(assetId)) {
+    EnsureTexture(assetId);
+    return assetToTexture.contains(assetId);
+  }
+  auto ready = true;
+  if (const auto *model = app.GetAsset<ModelAsset>(assetId)) {
+    for (size_t index = 0; index < model->meshes.size(); ++index) {
+      EnsureModelMesh(assetId, index);
+      ready &= modelToMeshes[assetId][index].made;
+    }
+    for (const auto &texture : model->textures)
+      if (app.GetAsset<TextureAsset>(texture.id)) {
+        EnsureTexture(texture.id);
+        ready &= assetToTexture.contains(texture.id);
+      }
+  }
+  return ready;
 }
 auto DXRenderer::UploadTextureData(const Texture &source, const std::string &name) -> DXTexture {
   DXTexture texture;
@@ -931,12 +979,14 @@ auto DXRenderer::SetUploadBudget(const size_t bytes) -> void {
 auto DXRenderer::EnsureTexture(const AssetID assetId) -> DXTexture * {
   if (auto it = assetToTexture.find(assetId); it != assetToTexture.end())
     return it->second ? &it->second : nullptr;
-  auto textureAsset = app.GetAsset<TextureAsset>(assetId);
-  if (!textureAsset)
-    return nullptr;
-  auto &texture = assetToTexture[assetId];
-  texture = UploadTextureData(textureAsset->texture, std::format("{:016x}", assetId.value));
-  return texture ? &texture : nullptr;
+  if (app.GetAsset<TextureAsset>(assetId) && queuedTextures.insert(assetId).second)
+    app.GetWorkQueue().Add("texture upload", [this, assetId] {
+      queuedTextures.erase(assetId);
+      if (const auto *asset = app.GetAsset<TextureAsset>(assetId))
+        assetToTexture[assetId] = UploadTextureData(asset->texture, std::format("{:016x}", assetId.value));
+      return true;
+    });
+  return nullptr;
 }
 auto DXRenderer::EnsureDummyTexture() -> DXTexture * {
   if (dummyTexture)
@@ -1283,9 +1333,20 @@ auto DXRenderer::EnsureCloudNoise() -> bool {
   // Eight bits a channel, which is all either volume needs: both hold a density between nothing and
   // everything, and the march remaps whatever comes back against a coverage threshold before using
   // it. Sixteen would be four times the memory to describe the same cloud.
-  if (!CreateComputeVolume(cloudShapeNoise, DXGI_FORMAT_R8G8B8A8_UNORM, CLOUD_SHAPE_NOISE_SIZE, "CloudShapeNoise"))
-    return false;
-  if (!CreateComputeVolume(cloudDetailNoise, DXGI_FORMAT_R8G8B8A8_UNORM, CLOUD_DETAIL_NOISE_SIZE, "CloudDetailNoise"))
+  if (!cloudVolumesQueued) {
+    cloudVolumesQueued = true;
+    app.GetWorkQueue().Add("pass resource", [this] {
+      if (!cloudShapeNoise) {
+        // Given up on if it cannot be made, and the sky left without clouds.
+        return !CreateComputeVolume(cloudShapeNoise, DXGI_FORMAT_R8G8B8A8_UNORM, CLOUD_SHAPE_NOISE_SIZE, "CloudShapeNoise");
+      }
+      if (!cloudDetailNoise)
+        return !CreateComputeVolume(cloudDetailNoise, DXGI_FORMAT_R8G8B8A8_UNORM, CLOUD_DETAIL_NOISE_SIZE, "CloudDetailNoise");
+      CreateComputeTable(cloudSunTransmittanceLUT, DXGI_FORMAT_R16G16B16A16_FLOAT, 1, 1, "CloudSunTransmittanceLUT");
+      return true;
+    });
+  }
+  if (!cloudShapeNoise || !cloudDetailNoise || !cloudSunTransmittanceLUT)
     return false;
   ID3D12DescriptorHeap *heaps[]{context->GetSRVHeap().Get()};
   commandList->SetDescriptorHeaps(1, heaps);
@@ -1376,8 +1437,6 @@ auto DXRenderer::DispatchCloudSunTransmittance(const DXCloudConstants &constants
   auto *commandList = context ? context->GetCommandList() : nullptr;
   auto *device = context ? context->GetDevice() : nullptr;
   if (!commandList || !device)
-    return false;
-  if (!cloudSunTransmittanceLUT && !CreateComputeTable(cloudSunTransmittanceLUT, DXGI_FORMAT_R16G16B16A16_FLOAT, 1, 1, "CloudSunTransmittanceLUT"))
     return false;
   const auto pipeline = pipelines.GetCloudComputePipeline(device, "CSSunTransmittance");
   if (!pipeline || !*pipeline)
@@ -1745,6 +1804,35 @@ auto DXRenderer::ApplyVolumetricFog(std::span<std::string> inputs, std::span<std
   if (!DrawVolumetric(*pipeline, constants, frameConstantAddress, destination, sources, static_cast<uint32_t>(destination.desc.width), static_cast<uint32_t>(destination.desc.height)))
     BypassCopy(inputs, outputs);
 }
+auto DXRenderer::EnsureParticleFallback() -> void {
+  auto context = GetContext();
+  auto *device = context ? context->GetDevice() : nullptr;
+  if (particleNoSamples || !device)
+    return;
+  const auto properties = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_UPLOAD);
+  const auto desc = CD3DX12_RESOURCE_DESC::Buffer(sizeof(DXParticleSample));
+  DXFailed(device->CreateCommittedResource(&properties, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&particleNoSamples)), "CreateCommittedResource for the empty particle samples");
+}
+auto DXRenderer::CreateParticlePool(DXParticlePool &pool, const uint32_t capacity) -> void {
+  auto context = GetContext();
+  auto *device = context ? context->GetDevice() : nullptr;
+  if (!device)
+    return;
+  // Retired rather than released: last frame's draw may still be reading the old buffer, and the
+  // particles in it are not worth carrying across -- a pool of a different size has a different ring,
+  // and where each of them sat in the old one says nothing about the new.
+  RetireUploadBuffer(std::move(pool.buffer));
+  // The samples go with it. There is one a slot, so a pool of a different size wants a different
+  // number of them.
+  RetireUploadBuffer(std::move(pool.samples));
+  pool = {.frame = pool.frame};
+  const auto properties = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_DEFAULT);
+  const auto desc = CD3DX12_RESOURCE_DESC::Buffer(static_cast<uint64_t>(capacity) * PARTICLE_STRIDE, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+  if (DXFailed(device->CreateCommittedResource(&properties, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr, IID_PPV_ARGS(&pool.buffer)), "CreateCommittedResource for a particle pool"))
+    return;
+  pool.state = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+  pool.capacity = capacity;
+}
 auto DXRenderer::DrawParticles(std::span<std::string> inputs, std::span<std::string> outputs) -> void {
   // The picture through first, whatever follows -- which is nothing, since the graph has this pass
   // draw over its input in place, and is here for a graph that does not. Every early return below
@@ -1779,12 +1867,8 @@ auto DXRenderer::DrawParticles(std::span<std::string> inputs, std::span<std::str
   const auto alphaPipeline = pipelines.GetParticleDrawPipeline(device, TargetFormatToRTVDXGI(destination.desc.format), ParticleBlend::Alpha);
   if (!updatePipeline || !*updatePipeline || !drawPipeline || !*drawPipeline || !opaquePipeline || !*opaquePipeline || !alphaPipeline || !*alphaPipeline)
     return;
-  if (!particleNoSamples) {
-    const auto properties = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_UPLOAD);
-    const auto desc = CD3DX12_RESOURCE_DESC::Buffer(sizeof(DXParticleSample));
-    if (DXFailed(device->CreateCommittedResource(&properties, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&particleNoSamples)), "CreateCommittedResource for the empty particle samples"))
-      return;
-  }
+  if (!particleNoSamples)
+    return;
   ++particleFrame;
   particleDraws.clear();
   const auto deltaTime = std::clamp(app.DeltaTime(), .0f, PARTICLE_MAX_STEP);
@@ -1815,23 +1899,19 @@ auto DXRenderer::DrawParticles(std::span<std::string> inputs, std::span<std::str
   scene->Entities().ForEach<ParticleEmitter, WorldMatrix>([&](const EntityID id, const ParticleEmitter *emitter, const WorldMatrix *transform) {
     const auto capacity = std::clamp(emitter->capacity, 1u, PARTICLE_MAX_CAPACITY);
     auto &pool = particlePools[id];
-    if (!pool.buffer || pool.capacity != capacity) {
-      // Retired rather than released: last frame's draw may still be reading the old buffer, and
-      // the particles in it are not worth carrying across -- a pool of a different size has a
-      // different ring, and where each of them sat in the old one says nothing about the new.
-      RetireUploadBuffer(std::move(pool.buffer));
-      // The samples go with it. There is one a slot, so a pool of a different size wants a different
-      // number of them.
-      RetireUploadBuffer(std::move(pool.samples));
-      pool = {};
-      const auto properties = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_DEFAULT);
-      const auto desc = CD3DX12_RESOURCE_DESC::Buffer(static_cast<uint64_t>(capacity) * PARTICLE_STRIDE, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
-      if (DXFailed(device->CreateCommittedResource(&properties, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr, IID_PPV_ARGS(&pool.buffer)), "CreateCommittedResource for a particle pool"))
-        return;
-      pool.state = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
-      pool.capacity = capacity;
-    }
     pool.frame = particleFrame;
+    if (!pool.buffer || pool.capacity != capacity) {
+      if (!pool.queued) {
+        pool.queued = true;
+        app.GetWorkQueue().Add("particle pool", [this, id, capacity] {
+          // Gone if its emitter is.
+          if (const auto it = particlePools.find(id); it != particlePools.end())
+            CreateParticlePool(it->second, capacity);
+          return true;
+        });
+      }
+      return;
+    }
     // Scattered when the emitter first names a mesh and again only when it names another. A mesh
     // that yields no samples -- no triangles, or none with any area -- is remembered as tried, and
     // the emitter falls back to the sphere rather than asking again every frame.
@@ -2422,9 +2502,21 @@ auto DXRenderer::UpdateSky(std::span<std::string>, std::span<std::string>) -> vo
   // Made once, at their one size, and never again: a change is written over them in this frame's
   // command list, behind barriers that wait for whatever read them last, so nothing ever waits on
   // the GPU to be done with an old table before a new one can be made.
-  for (auto [table, format, width, height, name] : {std::tuple{&transmittanceLUT, DXGI_FORMAT_R16G16B16A16_FLOAT, TRANSMITTANCE_WIDTH, TRANSMITTANCE_HEIGHT, "TransmittanceLUT"}, std::tuple{&multiscatterLUT, DXGI_FORMAT_R16G16B16A16_FLOAT, MULTISCATTER_WIDTH, MULTISCATTER_HEIGHT, "MultiscatterLUT"}, std::tuple{&sunTransmittanceLUT, DXGI_FORMAT_R16G16B16A16_FLOAT, 1u, 1u, "SunTransmittanceLUT"}, std::tuple{&skyViewLUT, DXGI_FORMAT_R16G16B16A16_FLOAT, SKY_VIEW_WIDTH, SKY_VIEW_HEIGHT, "SkyViewLUT"}})
-    if (!*table && !CreateComputeTable(*table, format, width, height, name))
-      return;
+  if (!skyTablesQueued) {
+    skyTablesQueued = true;
+    app.GetWorkQueue().Add("pass resource", [this, next = size_t{}]() mutable {
+      const std::array tables{
+        std::tuple{&transmittanceLUT, TRANSMITTANCE_WIDTH, TRANSMITTANCE_HEIGHT, "TransmittanceLUT"},
+        std::tuple{&multiscatterLUT, MULTISCATTER_WIDTH, MULTISCATTER_HEIGHT, "MultiscatterLUT"},
+        std::tuple{&sunTransmittanceLUT, uint32_t{1}, uint32_t{1}, "SunTransmittanceLUT"},
+        std::tuple{&skyViewLUT, SKY_VIEW_WIDTH, SKY_VIEW_HEIGHT, "SkyViewLUT"}};
+      const auto &[table, width, height, name] = tables[next++];
+      CreateComputeTable(*table, DXGI_FORMAT_R16G16B16A16_FLOAT, width, height, name);
+      return next == tables.size();
+    });
+  }
+  if (!transmittanceLUT || !multiscatterLUT || !sunTransmittanceLUT || !skyViewLUT)
+    return;
   if (skyboxTableIndex == DXDescriptorHeap::InvalidIndex) {
     auto &srvHeap = context->GetSRVHeap();
     skyboxTableIndex = srvHeap.AllocateRange(SKYBOX_SRV_SLOTS);
@@ -2750,8 +2842,13 @@ auto DXRenderer::ResolvePoolMaterial(const PoolKey &pool) -> const DXMaterial * 
   auto &shared = materialTables[pool.material][index];
   shared.fallback = fallback;
   shared.type = type;
-  if (!shared.textureTableGPU)
+  // Again once a texture it names has been uploaded, by the work queue and so some frames after.
+  if (shared.textureTableGPU && shared.tableMask != fallback.textureMask)
+    ReleaseMaterialTable(shared);
+  if (!shared.textureTableGPU) {
     BuildMaterialTable(shared, textures);
+    shared.tableMask = fallback.textureMask;
+  }
   return &shared;
 }
 auto DXRenderer::ResolvePools(Scene &scene) -> void {
@@ -2771,14 +2868,10 @@ auto DXRenderer::ResolvePools(Scene &scene) -> void {
       if (!app.GetAsset<MeshAsset>(resident))
         if (auto fallback = app.GetAsset("Cube"); fallback)
           resident = fallback->id;
-      draw.mesh = EnsureMesh(resident);
-    } else if (Internal(app).Assets().IsLoaded(pool.mesh)) {
+      // One that changes all the time is uploaded as it changes: a highlight follows the pointer.
+      draw.mesh = EnsureMesh(resident, table.dynamic);
+    } else if (Internal(app).Assets().IsLoaded(pool.mesh))
       draw.mesh = EnsureModelMesh(pool.mesh, pool.meshIndex);
-      // Still being written in, a slice a frame: the placeholder stands in, as for a mesh loading.
-      if (!draw.mesh && IsModelMeshUploading(pool.mesh, pool.meshIndex))
-        if (auto fallback = app.GetAsset("Cube"); fallback)
-          draw.mesh = EnsureMesh(fallback->id);
-    }
     if (!draw.mesh || !*draw.mesh)
       return;
     draw.skinned = draw.mesh->skinned;
@@ -3275,33 +3368,64 @@ auto DXRenderer::BuildShadowMatrix(Scene &scene, float *out) const -> bool {
   memcpy(out, glm::value_ptr(matrix), sizeof(float) * 16);
   return true;
 }
-auto DXRenderer::CreateTarget(const TargetDescription &desc, const std::string &name) -> EntityID {
-  if (auto it = nameToId.find(name); it != nameToId.end()) {
-    UpdateTarget(name, desc);
-    return it->second;
+auto DXRenderer::RequestTarget(const std::string &name, const TargetDescription &desc) -> void {
+  const auto pending = pendingTargets.find(name);
+  if (const auto live = nameToTarget.find(name); live != nameToTarget.end() && live->second.desc == desc) {
+    // Asked for something else and then for what is there after all. Never drawn to, so gone at once.
+    if (pending != pendingTargets.end()) {
+      ReleaseTarget(pending->second.target);
+      pendingTargets.erase(pending);
+    }
+    return;
   }
-  DXRenderTarget target;
-  if (!AllocateTarget(target, desc, name))
-    return EntityID::Invalid;
-  const auto id = nextTargetId;
-  nextTargetId = static_cast<EntityID>(static_cast<uint32_t>(nextTargetId) + 1);
-  nameToTarget.emplace(name, std::move(target));
-  nameToId.emplace(name, id);
-  return id;
+  if (pending != pendingTargets.end()) {
+    if (pending->second.desc == desc)
+      return;
+    ReleaseTarget(pending->second.target);
+    pending->second = {.desc = desc};
+  } else
+    pendingTargets.emplace(name, DXPendingTarget{.desc = desc});
+  // About a millisecond each, and twenty-odd of them: made one at a time, its depth buffer apart.
+  app.GetWorkQueue().Add("render target", [this, name, desc] {
+    const auto it = pendingTargets.find(name);
+    // Asked for at another size since, which a later job makes.
+    if (it == pendingTargets.end() || it->second.made || it->second.desc != desc)
+      return true;
+    auto &[wanted, target, made] = it->second;
+    if (!target.resource) {
+      if (AllocateTarget(target, wanted, name) && wanted.ownDepth)
+        return false;
+    } else
+      EnsureDepthBuffer(target);
+    // One that could not be made too, so that it is not asked for again every frame: the passes do
+    // without what it would have held.
+    target.desc = wanted;
+    made = true;
+    return true;
+  });
 }
-auto DXRenderer::UpdateTarget(const std::string &name, const TargetDescription &desc) -> void {
-  auto it = nameToTarget.find(name);
-  if (it == nameToTarget.end())
-    return;
-  if (it->second.desc == desc)
-    return;
-  if (auto context = GetContext(); context) {
-    if (context->GetCommandList())
-      context->FlushCommandList();
-    else
-      context->WaitForGPU();
+auto DXRenderer::CommitTargets() -> bool {
+  if (!pendingTargets.empty() && std::ranges::all_of(pendingTargets, [](const auto &entry) { return entry.second.made; })) {
+    for (auto &[name, pending] : pendingTargets) {
+      auto &live = nameToTarget[name];
+      RetireTarget(live);
+      live = std::move(pending.target);
+    }
+    pendingTargets.clear();
   }
-  AllocateTarget(it->second, desc, name);
+  return fallbacksReady && !nameToTarget.empty();
+}
+auto DXRenderer::RetireTarget(DXRenderTarget &target) -> void {
+  RetireUploadBuffer(std::move(target.resource));
+  RetireUploadBuffer(std::move(target.depthResource));
+  // Only the view a shader reads it through: the ones it is drawn through were read when the draws
+  // were recorded.
+  RetireDescriptorRange(target.srvIndex, 1);
+  target.srvIndex = DXDescriptorHeap::InvalidIndex;
+  ReleaseTarget(target);
+}
+auto DXRenderer::HasPicture() const -> bool {
+  return presented && (sceneDrawn || !pipelines.IsBusy());
 }
 auto DXRenderer::GetTarget(const std::string &name) -> RenderTarget * {
   auto it = nameToTarget.find(name);
@@ -3519,6 +3643,7 @@ auto DXRenderer::RenderScene(std::span<std::string> inputs, std::span<std::strin
   const auto pipeline = pipelines.GetScenePipeline(context->GetDevice(), TargetFormatToRTVDXGI(target.desc.format), samples, false, false, views);
   if (!pipeline || !*pipeline)
     return;
+  sceneDrawn = true;
   auto fallbackTexture = EnsureDummyTexture();
   if (!fallbackTexture)
     return;
@@ -4257,7 +4382,6 @@ auto DXRenderer::Clear() -> void {
   spotShadowCount = 0;
   assetToMesh.clear();
   assetToTexture.clear();
-  meshUploads.clear();
   modelToMeshes.clear();
   stagingPage.Reset();
   stagingPageMapped = nullptr;
@@ -4265,18 +4389,30 @@ auto DXRenderer::Clear() -> void {
   meshHeap.Reset();
   meshHeapUsed = 0;
 }
-auto DXRenderer::LoadAsset(const AssetID) -> void {}
 auto DXRenderer::LoadAssets(const AssetType) -> void {}
 auto DXRenderer::EnsureSceneResources(Scene &scene) -> void {
   KUKI_PROFILE_SCOPE("EnsureSceneResources");
   DrainPendingUploads();
-  EnsureDummyTexture();
-  EnsureComputeFallbacks();
+  if (!fallbacksQueued) {
+    fallbacksQueued = true;
+    app.GetWorkQueue().Add("fallbacks", [this, step = 0]() mutable {
+      switch (step++) {
+      case 0:
+        EnsureDummyTexture();
+        return false;
+      case 1:
+        EnsureComputeFallbacks();
+        return false;
+      default:
+        EnsureParticleFallback();
+        fallbacksReady = true;
+        return true;
+      }
+    });
+  }
   // The overlay's atlas is uploaded here with everything else rather than by the pass that draws
   // it. An upload may flush the command list, and the overlay pass runs at the end of the graph
   // with a frame's worth of work already recorded against targets whose states are being tracked.
-  // It is only ever the first frame that would upload, which is exactly the frame least worth
-  // taking that risk on.
   if (const auto atlas = app.GetOverlay().GetAtlasAssetId(); atlas)
     EnsureTexture(atlas);
 }
@@ -4287,7 +4423,6 @@ auto DXRenderer::LoadScene(Scene &scene) -> void {
   if (const auto camera = scene.GetActiveCamera(); camera)
     exposure = camera->exposure;
   ReadPick();
-  uploadBytesLeft = MESH_UPLOAD_BYTES_PER_FRAME;
   // Once a frame, here, because every pass that moves a surface by the wind has to see one clock.
   windTime += std::clamp(app.DeltaTime(), .0f, .25f);
   EnsureSceneResources(scene);
@@ -4349,6 +4484,7 @@ auto DXRenderer::PresentTarget(const std::string &name) -> void {
   commandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
   commandList->IASetVertexBuffers(0, 0, nullptr);
   commandList->DrawInstanced(3, 1, 0, 0);
+  presented = true;
 }
 auto DXRenderer::Reset() -> void {
   pipelines.Collect();
@@ -4382,7 +4518,9 @@ auto DXRenderer::ReleaseAllTargets() -> void {
   for (auto &[name, target] : nameToTarget)
     ReleaseTarget(target);
   nameToTarget.clear();
-  nameToId.clear();
+  for (auto &[name, pending] : pendingTargets)
+    ReleaseTarget(pending.target);
+  pendingTargets.clear();
 }
 auto DXRenderer::RequestScreenshot(const bool beforeOverlay) -> bool {
   if (screenshotState != ScreenshotState::None || !GetContext())

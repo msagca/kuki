@@ -6,8 +6,9 @@
 #include <glm/ext/vector_float2.hpp>
 #include <glm/ext/vector_float3.hpp>
 #include <id.hpp>
+#include <map_scene.hpp>
 #include <optional>
-#include <random.hpp>
+#include <pool.hpp>
 #include <span>
 #include <string>
 #include <system.hpp>
@@ -38,11 +39,11 @@ inline constexpr std::array LAYER_NAMES{"None", "Cells", "Resources", "Movement"
 /// mesh finds between them is drawn on the ground -- the movement layer at work, with nobody yet to
 /// walk it.
 ///
-/// A map is generated on a worker thread, which takes most of a tenth of a second in a release build
-/// and more in a debug one, while the old map stays on screen; it is then built into the scene one
-/// part a frame -- the ground, the water, the props -- each within a frame's share, and only once
-/// the last is in is it a new generation to the systems that follow it. Until the first has come
-/// there is no cursor.
+/// A map is generated and laid out (`LayOutMap`) on a worker thread, which takes most of a tenth of a
+/// second in a release build and more in a debug one, while the old map stays on screen; the work
+/// queue then puts it in the scene, as much in each frame as that frame has time left for, and only
+/// once the last of it is in is it a new generation to the systems that follow it. Until the first
+/// has come there is no cursor.
 ///
 /// The cell under the cursor is found here, for every system that needs it. The map has one cursor,
 /// and whichever input moved last has it: the pointer once the mouse moves, and the middle of the
@@ -54,7 +55,7 @@ inline constexpr std::array LAYER_NAMES{"None", "Cells", "Resources", "Movement"
 /// the ground it rides, and where it opens on each map.
 class MapSystem final : public kuki::System {
 public:
-  /// @brief Its share of the frame's CPU (`FRAME_BUDGET_MS`). Under a tenth of a millisecond once the map stands; building one, a stage a frame, is still over it.
+  /// @brief Its share of the frame's CPU (`FRAME_BUDGET_MS`). Under a tenth of a millisecond: a map is made on a worker and placed by the work queue.
   static constexpr float CPU_SHARE = 1.f;
   static constexpr kuki::Flag SEED_FLAG{"--seed", kuki::FlagKind::Value, "<number>", "the seed the first map is made from; the same seed makes the same map"};
   static constexpr kuki::Flag LAYER_FLAG{"--layer", kuki::FlagKind::Value, "<name>", "the layer drawn over the ground to begin with: cells, resources, movement or building"};
@@ -107,34 +108,28 @@ private:
   /// which case what it makes is thrown away and the seed that is wanted now made instead. A
   /// future from `std::async` waits for its thread when it is dropped, so a second is never
   /// started over the first.
-  std::future<TerrainMap> pending;
+  std::future<std::pair<TerrainMap, MapScene>> pending;
   bool regenerate{};
-  /// @brief Which part of a generated map is built into the scene next; `Idle` once it all is.
-  enum class Stage : uint8_t {
-    Idle,
-    Ground,
-    Water,
-    Props
-  };
-  Stage stage{Stage::Idle};
+  /// @brief Whether a map is being placed in the scene, and what of it is left and of the last to
+  /// take away: the work queue's jobs go through these.
+  bool building{};
+  MapScene scene;
+  std::vector<kuki::EntityID> cleared;
   /// @brief Starts making a map from `seed` on a worker; `Update` puts it in the scene in place of
   /// the last once it is made.
   auto Generate() -> void;
-  /// @brief Takes a finished map from the worker, or starts the one wanted now, and builds one part
-  /// of a map taken into the scene each frame.
+  /// @brief Takes a finished map from the worker, or starts the one wanted now.
   auto Advance() -> void;
   /// @brief The last part of a map's building: the layers, where the camera opens, and the count.
   auto Finish() -> void;
-  auto Clear() -> void;
-  auto BuildGround() -> void;
-  auto BuildWater() -> void;
-  auto BuildProps() -> void;
+  /// @brief Has the work queue put a map in the scene in place of the last.
+  auto Build(MapScene) -> void;
   auto BuildLayer() -> void;
   auto BuildPath() -> void;
-  /// @brief Places a mesh with a material, standing at a point, turned about the vertical and scaled.
-  auto Place(const std::string &mesh, const std::string &material, const glm::vec3 &, const float yaw = .0f, const float scale = 1.f) -> kuki::EntityID;
-  /// @brief A point inside a cell, picked at random but not too near its edge.
-  auto Scatter(const kuki::CellIndex, kuki::Random &, const float reach = .6f) const -> glm::vec2;
+  /// @brief Places one of the map's own meshes, or of what is drawn over it, where it was made.
+  auto Place(const std::string &mesh, const std::string &material) -> void;
+  /// @brief Places an entity of a pool at a point, turned about the vertical and scaled.
+  auto Place(const kuki::PoolKey &, const glm::vec3 &, const float yaw = .0f, const float scale = 1.f) -> kuki::EntityID;
   /// @brief The line through the cursor into the scene: where it starts and which way it goes.
   /// Through the pointer or the middle of the picture, as the cursor is the pointer's or the keys'.
   auto CursorRay() const -> std::pair<glm::vec3, glm::vec3>;

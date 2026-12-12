@@ -50,9 +50,23 @@ public:
   virtual auto CreateDepthPrepass(std::span<std::string>, std::span<std::string>) -> void = 0;
   virtual auto CreateShadowMap(std::span<std::string>, std::span<std::string>) -> void = 0;
   virtual auto CreateSpotShadowMap(std::span<std::string>, std::span<std::string>) -> void = 0;
-  virtual auto CreateTarget(const TargetDescription &, const std::string & = "") -> EntityID = 0;
+  /// @brief Asks for a target by this name as described: made by the work queue, beside the one there
+  /// may be already, which is drawn to until `CommitTargets` puts the new one in its place.
+  ///
+  /// Asked every frame for every target, and does nothing for one that is as described.
+  virtual auto RequestTarget(const std::string &, const TargetDescription &) -> void = 0;
+  /// @brief Puts the targets asked for in place, once every one of them has been made: all together,
+  /// so a pass never reads one size of picture and draws another. Called before a frame's passes.
+  /// @return Whether there are targets to draw to, and all else the passes cannot do without.
+  virtual auto CommitTargets() -> bool = 0;
+  /// @brief Whether the frame just drawn is worth showing: the scene is in it, or nothing is still
+  /// being made that could put it there.
+  virtual auto HasPicture() const -> bool {
+    return true;
+  }
   virtual auto GetTarget(const std::string &) -> RenderTarget * = 0;
-  virtual auto LoadAsset(const AssetID) -> void = 0;
+  /// @brief See `Application::PrepareAsset`.
+  virtual auto PrepareAsset(const AssetID) -> bool = 0;
   virtual auto LoadAssets(const AssetType) -> void = 0;
   /// @brief Copies the finished picture through and draws the frame's overlay text onto it.
   ///
@@ -169,7 +183,6 @@ public:
   }
   virtual auto Reset() -> void = 0;
   virtual auto SetResolution(const int = 1920, const int = 1080) -> void = 0;
-  virtual auto UpdateTarget(const std::string &, const TargetDescription &) -> void = 0;
   auto ExecutePass(const RenderPass, std::span<std::string>, std::span<std::string>) -> void;
   /// @brief Brackets a frame's passes with GPU timestamps, for `GetGpuTimings`. See `BeginPassTiming`.
   ///

@@ -1,8 +1,11 @@
 #pragma once
 #include <array>
+#include <asset.hpp>
 #include <cstdint>
+#include <future>
 #include <glm/ext/vector_float3.hpp>
 #include <id.hpp>
+#include <memory>
 #include <optional>
 #include <string_view>
 #include <vector>
@@ -74,8 +77,17 @@ struct StageScene {
 /// its weather -- is listed in what it returns, for whoever builds the next stage to take away.
 ///
 /// The first time a stage is built its meshes and materials are made too (`MakeStageParts`), and
-/// kept: a launch makes only the stage it opens on.
+/// kept: a launch makes only the stage it opens on. One to be built while another is being drawn is
+/// prepared first (`PrepareStage`).
 auto BuildStage(kuki::Application &, const StageId) -> StageScene;
+/// @brief A stage's meshes and materials being made on a worker.
+struct StageMaking {
+  std::future<std::vector<std::unique_ptr<kuki::Asset>>> assets;
+};
+/// @brief Has a stage made, on a worker, and uploaded, so that it can be built in the place of
+/// another with no frame between them: asked each frame until it is.
+/// @return Whether it is ready to build.
+auto PrepareStage(kuki::Application &, const StageId, StageMaking &) -> bool;
 /// @brief Takes a stage's own entities out of the scene.
 auto ClearStage(kuki::Application &, StageScene &) -> void;
 } // namespace duel

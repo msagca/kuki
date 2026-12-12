@@ -32,6 +32,7 @@
 #include <string>
 #include <texture.hpp>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 #include <volumetric_clouds.hpp>
@@ -155,6 +156,8 @@ struct DXParticlePool {
   AssetID sampledMesh{};
   /// @brief The frame this pool was last stepped in, which is how one whose emitter is gone is found.
   uint64_t frame{};
+  /// @brief Whether the work queue has yet to make the buffer.
+  bool queued{};
   /// @brief Whether the buffer has yet to be emptied by its first dispatch.
   bool fresh{true};
 };
@@ -195,9 +198,11 @@ public:
   auto CreateDepthPrepass(std::span<std::string>, std::span<std::string>) -> void override;
   auto CreateShadowMap(std::span<std::string>, std::span<std::string>) -> void override;
   auto CreateSpotShadowMap(std::span<std::string>, std::span<std::string>) -> void override;
-  auto CreateTarget(const TargetDescription &, const std::string & = "") -> EntityID override;
+  auto RequestTarget(const std::string &, const TargetDescription &) -> void override;
+  auto CommitTargets() -> bool override;
+  auto HasPicture() const -> bool override;
   auto GetTarget(const std::string &) -> RenderTarget * override;
-  auto LoadAsset(const AssetID) -> void override;
+  auto PrepareAsset(const AssetID) -> bool override;
   auto LoadAssets(const AssetType) -> void override;
   /// @brief Resolves the scene's pools into this frame's draws (`ResolvePools`), uploading the meshes,
   /// materials and textures they name.
@@ -212,7 +217,7 @@ public:
   /// Render targets are deliberately left alone. A backend with cheap transient resources could
   /// return them to its pools here, as OpenGL's did, which makes the graph's recreate-every-frame
   /// pattern cheap. Direct3D 12 targets are persistent committed resources, so tearing them down here
-  /// would reallocate every target on every frame. `CreateTarget` already no-ops when a target
+  /// would reallocate every target on every frame. `RequestTarget` already no-ops when a target
   /// exists with a matching description, so leaving them alone is both correct and free.
   auto PresentTarget(const std::string &) -> void override;
   auto RequestScreenshot(const bool) -> bool override;
@@ -248,7 +253,6 @@ public:
   auto ApplyPlanarReflection(std::span<std::string>, std::span<std::string>) -> void override;
   auto ApplyAmbientOcclusion(std::span<std::string>, std::span<std::string>) -> void override;
   auto ApplyDepthOfField(std::span<std::string>, std::span<std::string>) -> void override;
-  auto UpdateTarget(const std::string &, const TargetDescription &) -> void override;
   /// @brief Writes a timestamp before the first pass, after reading back the timestamps the frame
   /// that last used this frame's slot wrote, which `DXContext::BeginFrame` has already waited out.
   ///
@@ -305,7 +309,7 @@ private:
   std::unordered_map<AssetID, DXMesh> assetToMesh;
   std::unordered_map<AssetID, DXTexture> assetToTexture;
   std::unordered_map<AssetID, std::unordered_map<size_t, DXMesh>> modelToMeshes;
-  /// @brief A buffer written into its upload copy a slice a frame, then copied into GPU memory.
+  /// @brief A buffer written into its upload copy a page at a time, then copied into GPU memory.
   struct DXBufferUpload {
     ComPtr<ID3D12Resource> staging;
     /// @brief Where in `staging` this buffer's bytes are: nought unless it is a shared page.
@@ -327,14 +331,22 @@ private:
     uint32_t indexCount{};
     std::string name;
   };
-  /// @brief A model's meshes still being written, by the slot in `modelToMeshes` each will fill.
-  /// The source is the model's own mesh, which a loaded model does not change.
-  std::unordered_map<DXMesh *, DXMeshUpload> meshUploads;
-  /// @brief How much of a model's meshes is written into upload memory in a frame: a large one is
-  /// spread over several rather than stalling the one it is asked for in. Eight megabytes is about a
-  /// millisecond of copying; a mesh made in code is always written whole, since its change must show.
-  static constexpr size_t MESH_UPLOAD_BYTES_PER_FRAME = size_t{8} << 20;
-  size_t uploadBytesLeft{MESH_UPLOAD_BYTES_PER_FRAME};
+  /// @brief The least of a mesh written at once, the unit its memory is given out in: how many of
+  /// them a frame writes is up to the work queue.
+  static constexpr size_t UPLOAD_PAGE_BYTES = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
+  /// @brief A mesh to upload: a `MeshAsset`'s, or one of a model's.
+  struct DXMeshSource {
+    const Mesh *mesh{};
+    std::string name;
+    uint32_t revision{};
+    bool skinned{};
+  };
+  /// @brief A mesh by its asset and, for a model's, its index there (`PoolKey::NONE` otherwise).
+  auto FindMeshSource(const AssetID, const uint32_t index) -> DXMeshSource;
+  /// @brief Has the work queue upload a mesh, which goes on being drawn as it was until it is done.
+  auto QueueMesh(DXMesh &, const AssetID, const uint32_t index) -> void;
+  /// @brief Puts an uploaded mesh in the place of the one there, which a frame in flight may be reading.
+  auto ReplaceMesh(DXMesh &, DXMesh made, const DXMeshSource &) -> void;
   /// @brief Upload memory shared by the meshes first uploaded in one frame, written from its start on.
   ///
   /// Let go of when the next frame begins: the uploads made from it hold it until the GPU has copied.
@@ -363,10 +375,28 @@ private:
   auto BeginMeshUpload(const Mesh &, const std::string &, const bool lasting) -> DXMeshUpload;
   /// @brief Writes on, and fills `mesh` once both buffers are done.
   auto ContinueMeshUpload(DXMeshUpload &, DXMesh &, size_t &budget) -> bool;
-  /// @brief Whether a model's mesh is still being written, and is drawn as the placeholder meanwhile.
-  auto IsModelMeshUploading(const AssetID, const size_t) -> bool;
   std::unordered_map<std::string, DXRenderTarget> nameToTarget;
-  std::unordered_map<std::string, EntityID> nameToId;
+  /// @brief A target being made to take the place of the one of its name, or to be the first.
+  struct DXPendingTarget {
+    TargetDescription desc;
+    DXRenderTarget target;
+    bool made{};
+  };
+  std::unordered_map<std::string, DXPendingTarget> pendingTargets;
+  /// @brief The sample an emitter that is not on a mesh reads, which has to be bound to something.
+  auto EnsureParticleFallback() -> void;
+  auto CreateParticlePool(DXParticlePool &, const uint32_t capacity) -> void;
+  /// @brief Lets go of a target once no frame in flight can be reading it.
+  auto RetireTarget(DXRenderTarget &) -> void;
+  /// @brief Textures the work queue has yet to upload.
+  std::unordered_set<AssetID> queuedTextures;
+  /// @brief What every pass relies on -- the stand-ins for what a scene does not have -- and whether
+  /// the work queue has been asked for it, and has made it.
+  bool fallbacksQueued{};
+  bool fallbacksReady{};
+  /// @brief Whether the scene has been in a frame that was presented. See `HasPicture`.
+  bool sceneDrawn{};
+  bool presented{};
   DXTexture dummyTexture;
   /// @brief A one-slice array view of the dummy texture, for the spot shadow table when unused.
   ///
@@ -444,6 +474,8 @@ private:
   DXComputeTexture cloudSunTransmittanceLUT;
   /// @brief Whether the volumes above have been built, which is asked once and answered for good.
   bool cloudNoiseReady{};
+  bool cloudVolumesQueued{};
+  bool skyTablesQueued{};
   /// @brief Whether the cloud pass actually filled its buffer this frame.
   ///
   /// Consumed by the fog pass, which composites the cloud buffer only when there is something in it.
@@ -648,7 +680,6 @@ private:
   /// @brief Reads the pick this frame's slot drew when it last came round, if it drew one.
   auto ReadPick() -> void;
   auto ReleasePick() -> void;
-  EntityID nextTargetId{1};
   /// @brief Staging buffers whose copies are recorded into the open command list but not yet run.
   std::vector<ComPtr<ID3D12Resource>> pendingStaging;
   /// @brief Upload-heap bytes those buffers hold. The quantity the budget actually bounds.
@@ -717,7 +748,7 @@ private:
   /// @brief Creates the depth buffer a colour target draws against, sized to match it.
   auto EnsureDepthBuffer(DXRenderTarget &) -> bool;
   /// @brief Uploads a mesh asset's geometry, reusing the existing buffers when already resident.
-  auto EnsureMesh(const AssetID) -> DXMesh *;
+  auto EnsureMesh(const AssetID, const bool atOnce) -> DXMesh *;
   /// @brief Uploads a texture asset into a default-heap resource and creates its shader resource view.
   ///
   /// Must be called before a pass binds any pipeline state. The copy is recorded into the open

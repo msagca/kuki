@@ -5,31 +5,33 @@ A one-on-one fight over the network (`NetworkSystem`: `--host`, `--join`; `--lag
 
 It opens in a fight between two of the four fighters, drawn at random or from `--seed`, and loads
 only those two before its first frame: a worker reads the others (`TakeInFighters`), and a change to
-one waits for it. A fight is on the keys the hands rest on: H/L step, D punches, F kicks, S guards, K
-jumps and J crouches -- a crouch ducks a punch and a jump clears a kick, each judged by where its
-clip has the figure (`Avoids`). The arrows change what is seen, Left/Right the player's fighter where
-they stand (`ChangeFighter`) and Up/Down the stage, at once and with nothing between: a fighter is
-the same rig under another mesh, so neither touches the rules. Over the picture it draws only the
-fight's health bars (`DrawHud`): no title and no names -- a fighter is told by how they look. The
-settings' game page picks the fighter and the stage, starts a new match (against another opponent or,
-over a network, by connecting again), and turns off the fighters' watching (`--no-ik`) and the screen
-flashes (`--no-flash`); a flag wins over what was saved, for that run.
+one waits until it is on the GPU. A fight is on the keys the hands rest on: H/L step, D punches, F
+kicks, S guards, K jumps and J crouches -- a crouch ducks a punch and a jump clears a kick, each
+judged by where its clip has the figure (`Avoids`). The arrows change what is seen, Left/Right the
+player's fighter where they stand (`ChangeFighter`) and Up/Down the stage, at once and with nothing
+between: a fighter is the same rig under another mesh, so neither touches the rules. Over the
+picture it draws only the fight's health bars (`DrawHud`): no title and no names -- a fighter is
+told by how they look. The settings' game page picks the fighter and the stage, starts a new match
+(against another opponent or, over a network, by connecting again), and turns off the fighters'
+watching (`--no-ik`) and the screen flashes (`--no-flash`); a flag wins over what was saved, for
+that run.
 
 The four fighters come from `tools/make_fighter.py`: one rig, with clips shared by every armature so
-any two can fight, and an armature in a .blend's `Export` collection exported with its skin and clips.
-The script is run by hand and its .blend committed, and a test fails when the .blend is not what the
-script writes: rerun it and commit the result with the change to it.
+any two can fight, and an armature in a .blend's `Export` collection exported with its skin and
+clips. The script is run by hand and its .blend committed, and a test fails when the .blend is not
+what the script writes: rerun it and commit the result with the change to it.
 
 The four stages (alley, temple, rooftop, shrine) are made in code (`MakeStageParts`, in
 `stage_parts.cpp`), each the first time it is shown, so a launch makes only the one it opens on, and
-are dressed in `stage.cpp`. A part is one mesh of one surface (`StageSurfaces`), and the tests hold
-the two lists to each other. `StageSystem` builds the one `--stage` names, switches on its
-`STAGE_KEYS` or the game page, and animates the lights and lightning, each as a light's `pulse`
-about its mean, so a probe field would settle.
+are dressed in `stage.cpp`. Changing to one makes it on a worker and uploads it first
+(`PrepareStage`), with the last one drawn until then, so nothing blank comes between. A part is one
+mesh of one surface (`StageSurfaces`), and the tests hold the two lists to each other. `StageSystem`
+builds the one `--stage` names, switches on its `STAGE_KEYS` or the game page, and animates the
+lights and lightning, each as a light's `pulse` about its mean, so a probe field would settle.
 
-The rules (`duel_sim.cpp`) are windowless and compiled into the game's tests, `tests/duel_sim_test.cpp`.
-`tests/check_fighter.py` holds `fighter.blend` to the roster, bones, clips and recoloured parts the
-code names (`DuelModels.Fighter`, run with Blender).
+The rules (`duel_sim.cpp`) are windowless and compiled into the game's tests,
+`tests/duel_sim_test.cpp`. `tests/check_fighter.py` holds `fighter.blend` to the roster, bones,
+clips and recoloured parts the code names (`DuelModels.Fighter`, run with Blender).
 
 Its CPU shares (`CPU_SHARE`): `DuelSystem` 1 ms, for the frame that swaps a fighter, and
 `StageSystem` 0.3, beside the engine's `AnimationSystem` and `NetworkSystem` 0.5 ms each; with

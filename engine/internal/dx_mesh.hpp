@@ -24,6 +24,10 @@ struct DXMesh final : public BufferObject {
   bool skinned{};
   /// @brief The `MeshAsset::revision` this copy was uploaded from.
   uint32_t revision{};
+  /// @brief Whether it has been uploaded, if only to find there is nothing in it.
+  bool made{};
+  /// @brief Whether a job of the work queue is uploading it.
+  bool queued{};
   explicit operator bool() const {
     return vertexBuffer && vertexCount > 0;
   }

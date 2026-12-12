@@ -158,6 +158,7 @@ auto Application::PreUpdate() -> void {
     KUKI_PROFILE_SCOPE("WaitForFrame");
     graphicsContext->WaitForFrame();
   }
+  frameStart = workQueue.Now();
   const auto timeNow = std::chrono::high_resolution_clock::now();
   static auto timeLast = timeNow;
   deltaTime = std::chrono::duration<float>(timeNow - timeLast).count();
@@ -178,8 +179,6 @@ auto Application::PreUpdate() -> void {
     graphicsContext->BeginFrame();
   }
   if (scene) {
-    // The loads the workers finished, and the models placed while they loaded, before anything this
-    // frame looks for them.
     KUKI_PROFILE_SCOPE("Assets");
     assetManager.Update(*scene);
   }
@@ -205,17 +204,43 @@ auto Application::PreUpdate() -> void {
   }
 };
 auto Application::PostUpdate() -> void {
+  RunWorkQueue();
   if (graphicsContext) {
     KUKI_PROFILE_SCOPE("Present");
+    const auto began = workQueue.Now();
     graphicsContext->Present();
+    presentMillis = ExpectNext(presentMillis, workQueue.Now() - began);
   }
   // The window was made hidden, while the device was being created: shown then, it would have stood
   // empty for most of the launch.
-  if (window && framesPresented < FRAMES_BEFORE_SHOWN && ++framesPresented == FRAMES_BEFORE_SHOWN)
+  if (const auto *rendering = GetRenderingSystem(); !shown && window && graphicsContext && (!rendering || rendering->HasPicture())) {
+    shown = true;
+    graphicsContext->ReleaseVSyncOff();
     glfwShowWindow(window);
+  }
   Profiler::Get().EndFrame();
 }
+auto Application::GetFrameLength() const -> double {
+  auto *monitor = glfwGetPrimaryMonitor();
+  const auto *mode = monitor ? glfwGetVideoMode(monitor) : nullptr;
+  return mode && mode->refreshRate > 0 ? std::min<double>(FRAME_BUDGET_MS, 1000. / mode->refreshRate) : FRAME_BUDGET_MS;
+}
+auto Application::RunWorkQueue() -> void {
+  if (workQueue.IsEmpty())
+    return;
+  KUKI_PROFILE_SCOPE("Work");
+  workQueue.Run(FindDeadline(frameStart, GetFrameLength(), workQueue.Now() + presentMillis) - presentMillis);
+}
+auto Application::GetWorkQueue() -> WorkQueue & {
+  return workQueue;
+}
+auto Application::PrepareAsset(const AssetID id) -> bool {
+  auto *rendering = GetRenderingSystem();
+  return !rendering || rendering->PrepareAsset(id);
+}
 auto Application::PreShutdown() -> void {
+  // Before the systems its jobs belong to.
+  workQueue.Clear();
   ShutdownSystems();
   // Its entries call into the systems that have just shut down.
   settingsMenu.Clear();
@@ -296,6 +321,8 @@ auto Application::InitializeGraphics() -> bool {
     return false;
   }
   graphicsContext->SetVSync(desc.vsync);
+  // Nobody is looking until the window is shown, so no frame before it waits for the display.
+  graphicsContext->HoldVSyncOff();
   int framebufferWidth{};
   int framebufferHeight{};
   glfwGetFramebufferSize(window, &framebufferWidth, &framebufferHeight);

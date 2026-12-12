@@ -59,6 +59,10 @@ public:
   auto GetTarget(std::string = "") -> RenderTarget *;
   auto ForEachTarget(auto &&) const -> void;
   auto LoadAssets(const AssetType) -> void;
+  /// @brief See `Application::PrepareAsset`.
+  auto PrepareAsset(const AssetID) -> bool;
+  /// @brief Whether the frame just drawn is worth showing the window for. See `Renderer::HasPicture`.
+  auto HasPicture() const -> bool;
   /// @brief Which step of the indirect lighting the scene pass draws instead of the finished pixel.
   ///
   /// The render graph's targets cover the steps that end in a resource and can already be picked one
@@ -181,6 +185,8 @@ private:
   /// once it is written.
   std::filesystem::path capturePath;
   size_t captureFrame{300};
+  /// @brief Whether the last frame's passes ran: not while the first targets are still being made.
+  bool drawing{};
   size_t capturedFrames{};
   ScreenshotContent captureContent{ScreenshotContent::Interface};
   bool captureTaken{};
