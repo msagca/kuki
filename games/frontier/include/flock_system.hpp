@@ -40,9 +40,10 @@ private:
   };
   std::vector<Birds> flocks;
   uint32_t generation{};
+  static constexpr int FLOCKS = 4;
   kuki::Random random{0x5be0cd19137e2179ull};
-  auto Release() -> void;
-  auto Spawn() -> void;
+  /// @brief Makes flock `index` over the map as it now is, in place of the one over the last map.
+  auto Spawn(const int index) -> void;
   auto PickGoal(Birds &) -> void;
 };
 } // namespace frontier

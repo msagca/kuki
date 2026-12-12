@@ -1,48 +1,10 @@
 #include <algorithm>
-#include <chrono>
 #include <optional>
+#include <processor_clock.hpp>
 #include <string_view>
 #include <utility>
 #include <work_queue.hpp>
-#ifdef _WIN32
-#include <intrin.h>
-#include <windows.h>
-#endif
 namespace kuki {
-namespace {
-  auto ReadClock() -> double {
-    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
-  }
-  /// @brief Adds up the time the calling thread has had a processor for.
-  ///
-  /// The system's own count in time (`GetThreadTimes`) moves by whole scheduler ticks, about a frame
-  /// each, and its exact one is in cycles of no stated length. So each reading takes the share of the
-  /// processor's cycles since the last that were this thread's, and that share of the time between.
-  struct ProcessorClock {
-    double time{ReadClock()};
-    double total{};
-#ifdef _WIN32
-    ULONG64 cycles{ReadThreadCycles()};
-    ULONG64 allCycles{__rdtsc()};
-    static auto ReadThreadCycles() -> ULONG64 {
-      ULONG64 cycles{};
-      QueryThreadCycleTime(GetCurrentThread(), &cycles);
-      return cycles;
-    }
-#endif
-    auto operator()() -> double {
-      const auto lastTime = std::exchange(time, ReadClock());
-      auto share = 1.;
-#ifdef _WIN32
-      const auto lastCycles = std::exchange(cycles, ReadThreadCycles());
-      const auto lastAllCycles = std::exchange(allCycles, __rdtsc());
-      if (allCycles > lastAllCycles)
-        share = std::min(1., static_cast<double>(cycles - lastCycles) / static_cast<double>(allCycles - lastAllCycles));
-#endif
-      return total += (time - lastTime) * share;
-    }
-  };
-} // namespace
 WorkQueue::WorkQueue()
   : WorkQueue(ReadClock, ProcessorClock{}) {}
 WorkQueue::WorkQueue(Clock clock, Clock processorClock)

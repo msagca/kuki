@@ -11,6 +11,7 @@
 #include <props.hpp>
 #include <transform.hpp>
 #include <wind.hpp>
+#include <work_queue.hpp>
 using namespace kuki;
 namespace frontier {
 namespace {
@@ -22,13 +23,6 @@ auto FindMap(Application &app) -> MapSystem * {
 } // namespace
 FlockSystem::FlockSystem(Application &app)
   : System(std::in_place_type<FlockSystem>, app) {}
-auto FlockSystem::Release() -> void {
-  for (const auto &birds : flocks)
-    for (const auto *list : {&birds.bodies, &birds.left, &birds.right})
-      for (const auto id : *list)
-        app.DeleteEntity(id);
-  flocks.clear();
-}
 auto FlockSystem::PickGoal(Birds &birds) -> void {
   auto *mapSystem = FindMap(app);
   if (!mapSystem)
@@ -52,7 +46,7 @@ auto FlockSystem::PickGoal(Birds &birds) -> void {
   birds.flock.SetGoal({at.x, ground + (birds.gulls ? 7.f : 9.f), at.y});
   birds.wander = random.Range(9.f, 18.f);
 }
-auto FlockSystem::Spawn() -> void {
+auto FlockSystem::Spawn(const int index) -> void {
   auto *mapSystem = FindMap(app);
   if (!mapSystem)
     return;
@@ -61,52 +55,58 @@ auto FlockSystem::Spawn() -> void {
     const auto h = map.GroundAt({x, z});
     return std::isfinite(h) ? std::max(h, .0f) : .0f;
   };
-  for (auto f = 0; f < 4; ++f) {
-    Birds birds;
-    birds.gulls = f < 2;
-    birds.scale = birds.gulls ? .8f : .55f;
-    FlockSettings settings;
-    settings.minHeight = birds.gulls ? 4.f : 5.f;
-    settings.maxHeight = birds.gulls ? 11.f : 14.f;
-    settings.minSpeed = birds.gulls ? 3.f : 5.f;
-    settings.maxSpeed = birds.gulls ? 6.f : 9.f;
-    settings.sightRadius = birds.gulls ? 4.5f : 3.f;
-    settings.personalSpace = birds.gulls ? 1.3f : .8f;
-    settings.flapRate = birds.gulls ? 2.4f : 5.f;
-    const auto count = birds.gulls ? 12u : 18u;
-    const auto cell = random.Below(static_cast<uint32_t>(map.CellCount()));
-    const auto at = map.grid.GetCell(cell).centroid;
-    birds.flock = Flock(count, {at.x, Ground(at.x, at.y) + 9.f, at.y}, settings, random.Next());
-    birds.flock.SetGround(Ground);
-    const auto body = birds.gulls ? "bird/gull" : "bird/swallow";
-    const auto wing = birds.gulls ? "bird/gull" : "bird/swallow";
-    for (size_t i = 0; i < count; ++i) {
-      const auto Part = [&](const char *mesh, const char *material, const int side) {
-        const PoolKey key{.mesh = MeshId(mesh), .material = MaterialId(material)};
-        // Dynamic, so a flock always on the wing never winds the probe field back: what a bird
-        // bounces or blocks of the light is not seen from where the camera is. Made once, with the
-        // mesh's bounds, before the first bird goes in; after that the pool keeps what it was given.
-        if (const auto *asset = app.GetAsset<MeshAsset>(key.mesh))
-          FrontierWorld::CreatePool<BirdObject>(app, key, {.bounds = asset->bounds, .dynamic = true});
-        const auto id = FrontierWorld::Create<BirdObject>(app, key);
-        if (auto *tag = app.GetEntityComponent<Wing>(id))
-          *tag = {f, static_cast<int>(i), side};
-        return id;
-      };
-      const auto bodyId = Part("bird/body", body, 0);
-      const auto leftId = Part("bird/wing_left", wing, -1);
-      const auto rightId = Part("bird/wing_right", wing, 1);
-      app.AddChildEntity(bodyId, leftId);
-      app.AddChildEntity(bodyId, rightId);
-      birds.bodies.push_back(bodyId);
-      birds.left.push_back(leftId);
-      birds.right.push_back(rightId);
-      birds.heading.emplace_back(.0f, .0f, -1.f);
-      birds.roll.push_back(.0f);
-    }
-    PickGoal(birds);
-    flocks.push_back(std::move(birds));
+  Birds birds;
+  birds.gulls = index < 2;
+  birds.scale = birds.gulls ? .8f : .55f;
+  FlockSettings settings;
+  settings.minHeight = birds.gulls ? 4.f : 5.f;
+  settings.maxHeight = birds.gulls ? 11.f : 14.f;
+  settings.minSpeed = birds.gulls ? 3.f : 5.f;
+  settings.maxSpeed = birds.gulls ? 6.f : 9.f;
+  settings.sightRadius = birds.gulls ? 4.5f : 3.f;
+  settings.personalSpace = birds.gulls ? 1.3f : .8f;
+  settings.flapRate = birds.gulls ? 2.4f : 5.f;
+  const auto count = birds.gulls ? 12u : 18u;
+  const auto cell = random.Below(static_cast<uint32_t>(map.CellCount()));
+  const auto at = map.grid.GetCell(cell).centroid;
+  birds.flock = Flock(count, {at.x, Ground(at.x, at.y) + 9.f, at.y}, settings, random.Next());
+  birds.flock.SetGround(Ground);
+  const auto body = birds.gulls ? "bird/gull" : "bird/swallow";
+  const auto wing = birds.gulls ? "bird/gull" : "bird/swallow";
+  for (size_t i = 0; i < count; ++i) {
+    const auto Part = [&](const char *mesh, const char *material, const int side) {
+      const PoolKey key{.mesh = MeshId(mesh), .material = MaterialId(material)};
+      // Dynamic, so a flock always on the wing never winds the probe field back: what a bird
+      // bounces or blocks of the light is not seen from where the camera is. Made once, with the
+      // mesh's bounds, before the first bird goes in; after that the pool keeps what it was given.
+      if (const auto *asset = app.GetAsset<MeshAsset>(key.mesh))
+        FrontierWorld::CreatePool<BirdObject>(app, key, {.bounds = asset->bounds, .dynamic = true});
+      const auto id = FrontierWorld::Create<BirdObject>(app, key);
+      if (auto *tag = app.GetEntityComponent<Wing>(id))
+        *tag = {index, static_cast<int>(i), side};
+      return id;
+    };
+    const auto bodyId = Part("bird/body", body, 0);
+    const auto leftId = Part("bird/wing_left", wing, -1);
+    const auto rightId = Part("bird/wing_right", wing, 1);
+    app.AddChildEntity(bodyId, leftId);
+    app.AddChildEntity(bodyId, rightId);
+    birds.bodies.push_back(bodyId);
+    birds.left.push_back(leftId);
+    birds.right.push_back(rightId);
+    birds.heading.emplace_back(.0f, .0f, -1.f);
+    birds.roll.push_back(.0f);
   }
+  PickGoal(birds);
+  if (static_cast<size_t>(index) == flocks.size()) {
+    flocks.push_back(std::move(birds));
+    return;
+  }
+  auto &last = flocks[index];
+  for (const auto *list : {&last.bodies, &last.left, &last.right})
+    for (const auto id : *list)
+      app.DeleteEntity(id);
+  last = std::move(birds);
 }
 auto FlockSystem::Update(const float deltaTime) -> void {
   auto *mapSystem = FindMap(app);
@@ -114,8 +114,12 @@ auto FlockSystem::Update(const float deltaTime) -> void {
     return;
   if (mapSystem->GetGeneration() != generation) {
     generation = mapSystem->GetGeneration();
-    Release();
-    Spawn();
+    // A flock a step: the entities of all of them are over half a millisecond to make. They are in
+    // before the next map begins to be built, whose jobs come after them in the queue.
+    app.GetWorkQueue().Add("flock", [this, index = 0]() mutable {
+      Spawn(index);
+      return ++index == FLOCKS;
+    });
   }
   const auto dt = std::min(deltaTime, .05f);
   const auto *wind = app.GetSceneSingleton<Wind>();

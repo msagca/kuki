@@ -53,7 +53,9 @@ Flags for seeing what a build does:
   Release game has no console: read the report.
 - `--budget-check <frames>` runs that many frames from a cold start with the passes serialized and
   exits 1 if the frame, the engine, a system or a pass went over its share, listing each with the
-  frames it did (`BudgetCheck`). CI has no GPU: it is run on the reference machine.
+  frames it did (`BudgetCheck`). A CPU share is held to the processor time the main thread used, not
+  to the time that passed, which a launch is half waiting in. CI has no GPU: it is run on the
+  reference machine.
 - The graphics page's Performance choice shows the frame rate or the timings in the corner
   (`EngineConfig::showTimings`): the frame time's mean, p95 and worst, the costliest profiler scopes
   by own CPU time, and the GPU's frame and costliest passes (`GpuTimings`, read back a few frames

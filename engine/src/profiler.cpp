@@ -1,4 +1,5 @@
 #include <chrono>
+#include <processor_clock.hpp>
 #include <profiler.hpp>
 #include <string>
 #include <string_view>
@@ -46,6 +47,7 @@ auto Profiler::BeginFrame() -> void {
   for (auto &node : nodes) {
     node.calls = 0;
     node.nanos = 0;
+    node.processorMillis = .0;
     node.recursion = 0;
   }
   frameStart = Clock::now();
@@ -63,11 +65,13 @@ auto Profiler::EndFrame() -> void {
     if (node.calls == 0) {
       node.lastCalls = 0;
       node.lastMillis = .0;
+      node.lastProcessorMillis = .0;
       continue;
     }
     const auto millis = static_cast<double>(node.nanos) / NANOS_PER_MILLI;
     node.lastCalls = node.calls;
     node.lastMillis = millis;
+    node.lastProcessorMillis = node.processorMillis;
     node.totalCalls += node.calls;
     node.totalMillis += millis;
     ++node.sampledFrames;
@@ -103,7 +107,7 @@ auto Profiler::Begin(const std::string_view name) -> void {
   }
   const auto parent = depth > 0 ? stack[depth - 1].node : PROFILE_ROOT;
   const auto index = GetOrCreateNode(parent, name);
-  stack[depth] = {index, Clock::now(), false};
+  stack[depth] = {index, Clock::now(), false, processorClock ? processorClock() : -1.};
   ++depth;
 }
 auto Profiler::End() -> void {
@@ -124,7 +128,9 @@ auto Profiler::End() -> void {
       --node.recursion;
     return;
   }
-  node.nanos += std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - entry.start).count();
+  const auto nanos = std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - entry.start).count();
+  node.nanos += nanos;
+  node.processorMillis += processorClock && entry.processorStart >= .0 ? processorClock() - entry.processorStart : static_cast<double>(nanos) / NANOS_PER_MILLI;
 }
 auto Profiler::Mark(const std::string_view name) -> void {
   if (!Sampling() || marks.size() >= PROFILE_MAX_MARKS)
@@ -161,6 +167,12 @@ auto Profiler::SetPaused(const bool value) -> void {
   paused = value;
   if (paused)
     inFrame = false;
+}
+auto Profiler::SetProcessorTiming(const bool value) -> void {
+  if (value && !processorClock)
+    processorClock = ProcessorClock{};
+  else if (!value)
+    processorClock = nullptr;
 }
 auto Profiler::GetNodes() const -> const std::vector<ProfileNode> & {
   return nodes;
