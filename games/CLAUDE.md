@@ -32,11 +32,11 @@ game is put together. Each game's own `CLAUDE.md` says what it is.
   the picture only where not (the state of a fight). Options, legends, debug views, merely
   interesting readouts and key hints are settings toggles or command-line flags.
 - **Show it rather than write it.** Tell the player through the world first: an effect, an
-  animation, a light, a colour, a sound, a change in how something moves or stands (the chosen
-  fighter steps into a spotlight; a blow flashes and shakes the camera). Text is only for what a
-  player needs exactly and no picture says as exactly, a number or a name the game turns on (a chess
-  clock's time, the board's files and ranks), and is printed on a thing in the world where it can be
-  (the clock's screen), not laid over the picture.
+  animation, a light, a colour, a sound, a change in how something moves or stands (a
+  fighter's head turns to follow the other's; a blow flashes and shakes the camera). Text is only
+  for what a player needs exactly and no picture says as exactly, a number or a name the game turns
+  on (a chess clock's time, the board's files and ranks), and is printed on a thing in the world
+  where it can be (the clock's screen), not laid over the picture.
 
 ## How a game is made
 

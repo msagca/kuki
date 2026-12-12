@@ -246,7 +246,7 @@ namespace {
     const auto downpour = Emitter(app, stage, {.0f, 8.5f, -.75f}, Downwards(8.f), [](ParticleEmitter &rain) {
       rain.shape = ParticleShape::Box;
       // The box's depth and the rate are `StageSystem`'s, every frame; these are for the camera at
-      // the select screen's distance (6.4).
+      // the distance a match opens at (6.4).
       rain.extent = {17.f, 4.5f, 5.75f};
       rain.capacity = 16384;
       rain.rate = 8800.f;
