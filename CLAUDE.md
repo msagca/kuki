@@ -176,17 +176,17 @@ game shows are in `games/CLAUDE.md`.
 - **Refuse mistakes at compile time**, by a `static_assert` or constraint whose message says what to
   do instead, each with a check in `tests/compile_fail/`.
 - **Content is made by code, on the player's machine** -- `MeshBuilder`, the generators, or a script
-  run by hand (`games/duel/tools/make_fighter.py`, `games/duel/tools/make_stages.py`) -- not
-  modelled by hand, so a change is a readable diff and variety is a seed. Code the game runs beats a
-  script: it makes its output in memory at every start, never committed or installed, and making it
-  is loading, held to the frame budget. How a model gets to the player is settled by the launch: one
-  a script writes to a file is ported to code the game runs where that is measured to make the
-  launch considerably shorter, and stays a file where it is not. What is made is saved under
-  `GetUserDataPath()`, and made again when that code changes (as the pipeline cache is keyed on
-  `CompiledShadersDigest`), only where reading the file is measured to be considerably faster than
-  making it again; a cache saving little is not worth its stale files and its second path. CI may
-  cache it to speed a test, never in place of the code. Committed is only what code cannot make (an
-  imported model) or a hand-run script wrote, and LFS holds only that.
+  run by hand (`games/duel/tools/make_fighter.py`) -- not modelled by hand, so a change is a
+  readable diff and variety is a seed. Code the game runs beats a script: it makes its output in
+  memory at every start, never committed or installed, and making it is loading, held to the frame
+  budget. How a model gets to the player is settled by the launch: one a script writes to a file is
+  ported to code the game runs where that is measured to make the launch considerably shorter, and
+  stays a file where it is not. What is made is saved under `GetUserDataPath()`, and made again when
+  that code changes (as the pipeline cache is keyed on `CompiledShadersDigest`), only where reading
+  the file is measured to be considerably faster than making it again; a cache saving little is not
+  worth its stale files and its second path. CI may cache it to speed a test, never in place of the
+  code. Committed is only what code cannot make (an imported model) or a hand-run script wrote, and
+  LFS holds only that.
 - **Low-poly, coloured by vertex.** Flat-shaded, built with `MeshBuilder` or a script, unless a
   game's `CLAUDE.md` says otherwise. **Vary instances, not variants**: one mesh and material with
   per-instance transforms and parameters (a tint) is one pool and one draw; each new mesh or

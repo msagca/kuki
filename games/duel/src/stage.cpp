@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <application.hpp>
 #include <bounding_box.hpp>
 #include <camera.hpp>
@@ -7,150 +8,55 @@
 #include <glm/gtc/quaternion.hpp>
 #include <glm/trigonometric.hpp>
 #include <indirect_lighting.hpp>
-#include <launch_path.hpp>
 #include <light.hpp>
 #include <light_type.hpp>
 #include <material_asset.hpp>
 #include <memory>
 #include <mesh_asset.hpp>
-#include <model_asset.hpp>
 #include <particle_emitter.hpp>
 #include <particle_presets.hpp>
 #include <planar_reflection.hpp>
 #include <sky.hpp>
 #include <spdlog/spdlog.h>
 #include <stage.hpp>
+#include <stage_parts.hpp>
 #include <string>
 #include <stylization.hpp>
 #include <transform.hpp>
+#include <utility>
 #include <volumetric_clouds.hpp>
 #include <volumetric_fog.hpp>
 using namespace kuki;
 namespace duel {
 namespace {
-  /// @brief One part of a stage and what it is made of: the mesh `make_stages.py` wrote under this
-  /// name, and the surface the game paints it with. Colours are linear; an emissive above one blooms.
-  ///
-  /// `toon` is how far the part takes the cel bands. The figures take all of it. A stage takes less,
-  /// and the further off a part is the less it takes, so the backdrop reads as painted behind figures
-  /// that read as drawn.
-  struct Surface {
-    const char *name;
-    glm::vec3 albedo;
-    float roughness{.8f};
-    glm::vec3 emissive{.0f};
-    float metalness{.0f};
-    float toon{.7f};
-  };
-  constexpr Surface SURFACES[]{
-    // The alley. Everything near the ground is wet, and wet is dark and smooth.
-    {"alley_asphalt", {.035f, .035f, .042f}, .55f, {}, .0f, .5f},
-    {"alley_paint", {.55f, .52f, .42f}, .3f},
-    {"alley_curb", {.2f, .2f, .21f}, .5f},
-    {"alley_sidewalk", {.11f, .11f, .12f}, .3f},
-    {"alley_wall_brick", {.2f, .075f, .055f}, .85f},
-    {"alley_wall_teal", {.06f, .13f, .14f}, .85f},
-    {"alley_wall_plaster", {.27f, .24f, .21f}, .9f},
-    {"alley_trim", {.1f, .1f, .11f}},
-    {"alley_shop_glow", {.9f, .8f, .6f}, .5f, {1.1f, .8f, .42f}},
-    {"alley_frame", {.04f, .04f, .045f}, .4f},
-    {"alley_door", {.09f, .06f, .045f}},
-    {"alley_awning_red", {.42f, .035f, .045f}},
-    {"alley_awning_blue", {.04f, .1f, .36f}},
-    {"alley_awning_green", {.04f, .26f, .1f}},
-    {"alley_windows_lit", {.9f, .7f, .4f}, .3f, {2.2f, 1.5f, .75f}},
-    {"alley_windows_cool", {.5f, .7f, .9f}, .3f, {.9f, 1.4f, 2.2f}},
-    {"alley_windows_dark", {.02f, .025f, .04f}, .1f},
-    {"alley_sign_board", {.025f, .025f, .03f}, .5f},
-    {"alley_neon_pink", {1.f, .3f, .7f}, .3f, {14.f, 1.6f, 7.f}},
-    {"alley_neon_cyan", {.3f, .9f, 1.f}, .3f, {1.f, 9.f, 13.f}},
-    {"alley_neon_amber", {1.f, .7f, .2f}, .3f, {13.f, 6.5f, .8f}},
-    {"alley_metal", {.32f, .33f, .35f}, .45f, {}, .6f},
-    {"alley_grille", {.06f, .06f, .07f}, .5f, {}, .5f},
-    {"alley_pipe", {.22f, .22f, .24f}, .4f, {}, .7f},
-    {"alley_iron", {.035f, .035f, .04f}, .5f, {}, .6f},
-    {"alley_pole", {.13f, .12f, .11f}},
-    {"alley_transformer", {.18f, .2f, .18f}, .6f, {}, .4f},
-    {"alley_cable", {.01f, .01f, .012f}},
-    {"alley_lamp", {1.f, .95f, .85f}, .3f, {9.f, 8.f, 6.f}},
-    {"alley_vending_body", {.5f, .05f, .05f}, .35f},
-    {"alley_vending_glow", {.9f, .95f, 1.f}, .3f, {4.f, 4.6f, 5.4f}},
-    {"alley_bags", {.018f, .018f, .022f}, .25f},
-    {"alley_bins", {.07f, .16f, .09f}, .6f},
-    {"alley_tower", {.025f, .03f, .045f}, .9f, {}, .0f, .3f},
-    {"alley_tower_glass", {.015f, .02f, .035f}, .15f, {}, .0f, .3f},
-    {"alley_screen", {.4f, .8f, 1.f}, .3f, {1.6f, 5.f, 8.f}, .0f, .3f},
-    // The temple, in a low sun.
-    {"temple_gravel", {.4f, .36f, .3f}, .95f},
-    {"temple_stone", {.4f, .38f, .35f}, .85f},
-    {"temple_stone_dark", {.26f, .25f, .24f}, .85f},
-    {"temple_vermilion", {.6f, .09f, .035f}, .55f},
-    {"temple_plaster", {.76f, .72f, .64f}, .9f},
-    {"temple_wood", {.2f, .11f, .055f}},
-    {"temple_shoji", {.85f, .8f, .68f}, .9f, {.5f, .36f, .16f}},
-    {"temple_roof_tile", {.07f, .08f, .1f}, .45f},
-    {"temple_roof_ridge", {.045f, .045f, .055f}, .45f},
-    {"temple_black", {.03f, .03f, .03f}, .5f},
-    {"temple_lantern_glow", {.95f, .75f, .45f}, .6f, {6.f, 3.4f, 1.1f}},
-    {"temple_bark", {.11f, .075f, .065f}},
-    {"temple_blossom", {.95f, .6f, .7f}, .9f, {.06f, .02f, .03f}, .0f, .9f},
-    {"temple_hills", {.28f, .3f, .42f}, 1.f, {}, .0f, .25f},
-    {"temple_trees_far", {.1f, .14f, .1f}, 1.f, {}, .0f, .4f},
-    // The roof, at dusk.
-    {"roof_concrete", {.3f, .29f, .28f}, .9f},
-    {"roof_seam", {.1f, .1f, .1f}},
-    {"roof_parapet", {.38f, .36f, .34f}, .9f},
-    {"roof_rail", {.2f, .21f, .22f}, .4f, {}, .7f},
-    {"roof_steel", {.16f, .17f, .18f}, .5f, {}, .6f},
-    {"roof_tank", {.3f, .18f, .1f}},
-    {"roof_tank_roof", {.18f, .12f, .07f}},
-    {"roof_metal", {.45f, .46f, .47f}, .5f, {}, .5f},
-    {"roof_grille", {.05f, .05f, .06f}, .5f, {}, .5f},
-    {"roof_door", {.13f, .18f, .23f}, .6f},
-    {"roof_lamp", {1.f, .9f, .7f}, .4f, {6.f, 5.f, 3.4f}},
-    {"roof_beacon", {1.f, .2f, .1f}, .3f, {16.f, .7f, .3f}},
-    {"roof_billboard", {.9f, .85f, .8f}, .4f, {3.2f, 2.4f, 1.5f}},
-    {"roof_building_near", {.18f, .17f, .18f}, .9f},
-    {"roof_tower", {.09f, .1f, .14f}, .8f, {}, .0f, .35f},
-    {"roof_tower_far", {.13f, .15f, .22f}, .9f, {}, .0f, .2f},
-    {"roof_glass", {.04f, .05f, .08f}, .12f, {}, .0f, .3f},
-    {"roof_windows_lit", {.9f, .7f, .4f}, .3f, {3.f, 2.f, 1.f}, .0f, .3f},
-    {"roof_windows_cool", {.5f, .7f, .9f}, .3f, {1.1f, 1.7f, 2.7f}, .0f, .3f},
-    // The shrine, in snow.
-    {"shrine_snow", {.82f, .86f, .94f}, .85f, {}, .0f, .8f},
-    {"shrine_stone", {.33f, .33f, .35f}, .85f},
-    {"shrine_wood_dark", {.11f, .065f, .045f}},
-    {"shrine_wood", {.28f, .16f, .075f}},
-    {"shrine_plaster", {.78f, .76f, .7f}, .9f},
-    {"shrine_shoji_lit", {.9f, .8f, .6f}, .8f, {2.6f, 1.7f, .75f}},
-    {"shrine_roof", {.1f, .1f, .12f}, .5f},
-    {"shrine_vermilion", {.58f, .075f, .035f}, .55f},
-    {"shrine_rope", {.58f, .48f, .3f}},
-    {"shrine_paper", {.95f, .95f, .92f}, .9f},
-    {"shrine_lantern_glow", {.95f, .75f, .45f}, .6f, {6.f, 3.4f, 1.1f}},
-    {"shrine_embers", {.3f, .1f, .02f}, .9f, {14.f, 4.5f, .9f}},
-    {"shrine_bark", {.14f, .09f, .065f}},
-    {"shrine_pine", {.035f, .1f, .07f}, .9f},
-    {"shrine_rock", {.23f, .25f, .3f}, .95f, {}, .0f, .35f},
-  };
   /// @brief The name a part's material is registered under. Not the mesh's own: an asset is looked up
   /// by name whatever kind it is, and the two answering to one name is how the chess clock was once
   /// drawn as the renderer's stand-in cube.
   auto SurfaceName(const std::string_view mesh) -> std::string {
     return std::string(mesh) + "_surface";
   }
-  auto Prefix(const StageId id) -> std::string_view {
-    switch (id) {
-    case StageId::Alley:
-      return "alley_";
-    case StageId::Temple:
-      return "temple_";
-    case StageId::Rooftop:
-      return "roof_";
-    case StageId::Shrine:
-      return "shrine_";
+  /// @brief Makes a stage's meshes and materials, unless it has been shown before and has them.
+  auto LoadStage(Application &app, const StageId id) -> void {
+    const auto surfaces = StageSurfaces();
+    if (std::ranges::any_of(surfaces, [&](const Surface &surface) { return surface.name.starts_with(StagePrefix(id)) && app.GetAsset(std::string(surface.name)); }))
+      return;
+    for (auto &part : MakeStageParts(id)) {
+      const auto surface = std::ranges::find(surfaces, part.name, &Surface::name);
+      if (surface == surfaces.end())
+        continue;
+      auto mesh = std::make_unique<MeshAsset>(MakeAssetID(part.name));
+      mesh->mesh = std::move(part.mesh);
+      mesh->bounds = BoundingBox::Calculate(mesh->mesh.vertices);
+      app.AddAsset(std::move(mesh));
+      auto material = std::make_unique<MaterialAsset>(MakeAssetID(SurfaceName(part.name)));
+      material->type = MaterialType::Lit;
+      material->fallback.albedo = glm::vec4(surface->albedo, 1.f);
+      material->fallback.emissive = glm::vec4(surface->emissive, 1.f);
+      material->fallback.roughness = surface->roughness;
+      material->fallback.metalness = surface->metalness;
+      material->fallback.toon = surface->toon;
+      app.AddAsset(std::move(material));
     }
-    return "";
   }
   /// @brief A unit vector pointing where the light travels: down from `elevation` degrees above the
   /// horizon, from `azimuth` degrees round from straight behind the fighters towards the right.
@@ -643,44 +549,16 @@ auto FindStage(const std::string_view name) -> std::optional<StageId> {
       return static_cast<StageId>(i);
   return std::nullopt;
 }
-auto LoadStages(Application &app) -> void {
-  auto loaded = 0;
-  for (const auto &surface : SURFACES) {
-    // Each part is a file of one mesh, lifted out of the model it loads as and registered under the
-    // part's own name, as the chess pieces are. The model is named by its path, which is not the
-    // part's name, so the two never answer to one lookup.
-    const auto modelId = app.LoadAsset<ModelAsset>("stage/" + std::string(surface.name) + ".glb");
-    const auto *model = modelId ? app.GetAsset<ModelAsset>(modelId) : nullptr;
-    if (!model || model->meshes.empty()) {
-      spdlog::warn("[Duel] Stage part {} did not load, so it will not be drawn", surface.name);
-      continue;
-    }
-    auto mesh = std::make_unique<MeshAsset>(MakeAssetID(surface.name));
-    mesh->mesh = model->meshes.front().mesh;
-    mesh->bounds = BoundingBox::Calculate(mesh->mesh.vertices);
-    app.AddAsset(std::move(mesh));
-    auto material = std::make_unique<MaterialAsset>(MakeAssetID(SurfaceName(surface.name)));
-    material->type = MaterialType::Lit;
-    material->fallback.albedo = glm::vec4(surface.albedo, 1.f);
-    material->fallback.emissive = glm::vec4(surface.emissive, 1.f);
-    material->fallback.roughness = surface.roughness;
-    material->fallback.metalness = surface.metalness;
-    material->fallback.toon = surface.toon;
-    app.AddAsset(std::move(material));
-    ++loaded;
-  }
-  spdlog::info("[Duel] Loaded {} stage parts", loaded);
-}
 auto BuildStage(Application &app, const StageId id) -> StageScene {
   StageScene stage{.id = id};
-  const auto prefix = Prefix(id);
-  for (const auto &surface : SURFACES) {
-    const std::string_view name = surface.name;
-    if (!name.starts_with(prefix) || !app.GetAsset(std::string(name)))
+  LoadStage(app, id);
+  for (const auto &surface : StageSurfaces()) {
+    const std::string name(surface.name);
+    if (!name.starts_with(StagePrefix(id)) || !app.GetAsset(name))
       continue;
-    // Where it was built: the parts were modelled in place round the origin, so they stand where
-    // they belong with no transform of their own.
-    stage.entities.push_back(DuelWorld::Game(app).Entity<MeshObject>().Mesh(std::string(name)).Material(SurfaceName(name)).Id());
+    // Where it was built: the parts are made in place round the origin, so they stand where they
+    // belong with no transform of their own.
+    stage.entities.push_back(DuelWorld::Game(app).Entity<MeshObject>().Mesh(name).Material(SurfaceName(name)).Id());
   }
   switch (id) {
   case StageId::Alley:
