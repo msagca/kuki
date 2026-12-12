@@ -186,6 +186,8 @@ auto StressSystem::PostStart() -> void {
     budgetCheck = std::make_shared<BudgetCheck>(app, frames);
     if (auto *rendering = Internal(app).GetRenderingSystem())
       rendering->SerializePassTiming();
+    if (auto *graphics = Internal(app).GetGraphicsContext())
+      graphics->HoldClock();
     spdlog::info("[Budget] Checking {} frames from the start against {:.1f} ms of CPU and of GPU", frames, FRAME_BUDGET_MS);
   }
   const auto name = GetFlagValue(arguments, STRESS_FLAG);

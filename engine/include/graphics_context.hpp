@@ -76,6 +76,13 @@ public:
   /// @brief Whether a frame waits in `WaitForFrame` until the last has left the display's queue,
   /// rather than until at most one is in it. See `ApplicationDescription::lowestLatency`.
   virtual auto SetLowestLatency(const bool) -> void {}
+  /// @brief Holds the GPU at one clock speed for as long as the application runs, so a pass takes the
+  /// same time whatever else the GPU has to do. Called before `Initialize`.
+  ///
+  /// For a run that compares times with a fixed figure (`--budget-check`), and no other: the speed it
+  /// is held at is below the fastest the GPU would choose, and it is the whole machine's. A backend
+  /// that cannot, says so.
+  virtual auto HoldClock() -> void {}
   /// @brief Tears the device or context down while the window is still alive.
   virtual auto Shutdown() -> void = 0;
 protected:

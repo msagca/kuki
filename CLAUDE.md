@@ -52,8 +52,10 @@ Flags for seeing what a build does:
   full load's p95 is over budget (`StressSystem`, listed by every game before `RenderingSystem`). A
   Release game has no console: read the report.
 - `--budget-check <frames>` runs that many frames from a cold start with the passes serialized and
-  exits 1 if the frame, the engine, a system or a pass went over its share, listing each with the
-  frames it did (`BudgetCheck`). A CPU share is held to the processor time the main thread used, not
+  the GPU's clock held, which takes Windows' Developer Mode, and exits 1 if any frame went over the
+  budget, or the engine, a system or a pass over its share in a typical frame (`BudgetCheck`). Single
+  frames over a share are listed too, and fail nothing. A game that draws its scene at random is
+  given a `--seed`, for two runs to compare. A CPU share is held to the processor time the main thread used, not
   to the time that passed, which a launch is half waiting in. CI has no GPU: it is run on the
   reference machine.
 - The graphics page's Performance choice shows the frame rate or the timings in the corner

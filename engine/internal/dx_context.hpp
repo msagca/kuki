@@ -37,6 +37,7 @@ public:
   auto Present() -> void override;
   auto SetVSync(const bool) -> void override;
   auto SetLowestLatency(const bool) -> void override;
+  auto HoldClock() -> void override;
   auto Shutdown() -> void override;
   auto OnResize(const int, const int) -> void override;
   auto GetDevice() const -> ID3D12Device *;
@@ -129,6 +130,7 @@ private:
   bool frameOpen{};
   bool vsync{true};
   bool lowestLatency{};
+  bool clockHeld{};
   /// @brief Whether `SetLowestLatency` changed the latency since the swap chain was made.
   bool latencyChanged{};
   bool tearingSupported{};

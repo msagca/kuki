@@ -35,27 +35,29 @@ struct SystemShare {
 };
 /// @brief Each render pass's share of the GPU budget, by `RenderPass`, in milliseconds.
 ///
-/// Set from each pass's time run alone (`--serial-passes`) at 2560×1377 on the reference machine,
-/// the most any of the games asks of it, with room above. What the table leaves of the budget is
+/// Set from each pass's time run alone and at a held clock, as `--budget-check` measures it, at
+/// 2560×1377 on the reference machine: the most any of the games asks of it in a typical frame, over
+/// every stage of the duel and some thirty maps of the frontier, with room above. `Sky` has what it
+/// costs in a frame the sky changed, and is nought in the rest. What the table leaves of the budget is
 /// headroom: passes timed one at a time lose the overlap the GPU finds between them, and a frame
 /// that keeps to the shares that way keeps to them with room when they overlap. A pass the graph
 /// does not run (`ProbeTrace`) has no share.
 inline constexpr std::array<float, RENDER_PASS_COUNT> GPU_SHARES = [] {
   std::array<float, RENDER_PASS_COUNT> shares{};
   const auto Set = [&](const RenderPass pass, const float millis) { shares[static_cast<size_t>(pass)] = millis; };
-  Set(RenderPass::AmbientOcclusion, 1.7f);
-  Set(RenderPass::BlurEffect, .4f);
+  Set(RenderPass::AmbientOcclusion, 1.5f);
+  Set(RenderPass::BlurEffect, .3f);
   Set(RenderPass::BrightPassFilter, .1f);
-  Set(RenderPass::Composite, .4f);
+  Set(RenderPass::Composite, .3f);
   Set(RenderPass::DepthOfField, .9f);
   Set(RenderPass::DepthPrepass, .2f);
   Set(RenderPass::Ink, .3f);
   Set(RenderPass::Overlay, .1f);
   Set(RenderPass::Particles, .5f);
-  Set(RenderPass::PlanarReflection, 2.2f);
+  Set(RenderPass::PlanarReflection, 2.6f);
   Set(RenderPass::Scene, 4.f);
   Set(RenderPass::ShadowMap, .3f);
-  Set(RenderPass::Sky, .1f);
+  Set(RenderPass::Sky, .5f);
   Set(RenderPass::SpotShadowMap, .1f);
   Set(RenderPass::VolumetricClouds, 2.2f);
   Set(RenderPass::VolumetricFog, .3f);
