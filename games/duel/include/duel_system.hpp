@@ -20,14 +20,15 @@ class Application;
 struct Animator;
 } // namespace kuki
 namespace duel {
-/// @brief The scene's half of the game: the screen a fighter is picked on, and the match after it.
+/// @brief The scene's half of the game: the two figures, the camera on them and what a blow does to
+/// the picture.
 ///
-/// The game opens on the roster standing in a row. The Left and Right arrows move along it and Enter
-/// starts a match with the one chosen against another; in the match the same arrows change the
-/// player's fighter where they stand. Escape is the settings menu's, the key the duel names for it: leaving a
-/// match for the row is one of the entries on its game page, and quitting is the menu's own.
+/// The game opens in a match, between two fighters drawn at random. The Left and Right arrows change
+/// the player's where they stand, and so does the settings' game page, which also starts the match
+/// over against another. Only the two a match opens with are loaded before its first frame; the rest
+/// are read by a worker while it is played.
 ///
-/// In a match it feeds the rules the buttons and draws what they decide. The rules are in
+/// It feeds the rules the buttons and draws what they decide. The rules are in
 /// `DuelSim`, which knows nothing of the scene. That is deliberate and it is what makes the
 /// game something two machines can play: the rules can be taken back to an earlier tick and run
 /// again, and a scene cannot. So the scene is only ever a picture of the rules. Each tick this hands
@@ -41,21 +42,19 @@ namespace duel {
 /// It was a script on an entity of its own, and is a system because nothing about it is one
 /// entity's: it is the whole match. The figures are found each time by the `Seat` they were made
 /// with, through `DuelWorld::ForEach`, which the compiler narrows to the one archetype that has one.
-/// The roster on the select screen has seats too, numbered below nought, so it is never mistaken for
-/// a player.
 class DuelSystem final : public kuki::System {
 public:
-  /// @brief Its share of the frame's CPU (`FRAME_BUDGET_MS`). The fight's tick and placing the figures: about a hundredth of a millisecond.
-  static constexpr float CPU_SHARE = .3f;
-  /// @brief Leaves the figures as their clips pose them. See `StartFight`.
+  /// @brief Its share of the frame's CPU (`FRAME_BUDGET_MS`). The fight's tick and placing the figures are about a hundredth of a millisecond; the rest is for the frame that swaps a fighter or takes in one the worker has read, up to .8.
+  static constexpr float CPU_SHARE = 1.f;
+  /// @brief Leaves the figures as their clips pose them. See `PlaceFigures`.
   static constexpr kuki::Flag NO_IK_FLAG{"--no-ik", kuki::FlagKind::Switch, "", "leave the figures as their clips pose them, without turning their heads to each other"};
   /// @brief Keeps blows from flashing the whole screen. See `ShowImpact`.
   static constexpr kuki::Flag NO_FLASH_FLAG{"--no-flash", kuki::FlagKind::Switch, "", "show blows without the impact frames and flashes, for anyone the flashing troubles"};
-  static constexpr std::array FLAGS{NO_IK_FLAG, NO_FLASH_FLAG};
-  /// @brief The binding that starts a match from the select screen, Enter unless rebound.
-  static constexpr const char *START_BINDING = "Duel.Start";
-  /// @brief The bindings that move the player along the roster, Left and Right unless rebound. See
-  /// `ChangeFighter`.
+  /// @brief Opens on the same two fighters every time, for captures that are to be compared.
+  static constexpr kuki::Flag SEED_FLAG{"--seed", kuki::FlagKind::Value, "<number>", "the seed the fighters are drawn from; the same seed draws the same two"};
+  static constexpr std::array FLAGS{NO_IK_FLAG, NO_FLASH_FLAG, SEED_FLAG};
+  /// @brief The bindings that change the player's fighter for the one before or after them in the
+  /// roster, Left and Right unless rebound. See `ChangeFighter`.
   static constexpr const char *PREVIOUS_FIGHTER_BINDING = "Duel.PreviousFighter";
   static constexpr const char *NEXT_FIGHTER_BINDING = "Duel.NextFighter";
   /// @brief Keys the two presentation settings are kept under. See `kuki::Preferences`.
@@ -66,31 +65,23 @@ public:
   auto IsFlashing() const -> bool {
     return flashing;
   }
-  /// @brief Registers the buttons and the keys, makes the effects, lists its settings, and opens the
-  /// select screen.
-  ///
-  /// After the game has built its scene, which is where the roster's models were loaded.
+  /// @brief Registers the buttons and the keys, makes the effects, lists its settings, draws the two
+  /// fighters and starts their match.
   auto PostStart() -> void override;
   auto Tick() -> void override;
   auto Update(const float) -> void override;
   auto Shutdown() -> void override;
 private:
-  enum class Screen : uint8_t {
-    Select,
-    Fight
-  };
-  Screen screen{Screen::Select};
-  /// Which fighter each player plays, by place in the roster: the one the player chose, and the one
-  /// the game set against them.
+  /// Which fighter each player plays, by place in the roster: the ones in the scene, and the ones
+  /// asked for, by the arrows or the settings menu. `Update` puts the second in place of the first at
+  /// the top of a frame, rather than between the systems' updates and the drawing of one, and once
+  /// both are loaded.
   std::array<size_t, DuelSim::PLAYERS> picks{0, 1};
-  /// The roster standing in a row while one is chosen, and how far forward each has stepped.
-  std::vector<kuki::EntityID> lineup;
-  std::array<float, ROSTER.size()> stepped{};
-  /// The light that picks out the one chosen.
-  kuki::EntityID spotlight{};
-  /// Asked for by the settings menu and carried out in `Update`, at the top of the next frame rather
-  /// than between the systems' updates and the drawing of this one.
-  bool backPending{};
+  std::array<size_t, DuelSim::PLAYERS> wanted{0, 1};
+  /// Which of the roster are loaded and dressed, and so can be put in the scene.
+  std::array<bool, ROSTER.size()> dressed{};
+  /// Asked for by the settings menu: the match started over, and not only a fighter changed.
+  bool matchPending{};
   /// Shared and not unique because the network system holds the rules too, for as long as the match.
   std::shared_ptr<DuelSim> sim;
   kuki::EntityID sparks{};
@@ -117,24 +108,32 @@ private:
   /// The health each bar shows, and the pale trail that follows it down, as a share of a bar.
   std::array<float, DuelSim::PLAYERS> shownHealth{1.f, 1.f};
   std::array<float, DuelSim::PLAYERS> trailHealth{1.f, 1.f};
-  /// A small generator of its own for choosing the opponent, which is presentation and must not
-  /// touch anything the rules draw on.
-  kuki::Random opponentRandom{0x2545f491u};
+  /// A small generator of its own for drawing the fighters, which is presentation and must not
+  /// touch anything the rules draw on. Seeded in `PostStart`.
+  kuki::Random random;
   int frames{};
-  /// @brief Places a fighter of the roster: for a player, in a seat of nought or one, or for the row
-  /// on the select screen, in a seat below nought.
+  /// @brief Makes a fighter that has loaded ready for the scene: drawn as a cel, and with the copy
+  /// the second player is dressed in when both play the same one.
+  auto DressFighter(const size_t) -> void;
+  /// @brief Dresses the next fighter the worker has read, one a frame.
+  auto TakeInFighters() -> void;
+  /// @brief Anyone in the roster but the one given.
+  auto DrawOpponent(const size_t) -> size_t;
+  /// @brief The seat the player at this machine is in: the first, unless they joined another's match.
+  auto LocalPlayer() const -> int;
+  /// @brief Places a fighter of the roster for a player.
   auto Spawn(const int seat, const size_t character, const bool alternate = false) -> kuki::EntityID;
-  /// @brief Takes every figure out of the scene, players and row alike.
-  auto ClearFigures() -> void;
-  /// @brief Ends any match and stands the roster in a row to be chosen from.
-  auto EnterSelect() -> void;
-  /// @brief Sets the one chosen against another and hands the rules to the network system.
+  /// @brief Puts the two figures `picks` names in the scene, in place of any that were, each as the
+  /// one it replaces stood.
+  auto PlaceFigures() -> void;
+  /// @brief Gives a figure another's animator and the pose it was last drawn in.
+  auto CarryPose(const kuki::EntityID from, const kuki::EntityID to) -> void;
+  /// @brief Starts a match between the two in `picks` and hands the rules to the network system.
   auto StartFight() -> void;
-  /// @brief Moves the player's pick along the roster by a step, wrapping at its ends: on the select
-  /// screen to the next in the row, and in a match by swapping the figure where it stands.
+  /// @brief Asks for the player's fighter to be the one a step along the roster, wrapping at its ends.
   auto ChangeFighter(const int) -> void;
-  /// @brief The row: the one chosen steps forward under the light and the camera leans towards it.
-  auto UpdateSelect(const float) -> void;
+  /// @brief Puts the fighters asked for in the scene, once they are loaded.
+  auto ApplyWanted() -> void;
   /// @brief Calls `func(player, id, animator, transform)` for each figure in the scene.
   auto ForEachFigure(auto &&) -> void;
   auto GetAnimator(const int) -> kuki::Animator *;
@@ -157,10 +156,11 @@ private:
   auto ShowImpact(const float) -> void;
   /// @brief The health bars along the top, the one thing drawn over the fight.
   auto DrawHud() -> void;
-  /// @brief Gives each figure in a match the goal that turns its head to the other, or takes it away,
-  /// as `watching` says. So the setting takes in the middle of a match and not only at the next.
+  /// @brief Gives each figure the goal that turns its head to the other's, or takes it away, as
+  /// `watching` says. So the setting takes in the middle of a match and not only at the next.
   auto ApplyWatching() -> void;
-  /// @brief Lists the game's settings: leaving the match, and the two about how it is shown.
+  /// @brief Lists the game's settings: the player's fighter, a new match, and the two about how it is
+  /// shown.
   auto AddSettings() -> void;
 };
 } // namespace duel

@@ -4,6 +4,7 @@
 #include <application.hpp>
 #include <array>
 #include <camera.hpp>
+#include <chrono>
 #include <cmath>
 #include <command_line.hpp>
 #include <duel.hpp>
@@ -17,28 +18,25 @@
 #include <glm/gtc/quaternion.hpp>
 #include <glm/matrix.hpp>
 #include <glm/trigonometric.hpp>
-#include <light.hpp>
-#include <light_type.hpp>
+#include <memory>
 #include <model_asset.hpp>
 #include <network_system.hpp>
 #include <overlay.hpp>
 #include <particle_emitter.hpp>
 #include <particle_presets.hpp>
+#include <rig.hpp>
 #include <screen_effects.hpp>
 #include <settings_menu.hpp>
 #include <skeleton.hpp>
 #include <spdlog/spdlog.h>
+#include <string>
 #include <transform.hpp>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 using namespace kuki;
 namespace duel {
 namespace {
-/// How far apart the roster stands on the select screen, how far forward the one chosen steps, and
-/// how quickly it gets there -- a share of the way each second.
-constexpr float LINEUP_SPACING = 1.45f;
-constexpr float LINEUP_STEP = 1.1f;
-constexpr float LINEUP_EASE = 7.f;
 /// How far each figure's head, neck and chest turn to keep the other's head in view, at most, and how
 /// quickly that comes and goes -- a share of the way each second.
 constexpr float WATCH_LIMIT = 60.f;
@@ -75,7 +73,6 @@ auto DuelSystem::PostStart() -> void {
   app.RegisterButton("Duel.Guard", Key::S, "Hold up the guard");
   app.RegisterButton("Duel.Jump", Key::K, "Jump");
   app.RegisterButton("Duel.Crouch", Key::J, "Crouch");
-  app.RegisterBinding(START_BINDING, Key::Enter, "Fight");
   // On the arrows, away from the fight's keys, as the stage is. See `ChangeFighter`.
   app.RegisterBinding(PREVIOUS_FIGHTER_BINDING, Key::Left, "Previous fighter");
   app.RegisterBinding(NEXT_FIGHTER_BINDING, Key::Right, "Next fighter");
@@ -154,12 +151,84 @@ auto DuelSystem::PostStart() -> void {
            })
            .Id();
   AddSettings();
-  spdlog::info("[Duel] Left and Right choose, Enter fights; in a match H and L step, D punches, F kicks, S held guards, L twice lunges, and Left and Right change the fighter; Escape opens the settings");
-  EnterSelect();
+  spdlog::info("[Duel] H and L step, D punches, F kicks, S held guards, L twice lunges, and Left and Right change the fighter; Escape opens the settings");
+  auto seed = static_cast<uint64_t>(std::chrono::system_clock::now().time_since_epoch().count());
+  if (const auto value = GetFlagValue(GetCommandLineArguments(), SEED_FLAG))
+    try {
+      seed = std::stoull(*value);
+    } catch (const std::exception &) {
+      spdlog::warn("[Duel] --seed wants a number, not {}", *value);
+    }
+  random = Random(seed);
+  picks[0] = random.Below(static_cast<uint32_t>(ROSTER.size()));
+  picks[1] = DrawOpponent(picks[0]);
+  wanted = picks;
+  // The two the match opens with are waited for, about 8 ms each on the reference machine, and the
+  // rest are not: a worker reads them while the first frames are drawn. See `TakeInFighters`.
+  for (const auto pick : picks)
+    if (app.LoadAsset<ModelAsset>(ModelName(ROSTER[pick])))
+      DressFighter(pick);
+  for (const auto &character : ROSTER)
+    app.LoadAssetInBackground<ModelAsset>(ModelName(character));
+  StartFight();
+}
+auto DuelSystem::DressFighter(const size_t index) -> void {
+  const auto &character = ROSTER[index];
+  auto *model = app.GetAsset<ModelAsset>(MakeAssetID(ModelName(character)));
+  if (!model)
+    return;
+  // Drawn as a cel, in the bands the scene's `Stylization` gives, whatever the stage behind is.
+  for (auto &material : model->materials)
+    material.fallback.toon = 1.f;
+  // A copy under an id of its own, so the renderer keeps its materials apart. A second load of the
+  // file would not do -- the asset manager hands back the first for the same path -- and a copy
+  // shares nothing that one of the two could change under the other.
+  auto alternate = std::make_unique<ModelAsset>(MakeAssetID(ModelName(character, true)));
+  alternate->materials = model->materials;
+  alternate->meshes = model->meshes;
+  alternate->nodes = model->nodes;
+  alternate->animations = model->animations;
+  // The materials are called `<Fighter>_<Part>`, and it is the part that says what to wear.
+  const std::unordered_map<std::string, glm::vec3> colours{{"Jacket", character.jacket}, {"Trousers", character.trousers}, {"Band", character.band}, {"Gloves", character.gloves}};
+  for (auto &material : alternate->materials) {
+    material.resourceId = {};
+    const auto part = material.name.substr(material.name.rfind('_') + 1);
+    if (const auto it = colours.find(part); it != colours.end())
+      material.fallback.albedo = glm::vec4(it->second, 1.f);
+  }
+  app.AddAsset(std::move(alternate));
+  dressed[index] = true;
+}
+auto DuelSystem::TakeInFighters() -> void {
+  for (size_t index = 0; index < ROSTER.size(); ++index)
+    if (!dressed[index] && app.GetAssetState(MakeAssetID(ModelName(ROSTER[index]))) == AssetState::Ready) {
+      DressFighter(index);
+      return;
+    }
+}
+auto DuelSystem::DrawOpponent(const size_t pick) -> size_t {
+  const auto count = ROSTER.size();
+  return (pick + 1 + random.Below(static_cast<uint32_t>(count - 1))) % count;
+}
+auto DuelSystem::LocalPlayer() const -> int {
+  const auto *network = app.GetNetwork();
+  const auto *netplay = network ? network->GetNetplay() : nullptr;
+  return netplay ? netplay->GetLocalPlayer() : 0;
 }
 auto DuelSystem::AddSettings() -> void {
   auto &menu = app.GetSettingsMenu();
-  menu.AddAction(SettingsPage::Game, "Leave the match", [this] { backPending = true; }, [this] { return screen == Screen::Fight; });
+  std::vector<SettingsOption> fighters;
+  for (const auto &character : ROSTER)
+    fighters.push_back({character.name});
+  menu.AddChoice(SettingsPage::Game, "Fighter", std::move(fighters), [this] { return wanted[LocalPlayer()]; }, [this](const size_t index) { wanted[LocalPlayer()] = index; });
+  // Over a network this opens the connection again, which is the way back into a match that was
+  // lost, and the other player keeps their fighter. Alone it is another opponent.
+  menu.AddAction(SettingsPage::Game, "New match", [this] {
+    const auto *network = app.GetNetwork();
+    const auto *netplay = network ? network->GetNetplay() : nullptr;
+    if (!netplay || !netplay->IsOnline())
+      wanted[1] = DrawOpponent(wanted[0]);
+    matchPending = true; });
   menu.AddToggle(SettingsPage::Game, "Fighters watch each other", [this] { return watching; }, [this](const bool value) {
     watching = value;
     app.GetPreferences().Set(PREF_WATCH, value);
@@ -170,16 +239,17 @@ auto DuelSystem::AddSettings() -> void {
     app.GetPreferences().Set(PREF_FLASH, value); });
 }
 auto DuelSystem::ApplyWatching() -> void {
-  if (screen != Screen::Fight)
-    return;
   for (auto index = 0; index < DuelSim::PLAYERS; ++index) {
     auto *animator = GetAnimator(index);
     if (!animator)
       continue;
-    const auto has = FindGoal(*animator, "watch") != nullptr;
-    if (watching && !has)
+    auto *watch = FindGoal(*animator, "watch");
+    // Carried over from the figure this one replaced, and watching a head that may be gone.
+    if (watching && watch)
+      watch->target = FindBone(1 - index, "Head");
+    else if (watching)
       animator->ik.push_back({.name = "watch", .kind = IKKind::Aim, .bone = "Head", .target = FindBone(1 - index, "Head"), .chain = 3, .limit = WATCH_LIMIT});
-    else if (!watching && has)
+    else if (watch)
       animator->ik.erase_if([](const IKGoal &goal) { return goal.name == "watch"; });
   }
 }
@@ -207,60 +277,70 @@ auto DuelSystem::Spawn(const int index, const size_t character, const bool alter
   animator->controller = CONTROLLER;
   return entity;
 }
-auto DuelSystem::ClearFigures() -> void {
-  std::vector<EntityID> figures;
-  DuelWorld::ForEach<Seat>(app, [&](const EntityID id, Seat *) {
-    figures.push_back(id);
+auto DuelSystem::PlaceFigures() -> void {
+  std::array<EntityID, DuelSim::PLAYERS> before{};
+  ForEachFigure([&](const int player, const EntityID id, Animator &, Transform &) {
+    before[player] = id;
   });
-  for (const auto id : figures)
-    app.DeleteEntity(id);
-  lineup.clear();
-  if (spotlight) {
-    app.DeleteEntity(spotlight);
-    spotlight = {};
+  for (auto index = 0; index < DuelSim::PLAYERS; ++index) {
+    // The second in the other colours if both play the same fighter.
+    const auto figure = Spawn(index, picks[index], index == 1 && picks[1] == picks[0]);
+    if (!before[index])
+      continue;
+    CarryPose(before[index], figure);
+    app.DeleteEntity(before[index]);
   }
+  // `--no-ik` leaves the figures as their clips pose them, so that this and the network can each be
+  // tried with and without the other. It is presentation only: the rules never read a goal, so what
+  // it changes is what is seen and not what happens, which a match over a network can check by two
+  // machines agreeing whether or not they both have it.
+  //
+  // Each keeps its eyes on the other: the head and the chest share a turn towards the other's
+  // head, so that the face follows a duck or a lunge and does not stare at where it was.
+  ApplyWatching();
 }
-auto DuelSystem::EnterSelect() -> void {
-  screen = Screen::Select;
-  if (auto *network = app.GetNetwork(); network)
-    network->End();
-  sim.reset();
-  ClearFigures();
-  hitAge = -1.f;
-  cameraPlaced = false;
-  for (size_t index = 0; index < ROSTER.size(); ++index) {
-    lineup.push_back(Spawn(-1 - static_cast<int>(index), index));
-    stepped[index] = index == picks[0] ? 1.f : .0f;
+auto DuelSystem::CarryPose(const EntityID from, const EntityID to) -> void {
+  const auto *source = DuelWorld::Get<Animator>(app, from);
+  auto *target = DuelWorld::Get<Animator>(app, to);
+  const auto *sourceModel = source ? app.GetAsset<ModelAsset>(source->modelAssetId) : nullptr;
+  const auto *targetModel = target ? app.GetAsset<ModelAsset>(target->modelAssetId) : nullptr;
+  const auto *sourceRig = app.GetRig(from);
+  auto *targetRig = app.GetRig(to);
+  if (!sourceModel || !targetModel || !sourceRig || !targetRig)
+    return;
+  // The state, how far into it and any fade under way, but on its own model.
+  const auto model = target->modelAssetId;
+  *target = *source;
+  target->modelAssetId = model;
+  targetRig->entries = sourceRig->entries;
+  targetRig->pose.resize(targetModel->nodes.size());
+  targetRig->fadeFrom.resize(targetModel->nodes.size());
+  // By name: the fighters have the same bones, but each file has meshes of its own among them. And
+  // onto the bones at once, since `AnimationSystem` has already posed this frame's figures: left to
+  // the next, the new one would be drawn once in the pose it was modelled in, its arms at its sides.
+  for (size_t node = 0; node < targetModel->nodes.size() && node < targetRig->nodes.size(); ++node) {
+    const auto found = std::ranges::find(sourceModel->nodes, targetModel->nodes[node].name, &ModelNode::name);
+    const auto index = static_cast<size_t>(found - sourceModel->nodes.begin());
+    if (index < sourceRig->fadeFrom.size())
+      targetRig->fadeFrom[node] = sourceRig->fadeFrom[index];
+    if (index >= sourceRig->pose.size())
+      continue;
+    const auto &bone = targetRig->pose[node] = sourceRig->pose[index];
+    auto *transform = bone.set ? app.GetEntityComponent<Transform>(targetRig->nodes[node]) : nullptr;
+    if (!transform)
+      continue;
+    transform->position = bone.position;
+    transform->rotation = bone.rotation;
+    transform->scale = bone.scale;
+    app.MarkTransformDirty(targetRig->nodes[node]);
   }
-  // From above and in front of the row, aimed at the one chosen; moved along with the choice in
-  // `UpdateSelect`.
-  spotlight = DuelWorld::Game(app)
-                .Entity<LightObject>()
-                .With<Light>([](Light &light) {
-                  light.type = LightType::Spot;
-                  light.color = {1.f, .92f, .82f};
-                  light.intensity = 22.f;
-                  light.constant = 1.f;
-                  light.linear = .25f;
-                  light.quadratic = .06f;
-                  light.innerCutoff = std::cos(glm::radians(16.f));
-                  light.outerCutoff = std::cos(glm::radians(26.f));
-                })
-                .Id();
 }
 auto DuelSystem::StartFight() -> void {
-  const auto count = ROSTER.size();
-  // Anyone but the one chosen, from a generator of the screen's own.
-  picks[1] = (picks[0] + 1 + opponentRandom.Below(static_cast<uint32_t>(count - 1))) % count;
-  ClearFigures();
-  screen = Screen::Fight;
-  Spawn(0, picks[0]);
-  // In the other colours if both play the same fighter.
-  Spawn(1, picks[1], picks[1] == picks[0]);
+  PlaceFigures();
   // The rules take their clip lengths and the root's travel from the model, so they cannot be made
   // before there is one. Every fighter shares one rig and one set of clips, so whichever the first
-  // player chose gives the same rules -- which is what lets two machines whose players chose
-  // differently play each other.
+  // player is gives the same rules -- which is what lets two machines that drew differently play
+  // each other.
   const auto *animator = GetAnimator(0);
   if (const auto *model = animator ? app.GetAsset<ModelAsset>(animator->modelAssetId) : nullptr; model)
     sim = std::make_shared<DuelSim>(*model, app.TickRate(), RootSpace(*model, ROOT_NODE));
@@ -275,14 +355,6 @@ auto DuelSystem::StartFight() -> void {
     network->SetSeat(1, [rules = sim](const int64_t) { return rules->Think(1); });
     network->Begin(sim);
   }
-  // `--no-ik` leaves the figures as their clips pose them, so that this and the network can each be
-  // tried with and without the other. It is presentation only: the rules never read a goal, so what
-  // it changes is what is seen and not what happens, which a match over a network can check by two
-  // machines agreeing whether or not they both have it.
-  //
-  // Each keeps its eyes on the other: the head and the chest share a turn towards the other's
-  // head, so that the face follows a duck or a lunge and does not stare at where it was.
-  ApplyWatching();
   for (auto index = 0; index < DuelSim::PLAYERS; ++index) {
     shownState[index] = sim ? sim->GetAnimator(index).state : 0;
     shownHealth[index] = 1.f;
@@ -291,31 +363,6 @@ auto DuelSystem::StartFight() -> void {
   hitAge = -1.f;
   frames = 0;
   cameraPlaced = false;
-}
-auto DuelSystem::UpdateSelect(const float deltaTime) -> void {
-  const auto count = lineup.size();
-  const auto ease = 1.f - std::exp(-LINEUP_EASE * deltaTime);
-  for (size_t index = 0; index < count; ++index) {
-    auto *transform = DuelWorld::Get<Transform>(app, lineup[index]);
-    if (!transform)
-      continue;
-    stepped[index] += ((index == picks[0] ? 1.f : .0f) - stepped[index]) * ease;
-    const auto x = (static_cast<float>(index) - static_cast<float>(count - 1) * .5f) * LINEUP_SPACING;
-    // Facing the camera, the ones at the ends turned a little in towards the middle, and the one
-    // chosen square on.
-    transform->position = {x, .0f, -.6f + LINEUP_STEP * stepped[index]};
-    transform->rotation = glm::angleAxis(glm::radians(-x * 9.f * (1.f - stepped[index])), glm::vec3(.0f, 1.f, .0f));
-    app.MarkTransformDirty(lineup[index]);
-  }
-  const auto chosenX = (static_cast<float>(picks[0]) - static_cast<float>(count - 1) * .5f) * LINEUP_SPACING;
-  if (auto *place = spotlight ? DuelWorld::Get<Transform>(app, spotlight) : nullptr) {
-    place->position = {chosenX, 4.2f, 2.4f};
-    place->rotation = LookRotation(glm::vec3(chosenX, 1.f, -.6f + LINEUP_STEP) - place->position);
-    app.MarkTransformDirty(spotlight);
-  }
-  // Nothing on the picture but what the stage lays over it.
-  ShowImpact(deltaTime);
-  AimCamera({chosenX * .35f, 1.05f, .0f}, 6.4f, deltaTime);
 }
 auto DuelSystem::ForEachFigure(auto &&func) -> void {
   DuelWorld::ForEach<Seat, Animator, Transform>(app, [&](const EntityID id, Seat *seat, Animator *animator, Transform *transform) {
@@ -346,29 +393,39 @@ auto DuelSystem::FindBone(const int player, const std::string &name) -> EntityID
 }
 auto DuelSystem::ChangeFighter(const int step) -> void {
   const auto count = static_cast<int>(ROSTER.size());
-  picks[0] = static_cast<size_t>(((static_cast<int>(picks[0]) + step) % count + count) % count);
-  if (screen == Screen::Select) {
-    // The one chosen throws a punch as it steps forward, which is how a fighter says it is ready.
-    if (auto *animator = picks[0] < lineup.size() ? DuelWorld::Get<Animator>(app, lineup[picks[0]]) : nullptr)
-      if (const auto *controller = app.GetAsset<AnimatorController>(animator->controller); controller)
-        Enter(*animator, *controller, Punching);
+  auto &pick = wanted[LocalPlayer()];
+  pick = static_cast<size_t>(((static_cast<int>(pick) + step) % count + count) % count);
+}
+auto DuelSystem::ApplyWanted() -> void {
+  if (wanted == picks && !matchPending)
+    return;
+  for (const auto pick : wanted) {
+    if (dressed[pick])
+      continue;
+    // Still being read, which is the first moments of a run: the match goes on as it is, and the
+    // change is made as soon as it can be.
+    if (app.GetAssetState(MakeAssetID(ModelName(ROSTER[pick]))) != AssetState::Failed)
+      return;
+    spdlog::warn("[Duel] {} did not load, so nobody can fight as them", ROSTER[pick].name);
+    wanted = picks;
+    matchPending = false;
     return;
   }
-  // In a match the figure is swapped where it stands, with nothing between, and the fight goes on:
-  // every fighter is the same rig with the same clips, so the rules, which were made from the first
-  // one's model, play the same whoever is drawn. Both figures are made again, not the one alone, so
-  // the other is in its own colours or the second ones as the two now differ or match, and each
-  // watches the other's new head rather than one that was taken away.
-  ClearFigures();
-  Spawn(0, picks[0]);
-  Spawn(1, picks[1], picks[1] == picks[0]);
-  ApplyWatching();
-  if (sim)
-    SyncAnimators();
-  spdlog::info("[Duel] Fighting as {}", ROSTER[picks[0]].name);
+  picks = wanted;
+  if (matchPending || !sim) {
+    matchPending = false;
+    StartFight();
+  } else {
+    // The figure is swapped where it stands, with nothing between, and the fight goes on: every
+    // fighter is the same rig with the same clips, so the rules, which were made from the first
+    // one's model, play the same whoever is drawn. Both figures are made again, not the one alone, so
+    // the other is in its own colours or the second ones as the two now differ or match.
+    PlaceFigures();
+  }
+  spdlog::info("[Duel] Fighting as {}", ROSTER[picks[LocalPlayer()]].name);
 }
 auto DuelSystem::Tick() -> void {
-  if (screen == Screen::Select || !sim)
+  if (!sim)
     return;
   // With a network system the rules have already been played by the time this runs, however many
   // times that took -- a tick, none while waiting for the other player, or several to put right a
@@ -429,18 +486,9 @@ auto DuelSystem::Update(const float) -> void {
     ChangeFighter(-1);
   if (app.IsBindingPressed(NEXT_FIGHTER_BINDING))
     ChangeFighter(1);
-  if (screen == Screen::Select && app.IsBindingPressed(START_BINDING))
-    StartFight();
-  if (backPending) {
-    backPending = false;
-    if (screen == Screen::Fight)
-      EnterSelect();
-  }
+  TakeInFighters();
+  ApplyWanted();
   clock += app.DeltaTime();
-  if (screen == Screen::Select) {
-    UpdateSelect(app.DeltaTime());
-    return;
-  }
   if (!sim)
     return;
   if (++frames == 10)
@@ -555,7 +603,7 @@ auto DuelSystem::AimCamera(const glm::vec3 &focus, const float distance, const f
   if (!place)
     return;
   // Placed where it belongs on the first frame rather than eased there from wherever the scene was
-  // built with it, which would open every match, and the select screen, with a swoop.
+  // built with it, which would open every match with a swoop.
   const auto ease = cameraPlaced ? 1.f - std::exp(-CAMERA_EASE * deltaTime) : 1.f;
   cameraPlaced = true;
   cameraFocus += (focus - cameraFocus) * ease;
@@ -576,12 +624,13 @@ auto DuelSystem::DrawHud() -> void {
   // Sized against a picture a thousand and eighty high, so the bars keep their place on any window.
   const auto unit = static_cast<float>(surfaceHeight) / 1080.f;
   auto &overlay = app.GetOverlay();
-  // A quarter of the width each, so the two take half of it between them, and held into the top
-  // corners -- as far in from the side as from the top -- with the middle left clear, where the
-  // fight is.
-  const auto barWidth = width * .25f;
+  // The two meet in the middle, with one gap all round: between their frames as at each side of the
+  // window and above.
+  const auto gap = 33.f * unit;
+  const auto border = 3.f * unit;
+  const auto barWidth = (width - 3.f * gap - 4.f * border) * .5f;
   const auto barHeight = 22.f * unit;
-  const auto top = 36.f * unit;
+  const auto top = gap + border;
   const auto margin = top;
   const auto deltaTime = app.DeltaTime();
   for (auto index = 0; index < DuelSim::PLAYERS; ++index) {
@@ -596,8 +645,8 @@ auto DuelSystem::DrawHud() -> void {
     const auto edge = right ? width - margin - barWidth : margin + barWidth;
     // An anchor is a corner of the window and the offset is measured from it, so what is held by its
     // right edge is placed by how far that edge is from the window's.
-    const auto frameLeft = right ? edge - 3.f * unit : edge - barWidth - 3.f * unit;
-    overlay.DrawRect({frameLeft, top - 3.f * unit}, {barWidth + 6.f * unit, barHeight + 6.f * unit}, {.02f, .02f, .04f, .85f}, TextAnchor::TopLeft);
+    const auto frameLeft = (right ? edge : edge - barWidth) - border;
+    overlay.DrawRect({frameLeft, gap}, {barWidth + 2.f * border, barHeight + 2.f * border}, {.02f, .02f, .04f, .85f}, TextAnchor::TopLeft);
     const auto Fill = [&](const float share, const glm::vec4 &colour) {
       const auto length = barWidth * std::clamp(share, .0f, 1.f);
       const auto start = right ? edge + barWidth - length : edge - barWidth;

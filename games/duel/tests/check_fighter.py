@@ -41,7 +41,7 @@ def main():
     clips = names(source, "src/duel_sim.cpp", r'\.clip = "(\w+)"')
     bones = names(source, "include/duel_sim.hpp", r'ROOT_NODE = "(\w+)"') + names(source, "src/duel_system.cpp", r'FindBone\([^,]+,\s*"(\w+)"\)')
     # `{"Jacket", character.jacket}`: the parts of `<Fighter>_<Part>` the game recolours.
-    parts = names(source, "src/duel.cpp", r'\{"(\w+)", character\.\w+\}')
+    parts = names(source, "src/duel_system.cpp", r'\{"(\w+)", character\.\w+\}')
     collection = bpy.data.collections.get(COLLECTION)
     if collection is None:
         raise SystemExit(f"{bpy.data.filepath} has no collection named {COLLECTION!r}")

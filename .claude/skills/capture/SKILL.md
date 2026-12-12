@@ -41,8 +41,9 @@ What sets up the picture (`--help` on any executable lists everything it reads):
 
 - frontier: `--seed <n>` (same seed, same map), `--layer cells|resources|movement|building`,
   `--distance <6..70>` (camera distance), `--demo` (a path and a few buildings).
-- duel: `--stage alley|temple|rooftop|shrine`, `--no-flash`, `--no-ik`. It opens on its select
-  screen, which is what a capture shows.
+- duel: `--stage alley|temple|rooftop|shrine`, `--no-flash`, `--no-ik`, `--seed <n>` (same seed,
+  same two fighters, which are otherwise drawn at random). It opens in a fight, where the opponent
+  comes at a player who does nothing.
 - any: `--capture-frame <n>` for a later or earlier frame -- later for something that settles
   (probes, clouds), earlier to catch a start-up state.
 - any game: `--settings game|graphics|controls` to capture the settings menu open on that page.

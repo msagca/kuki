@@ -43,11 +43,10 @@ private:
     const char *description;
     int step;
   };
-  /// @brief Down moves the fight to the next stage and Up to the one before, as down and up a list,
-  /// on the select screen and in a match alike. The arrows, away from the letters the hands rest on
-  /// to fight, so a change of place is never pressed by a hand that meant a blow. The stage is
-  /// swapped at once, with nothing between: it is only the place, and the fight goes on in the new
-  /// one.
+  /// @brief Down moves the fight to the next stage and Up to the one before, as down and up a list.
+  /// The arrows, away from the letters the hands rest on to fight, so a change of place is never
+  /// pressed by a hand that meant a blow. The stage is swapped at once, with nothing between: it is
+  /// only the place, and the fight goes on in the new one.
   static constexpr std::array STAGE_KEYS{
     StageKey{"Duel.NextStage", kuki::Key::Down, "Next stage", 1},
     StageKey{"Duel.PreviousStage", kuki::Key::Up, "Previous stage", -1},
