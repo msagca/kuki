@@ -138,9 +138,11 @@ game shows are in `games/CLAUDE.md`.
   (`ENGINE_CPU_SHARE`: input, presenting) and each system's `Tick`, `Update` and
   `LateUpdate` at one tick a frame (its `CPU_SHARE`, summed by `SystemApplication`, which refuses a
   system without one or a total over `FRAME_BUDGET_MS`) of the CPU, each render pass
-  (`GPU_SHARES`) of the GPU. Each system runs in a profile scope of its own name. Work over its share is sliced across frames or moved to a worker thread while the window
-  keeps presenting: a pass not ready runs its bypass, a scene being built is drawn as far as it has
-  got. Waiting on the OS, driver or display is outside the promise.
+  (`GPU_SHARES`) of the GPU. Each system runs in a profile scope of its own name. Work over its share moves to a worker thread, or to the
+  work queue (`Application::GetWorkQueue`), which does each frame what it has time left for and
+  keeps the rest for the next, while the window keeps presenting: a pass not ready runs its bypass, a
+  scene being built is drawn as far as it has got. Loading is never split by a fixed count or size,
+  or by a time measured on one machine: the queue learns what a step takes where it runs. Waiting on the OS, driver or display is outside the promise.
 - **Launch is as fast as it can be, and lands in the game.** The time from starting the executable
   to the first frame of the world is measured in a Release build, and work that stretches it is
   moved, spread or removed: only what the first frame draws is made before it. Nothing stands
@@ -328,7 +330,7 @@ its path beside the executable (`LoadAsset<ModelAsset>("model/pawn.glb")`), and 
 goes in through `Application::AddAsset` under the name it is made with. Finding an asset by name is
 hashing the name; there is no name map. A material is made in code (`MaterialAsset`) or comes in a
 model. A file too large to read within a frame is loaded with `LoadAssetInBackground` and polled
-with `GetAssetState`; a model placed meanwhile is drawn as a placeholder under its root until it
+with `GetAssetState`; a model placed meanwhile is a root with nothing drawn under it until it
 arrives. A scene is never saved: the game's setup and systems build it every time.
 
 `EngineConfig` (`kuki.config.json`) is shared by every game: the graphics settings. `Preferences` are per application, rebound keys included, loaded before `Start` and

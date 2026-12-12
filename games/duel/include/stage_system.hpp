@@ -45,16 +45,17 @@ private:
   };
   /// @brief Down moves the fight to the next stage and Up to the one before, as down and up a list.
   /// The arrows, away from the letters the hands rest on to fight, so a change of place is never
-  /// pressed by a hand that meant a blow. The stage is swapped at once, with nothing between: it is
-  /// only the place, and the fight goes on in the new one.
+  /// pressed by a hand that meant a blow. The stage is swapped with nothing between, as soon as
+  /// the new one is ready to draw: it is only the place, and the fight goes on in the new one.
   static constexpr std::array STAGE_KEYS{
     StageKey{"Duel.NextStage", kuki::Key::Down, "Next stage", 1},
     StageKey{"Duel.PreviousStage", kuki::Key::Up, "Previous stage", -1},
   };
   StageScene stage;
-  /// @brief The stage asked for by the settings menu, built at the top of the next frame. Below
-  /// nought when none is waiting.
+  /// @brief The stage asked for, built once it is ready (`PrepareStage`) with the last one drawn until
+  /// then. Below nought when none is waiting.
   int pendingStage{-1};
+  StageMaking making;
   /// Whether the blinking lights were lit last frame, so their glow goes off once as they come on.
   bool blinkWasOn{};
   /// Whether lightning may whiten the screen as well as the street. Off with `--no-flash`.

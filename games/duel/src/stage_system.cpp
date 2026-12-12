@@ -70,8 +70,8 @@ auto StageSystem::PostStart() -> void {
     label.front() = static_cast<char>(std::toupper(static_cast<unsigned char>(label.front())));
     stages.push_back({std::move(label)});
   }
-  // Built at the top of the next frame rather than in the menu's own update, which runs between the
-  // systems' updates and the drawing: the stage is taken down entity by entity.
+  // Built in a later frame's update rather than in the menu's own, which runs between the systems'
+  // updates and the drawing: the stage is taken down entity by entity.
   app.GetSettingsMenu().AddChoice(SettingsPage::Game, "Stage", std::move(stages), [this] { return pendingStage >= 0 ? static_cast<size_t>(pendingStage) : static_cast<size_t>(stage.id); }, [this](const size_t index) { pendingStage = static_cast<int>(index); });
   spdlog::info("[Duel] Down moves the fight to the next stage, Up to the one before");
 }
@@ -103,9 +103,10 @@ auto StageSystem::Update(const float deltaTime) -> void {
       const auto count = static_cast<int>(STAGE_COUNT);
       pendingStage = ((from + stageKey.step) % count + count) % count;
     }
-  if (pendingStage >= 0) {
-    if (pendingStage != static_cast<int>(stage.id))
-      Build(static_cast<StageId>(pendingStage));
+  if (pendingStage == static_cast<int>(stage.id))
+    pendingStage = -1;
+  else if (pendingStage >= 0 && PrepareStage(app, static_cast<StageId>(pendingStage), making)) {
+    Build(static_cast<StageId>(pendingStage));
     pendingStage = -1;
   }
   clock += deltaTime;

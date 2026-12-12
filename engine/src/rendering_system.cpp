@@ -139,7 +139,7 @@ auto RenderingSystem::Start() -> void {
                   .AddInput("SpotShadowMap")
                   .AddInput("AmbientOcclusion")
                   .AddInput("Sky")
-                  .AddOutput("SceneMulti", {.type = TargetType::Texture2DMulti, .width = screenWidth, .height = screenHeight, .samples = 4})
+                  .AddOutput("SceneMulti", {.type = TargetType::Texture2DMulti, .width = screenWidth, .height = screenHeight, .samples = 4, .ownDepth = true})
                   .EndPass()
                   // Half the viewport on each axis, which is the one place a resolution is chosen
                   // here rather than inherited. A cloud has no edges of its own -- it is a smooth
@@ -353,7 +353,7 @@ auto RenderingSystem::Update(float deltaTime) -> void {
     // Asked for before the graph runs, which is where the copy is recorded: in the overlay's pass
     // for the picture alone, or from the final target as it is presented.
     auto screenshotTaken = false;
-    if (renderGraph) {
+    if (renderGraph && drawing) {
       if (!capturePath.empty() && capturedFrames < captureFrame)
         ++capturedFrames;
       // Put off while a player's screenshot is out, rather than lost: a capture is waited on.
@@ -376,13 +376,13 @@ auto RenderingSystem::Update(float deltaTime) -> void {
       }
     }
     if (renderGraph)
-      renderGraph->Execute(*activeRenderer);
-    if (renderGraph) {
+      drawing = renderGraph->Execute(*activeRenderer);
+    if (drawing) {
       KUKI_PROFILE_SCOPE("PresentTarget");
       activeRenderer->PresentTarget(renderGraph->GetFinalOutputName());
     }
     // After the frame is whole, overlay and all, and before it is presented.
-    if (recorder && renderGraph)
+    if (recorder && drawing)
       RecordFrame();
     AdvanceScreenshot();
     // Once whatever was asked for last is saved: a capture inside a recording does not cut it short,
@@ -547,6 +547,12 @@ auto RenderingSystem::LoadAssets(const AssetType type) -> void {
   if (activeRenderer)
     activeRenderer->LoadAssets(type);
 }
+auto RenderingSystem::PrepareAsset(const AssetID id) -> bool {
+  return !activeRenderer || activeRenderer->PrepareAsset(id);
+}
+auto RenderingSystem::HasPicture() const -> bool {
+  return !activeRenderer || activeRenderer->HasPicture();
+}
 auto RenderingSystem::GetLightingDebugView() const -> LightingDebugView {
   return activeRenderer ? activeRenderer->GetLightingDebugView() : LightingDebugView::None;
 }
@@ -699,6 +705,12 @@ auto RenderingSystem::CommitResolution(const int width, const int height) -> voi
 auto RenderingSystem::UpdatePendingResolution(const int width, const int height) -> void {
   if (NearlyEqual(width, screenWidth) && NearlyEqual(height, screenHeight)) {
     hasPending = false;
+    return;
+  }
+  // Nothing has been drawn yet, so there are no targets to make again: the graph was declared at the
+  // desktop's size, before there was a window, and takes the window's before its first frame.
+  if (frameCounter <= 1) {
+    CommitResolution(width, height);
     return;
   }
   if (!hasPending || !NearlyEqual(width, pendingWidth) || !NearlyEqual(height, pendingHeight)) {

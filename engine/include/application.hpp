@@ -27,6 +27,7 @@
 #include <tick_clock.hpp>
 #include <utility>
 #include <vector>
+#include <work_queue.hpp>
 namespace kuki {
 class Scene;
 class ApplicationInternal;
@@ -131,11 +132,24 @@ public:
   template <IsAsset T>
   auto LoadAsset(const std::filesystem::path &) -> AssetID;
   /// @brief Loads a file as `LoadAsset` does, on a worker, so that no frame waits for a large one:
-  /// poll `GetAssetState` for it. A model placed before it arrives is drawn as a placeholder until
+  /// poll `GetAssetState` for it. A model placed before it arrives is not drawn until
   /// it does. See `AssetManager::LoadInBackground`.
   template <IsAsset T>
   auto LoadAssetInBackground(const std::filesystem::path &) -> AssetID;
   auto GetAssetState(const AssetID) const -> AssetState;
+  /// @brief Asks for a mesh, a texture or a model to be copied to the GPU, and says whether it has
+  /// been: call it each frame until it answers true.
+  ///
+  /// Whatever is drawn is copied without being asked for, but by the work queue and so a frame or more
+  /// after it is first placed, and until then it is not drawn. For changing one thing for another with
+  /// nothing between, a stage or a character: prepare the new one, and swap once all of it is there.
+  ///
+  /// @return True too for an id that names nothing, which there is nothing to wait for.
+  auto PrepareAsset(const AssetID) -> bool;
+  /// @brief Where to put work that has to be done on the main thread and does not have to be done in
+  /// this frame, so that no frame is late for it: see `WorkQueue`. Run at the end of each frame, after
+  /// the drawing, so what a step makes is drawn in the next.
+  auto GetWorkQueue() -> WorkQueue &;
   auto GetAsset(this auto &self, const AssetID) -> ConstCorrectPointer<decltype(self), Asset>;
   auto GetAsset(this auto &self, const std::string &) -> ConstCorrectPointer<decltype(self), Asset>;
   template <IsAsset T>
@@ -289,6 +303,14 @@ private:
   NetworkSystem *network{};
   PlayState playState{PlayState::Playing};
   int exitCode{};
+  WorkQueue workQueue;
+  /// @brief When the frame began, on the queue's clock: after its wait for the display, which is no
+  /// part of what it may spend.
+  double frameStart{};
+  /// @brief What presenting is expected to take, which the queue leaves room for.
+  double presentMillis{};
+  /// @brief Whether the window, made hidden, has been shown.
+  bool shown{};
   uint32_t pickRequests{};
   bool fixedStep{};
   /// @brief Private and virtual: `SystemApplication` says what it is, and only the
@@ -327,7 +349,15 @@ private:
   auto Entities() const -> const EntityManager *;
   /// @brief The bounds of what a pool key draws: its mesh's, or empty if the mesh is not loaded.
   auto GetMeshBounds(const PoolKey &) -> BoundingBox;
+  /// @brief Makes the window, hidden, and starts creating the graphics device beside it.
   auto CreateWindow() -> bool;
+  /// @brief Waits for the device and gives it the window, once the game has been set up.
+  auto InitializeGraphics() -> bool;
+  /// @brief How long a frame may take to be in time for the display, in milliseconds: the budget, or
+  /// the display's refresh where that is shorter, since a frame over it is one the display repeats.
+  auto GetFrameLength() const -> double;
+  /// @brief Does what of the queue the frame has time left for.
+  auto RunWorkQueue() -> void;
   auto GetExePath() -> std::filesystem::path;
   /// @brief Builds one built-in mesh asset by name, if it is not already loaded.
   ///

@@ -2,7 +2,9 @@
 #include <application.hpp>
 #include <bounding_box.hpp>
 #include <camera.hpp>
+#include <chrono>
 #include <duel_world.hpp>
+#include <future>
 #include <game_builder.hpp>
 #include <glm/geometric.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -35,11 +37,14 @@ namespace {
   auto SurfaceName(const std::string_view mesh) -> std::string {
     return std::string(mesh) + "_surface";
   }
-  /// @brief Makes a stage's meshes and materials, unless it has been shown before and has them.
-  auto LoadStage(Application &app, const StageId id) -> void {
+  /// @brief Whether a stage's meshes and materials have been made.
+  auto IsStageMade(Application &app, const StageId id) -> bool {
+    return std::ranges::any_of(StageSurfaces(), [&](const Surface &surface) { return surface.name.starts_with(StagePrefix(id)) && app.GetAsset(std::string(surface.name)); });
+  }
+  /// @brief Makes a stage's meshes and materials. Reads nothing of the game's, so it can be on a worker.
+  auto MakeStageAssets(const StageId id) -> std::vector<std::unique_ptr<Asset>> {
     const auto surfaces = StageSurfaces();
-    if (std::ranges::any_of(surfaces, [&](const Surface &surface) { return surface.name.starts_with(StagePrefix(id)) && app.GetAsset(std::string(surface.name)); }))
-      return;
+    std::vector<std::unique_ptr<Asset>> assets;
     for (auto &part : MakeStageParts(id)) {
       const auto surface = std::ranges::find(surfaces, part.name, &Surface::name);
       if (surface == surfaces.end())
@@ -47,7 +52,7 @@ namespace {
       auto mesh = std::make_unique<MeshAsset>(MakeAssetID(part.name));
       mesh->mesh = std::move(part.mesh);
       mesh->bounds = BoundingBox::Calculate(mesh->mesh.vertices);
-      app.AddAsset(std::move(mesh));
+      assets.push_back(std::move(mesh));
       auto material = std::make_unique<MaterialAsset>(MakeAssetID(SurfaceName(part.name)));
       material->type = MaterialType::Lit;
       material->fallback.albedo = glm::vec4(surface->albedo, 1.f);
@@ -55,8 +60,9 @@ namespace {
       material->fallback.roughness = surface->roughness;
       material->fallback.metalness = surface->metalness;
       material->fallback.toon = surface->toon;
-      app.AddAsset(std::move(material));
+      assets.push_back(std::move(material));
     }
+    return assets;
   }
   /// @brief A unit vector pointing where the light travels: down from `elevation` degrees above the
   /// horizon, from `azimuth` degrees round from straight behind the fighters towards the right.
@@ -551,7 +557,9 @@ auto FindStage(const std::string_view name) -> std::optional<StageId> {
 }
 auto BuildStage(Application &app, const StageId id) -> StageScene {
   StageScene stage{.id = id};
-  LoadStage(app, id);
+  if (!IsStageMade(app, id))
+    for (auto &asset : MakeStageAssets(id))
+      app.AddAsset(std::move(asset));
   for (const auto &surface : StageSurfaces()) {
     const std::string name(surface.name);
     if (!name.starts_with(StagePrefix(id)) || !app.GetAsset(name))
@@ -576,6 +584,24 @@ auto BuildStage(Application &app, const StageId id) -> StageScene {
   }
   spdlog::info("[Duel] Built the {} stage from {} entities", STAGE_NAMES[static_cast<size_t>(id)], stage.entities.size());
   return stage;
+}
+auto PrepareStage(Application &app, const StageId id, StageMaking &making) -> bool {
+  if (making.assets.valid()) {
+    if (making.assets.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+      return false;
+    // Whichever stage it is of, which may no longer be the one wanted, and is kept for when it is.
+    for (auto &asset : making.assets.get())
+      app.AddAsset(std::move(asset));
+  }
+  if (!IsStageMade(app, id)) {
+    making = {.assets = std::async(std::launch::async, [id] { return MakeStageAssets(id); })};
+    return false;
+  }
+  auto ready = true;
+  for (const auto &surface : StageSurfaces())
+    if (surface.name.starts_with(StagePrefix(id)))
+      ready &= app.PrepareAsset(MakeAssetID(surface.name));
+  return ready;
 }
 auto ClearStage(Application &app, StageScene &stage) -> void {
   for (const auto id : stage.entities)

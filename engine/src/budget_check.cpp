@@ -59,7 +59,8 @@ auto BudgetCheck::CheckCpu() -> void {
     Note(share.name, share.cpu, perTick + update, seen);
   }
   const auto engine = Millis(FindRoot(profiler, "Input")) + std::max(Millis(systems) - inSystems, .0f);
-  work += engine;
+  // Within the frame's budget but nobody's share: the work queue is what is left of the frame.
+  work += engine + Millis(FindRoot(profiler, "Work"));
   Note("engine", ENGINE_CPU_SHARE, engine, seen);
   Note("CPU", FRAME_BUDGET_MS, work, seen);
 }

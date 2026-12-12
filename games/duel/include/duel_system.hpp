@@ -80,6 +80,9 @@ private:
   std::array<size_t, DuelSim::PLAYERS> wanted{0, 1};
   /// Which of the roster are loaded and dressed, and so can be put in the scene.
   std::array<bool, ROSTER.size()> dressed{};
+  /// Which are on the GPU too, and so can take another's place from one frame to the next.
+  std::array<bool, ROSTER.size()> ready{};
+  std::array<bool, ROSTER.size()> dressing{};
   /// Asked for by the settings menu: the match started over, and not only a fighter changed.
   bool matchPending{};
   /// Shared and not unique because the network system holds the rules too, for as long as the match.

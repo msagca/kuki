@@ -48,7 +48,9 @@ public:
   /// so with `AddInPlace`, which orders it after every other reader of what it draws over.
   auto Compile() -> void;
   auto EndPass() -> RenderGraph &;
-  auto Execute(Renderer &) -> void;
+  /// @brief Runs the passes in order, once their targets have been made.
+  /// @return Whether it did: not while the first targets are still being made by the work queue.
+  auto Execute(Renderer &) -> bool;
   auto GetFinalOutputName() -> std::string;
   /// @brief A pass's inputs and outputs by the names of the targets that hold them: a name a pass
   /// drew over in place (`AddInPlace`) is given as the target it was drawn on.
@@ -65,7 +67,7 @@ public:
   /// target how many samples it carries rather than assuming a number -- so it is the one thing
   /// about a target that can move while the graph around it stays as it was compiled.
   ///
-  /// Reallocates through the renderer immediately, and does nothing at all when the count already
+  /// Asks the renderer for the target again, and does nothing at all when the count already
   /// matches. That matters because the caller is `RenderingSystem::Update`, which pushes the
   /// setting every frame for the reason it pushes `IndirectLighting` every frame.
   auto SetTargetSamples(Renderer &, const std::string &, const int) -> void;

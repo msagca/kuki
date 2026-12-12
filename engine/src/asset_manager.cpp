@@ -24,6 +24,7 @@
 #include <glm/ext/vector_int4.hpp>
 #include <glm/gtx/matrix_decompose.hpp>
 #include <id.hpp>
+#include <iterator>
 #include <limits>
 #include <manager.hpp>
 #include <material_asset.hpp>
@@ -45,6 +46,7 @@
 #include <utility>
 #include <variant>
 #include <vector>
+#include <work_queue.hpp>
 namespace kuki {
 namespace {
   /// @brief Gives a transform a model node's place relative to its parent.
@@ -115,27 +117,35 @@ auto AssetManager::GetState(const AssetID id) const -> AssetState {
 auto AssetManager::Update(Scene &scene) -> void {
   {
     const std::scoped_lock lock(loadMutex);
-    std::swap(loadResults, arrived);
+    std::ranges::move(loadResults, std::back_inserter(arrived));
+    loadResults.clear();
   }
-  for (auto &result : arrived) {
-    loading.erase(result.id);
-    if (!AddLoaded(std::move(result.asset), result.name)) {
-      failed.insert(result.id);
-      spdlog::warn("[AssetManager] {} could not be loaded", result.name);
-    }
-  }
-  arrived.clear();
-  // What was placed while it loaded: its nodes now, or, for one that failed, only the placeholder
-  // taken away. A root deleted meanwhile is left as it is.
-  std::erase_if(pending, [&](const PendingPlacement &placement) {
-    if (loading.contains(placement.asset))
+  if (takingIn || arrived.empty())
+    return;
+  takingIn = true;
+  app.GetWorkQueue().Add("asset", [this, &scene] {
+    // An asset, or one of the models placed while it loaded, at a time.
+    if (!arrived.empty()) {
+      auto result = std::move(arrived.front());
+      arrived.pop_front();
+      loading.erase(result.id);
+      if (!AddLoaded(std::move(result.asset), result.name)) {
+        failed.insert(result.id);
+        spdlog::warn("[AssetManager] {} could not be loaded", result.name);
+      }
       return false;
-    auto &entities = scene.Entities();
-    if (entities.IsEntity(placement.placeholder))
-      entities.Delete(placement.placeholder);
-    if (const auto *model = Get<ModelAsset>(placement.asset); model && !model->nodes.empty() && entities.IsEntity(placement.root))
+    }
+    const auto it = std::ranges::find_if(pending, [&](const PendingPlacement &placement) { return !loading.contains(placement.asset); });
+    if (it == pending.end()) {
+      takingIn = false;
+      return true;
+    }
+    // Its nodes now, unless it failed or its root was deleted meanwhile.
+    const auto placement = *it;
+    pending.erase(it);
+    if (const auto *model = Get<ModelAsset>(placement.asset); model && !model->nodes.empty() && scene.Entities().IsEntity(placement.root))
       PlaceModel(scene, placement.root, placement.asset, *model, placement.mask, false);
-    return true;
+    return false;
   });
 }
 auto AssetManager::Add(std::unique_ptr<Asset> asset) -> bool {
@@ -177,15 +187,7 @@ auto AssetManager::Instantiate(const AssetID assetId, Scene &scene, const Compon
   if (!entityId)
     return EntityID::Invalid;
   if (stillLoading) {
-    // The placeholder: a mesh in a pool keyed by the model, which holds no `MeshAsset` under its id,
-    // so the renderer draws the built-in cube there. An empty pool is never culled.
-    const PoolKey placeholderPool{.mesh = assetId};
-    if (!scene.Entities().HasPool(MeshObject::Mask(), placeholderPool))
-      scene.Entities().CreatePool(MeshObject::Mask(), placeholderPool);
-    const auto placeholder = scene.Entities().Create(MeshObject::Mask(), placeholderPool);
-    if (placeholder)
-      scene.Entities().AddChild(entityId, placeholder);
-    pending.push_back({.root = entityId, .placeholder = placeholder, .asset = assetId, .mask = root});
+    pending.push_back({.root = entityId, .asset = assetId, .mask = root});
     return entityId;
   }
   PlaceModel(scene, entityId, assetId, *modelAsset, root, true);
@@ -272,8 +274,7 @@ auto AssetManager::PlaceNode(Scene &scene, const AssetID assetId, const ModelAss
     *bounds = node.bounds;
   if (!single)
     for (const auto meshIndex : node.meshes) {
-      // One that names no mesh is a node and not a mesh with nothing in it, which a renderer would
-      // draw as the placeholder it shows for a mesh still loading.
+      // One that names no mesh is a node and not a mesh with nothing in it.
       const auto childId = IsMesh(meshIndex) ? scene.Entities().Create(MeshObject::Mask(), ModelPool(scene, assetId, modelAsset, meshIndex)) : scene.Entities().Create(ModelNodeObject::Mask());
       if (childId)
         scene.Entities().AddChild(entityId, childId);

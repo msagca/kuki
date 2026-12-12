@@ -48,6 +48,9 @@ DXContext::~DXContext() {
 auto DXContext::ApplyWindowHints() const -> void {
   glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
 }
+auto DXContext::Prepare() -> void {
+  preparing = std::async(std::launch::async, [this] { return CreateDeviceAndQueue(); });
+}
 auto DXContext::Initialize(GLFWwindow *window) -> bool {
   this->window = window;
   hwnd = glfwGetWin32Window(window);
@@ -56,7 +59,7 @@ auto DXContext::Initialize(GLFWwindow *window) -> bool {
     return false;
   }
   glfwGetFramebufferSize(window, &width, &height);
-  if (!CreateDeviceAndQueue())
+  if (!(preparing.valid() ? preparing.get() : CreateDeviceAndQueue()))
     return false;
   if (!CreateSwapChain())
     return false;
@@ -344,6 +347,9 @@ auto DXContext::OnResize(const int newWidth, const int newHeight) -> void {
   AcquireBackBuffers();
 }
 auto DXContext::Shutdown() -> void {
+  // A launch that stopped before `Initialize`, for want of a window.
+  if (preparing.valid())
+    preparing.get();
   if (!device)
     return;
   WaitForGPU();
@@ -382,6 +388,8 @@ auto DXContext::GetDevice5() const -> ID3D12Device5 * {
   return device5.Get();
 }
 auto DXContext::GetCapabilities() const -> const DXCapabilities & {
+  if (preparing.valid())
+    preparing.wait();
   return capabilities;
 }
 auto DXContext::GetCommandList() const -> ID3D12GraphicsCommandList * {

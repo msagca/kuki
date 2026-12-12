@@ -18,8 +18,8 @@ inline constexpr float FRAME_BUDGET_MS = 16.f;
 /// begin and present less their waits.
 ///
 /// About a tenth of a millisecond a frame once a scene is loaded, but polling the window's events
-/// now and then takes two or three. Loading is what it does not yet hold to: an asset arriving is
-/// integrated in the frame it arrives.
+/// now and then takes two or three. Loading is in no share: `WorkQueue` does it in what the rest of a
+/// frame leaves.
 inline constexpr float ENGINE_CPU_SHARE = 2.f;
 /// @brief Whether a system says what share of the CPU budget its frame takes: its `Tick`, `Update`
 /// and `LateUpdate` at one tick a frame, in milliseconds.

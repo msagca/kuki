@@ -21,5 +21,8 @@ struct DXMaterial {
   MaterialType type{MaterialType::Unlit};
   uint64_t textureTableGPU{};
   uint32_t textureTableIndex{};
+  /// @brief The textures that were uploaded when the table was built, as `fallback.textureMask` has
+  /// them: built again once another has arrived.
+  TextureMask tableMask{0};
 };
 } // namespace kuki

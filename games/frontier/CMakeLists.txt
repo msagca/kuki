@@ -18,4 +18,6 @@ file(
 kuki_add_game_tests(
   ${PROJECT_NAME}
   SOURCES ${TEST_SOURCES} "${CMAKE_CURRENT_SOURCE_DIR}/src/terrain.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/map_scene.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/props.cpp"
 )

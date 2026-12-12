@@ -794,6 +794,10 @@ public:
   /// @brief Picks up every pipeline a worker has finished, once a frame, so one nobody asks for
   /// again still arrives and is counted in the summary the last of a burst logs.
   auto Collect() -> void;
+  /// @brief Whether a pipeline asked for is still being made.
+  auto IsBusy() const -> bool {
+    return !pending.empty();
+  }
   /// @brief Waits for the workers, writes the library back if it changed, and drops everything.
   auto Clear() -> void;
   DXPipelineCache() = default;

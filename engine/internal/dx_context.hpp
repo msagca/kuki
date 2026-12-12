@@ -3,6 +3,7 @@
 #include <array>
 #include <dx_common.hpp>
 #include <dx_descriptor_heap.hpp>
+#include <future>
 #include <graphics_context.hpp>
 #include <kuki_engine_export.h>
 #include <utility>
@@ -25,6 +26,11 @@ class KUKI_ENGINE_API DXContext final : public GraphicsContext {
 public:
   ~DXContext() override;
   auto ApplyWindowHints() const -> void override;
+  /// @brief Creates the device and its queue on a thread of their own.
+  ///
+  /// Nearly all of it is the driver's time: about 375 ms on the reference machine, of a launch of
+  /// about 550.
+  auto Prepare() -> void override;
   auto Initialize(GLFWwindow *) -> bool override;
   auto WaitForFrame() -> void override;
   auto BeginFrame() -> void override;
@@ -40,6 +46,7 @@ public:
   /// a widening of `GetDevice`: a caller that does not need raytracing should not have to care.
   auto GetDevice5() const -> ID3D12Device5 *;
   /// @brief What this adapter supports beyond the feature level, queried once at initialisation.
+  /// Waits for the device, if it is still being created: what it can do is asked before any frame.
   auto GetCapabilities() const -> const DXCapabilities &;
   /// @brief The command list recorded between `BeginFrame` and `Present`. Null when no frame is open.
   auto GetCommandList() const -> ID3D12GraphicsCommandList *;
@@ -98,6 +105,9 @@ private:
   ComPtr<ID3D12GraphicsCommandList> commandList;
   ComPtr<ID3D12GraphicsCommandList4> commandList4;
   DXCapabilities capabilities;
+  /// @brief The device being created, from `Prepare` until `Initialize` takes it. Until then the
+  /// thread behind it is the only one to touch what `CreateDeviceAndQueue` writes.
+  std::future<bool> preparing;
   ComPtr<ID3D12Fence> fence;
   std::array<ComPtr<ID3D12CommandAllocator>, DX_FRAME_COUNT> commandAllocators;
   std::array<ComPtr<ID3D12Resource>, DX_FRAME_COUNT> backBuffers;

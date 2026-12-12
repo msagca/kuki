@@ -31,28 +31,6 @@ namespace {
 constexpr glm::vec3 UP{.0f, 1.f, .0f};
 /// How many classes a layer can colour cells in, each a mesh and a material of its own.
 constexpr int LAYER_CLASSES = 6;
-/// Below the deep sea's floor, for the faces at the map's rim to come down to.
-constexpr float FLOOR = -3.f;
-auto TerrainName(const Terrain terrain) -> std::string {
-  constexpr std::array names{"deep", "shallows", "sand", "grass", "meadow", "forest", "hills", "rock", "snow"};
-  return names[static_cast<size_t>(terrain)];
-}
-/// @brief What the face of a step down from a cell is made of.
-auto CliffOf(const Terrain terrain) -> std::string {
-  switch (terrain) {
-  case Terrain::Deep:
-  case Terrain::Shallows:
-    return "cliff/seabed";
-  case Terrain::Sand:
-    return "cliff/sand";
-  case Terrain::Grass:
-  case Terrain::Meadow:
-  case Terrain::Forest:
-    return "cliff/earth";
-  default:
-    return "cliff/stone";
-  }
-}
 } // namespace
 MapSystem::MapSystem(Application &app)
   : System(std::in_place_type<MapSystem>, app) {}
@@ -146,11 +124,6 @@ auto MapSystem::DemoPath() -> void {
   }
   BuildPath();
 }
-auto MapSystem::Clear() -> void {
-  for (const auto id : entities)
-    app.DeleteEntity(id);
-  entities.clear();
-}
 auto MapSystem::Generate() -> void {
   if (pending.valid()) {
     regenerate = true;
@@ -158,30 +131,15 @@ auto MapSystem::Generate() -> void {
   }
   // The seed by value: the worker reads nothing of the system's, and `GenerateMap` is windowless and
   // deterministic, so the map a seed gives is the same on whatever thread makes it.
-  pending = std::async(std::launch::async, [seed = seed] { return GenerateMap({.seed = seed}); });
+  pending = std::async(std::launch::async, [seed = seed] { auto made = GenerateMap({.seed = seed});
+    auto laid = LayOutMap(made);
+    return std::pair{std::move(made), std::move(laid)}; });
 }
 auto MapSystem::Advance() -> void {
   KUKI_PROFILE_SCOPE("MapSystem::Advance");
-  switch (stage) {
-  case Stage::Idle:
-    break;
-  case Stage::Ground:
-    BuildGround();
-    stage = Stage::Water;
+  if (building || !pending.valid() || pending.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
     return;
-  case Stage::Water:
-    BuildWater();
-    stage = Stage::Props;
-    return;
-  case Stage::Props:
-    BuildProps();
-    Finish();
-    stage = Stage::Idle;
-    return;
-  }
-  if (!pending.valid() || pending.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
-    return;
-  auto made = pending.get();
+  auto [made, laid] = pending.get();
   if (regenerate) {
     regenerate = false;
     Generate();
@@ -189,9 +147,8 @@ auto MapSystem::Advance() -> void {
   }
   // The old map goes in the frame the new one starts being built, not before, so the window shows
   // a map the whole time it is being made.
-  Clear();
   map = std::move(made);
-  stage = Stage::Ground;
+  Build(std::move(laid));
   const auto [low, high] = map.grid.NeighbourRange();
   spdlog::info("[Frontier] Map {}: {} cells with {} to {} neighbours, settled with {} repairs in {} attempts, {:.0f} ms", seed, map.CellCount(), low, high, map.repairs, map.attempts, map.elapsed * 1000.f);
   {
@@ -204,13 +161,53 @@ auto MapSystem::Advance() -> void {
     spdlog::info("[Frontier] Terrain: {}", shares);
   }
 }
+auto MapSystem::Build(MapScene laid) -> void {
+  building = true;
+  scene = std::move(laid);
+  cleared = std::exchange(entities, {});
+  entities.reserve(scene.meshes.size() + scene.props.size() + scene.emitters.size() + LAYER_CLASSES + 2);
+  // An entity at a time, as many as each frame has room for, and in this order: the ground, which
+  // takes the place of the last map's as each mesh of it is uploaded, so the screen is never left
+  // empty; then what is left of that map taken away, and what stands on this one. Each list is let go of by its last step, with the frame in hand to do it in.
+  auto &queue = app.GetWorkQueue();
+  const auto Each = [&](const std::string_view kind, auto &list, auto &&place) {
+    if (!list.empty())
+      queue.Add(kind, [&list, place, next = size_t{}]() mutable {
+        place(list[next]);
+        if (++next < list.size())
+          return false;
+        list = {};
+        return true;
+      });
+  };
+  Each("map mesh", scene.meshes, [this](MapMesh &part) {
+    AddMesh(app, part.name, std::move(part.mesh));
+    Place(part.name, part.material);
+  });
+  Each("map clearing", cleared, [this](const EntityID id) { app.DeleteEntity(id); });
+  Each("map prop", scene.props, [this](const MapProp &prop) { Place({.mesh = prop.mesh, .material = prop.material}, prop.position, prop.yaw, prop.scale); });
+  Each("map emitter", scene.emitters, [this](const MapEmitter &placed) {
+    const auto id = FrontierWorld::Create<ParticleObject>(app);
+    if (auto *emitter = app.GetEntityComponent<ParticleEmitter>(id))
+      *emitter = placed.emitter;
+    if (auto *transform = app.GetEntityComponent<Transform>(id))
+      transform->position = placed.position;
+    app.MarkTransformDirty(id);
+    entities.push_back(id);
+  });
+  queue.Add("map finish", [this] {
+    Finish();
+    building = false;
+    return true;
+  });
+}
 auto MapSystem::Finish() -> void {
   // The layers, the highlight and the path each have one entity, standing at the origin, whose mesh
   // is rebuilt as they change.
   for (auto k = 0; k < LAYER_CLASSES; ++k)
-    Place(std::format("layer/{}", k), std::format("layer/{}", k), {});
-  Place("highlight", "highlight", {});
-  Place("path", "path", {});
+    Place(std::format("layer/{}", k), std::format("layer/{}", k));
+  Place("highlight", "highlight");
+  Place("path", "path");
   path.clear();
   pathStart.reset();
   BuildPath();
@@ -241,21 +238,22 @@ auto MapSystem::Finish() -> void {
   if (generation == 1 && HasFlag(GetCommandLineArguments(), DEMO_FLAG))
     DemoPath();
 }
-auto MapSystem::Place(const std::string &mesh, const std::string &material, const glm::vec3 &position, const float yaw, const float scale) -> EntityID {
+auto MapSystem::Place(const std::string &mesh, const std::string &material) -> void {
   const PoolKey pool{.mesh = MeshId(mesh), .material = MaterialId(material)};
-  // Bounds to cull by for the props, and none for the map's own meshes. Those are rebuilt with every
+  // Without the bounds the props are culled by, which are their mesh's. The map's own meshes are rebuilt with every
   // map, there are few enough of them to draw whatever the camera sees -- and the sun's shadow is
   // fitted round every box in the scene, so a sea reaching to the horizon would stretch one shadow
   // map over all of it. The bounds are the pool's, so they are given when the pool is made, which
   // is the first time anything is placed with that mesh and material.
-  const auto own = mesh.starts_with("map/") || mesh.starts_with("layer") || mesh == "highlight" || mesh == "path";
   // The overlays are dynamic: the foam's alpha pulses every frame (`AmbienceSystem`), and the layers,
   // highlight and path are rebuilt as the cursor moves. Each change wound back the probes under it
   // -- the foam's, all along the shore, every frame -- for light a thin translucent overlay does not
   // visibly bounce.
-  const auto overlay = mesh == "map/water/foam" || (own && !mesh.starts_with("map/"));
-  if (own)
-    FrontierWorld::CreatePool<MeshObject>(app, pool, {.bounds = BoundingBox{}, .dynamic = overlay});
+  const auto overlay = mesh == "map/water/foam" || !mesh.starts_with("map/");
+  FrontierWorld::CreatePool<MeshObject>(app, pool, {.bounds = BoundingBox{}, .dynamic = overlay});
+  Place(pool, {});
+}
+auto MapSystem::Place(const PoolKey &pool, const glm::vec3 &position, const float yaw, const float scale) -> EntityID {
   const auto id = FrontierWorld::Create<MeshObject>(app, pool);
   if (!id)
     return id;
@@ -267,353 +265,6 @@ auto MapSystem::Place(const std::string &mesh, const std::string &material, cons
   app.MarkTransformDirty(id);
   entities.push_back(id);
   return id;
-}
-auto MapSystem::Scatter(const CellIndex cell, Random &random, const float reach) const -> glm::vec2 {
-  const auto &shape = map.grid.GetCell(cell);
-  const auto i = random.Below(static_cast<uint32_t>(shape.corners.size()));
-  const auto a = map.grid.GetCorner(shape.corners[i]) - shape.centroid;
-  const auto b = map.grid.GetCorner(shape.corners[(i + 1) % shape.corners.size()]) - shape.centroid;
-  const auto s = random.Float();
-  // The square root spreads the points evenly over the triangle rather than bunching them in the middle.
-  const auto t = std::sqrt(random.Float()) * reach;
-  return shape.centroid + (a * (1.f - s) + b * s) * t;
-}
-auto MapSystem::BuildGround() -> void {
-  const auto &grid = map.grid;
-  std::array<MeshBuilder, TERRAIN_COUNT> tops;
-  std::vector<std::pair<std::string, MeshBuilder>> cliffs;
-  const auto Cliff = [&](const std::string &name) -> MeshBuilder & {
-    for (auto &[key, builder] : cliffs)
-      if (key == name)
-        return builder;
-    return cliffs.emplace_back(name, MeshBuilder{}).second;
-  };
-  // The tops: a fan from each cell's middle to its corners, flat for a terrace and to a point for a peak.
-  for (CellIndex c = 0; c < grid.CellCount(); ++c) {
-    const auto &shape = grid.GetCell(c);
-    const auto terrain = map.terrain[c];
-    std::vector<glm::vec3> ring;
-    for (size_t i = 0; i < shape.corners.size(); ++i)
-      ring.push_back(ToWorld(grid.GetCorner(shape.corners[i]), map.SideHeights(c, i).first));
-    tops[static_cast<size_t>(terrain)].Fan(ToWorld(shape.centroid, map.height[c] + map.peak[c]), ring, UP);
-  }
-  // The steps: across every side, the higher of the two cells faces down to the lower, and a cell
-  // at the rim faces down to the floor.
-  for (const auto &edge : grid.GetEdges()) {
-    const auto &left = grid.GetCell(edge.left);
-    const auto side = static_cast<size_t>(std::ranges::find(left.corners, edge.from) - left.corners.begin());
-    const auto [a0, a1] = map.SideHeights(edge.left, side);
-    auto b0 = FLOOR;
-    auto b1 = FLOOR;
-    if (edge.right != INVALID_CELL) {
-      const auto &right = grid.GetCell(edge.right);
-      const auto other = static_cast<size_t>(std::ranges::find(right.corners, edge.to) - right.corners.begin());
-      const auto heights = map.SideHeights(edge.right, other);
-      // The other cell runs the side the other way: its start is this side's end.
-      b0 = heights.second;
-      b1 = heights.first;
-    }
-    if (std::abs((a0 + a1) - (b0 + b1)) < .02f)
-      continue;
-    const auto leftHigher = a0 + a1 > b0 + b1;
-    const auto high = leftHigher ? edge.left : edge.right;
-    const auto p = grid.GetCorner(edge.from);
-    const auto q = grid.GetCorner(edge.to);
-    const auto out = (p + q) * .5f - grid.GetCell(high).centroid;
-    const auto [h0, h1] = leftHigher ? std::pair{a0, a1} : std::pair{b0, b1};
-    const auto [l0, l1] = leftHigher ? std::pair{b0, b1} : std::pair{a0, a1};
-    Cliff(CliffOf(map.terrain[high])).OrientedQuad(ToWorld(p, h0), ToWorld(q, h1), ToWorld(q, l1), ToWorld(p, l0), {out.x, .0f, out.y});
-  }
-  for (size_t t = 0; t < TERRAIN_COUNT; ++t) {
-    const auto name = "map/top/" + TerrainName(static_cast<Terrain>(t));
-    AddMesh(app, name, tops[t].Take());
-    Place(name, "ground/" + TerrainName(static_cast<Terrain>(t)), {});
-  }
-  for (const auto material : {"cliff/seabed", "cliff/sand", "cliff/earth", "cliff/stone"}) {
-    const auto name = std::string("map/") + material;
-    AddMesh(app, name, Cliff(material).Take());
-    Place(name, material, {});
-  }
-}
-auto MapSystem::BuildWater() -> void {
-  const auto &grid = map.grid;
-  MeshBuilder deep;
-  MeshBuilder far;
-  MeshBuilder shallows;
-  MeshBuilder coast;
-  MeshBuilder foam;
-  // Each water cell's fan, each triangle cut in four so the waves have corners to move.
-  const auto Fine = [](MeshBuilder &mesh, const glm::vec3 &a, const glm::vec3 &b, const glm::vec3 &c) {
-    const auto ab = (a + b) * .5f;
-    const auto bc = (b + c) * .5f;
-    const auto ca = (c + a) * .5f;
-    mesh.Oriented(a, ab, ca, UP).Oriented(ab, b, bc, UP).Oriented(ca, bc, c, UP).Oriented(ab, bc, ca, UP);
-  };
-  for (CellIndex c = 0; c < grid.CellCount(); ++c) {
-    if (!IsWater(map.terrain[c]))
-      continue;
-    const auto touchesLand = std::ranges::any_of(grid.GetCell(c).neighbours, [&](const CellIndex n) { return !IsWater(map.terrain[n]); });
-    auto &mesh = map.terrain[c] == Terrain::Deep ? deep : (touchesLand ? coast : shallows);
-    const auto &shape = grid.GetCell(c);
-    for (size_t i = 0; i < shape.corners.size(); ++i)
-      Fine(mesh, ToWorld(shape.centroid, .0f), ToWorld(grid.GetCorner(shape.corners[i]), .0f), ToWorld(grid.GetCorner(shape.corners[(i + 1) % shape.corners.size()]), .0f));
-  }
-  // The open sea past the map's ragged rim, to the horizon. Lower than the cells' water by a hair, so
-  // where the two overlap at the rim the cells' is the one seen.
-  const auto low = grid.GetMin();
-  const auto high = grid.GetMax();
-  const auto inner0 = low + 2.f;
-  const auto inner1 = high - 2.f;
-  for (auto pass = 0; pass < 2; ++pass) {
-    const auto step = pass == 0 ? 2.f : 16.f;
-    const auto reach = pass == 0 ? 40.f : 400.f;
-    const auto from = low - reach;
-    const auto to = high + reach;
-    for (auto x = from.x; x < to.x; x += step)
-      for (auto z = from.y; z < to.y; z += step) {
-        const glm::vec2 a{x, z};
-        const glm::vec2 b{x + step, z + step};
-        const auto skip = pass == 0 ? (a.x >= inner0.x && b.x <= inner1.x && a.y >= inner0.y && b.y <= inner1.y) : (a.x >= low.x - 40.f && b.x <= high.x + 40.f && a.y >= low.y - 40.f && b.y <= high.y + 40.f);
-        if (skip)
-          continue;
-        const auto y = pass == 0 ? -.03f : -.06f;
-        (pass == 0 ? deep : far).OrientedQuad({a.x, y, a.y}, {b.x, y, a.y}, {b.x, y, b.y}, {a.x, y, b.y}, UP);
-      }
-  }
-  // Foam along the shore: a band on the water's side of every side between land and sea, in a few
-  // pieces so it heaves with the waves.
-  for (const auto &edge : grid.GetEdges()) {
-    if (edge.right == INVALID_CELL)
-      continue;
-    const auto leftWet = IsWater(map.terrain[edge.left]);
-    if (leftWet == IsWater(map.terrain[edge.right]))
-      continue;
-    const auto water = leftWet ? edge.left : edge.right;
-    const auto p = grid.GetCorner(edge.from);
-    const auto q = grid.GetCorner(edge.to);
-    const auto middle = grid.GetCell(water).centroid;
-    constexpr int PIECES = 3;
-    for (auto k = 0; k < PIECES; ++k) {
-      const auto s0 = static_cast<float>(k) / PIECES;
-      const auto s1 = static_cast<float>(k + 1) / PIECES;
-      const auto e0 = p + (q - p) * s0;
-      const auto e1 = p + (q - p) * s1;
-      const auto i0 = e0 + (middle - e0) * .24f;
-      const auto i1 = e1 + (middle - e1) * .24f;
-      foam.OrientedQuad(ToWorld(e0, .05f), ToWorld(e1, .05f), ToWorld(i1, .05f), ToWorld(i0, .05f), UP);
-    }
-  }
-  const std::pair<const char *, MeshBuilder *> parts[]{{"water/deep", &deep}, {"water/far", &far}, {"water/shallows", &shallows}, {"water/coast", &coast}, {"water/foam", &foam}};
-  for (const auto &[name, mesh] : parts) {
-    AddMesh(app, std::string("map/") + name, mesh->Take());
-    Place(std::string("map/") + name, name, {});
-  }
-}
-auto MapSystem::BuildProps() -> void {
-  const auto &grid = map.grid;
-  Random random(map.seed, 0x9b05688c2b3e6c1full);
-  const auto Variant = [&] { return static_cast<int>(random.Below(VARIANTS)); };
-  const auto Yaw = [&] { return random.Range(.0f, 6.2831853f); };
-  const auto Tree = [&](const glm::vec3 &at, const bool pine, const float scale) {
-    const auto v = Variant();
-    const auto yaw = Yaw();
-    const auto kind = pine ? "pine" : "broad";
-    Place(Prop(kind, v, "trunk"), "prop/bark", at, yaw, scale);
-    Place(Prop(kind, v, "crown"), pine ? "prop/pine" : (random.Chance(.12f) ? "prop/leaves_autumn" : "prop/leaves"), at, yaw, scale);
-  };
-  for (CellIndex c = 0; c < grid.CellCount(); ++c) {
-    const auto terrain = map.terrain[c];
-    const auto top = map.height[c];
-    const auto At = [&](const glm::vec2 &p) { return ToWorld(p, top); };
-    switch (terrain) {
-    case Terrain::Forest: {
-      // Pines where the ground is high or the cell is far from the meadows, broadleaves elsewhere.
-      const auto pines = std::ranges::any_of(grid.GetCell(c).neighbours, [&](const CellIndex n) { return map.terrain[n] == Terrain::Hills; });
-      const auto count = 3 + static_cast<int>(random.Below(3));
-      for (auto i = 0; i < count; ++i)
-        Tree(At(Scatter(c, random, .7f)), pines ? random.Chance(.85f) : random.Chance(.3f), random.Range(.8f, 1.25f));
-      if (random.Chance(.5f))
-        Place(Prop("bush", Variant()), "prop/bush", At(Scatter(c, random)), Yaw(), random.Range(.7f, 1.1f));
-      break;
-    }
-    case Terrain::Grass:
-    case Terrain::Meadow: {
-      const auto tufts = terrain == Terrain::Meadow ? 2 : static_cast<int>(random.Below(4));
-      for (auto i = 0; i < tufts; ++i)
-        Place(Prop("tuft", Variant()), "prop/grass", At(Scatter(c, random, .85f)), Yaw(), random.Range(.8f, 1.3f));
-      if (map.resource[c] < 0 && random.Chance(terrain == Terrain::Grass ? .07f : .03f))
-        Tree(At(Scatter(c, random, .5f)), random.Chance(.3f), random.Range(.9f, 1.3f));
-      break;
-    }
-    case Terrain::Hills:
-      if (map.resource[c] < 0) {
-        if (random.Chance(.2f))
-          Place(Prop("pebbles", Variant()), "prop/stone", At(Scatter(c, random)), Yaw(), random.Range(.7f, 1.2f));
-        if (random.Chance(.25f))
-          Tree(At(Scatter(c, random, .5f)), true, random.Range(.8f, 1.1f));
-        if (random.Chance(.5f))
-          Place(Prop("tuft", Variant()), "prop/grass", At(Scatter(c, random)), Yaw(), .9f);
-      }
-      break;
-    case Terrain::Sand:
-      if (random.Chance(.15f))
-        Place(Prop("pebbles", Variant()), "prop/stone", At(Scatter(c, random)), Yaw(), random.Range(.5f, .8f));
-      break;
-    case Terrain::Rock:
-      if (random.Chance(.25f)) {
-        const auto p = Scatter(c, random, .5f);
-        Place(Prop("boulder", Variant()), "prop/stone", ToWorld(p, map.GroundAt(p) - .05f), Yaw(), random.Range(.6f, 1.f));
-      }
-      break;
-    default:
-      break;
-    }
-  }
-  // The resources, each drawn over every cell of its site.
-  for (const auto &site : map.sites) {
-    for (const auto cell : site.cells) {
-      const auto top = map.height[cell];
-      const auto At = [&](const glm::vec2 &p) { return ToWorld(p, top); };
-      switch (site.kind) {
-      case Resource::Stone: {
-        // One great boulder at the middle of each cell, lying along the site, and stones round it.
-        Place(Prop("boulder", Variant()), "prop/stone", At(grid.GetCell(cell).centroid), -site.angle, random.Range(1.3f, 1.8f));
-        for (auto i = 0; i < 2; ++i)
-          Place(Prop("boulder", Variant()), "prop/stone", At(Scatter(cell, random, .65f)), Yaw(), random.Range(.6f, .9f));
-        Place(Prop("pebbles", Variant()), "prop/stone", At(Scatter(cell, random)), Yaw());
-        break;
-      }
-      case Resource::Ore: {
-        const auto v = Variant();
-        const auto at = At(grid.GetCell(cell).centroid);
-        const auto yaw = Yaw();
-        Place(Prop("crystals", v, "base"), "prop/crystal_rock", at, yaw, 1.4f);
-        Place(Prop("crystals", v), "prop/crystal", at, yaw, 1.4f);
-        Place(Prop("crystals", Variant()), "prop/crystal", At(Scatter(cell, random, .6f)), Yaw(), .8f);
-        break;
-      }
-      case Resource::Berries:
-        for (auto i = 0; i < 2; ++i) {
-          const auto v = Variant();
-          const auto at = At(Scatter(cell, random, .55f));
-          const auto yaw = Yaw();
-          Place(Prop("bush", v), "prop/bush", at, yaw);
-          Place(Prop("berries", v), "prop/berries", at, yaw);
-        }
-        break;
-      case Resource::Fish: {
-        // Rings spreading where the fish rise, and now and then a splash.
-        const auto at = ToWorld(grid.GetCell(cell).centroid, .06f);
-        const auto rings = FrontierWorld::Create<ParticleObject>(app);
-        if (auto *emitter = app.GetEntityComponent<ParticleEmitter>(rings)) {
-          emitter->shape = ParticleShape::Box;
-          emitter->extent = {.45f, .0f, .45f};
-          emitter->capacity = 64;
-          emitter->rate = 3.f;
-          emitter->lifetime = 2.2f;
-          emitter->lifetimeVariance = .2f;
-          emitter->speed = .0f;
-          emitter->gravity = {};
-          emitter->facing = ParticleFacing::Flat;
-          emitter->sprite = ParticleSprite::Ring;
-          emitter->startSize = .05f;
-          emitter->endSize = .7f;
-          emitter->startColor = {.8f, .95f, 1.f};
-          emitter->endColor = {.5f, .7f, .8f};
-          emitter->intensity = .9f;
-        }
-        if (auto *transform = app.GetEntityComponent<Transform>(rings))
-          transform->position = at;
-        app.MarkTransformDirty(rings);
-        entities.push_back(rings);
-        break;
-      }
-      default:
-        break;
-      }
-    }
-  }
-  // Weather the wind carries over the whole map: leaves torn from the woods, pollen over the meadows,
-  // and spray thrown up where rock meets the sea.
-  const auto low = grid.GetMin();
-  const auto high = grid.GetMax();
-  const auto middle = (low + high) * .5f;
-  const auto half = (high - low) * .5f;
-  const auto Weather = [&](const glm::vec3 &at, auto &&configure) {
-    const auto id = FrontierWorld::Create<ParticleObject>(app);
-    if (auto *emitter = app.GetEntityComponent<ParticleEmitter>(id))
-      configure(*emitter);
-    if (auto *transform = app.GetEntityComponent<Transform>(id))
-      transform->position = at;
-    app.MarkTransformDirty(id);
-    entities.push_back(id);
-  };
-  Weather(ToWorld(middle, 3.5f), [&](ParticleEmitter &leaves) {
-    leaves.shape = ParticleShape::Box;
-    leaves.extent = {half.x, 1.5f, half.y};
-    leaves.capacity = 1536;
-    leaves.rate = 110.f;
-    leaves.lifetime = 12.f;
-    leaves.speed = .2f;
-    leaves.spread = 180.f;
-    leaves.gravity = {.0f, -.35f, .0f};
-    leaves.drag = 1.f;
-    leaves.turbulence = 2.2f;
-    leaves.blend = ParticleBlend::Opaque;
-    leaves.sprite = ParticleSprite::Petal;
-    leaves.startSize = .09f;
-    leaves.endSize = .08f;
-    leaves.startColor = {.45f, .6f, .12f};
-    leaves.endColor = {.75f, .5f, .1f};
-    leaves.intensity = .7f;
-  });
-  Weather(ToWorld(middle, 1.2f), [&](ParticleEmitter &pollen) {
-    pollen.shape = ParticleShape::Box;
-    pollen.extent = {half.x, .8f, half.y};
-    pollen.capacity = 2048;
-    pollen.rate = 160.f;
-    pollen.lifetime = 10.f;
-    pollen.speed = .05f;
-    pollen.spread = 180.f;
-    pollen.gravity = {.0f, .03f, .0f};
-    pollen.drag = .8f;
-    pollen.turbulence = .7f;
-    pollen.startSize = .03f;
-    pollen.endSize = .02f;
-    pollen.startColor = {1.f, .9f, .55f};
-    pollen.endColor = {1.f, .75f, .4f};
-    pollen.intensity = 2.2f;
-  });
-  auto sprays = 0;
-  for (const auto &edge : grid.GetEdges()) {
-    if (edge.right == INVALID_CELL || sprays >= 10)
-      continue;
-    const auto a = map.terrain[edge.left];
-    const auto b = map.terrain[edge.right];
-    const auto cliff = (a == Terrain::Rock && IsWater(b)) || (b == Terrain::Rock && IsWater(a));
-    if (!cliff || !random.Chance(.3f))
-      continue;
-    ++sprays;
-    const auto at = (grid.GetCorner(edge.from) + grid.GetCorner(edge.to)) * .5f;
-    Weather(ToWorld(at, .05f), [&](ParticleEmitter &spray) {
-      spray.capacity = 256;
-      spray.rate = 40.f;
-      spray.radius = .3f;
-      spray.lifetime = 1.4f;
-      spray.speed = 1.6f;
-      spray.spread = 35.f;
-      spray.gravity = {.0f, -3.f, .0f};
-      spray.drag = 1.2f;
-      spray.turbulence = .6f;
-      spray.blend = ParticleBlend::Alpha;
-      spray.opacity = .5f;
-      spray.startSize = .12f;
-      spray.endSize = .45f;
-      spray.startColor = {.9f, .95f, 1.f};
-      spray.endColor = {.8f, .88f, .95f};
-      spray.intensity = 1.f;
-    });
-  }
 }
 auto MapSystem::Highlight(const std::span<const CellIndex> cells, const glm::vec3 &colour) -> void {
   if (std::ranges::equal(cells, highlighted) && colour == highlightColour)
