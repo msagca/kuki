@@ -13,6 +13,10 @@ game is put together. Each game's own `CLAUDE.md` says what it is.
 - **Multiplayer preferred.** Players against each other, on one machine or online with rollback, so
   the rules stay deterministic and a session needs no server of its own. A game may be played alone
   and gain multiplayer later; its rules are written so that it can.
+- **Started into the game.** Opening a game puts the player in its world, in control, with no
+  loading screen, title menu or play button to get past. What a menu would ask first has a default
+  to play with at once (the last pick, or a random one) and is changed from inside the game, by a
+  binding or the settings menu; waiting for another player is done in the world too.
 - **Controls with depth, answered at once.** Characters are driven by many inputs combined, timed
   and held, as in a fighting or sports game, and a press shows on screen as soon as the frame
   allows. Responsiveness outranks looks.
