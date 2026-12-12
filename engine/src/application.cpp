@@ -229,7 +229,10 @@ auto Application::RunWorkQueue() -> void {
   if (workQueue.IsEmpty())
     return;
   KUKI_PROFILE_SCOPE("Work");
-  workQueue.Run(FindDeadline(frameStart, GetFrameLength(), workQueue.Now() + presentMillis) - presentMillis);
+  const auto length = GetFrameLength();
+  workQueue.Run(FindDeadline(frameStart, length, workQueue.Now() + presentMillis) - presentMillis);
+  while (const auto overrun = workQueue.TakeOverrun(length))
+    spdlog::warn("[WorkQueue] A step of \"{}\" took {:.1f} ms of processor time, longer than a frame ({:.1f} ms): split it, or do it on a worker", overrun->kind, overrun->millis, length);
 }
 auto Application::GetWorkQueue() -> WorkQueue & {
   return workQueue;

@@ -4,6 +4,7 @@
 #include <deque>
 #include <functional>
 #include <kuki_engine_export.h>
+#include <optional>
 #include <string_view>
 #include <vector>
 namespace kuki {
@@ -39,7 +40,9 @@ inline auto FindDeadline(const double start, const double length, const double n
 ///
 /// One step is done every frame even when there is no time for it, or a game that never makes its
 /// budget would never finish loading. A step that is long in itself is not for here: it belongs on a
-/// worker thread, with only what it made brought in by a step.
+/// worker thread, with only what it made brought in by a step. None can be stopped once begun, so one
+/// longer than a frame drops frames whatever else waits; `TakeOverrun` finds it, and the application
+/// warns of it.
 ///
 /// Jobs are done in the order they were added, each finished before the next is begun.
 class KUKI_ENGINE_API WorkQueue {
@@ -49,9 +52,16 @@ public:
   using Step = std::function<bool()>;
   /// @brief Reads a clock, in milliseconds.
   using Clock = std::function<double()>;
+  /// @brief A kind of step that is longer than it may be, and the processor time the longest one of
+  /// it took, in milliseconds.
+  struct Overrun {
+    std::string_view kind;
+    double millis{};
+  };
   WorkQueue();
-  /// @brief With a clock of one's own, for a test.
-  explicit WorkQueue(Clock);
+  /// @brief With clocks of one's own, for a test: the time, and how much of it the thread has had a
+  /// processor for.
+  WorkQueue(Clock, Clock processorClock);
   /// @param kind What a step of the job is, for expecting how long the next one takes: steps that
   /// cost alike share one. Kept as it is given, so a string literal.
   auto Add(const std::string_view kind, Step) -> void;
@@ -66,6 +76,13 @@ public:
   /// @brief How long a step of a kind is expected to take, in milliseconds: nought for one that has
   /// not run yet.
   auto Expected(const std::string_view kind) const -> double;
+  /// @brief A kind one of whose steps took longer than `length`, or nothing: each kind once, however
+  /// many of its steps do, since a job of a thousand has one thing wrong with it.
+  ///
+  /// Counted in processor time. On a busy machine the system takes the thread off its core in the
+  /// middle of a step, and by the time alone any step, however small, is now and then longer than a
+  /// frame. What a step spends waiting is not counted either, so one that waits is not found.
+  auto TakeOverrun(const double length) -> std::optional<Overrun>;
 private:
   struct Job {
     std::string_view kind;
@@ -73,12 +90,18 @@ private:
   };
   struct Cost {
     std::string_view kind;
+    /// @brief What the next step is expected to take.
     double millis{};
+    /// @brief The most processor time one has taken.
+    double longest{};
+    /// @brief Whether `TakeOverrun` has given it.
+    bool taken{};
   };
   Clock clock;
+  Clock processorClock;
   std::deque<Job> jobs;
   /// @brief A handful, so a search is quicker than a map.
   std::vector<Cost> costs;
-  auto Learn(const std::string_view kind, const double millis) -> void;
+  auto Learn(const std::string_view kind, const double millis, const double processorMillis) -> void;
 };
 } // namespace kuki

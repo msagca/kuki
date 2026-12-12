@@ -42,7 +42,8 @@ never saved into it; a goal's `target` is saved as an entity index and resolved 
   job is a step called until it says it is done, each the least that can be done at once; how long a
   kind of step takes is learned as it runs. So nothing is split by a count, a size or a time measured
   on some machine. A step that is long in itself (generating, reading, building a mesh) belongs on a
-  worker, with a step to bring in what it made.
+  worker, with a step to bring in what it made; a kind with a step that takes more than a
+  frame of processor time is warned about once (`WorkQueue::TakeOverrun`).
 - Render targets asked for (`RequestTarget`) are swapped in together once all are made
   (`CommitTargets`), the last ones drawn to until then; until the first are there
   `RenderGraph::Execute` runs no pass.

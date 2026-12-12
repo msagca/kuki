@@ -1,4 +1,7 @@
+#include <chrono>
 #include <gtest/gtest.h>
+#include <thread>
+#include <utility>
 #include <vector>
 #include <work_queue.hpp>
 using kuki::WorkQueue;
@@ -6,7 +9,9 @@ namespace {
 /// @brief A queue on a clock that only a step moves, by as much as it is said to take.
 struct TestQueue {
   double now{};
-  WorkQueue queue{[this] { return now; }};
+  /// @brief How much of `now` the thread was kept off its core for.
+  double interrupted{};
+  WorkQueue queue{[this] { return now; }, [this] { return now - interrupted; }};
   /// @brief A job of `steps` steps, each taking `millis`.
   auto Add(const char *kind, const int steps, const double millis, int &done) -> void {
     queue.Add(kind, [this, steps, millis, &done, taken = 0]() mutable {
@@ -67,6 +72,55 @@ TEST(WorkQueue, LearnsWhatEachKindTakes) {
 TEST(WorkQueue, ExpectsMoreAtOnceAndLessByHalves) {
   EXPECT_DOUBLE_EQ(kuki::ExpectNext(2., 8.), 8.);
   EXPECT_DOUBLE_EQ(kuki::ExpectNext(8., 2.), 5.);
+}
+TEST(WorkQueue, TellsOnceOfAKindWithAStepLongerThanAFrame) {
+  TestQueue test;
+  auto done = 0;
+  test.Add("short", 3, 16., done);
+  test.Add("long", 1, 40., done);
+  test.Add("long", 1, 25., done);
+  test.queue.Run(test.now + 1000.);
+  // The longest of the kind, though a shorter one came after it. One as long as a frame fits.
+  const auto overrun = test.queue.TakeOverrun(16.);
+  ASSERT_TRUE(overrun);
+  EXPECT_EQ(overrun->kind, "long");
+  EXPECT_DOUBLE_EQ(overrun->millis, 40.);
+  EXPECT_FALSE(test.queue.TakeOverrun(16.));
+  test.Add("long", 1, 50., done);
+  test.queue.Run(test.now + 1000.);
+  EXPECT_FALSE(test.queue.TakeOverrun(16.));
+}
+TEST(WorkQueue, DoesNotTellOfAStepTheSystemInterrupted) {
+  TestQueue test;
+  test.queue.Add("short", [&test] {
+    test.now += 40.;
+    test.interrupted += 39.;
+    return true;
+  });
+  test.queue.Run(test.now + 1.);
+  EXPECT_FALSE(test.queue.TakeOverrun(16.));
+  // It took that long all the same, and the next may too.
+  EXPECT_DOUBLE_EQ(test.queue.Expected("short"), 40.);
+}
+TEST(WorkQueue, CountsAStepsWorkAndNotItsWaitOnTheRealClocks) {
+  WorkQueue queue;
+  queue.Add("waiting", [] {
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    return true;
+  });
+  queue.Run(queue.Now());
+  EXPECT_GE(queue.Expected("waiting"), 99.);
+  EXPECT_FALSE(queue.TakeOverrun(50.));
+  queue.Add("working", [&queue] {
+    for (const auto began = queue.Now(); queue.Now() - began < 100.;)
+      ;
+    return true;
+  });
+  queue.Run(queue.Now());
+  // Not the whole of it, on a machine that is busy with other things too.
+  const auto overrun = queue.TakeOverrun(10.);
+  ASSERT_TRUE(overrun);
+  EXPECT_EQ(overrun->kind, "working");
 }
 TEST(WorkQueue, AFrameIsDueAtTheFirstRefreshStillAhead) {
   EXPECT_DOUBLE_EQ(kuki::FindDeadline(100., 16., 100.), 116.);
