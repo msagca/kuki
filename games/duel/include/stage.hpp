@@ -67,13 +67,14 @@ struct StageScene {
   /// @brief The rain, where it rains.
   StageRain rain{};
 };
-/// @brief Loads every stage's parts and makes their materials. Once, before any stage is built.
-auto LoadStages(kuki::Application &) -> void;
 /// @brief Builds a stage into the scene, setting the sky, the air, the sun and the look to suit it.
 ///
 /// The sky, the air, the clouds, the sun, the camera and the look are the scene's own and stay from
 /// one stage to the next; a stage only sets them. Everything else it makes -- its parts, its lamps,
 /// its weather -- is listed in what it returns, for whoever builds the next stage to take away.
+///
+/// The first time a stage is built its meshes and materials are made too (`MakeStageParts`), and
+/// kept: a launch makes only the stage it opens on.
 auto BuildStage(kuki::Application &, const StageId) -> StageScene;
 /// @brief Takes a stage's own entities out of the scene.
 auto ClearStage(kuki::Application &, StageScene &) -> void;

@@ -17,7 +17,6 @@
 #include <screen_effects.hpp>
 #include <sky.hpp>
 #include <spdlog/spdlog.h>
-#include <stage.hpp>
 #include <stylization.hpp>
 #include <transform.hpp>
 #include <unordered_map>
@@ -67,9 +66,6 @@ auto SetupDuel(Application &app) -> void {
     LoadFighter(app, character);
   if (!app.SetOverlayFont(ResolvePath(DUEL_FONT)))
     spdlog::warn("[Duel] No font, so nothing will be written on screen");
-  // Every stage's parts, though only one stage stands at a time: switching is then a matter of
-  // placing what is already loaded.
-  LoadStages(app);
   DuelWorld::Game(app, "Kuki Duel")
     // From the side and a little above the waist, far enough back to keep both figures in frame
     // across the whole floor.

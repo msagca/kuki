@@ -13,15 +13,8 @@ kuki_add_blender_models(
   "${CMAKE_CURRENT_SOURCE_DIR}/src/model/fighter.blend"
   model
 )
-# The four stages, one .glb a part, exported to `stage/` beside the executable. `tools/make_stages.py`
-# is what wrote the .blend.
-kuki_add_blender_models(
-  ${PROJECT_NAME}
-  "${CMAKE_CURRENT_SOURCE_DIR}/src/model/stages.blend"
-  stage
-)
-# The rules, which need no window: the same state and buttons give the same fight, which rollback
-# stands on. See `kuki_add_game_tests`.
+# What needs no window: the rules, where the same state and buttons give the same fight, which
+# rollback stands on, and the stages' meshes. See `kuki_add_game_tests`.
 file(
   GLOB TEST_SOURCES
   CONFIGURE_DEPENDS
@@ -29,7 +22,10 @@ file(
 )
 kuki_add_game_tests(
   ${PROJECT_NAME}
-  SOURCES ${TEST_SOURCES} "${CMAKE_CURRENT_SOURCE_DIR}/src/duel_sim.cpp"
+  SOURCES
+    ${TEST_SOURCES}
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/duel_sim.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/stage_parts.cpp"
 )
 # The fighters against what the game asks of them by name: the roster, the bones, the clips and the
 # parts it recolours. See `kuki_add_blender_check`.
@@ -39,15 +35,10 @@ kuki_add_blender_check(
   "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fighter.py"
   ARGS "${CMAKE_CURRENT_SOURCE_DIR}"
 )
-# Both .blend files against the scripts that write them, so a script changed and not run fails. See
+# The .blend file against the script that writes it, so a script changed and not run fails. See
 # `kuki_add_blend_script_check`.
 kuki_add_blend_script_check(
   DuelModels.FighterMatchesScript
   "${CMAKE_CURRENT_SOURCE_DIR}/src/model/fighter.blend"
   "${CMAKE_CURRENT_SOURCE_DIR}/tools/make_fighter.py"
-)
-kuki_add_blend_script_check(
-  DuelModels.StagesMatchScript
-  "${CMAKE_CURRENT_SOURCE_DIR}/src/model/stages.blend"
-  "${CMAKE_CURRENT_SOURCE_DIR}/tools/make_stages.py"
 )
