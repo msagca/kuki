@@ -289,6 +289,11 @@ private:
   NetworkSystem *network{};
   PlayState playState{PlayState::Playing};
   int exitCode{};
+  /// @brief Frames drawn into the window before it is shown. The first is blank, its pipelines still
+  /// being read by a worker, and the second has the scene. A number rather than a wait for the
+  /// picture, so a launch that has to compile its pipelines opens its window as soon.
+  static constexpr int FRAMES_BEFORE_SHOWN = 2;
+  int framesPresented{};
   uint32_t pickRequests{};
   bool fixedStep{};
   /// @brief Private and virtual: `SystemApplication` says what it is, and only the
@@ -327,7 +332,10 @@ private:
   auto Entities() const -> const EntityManager *;
   /// @brief The bounds of what a pool key draws: its mesh's, or empty if the mesh is not loaded.
   auto GetMeshBounds(const PoolKey &) -> BoundingBox;
+  /// @brief Makes the window, hidden, and starts creating the graphics device beside it.
   auto CreateWindow() -> bool;
+  /// @brief Waits for the device and gives it the window, once the game has been set up.
+  auto InitializeGraphics() -> bool;
   auto GetExePath() -> std::filesystem::path;
   /// @brief Builds one built-in mesh asset by name, if it is not already loaded.
   ///

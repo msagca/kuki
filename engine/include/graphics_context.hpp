@@ -17,7 +17,12 @@ public:
   static auto Create() -> std::unique_ptr<GraphicsContext>;
   /// @brief Sets the API specific window hints. Called before the window is created.
   virtual auto ApplyWindowHints() const -> void = 0;
-  /// @brief Brings up the device or context on an existing window.
+  /// @brief Starts bringing up whatever does not need the window, without waiting for it.
+  ///
+  /// The first thing a launch does, so that what takes the driver longest runs beside the window
+  /// being made and the game being set up. `Initialize` waits for what is left of it.
+  virtual auto Prepare() -> void {}
+  /// @brief Brings up the rest of the device or context, on an existing window.
   ///
   /// @return False when the backend is unusable on this machine, which aborts startup.
   virtual auto Initialize(GLFWwindow *) -> bool = 0;

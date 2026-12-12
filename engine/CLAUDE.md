@@ -31,6 +31,10 @@ never saved into it; a goal's `target` is saved as an entity index and resolved 
   `BeginFrame`, `Present`, resize. A frame begins with `WaitForFrame`, before input is polled, so
   what the display has queued is waited out on input not yet read; on Direct3D 12 it is the swap
   chain's frame latency (two, or one under `SetLowestLatency`), set only when the swap chain is made. `GraphicsContext::Create` returns null, stopping the application, where Direct3D 12 is not built.
+- The device is created on a worker (`GraphicsContext::Prepare`) while the window is made and every
+  `Start` and `PostStart` runs; `Application::InitializeGraphics` waits for it after them and makes
+  the swap chain. So nothing in a `Start` or `PostStart` may use the device. The window is made
+  hidden and shown once it has a picture (`FRAMES_BEFORE_SHOWN`).
 - `Renderer` (`renderer.hpp`) has one method per pass plus target management; `DXRenderer`
   (`dx_*.cpp`) is the only one. `GetCapabilities()` (by default nothing) lets the settings
   menu hide entries that reach nothing.

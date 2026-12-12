@@ -701,6 +701,12 @@ auto RenderingSystem::UpdatePendingResolution(const int width, const int height)
     hasPending = false;
     return;
   }
+  // Nothing has been drawn yet, so there are no targets to make again: the graph was declared at the
+  // desktop's size, before there was a window, and takes the window's before its first frame.
+  if (frameCounter <= 1) {
+    CommitResolution(width, height);
+    return;
+  }
   if (!hasPending || !NearlyEqual(width, pendingWidth) || !NearlyEqual(height, pendingHeight)) {
     hasPending = true;
     pendingWidth = width;

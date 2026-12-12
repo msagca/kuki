@@ -138,6 +138,13 @@ auto Application::PreStart() -> void {
 };
 auto Application::PostStart() -> void {
   PostStartSystems();
+  // Last, so that everything above ran while the driver was creating the device. Nothing in a
+  // `Start` draws, so nothing there needs it.
+  if (window && !InitializeGraphics()) {
+    exitCode = 1;
+    Quit();
+    return;
+  }
   settingsMenu.Start();
 };
 auto Application::UpdateSettingsMenu(const float delta) -> void {
@@ -202,6 +209,10 @@ auto Application::PostUpdate() -> void {
     KUKI_PROFILE_SCOPE("Present");
     graphicsContext->Present();
   }
+  // The window was made hidden, while the device was being created: shown then, it would have stood
+  // empty for most of the launch.
+  if (window && framesPresented < FRAMES_BEFORE_SHOWN && ++framesPresented == FRAMES_BEFORE_SHOWN)
+    glfwShowWindow(window);
   Profiler::Get().EndFrame();
 }
 auto Application::PreShutdown() -> void {
@@ -235,8 +246,11 @@ auto Application::CreateWindow() -> bool {
     spdlog::error("[App] Failed to create graphics context");
     return false;
   }
+  graphicsContext->Prepare();
   glfwInit();
   graphicsContext->ApplyWindowHints();
+  // Until it has a picture: see `PostUpdate`.
+  glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
   auto width = desc.width;
   auto height = desc.height;
   GLFWmonitor *monitor{};
@@ -261,13 +275,6 @@ auto Application::CreateWindow() -> bool {
     glfwTerminate();
     return false;
   }
-  // Before the swap chain is made, which is the only time it takes its latency rightly.
-  graphicsContext->SetLowestLatency(settingsMenu.LowestLatency());
-  if (!graphicsContext->Initialize(window)) {
-    spdlog::error("[App] Failed to initialize graphics context");
-    return false;
-  }
-  graphicsContext->SetVSync(desc.vsync);
   SetWindowIcon();
   glfwSetWindowUserPointer(window, this);
   glfwSetCursorPosCallback(window, CursorPosCallback);
@@ -279,6 +286,16 @@ auto Application::CreateWindow() -> bool {
   glfwSetWindowCloseCallback(window, WindowCloseCallback);
   if (desc.maximized && !desc.fullscreen)
     glfwMaximizeWindow(window);
+  return true;
+}
+auto Application::InitializeGraphics() -> bool {
+  // Before the swap chain is made, which is the only time it takes its latency rightly.
+  graphicsContext->SetLowestLatency(settingsMenu.LowestLatency());
+  if (!graphicsContext->Initialize(window)) {
+    spdlog::error("[App] Failed to initialize graphics context");
+    return false;
+  }
+  graphicsContext->SetVSync(desc.vsync);
   int framebufferWidth{};
   int framebufferHeight{};
   glfwGetFramebufferSize(window, &framebufferWidth, &framebufferHeight);
