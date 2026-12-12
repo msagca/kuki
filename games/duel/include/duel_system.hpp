@@ -44,8 +44,8 @@ namespace duel {
 /// with, through `DuelWorld::ForEach`, which the compiler narrows to the one archetype that has one.
 class DuelSystem final : public kuki::System {
 public:
-  /// @brief Its share of the frame's CPU (`FRAME_BUDGET_MS`). The fight's tick and placing the figures: about a hundredth of a millisecond.
-  static constexpr float CPU_SHARE = .3f;
+  /// @brief Its share of the frame's CPU (`FRAME_BUDGET_MS`). The fight's tick and placing the figures are about a hundredth of a millisecond; the rest is for the frame that swaps a fighter or takes in one the worker has read, up to .8.
+  static constexpr float CPU_SHARE = 1.f;
   /// @brief Leaves the figures as their clips pose them. See `PlaceFigures`.
   static constexpr kuki::Flag NO_IK_FLAG{"--no-ik", kuki::FlagKind::Switch, "", "leave the figures as their clips pose them, without turning their heads to each other"};
   /// @brief Keeps blows from flashing the whole screen. See `ShowImpact`.
