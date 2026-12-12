@@ -132,7 +132,7 @@ public:
   template <IsAsset T>
   auto LoadAsset(const std::filesystem::path &) -> AssetID;
   /// @brief Loads a file as `LoadAsset` does, on a worker, so that no frame waits for a large one:
-  /// poll `GetAssetState` for it. A model placed before it arrives is drawn as a placeholder until
+  /// poll `GetAssetState` for it. A model placed before it arrives is not drawn until
   /// it does. See `AssetManager::LoadInBackground`.
   template <IsAsset T>
   auto LoadAssetInBackground(const std::filesystem::path &) -> AssetID;

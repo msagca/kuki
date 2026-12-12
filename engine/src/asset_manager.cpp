@@ -140,14 +140,10 @@ auto AssetManager::Update(Scene &scene) -> void {
       takingIn = false;
       return true;
     }
-    // Its nodes now, or, for one that failed, only the placeholder taken away. A root deleted
-    // meanwhile is left as it is.
+    // Its nodes now, unless it failed or its root was deleted meanwhile.
     const auto placement = *it;
     pending.erase(it);
-    auto &entities = scene.Entities();
-    if (entities.IsEntity(placement.placeholder))
-      entities.Delete(placement.placeholder);
-    if (const auto *model = Get<ModelAsset>(placement.asset); model && !model->nodes.empty() && entities.IsEntity(placement.root))
+    if (const auto *model = Get<ModelAsset>(placement.asset); model && !model->nodes.empty() && scene.Entities().IsEntity(placement.root))
       PlaceModel(scene, placement.root, placement.asset, *model, placement.mask, false);
     return false;
   });
@@ -191,15 +187,7 @@ auto AssetManager::Instantiate(const AssetID assetId, Scene &scene, const Compon
   if (!entityId)
     return EntityID::Invalid;
   if (stillLoading) {
-    // The placeholder: a mesh in a pool keyed by the model, which holds no `MeshAsset` under its id,
-    // so the renderer draws the built-in cube there. An empty pool is never culled.
-    const PoolKey placeholderPool{.mesh = assetId};
-    if (!scene.Entities().HasPool(MeshObject::Mask(), placeholderPool))
-      scene.Entities().CreatePool(MeshObject::Mask(), placeholderPool);
-    const auto placeholder = scene.Entities().Create(MeshObject::Mask(), placeholderPool);
-    if (placeholder)
-      scene.Entities().AddChild(entityId, placeholder);
-    pending.push_back({.root = entityId, .placeholder = placeholder, .asset = assetId, .mask = root});
+    pending.push_back({.root = entityId, .asset = assetId, .mask = root});
     return entityId;
   }
   PlaceModel(scene, entityId, assetId, *modelAsset, root, true);
@@ -286,8 +274,7 @@ auto AssetManager::PlaceNode(Scene &scene, const AssetID assetId, const ModelAss
     *bounds = node.bounds;
   if (!single)
     for (const auto meshIndex : node.meshes) {
-      // One that names no mesh is a node and not a mesh with nothing in it, which a renderer would
-      // draw as the placeholder it shows for a mesh still loading.
+      // One that names no mesh is a node and not a mesh with nothing in it.
       const auto childId = IsMesh(meshIndex) ? scene.Entities().Create(MeshObject::Mask(), ModelPool(scene, assetId, modelAsset, meshIndex)) : scene.Entities().Create(ModelNodeObject::Mask());
       if (childId)
         scene.Entities().AddChild(entityId, childId);

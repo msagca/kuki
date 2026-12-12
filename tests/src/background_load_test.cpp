@@ -66,7 +66,7 @@ TEST_F(BackgroundLoad, IsLoadingUntilAFrameTakesItIn) {
   EXPECT_EQ(Assets().LoadInBackground<kuki::ModelAsset>("test_assets/background/loading.gltf"), id);
   EXPECT_EQ(Assets().GetState(id), kuki::AssetState::Ready);
 }
-TEST_F(BackgroundLoad, PlacedWhileLoadingShowsAPlaceholderThenTheModel) {
+TEST_F(BackgroundLoad, PlacedWhileLoadingIsOnlyItsRootUntilTheModelIsIn) {
   Write("test_assets/background/placed.gltf");
   const auto id = Assets().LoadInBackground<kuki::ModelAsset>("test_assets/background/placed.gltf");
   const auto root = Assets().Instantiate(id, Scene(), kuki::ModelRoot::Mask());
@@ -75,24 +75,18 @@ TEST_F(BackgroundLoad, PlacedWhileLoadingShowsAPlaceholderThenTheModel) {
   auto *transform = Scene().Entities().GetComponent<kuki::Transform>(root);
   ASSERT_NE(transform, nullptr);
   transform->position = {3.f, 4.f, 5.f};
-  auto children = Children(root);
-  ASSERT_EQ(children.size(), 1);
-  const auto placeholder = children[0];
-  EXPECT_EQ(Scene().Entities().GetPool(placeholder).mesh, id);
-  EXPECT_EQ(Scene().Entities().GetPool(placeholder).meshIndex, kuki::PoolKey::NONE);
+  EXPECT_TRUE(Children(root).empty());
   ASSERT_EQ(UpdateUntilSettled(id), kuki::AssetState::Ready);
-  EXPECT_FALSE(Scene().Entities().IsEntity(placeholder));
-  children = Children(root);
+  const auto children = Children(root);
   ASSERT_EQ(children.size(), 1);
   EXPECT_EQ(Scene().Entities().GetPool(children[0]).mesh, id);
   EXPECT_EQ(Scene().Entities().GetPool(children[0]).meshIndex, 0);
   EXPECT_EQ(Scene().Entities().GetComponent<kuki::Transform>(root)->position, glm::vec3(3.f, 4.f, 5.f));
 }
-TEST_F(BackgroundLoad, AMissingFileFailsAndTakesItsPlaceholderAway) {
+TEST_F(BackgroundLoad, AMissingFileFailsAndLeavesItsRoot) {
   const auto id = Assets().LoadInBackground<kuki::ModelAsset>("test_assets/background/missing.gltf");
   const auto root = Assets().Instantiate(id, Scene(), kuki::ModelRoot::Mask());
   ASSERT_TRUE(root);
-  ASSERT_EQ(Children(root).size(), 1);
   EXPECT_EQ(UpdateUntilSettled(id), kuki::AssetState::Failed);
   EXPECT_TRUE(Scene().Entities().IsEntity(root));
   EXPECT_TRUE(Children(root).empty());

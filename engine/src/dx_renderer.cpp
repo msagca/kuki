@@ -2862,15 +2862,10 @@ auto DXRenderer::ResolvePools(Scene &scene) -> void {
     DXPoolDraw draw{};
     draw.table = &table;
     draw.count = static_cast<uint32_t>(table.entities.size());
-    if (pool.meshIndex == PoolKey::NONE) {
-      // A mesh still loading is drawn as the placeholder cube in its place, as it always was.
-      auto resident = pool.mesh;
-      if (!app.GetAsset<MeshAsset>(resident))
-        if (auto fallback = app.GetAsset("Cube"); fallback)
-          resident = fallback->id;
+    if (pool.meshIndex == PoolKey::NONE)
       // One that changes all the time is uploaded as it changes: a highlight follows the pointer.
-      draw.mesh = EnsureMesh(resident, table.dynamic);
-    } else if (Internal(app).Assets().IsLoaded(pool.mesh))
+      draw.mesh = EnsureMesh(pool.mesh, table.dynamic);
+    else if (Internal(app).Assets().IsLoaded(pool.mesh))
       draw.mesh = EnsureModelMesh(pool.mesh, pool.meshIndex);
     if (!draw.mesh || !*draw.mesh)
       return;
@@ -3005,15 +3000,10 @@ auto DXRenderer::CollectProbeGeometry(Scene &) -> std::vector<DXProbeGeometry> {
     if (draw.skinned || draw.table->dynamic)
       continue;
     const auto &pool = draw.table->pool;
-    // The mesh as its asset has it, or the placeholder cube's for a mesh still loading.
     const Mesh *mesh{};
     uint64_t kind = 0;
     if (pool.meshIndex == PoolKey::NONE) {
-      auto resident = pool.mesh;
-      if (!app.GetAsset<MeshAsset>(resident))
-        if (auto fallback = app.GetAsset("Cube"); fallback)
-          resident = fallback->id;
-      if (const auto *meshAsset = app.GetAsset<MeshAsset>(resident))
+      if (const auto *meshAsset = app.GetAsset<MeshAsset>(pool.mesh))
         mesh = &meshAsset->mesh;
     } else if (const auto *modelAsset = app.GetAsset<ModelAsset>(pool.mesh); modelAsset && pool.meshIndex < modelAsset->meshes.size()) {
       mesh = &modelAsset->meshes[pool.meshIndex].mesh;

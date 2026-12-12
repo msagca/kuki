@@ -120,8 +120,7 @@ and made again once the file's size or time changes.
 A file loaded in the background (`AssetManager::LoadInBackground`) is registered as
 `AssetState::Loading` when it is asked for, read on one of two long-lived workers, and taken in by
 the work queue, which also places the nodes of every model placed while it loaded (`Instantiate`
-made only its root then, with the built-in `"Cube"` under it in a pool keyed by the model, which
-holds no `MeshAsset` and so draws the cube).
+made only its root then). Nothing is drawn in place of what is still loading.
 
 Meshes and textures are uploaded by the queue too, a mesh a page of upload memory a step
 (`UPLOAD_PAGE_BYTES`): one is not drawn until it is there, and one changed is drawn as it was. To

@@ -330,7 +330,7 @@ its path beside the executable (`LoadAsset<ModelAsset>("model/pawn.glb")`), and 
 goes in through `Application::AddAsset` under the name it is made with. Finding an asset by name is
 hashing the name; there is no name map. A material is made in code (`MaterialAsset`) or comes in a
 model. A file too large to read within a frame is loaded with `LoadAssetInBackground` and polled
-with `GetAssetState`; a model placed meanwhile is drawn as a placeholder under its root until it
+with `GetAssetState`; a model placed meanwhile is a root with nothing drawn under it until it
 arrives. A scene is never saved: the game's setup and systems build it every time.
 
 `EngineConfig` (`kuki.config.json`) is shared by every game: the graphics settings. `Preferences` are per application, rebound keys included, loaded before `Start` and

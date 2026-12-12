@@ -105,9 +105,8 @@ public:
   /// @brief Loads a file as `Load` does, on a worker, so that no frame waits for it: its id at once,
   /// `AssetState::Loading` until the work queue takes it in, then `Ready` or `Failed`.
   ///
-  /// Placing a model still loading makes its root at once, wherever the game puts it, with the
-  /// built-in `"Cube"` drawn under it in its place; its nodes, and its rig, come in under that root
-  /// once the model does. The root keeps the place the game gave it: the top node's own transform,
+  /// Placing a model still loading makes its root at once, wherever the game puts it, with nothing
+  /// drawn there; its nodes, and its rig, come in under that root once the model does. The root keeps the place the game gave it: the top node's own transform,
   /// which `Instantiate` gives a model already loaded, would arrive after the game had placed it.
   template <IsAsset T>
   auto LoadInBackground(const std::filesystem::path &) -> AssetID;
@@ -128,10 +127,9 @@ private:
     std::string name;
     std::unique_ptr<Asset> asset;
   };
-  /// @brief A model placed while it was loading: its root, and the placeholder under it.
+  /// @brief A model placed while it was loading, by its root.
   struct PendingPlacement {
     EntityID root;
-    EntityID placeholder;
     AssetID asset;
     ComponentMask mask;
   };
