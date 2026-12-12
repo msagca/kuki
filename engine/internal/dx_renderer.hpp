@@ -308,6 +308,9 @@ private:
   /// @brief A buffer written into its upload copy a slice a frame, then copied into GPU memory.
   struct DXBufferUpload {
     ComPtr<ID3D12Resource> staging;
+    /// @brief Where in `staging` this buffer's bytes are: nought unless it is a shared page.
+    size_t stagingOffset{};
+    bool paged{};
     ComPtr<ID3D12Resource> resident;
     unsigned char *mapped{};
     const unsigned char *source{};
@@ -332,11 +335,32 @@ private:
   /// millisecond of copying; a mesh made in code is always written whole, since its change must show.
   static constexpr size_t MESH_UPLOAD_BYTES_PER_FRAME = size_t{8} << 20;
   size_t uploadBytesLeft{MESH_UPLOAD_BYTES_PER_FRAME};
-  auto BeginBufferUpload(const void *, const size_t, const char *) -> DXBufferUpload;
+  /// @brief Upload memory shared by the meshes first uploaded in one frame, written from its start on.
+  ///
+  /// Let go of when the next frame begins: the uploads made from it hold it until the GPU has copied.
+  ComPtr<ID3D12Resource> stagingPage;
+  unsigned char *stagingPageMapped{};
+  size_t stagingPageUsed{};
+  /// @brief GPU memory the meshes first uploaded are placed in, filled from its start on.
+  ///
+  /// Each buffer placed in a heap holds it, so a full one goes when the last of its meshes does.
+  ComPtr<ID3D12Heap> meshHeap;
+  size_t meshHeapUsed{};
+  static constexpr size_t STAGING_PAGE_BYTES = size_t{4} << 20;
+  static constexpr size_t MESH_HEAP_BYTES = size_t{16} << 20;
+  /// @brief A buffer larger than this gets memory of its own: it would leave much of a page or a heap
+  /// unused, and one costly call is little beside writing it.
+  static constexpr size_t SHARED_BUFFER_BYTES = size_t{1} << 20;
+  /// @brief Gives an upload its part of the staging page and of the mesh heap.
+  /// @return Whether it did; if not, the upload is as it was and wants memory of its own.
+  auto ShareUploadMemory(DXBufferUpload &, const char *) -> bool;
+  /// @param lasting Whether the buffer is likely to stay as long as the others uploaded with it, so
+  /// that it can share their memory: a mesh's first upload, and not one made again for a change.
+  auto BeginBufferUpload(const void *, const size_t, const char *, const bool lasting) -> DXBufferUpload;
   /// @brief Writes as much as `budget` allows, and records the copy once all is written.
   /// @return Whether it is done, which a buffer that could not be made is at once.
   auto WriteBufferUpload(DXBufferUpload &, size_t &budget) -> bool;
-  auto BeginMeshUpload(const Mesh &, const std::string &) -> DXMeshUpload;
+  auto BeginMeshUpload(const Mesh &, const std::string &, const bool lasting) -> DXMeshUpload;
   /// @brief Writes on, and fills `mesh` once both buffers are done.
   auto ContinueMeshUpload(DXMeshUpload &, DXMesh &, size_t &budget) -> bool;
   /// @brief Whether a model's mesh is still being written, and is drawn as the placeholder meanwhile.
@@ -723,7 +747,7 @@ private:
   /// objects, so it cannot go through `EnsureMesh`.
   auto EnsureModelMesh(const AssetID, const size_t) -> DXMesh *;
   /// @brief Creates vertex and index buffers for raw mesh data. Shared by both mesh paths.
-  auto UploadMeshData(const Mesh &, const std::string &) -> DXMesh;
+  auto UploadMeshData(const Mesh &, const std::string &, const bool lasting) -> DXMesh;
   /// @brief Creates a texture resource and shader resource view for a texture's four-byte texels.
   ///
   /// The staging buffer outlives this call: it goes into the open upload batch, which either the

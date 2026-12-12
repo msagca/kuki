@@ -513,7 +513,56 @@ auto DXRenderer::EnsureDepthBuffer(DXRenderTarget &target) -> bool {
   device->CreateDepthStencilView(target.depthResource.Get(), &dsvDesc, context->GetDSVHeap().GetCPUHandle(target.depthDsvIndex));
   return true;
 }
-auto DXRenderer::BeginBufferUpload(const void *data, const size_t bytes, const char *what) -> DXBufferUpload {
+auto DXRenderer::ShareUploadMemory(DXBufferUpload &upload, const char *what) -> bool {
+  auto *context = GetContext();
+  auto *device = context ? context->GetDevice() : nullptr;
+  // The staging page is only ever copied from, so without a list to copy with there is no sharing it.
+  if (!device || !context->GetCommandList() || upload.bytes > SHARED_BUFFER_BYTES)
+    return false;
+  if (!stagingPage || stagingPageUsed + upload.bytes > STAGING_PAGE_BYTES) {
+    stagingPage.Reset();
+    stagingPageUsed = 0;
+    const auto heapProperties = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_UPLOAD);
+    const auto desc = CD3DX12_RESOURCE_DESC::Buffer(STAGING_PAGE_BYTES);
+    if (DXFailed(device->CreateCommittedResource(&heapProperties, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&stagingPage)), "CreateCommittedResource for a staging page"))
+      return false;
+    void *mapped{};
+    const CD3DX12_RANGE readRange(0, 0);
+    // Left mapped for as long as it lives, which an upload heap may be.
+    if (DXFailed(stagingPage->Map(0, &readRange, &mapped), "Map a staging page")) {
+      stagingPage.Reset();
+      return false;
+    }
+    stagingPageMapped = static_cast<unsigned char *>(mapped);
+  }
+  const auto desc = CD3DX12_RESOURCE_DESC::Buffer(upload.bytes);
+  constexpr size_t ALIGNMENT = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
+  const auto placed = (upload.bytes + ALIGNMENT - 1) / ALIGNMENT * ALIGNMENT;
+  if (!meshHeap || meshHeapUsed + placed > MESH_HEAP_BYTES) {
+    meshHeap.Reset();
+    meshHeapUsed = 0;
+    const CD3DX12_HEAP_DESC heapDesc(MESH_HEAP_BYTES, D3D12_HEAP_TYPE_DEFAULT, 0, D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS);
+    if (DXFailed(device->CreateHeap(&heapDesc, IID_PPV_ARGS(&meshHeap)), "CreateHeap for meshes"))
+      return false;
+  }
+  if (DXFailed(device->CreatePlacedResource(meshHeap.Get(), meshHeapUsed, &desc, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&upload.resident)), what))
+    return false;
+  // A placed resource does not keep its heap, so it is given a reference to hold for as long as it
+  // lives, under an id of the engine's own.
+  constexpr GUID HEAP_REFERENCE{0x6b756b69, 0x6d65, 0x7368, {0x68, 0x65, 0x61, 0x70, 0x00, 0x00, 0x00, 0x01}};
+  if (DXFailed(upload.resident->SetPrivateDataInterface(HEAP_REFERENCE, meshHeap.Get()), "SetPrivateDataInterface for a mesh's heap")) {
+    upload.resident.Reset();
+    return false;
+  }
+  meshHeapUsed += placed;
+  upload.staging = stagingPage;
+  upload.stagingOffset = stagingPageUsed;
+  upload.mapped = stagingPageMapped + stagingPageUsed;
+  upload.paged = true;
+  stagingPageUsed += upload.bytes;
+  return true;
+}
+auto DXRenderer::BeginBufferUpload(const void *data, const size_t bytes, const char *what, const bool lasting) -> DXBufferUpload {
   // Written into an upload buffer, then copied once into a default heap, where the GPU keeps it.
   //
   // An upload heap is the CPU's memory, which the GPU reads across PCIe. Meshes used to stay there,
@@ -531,6 +580,11 @@ auto DXRenderer::BeginBufferUpload(const void *data, const size_t bytes, const c
   auto *context = GetContext();
   auto *device = context ? context->GetDevice() : nullptr;
   if (!device || bytes == 0)
+    return upload;
+  // A buffer of its own in each heap is an allocation from the system each time, about a fifth of a
+  // millisecond, and a mesh has four: the duel opens with 52 meshes, which took 41 ms of its first
+  // frame. Out of memory shared with the others they take 8.
+  if (lasting && ShareUploadMemory(upload, what))
     return upload;
   const auto desc = CD3DX12_RESOURCE_DESC::Buffer(bytes);
   const auto uploadHeap = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_UPLOAD);
@@ -557,7 +611,8 @@ auto DXRenderer::WriteBufferUpload(DXBufferUpload &upload, size_t &budget) -> bo
   budget -= slice;
   if (upload.written < upload.bytes)
     return false;
-  upload.staging->Unmap(0, nullptr);
+  if (!upload.paged)
+    upload.staging->Unmap(0, nullptr);
   upload.mapped = nullptr;
   auto *context = GetContext();
   auto *commandList = context ? context->GetCommandList() : nullptr;
@@ -565,7 +620,7 @@ auto DXRenderer::WriteBufferUpload(DXBufferUpload &upload, size_t &budget) -> bo
     upload.finished = std::move(upload.staging);
     return true;
   }
-  commandList->CopyBufferRegion(upload.resident.Get(), 0, upload.staging.Get(), 0, upload.bytes);
+  commandList->CopyBufferRegion(upload.resident.Get(), 0, upload.staging.Get(), upload.stagingOffset, upload.bytes);
   // Every state a mesh is read in, at once, so nothing has to move it between passes: the input
   // assembler's, and the shaders' for the probe trace, which reads the vertices through a view of
   // its own and builds its ray-tracing structures from them -- a build reads its geometry in
@@ -577,15 +632,15 @@ auto DXRenderer::WriteBufferUpload(DXBufferUpload &upload, size_t &budget) -> bo
   upload.finished = std::move(upload.resident);
   return true;
 }
-auto DXRenderer::BeginMeshUpload(const Mesh &source, const std::string &name) -> DXMeshUpload {
+auto DXRenderer::BeginMeshUpload(const Mesh &source, const std::string &name, const bool lasting) -> DXMeshUpload {
   DXMeshUpload upload{.name = name};
   if (source.vertices.empty())
     return upload;
   upload.vertexCount = static_cast<uint32_t>(source.vertices.size());
-  upload.vertices = BeginBufferUpload(source.vertices.data(), source.vertices.size() * sizeof(Vertex), "CreateCommittedResource for vertex buffer");
+  upload.vertices = BeginBufferUpload(source.vertices.data(), source.vertices.size() * sizeof(Vertex), "Create a vertex buffer", lasting);
   if (!source.indices.empty()) {
     upload.indexCount = static_cast<uint32_t>(source.indices.size());
-    upload.indices = BeginBufferUpload(source.indices.data(), source.indices.size() * sizeof(unsigned int), "CreateCommittedResource for index buffer");
+    upload.indices = BeginBufferUpload(source.indices.data(), source.indices.size() * sizeof(unsigned int), "Create an index buffer", lasting);
   }
   return upload;
 }
@@ -609,9 +664,9 @@ auto DXRenderer::ContinueMeshUpload(DXMeshUpload &upload, DXMesh &mesh, size_t &
   spdlog::info("[DXRenderer] Uploaded mesh: {} ({} vertices)", upload.name, mesh.vertexCount);
   return true;
 }
-auto DXRenderer::UploadMeshData(const Mesh &source, const std::string &name) -> DXMesh {
+auto DXRenderer::UploadMeshData(const Mesh &source, const std::string &name, const bool lasting) -> DXMesh {
   DXMesh mesh;
-  auto upload = BeginMeshUpload(source, name);
+  auto upload = BeginMeshUpload(source, name, lasting);
   auto whole = std::numeric_limits<size_t>::max();
   ContinueMeshUpload(upload, mesh, whole);
   return mesh;
@@ -632,9 +687,12 @@ auto DXRenderer::EnsureMesh(const AssetID assetId) -> DXMesh * {
     RetireDescriptorRange(released->vertexBuffer, 1);
     RetireDescriptorRange(released->indexBuffer, 1);
   }
+  // One made again is likely to be made again soon, and would leave holes in the heap the meshes that
+  // stay are placed in.
+  const auto lasting = !mesh.vertexBuffer;
   RetireUploadBuffer(std::move(mesh.vertexBuffer));
   RetireUploadBuffer(std::move(mesh.indexBuffer));
-  mesh = UploadMeshData(meshAsset->mesh, std::format("{:016x}", assetId.value));
+  mesh = UploadMeshData(meshAsset->mesh, std::format("{:016x}", assetId.value), lasting);
   mesh.revision = meshAsset->revision;
   return mesh ? &mesh : nullptr;
 }
@@ -656,7 +714,7 @@ auto DXRenderer::EnsureModelMesh(const AssetID modelAssetId, const size_t meshIn
   auto &mesh = meshes[meshIndex];
   const auto &source = modelAsset->meshes[meshIndex];
   mesh.skinned = !source.bones.empty();
-  auto upload = BeginMeshUpload(source.mesh, source.name);
+  auto upload = BeginMeshUpload(source.mesh, source.name, true);
   if (ContinueMeshUpload(upload, mesh, uploadBytesLeft))
     return mesh ? &mesh : nullptr;
   meshUploads.emplace(&mesh, std::move(upload));
@@ -850,6 +908,9 @@ auto DXRenderer::FlushPendingUploads() -> void {
   context->ReleaseRetiredResources();
 }
 auto DXRenderer::DrainPendingUploads() -> void {
+  // The last frame's page: what was copied from it holds it until the GPU is done.
+  stagingPage.Reset();
+  stagingPageMapped = nullptr;
   if (pendingStaging.empty())
     return;
   auto context = GetContext();
@@ -3663,7 +3724,7 @@ auto DXRenderer::EnsureProbeMesh() -> DXMesh * {
     return &probeMesh;
   Mesh source;
   source.vertices = Primitive::Sphere(PROBE_DEBUG_SPHERE_LEVEL);
-  probeMesh = UploadMeshData(source, "ProbeSphere");
+  probeMesh = UploadMeshData(source, "ProbeSphere", true);
   return probeMesh ? &probeMesh : nullptr;
 }
 auto DXRenderer::DrawProbes(const DXRenderTarget &target, const float *viewProjection) -> void {
@@ -4198,6 +4259,11 @@ auto DXRenderer::Clear() -> void {
   assetToTexture.clear();
   meshUploads.clear();
   modelToMeshes.clear();
+  stagingPage.Reset();
+  stagingPageMapped = nullptr;
+  stagingPageUsed = 0;
+  meshHeap.Reset();
+  meshHeapUsed = 0;
 }
 auto DXRenderer::LoadAsset(const AssetID) -> void {}
 auto DXRenderer::LoadAssets(const AssetType) -> void {}
