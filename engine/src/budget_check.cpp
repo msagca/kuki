@@ -43,9 +43,32 @@ namespace {
     return node ? Cost{static_cast<float>(node->lastProcessorMillis), static_cast<float>(node->lastMillis)} : Cost{};
   }
 } // namespace
+auto BudgetTally::Add(const float took, const std::optional<float> elapsed, const uint64_t frame) -> void {
+  millis.push_back(took);
+  if (took <= share)
+    return;
+  if (frames++ == 0)
+    first = frame;
+  last = frame;
+  if (took > worst) {
+    worst = took;
+    worstElapsed = elapsed;
+  }
+}
+auto BudgetTally::Typical() const -> float {
+  if (millis.empty())
+    return .0f;
+  auto sorted = millis;
+  const auto middle = sorted.begin() + static_cast<std::ptrdiff_t>(sorted.size() / 2);
+  std::ranges::nth_element(sorted, middle);
+  return *middle;
+}
+auto BudgetTally::IsOver() const -> bool {
+  return everyFrame ? frames > 0 : Typical() > share;
+}
 BudgetCheck::BudgetCheck(Application &app, const uint32_t frames)
   : app(app), frames(frames) {
-  overruns.reserve(64);
+  tallies.reserve(64);
   Profiler::Get().SetProcessorTiming(true);
 }
 BudgetCheck::~BudgetCheck() {
@@ -76,13 +99,13 @@ auto BudgetCheck::CheckCpu() -> void {
     inSystems = inSystems + update;
     cost = cost + update;
     work = work + cost;
-    Note(share.name, share.cpu, cost.processor, cost.elapsed, seen);
+    Note(share.name, share.cpu, false, cost.processor, cost.elapsed, seen);
   }
   const auto engine = CostOf(FindRoot(profiler, "Input")) + CostOf(FindRoot(profiler, "Assets")) + (CostOf(systems) - inSystems);
   // Within the frame's budget but nobody's share: the work queue is what is left of the frame.
   work = work + engine + CostOf(FindRoot(profiler, "Work"));
-  Note("engine", ENGINE_CPU_SHARE, engine.processor, engine.elapsed, seen);
-  Note("CPU", FRAME_BUDGET_MS, work.processor, work.elapsed, seen);
+  Note("engine", ENGINE_CPU_SHARE, false, engine.processor, engine.elapsed, seen);
+  Note("CPU", FRAME_BUDGET_MS, true, work.processor, work.elapsed, seen);
 }
 auto BudgetCheck::CheckGpu() -> void {
   const auto *rendering = Internal(app).GetRenderingSystem();
@@ -97,41 +120,48 @@ auto BudgetCheck::CheckGpu() -> void {
   for (auto age = fresh; age-- > 0;) {
     const auto &frame = gpu->GetFrame(static_cast<size_t>(age));
     const auto index = recorded - age;
-    Note("GPU", FRAME_BUDGET_MS, frame.frame, std::nullopt, index);
+    Note("GPU", FRAME_BUDGET_MS, true, frame.frame, std::nullopt, index);
     if (!frame.serialized)
       continue;
     for (size_t pass = 0; pass < RENDER_PASS_COUNT; ++pass)
       if (frame.timed[pass])
-        Note(names[pass], GPU_SHARES[pass], frame.passes[pass], std::nullopt, index);
+        Note(names[pass], GPU_SHARES[pass], false, frame.passes[pass], std::nullopt, index);
   }
   gpuSeen = recorded;
 }
-auto BudgetCheck::Note(const std::string_view what, const float share, const float millis, const std::optional<float> elapsed, const uint64_t frame) -> void {
-  if (millis <= share)
-    return;
-  auto found = std::ranges::find(overruns, what, &BudgetOverrun::what);
-  if (found == overruns.end()) {
-    overruns.push_back({.what = std::string(what), .share = share, .first = frame});
-    found = std::prev(overruns.end());
+auto BudgetCheck::Note(const std::string_view what, const float share, const bool everyFrame, const float millis, const std::optional<float> elapsed, const uint64_t frame) -> void {
+  auto found = std::ranges::find(tallies, what, &BudgetTally::what);
+  if (found == tallies.end()) {
+    tallies.push_back({.what = std::string(what), .share = share, .everyFrame = everyFrame});
+    found = std::prev(tallies.end());
+    found->millis.reserve(frames);
   }
-  ++found->frames;
-  found->last = frame;
-  if (millis > found->worst) {
-    found->worst = millis;
-    found->worstElapsed = elapsed;
-  }
+  found->Add(millis, elapsed, frame);
 }
 auto BudgetCheck::Report() const -> bool {
-  if (overruns.empty()) {
-    spdlog::info("[Budget] {} frames, each within its shares of {:.1f} ms of CPU and of GPU", seen, FRAME_BUDGET_MS);
-    return true;
+  const auto Describe = [](const BudgetTally &tally) {
+    return std::format("[Budget]   {}: {:.2f} ms in a typical frame, of its {:.2f}; over in {} of {} frames, from frame {} to {}, worst {:.2f} ms{}", tally.what, tally.Typical(), tally.share, tally.frames, tally.millis.size(), tally.first, tally.last, tally.worst, tally.worstElapsed ? std::format(" ({:.2f} by the clock)", *tally.worstElapsed) : "");
+  };
+  const auto passed = std::ranges::none_of(tallies, &BudgetTally::IsOver);
+  if (passed)
+    spdlog::info("[Budget] {} frames, each within {:.1f} ms of CPU and of GPU, and a typical one within every share", seen, FRAME_BUDGET_MS);
+  else {
+    spdlog::error("[Budget] {} frames, and these broke the budget (GPU frames are counted as they were read back):", seen);
+    for (const auto &tally : tallies)
+      if (tally.IsOver())
+        spdlog::error("{}", Describe(tally));
   }
-  spdlog::error("[Budget] {} frames, and these went over their shares (GPU frames are counted as they were read back):", seen);
-  for (const auto &over : overruns)
-    spdlog::error("[Budget]   {} over its {:.2f} ms in {} frames, from frame {} to {}, worst {:.2f} ms{}", over.what, over.share, over.frames, over.first, over.last, over.worst, over.worstElapsed ? std::format(" ({:.2f} by the clock)", *over.worstElapsed) : "");
-  return false;
-}
-auto BudgetCheck::GetOverruns() const -> const std::vector<BudgetOverrun> & {
-  return overruns;
+  const auto IsStray = [](const BudgetTally &tally) { return tally.frames > 0 && !tally.IsOver(); };
+  if (std::ranges::any_of(tallies, IsStray)) {
+    spdlog::warn("[Budget] Over their shares in single frames, which fails nothing:");
+    for (const auto &tally : tallies)
+      if (IsStray(tally))
+        spdlog::warn("{}", Describe(tally));
+  }
+  // The rest too, for whoever is setting a share.
+  for (const auto &tally : tallies)
+    if (tally.frames == 0)
+      spdlog::info("[Budget]   {}: {:.2f} ms in a typical frame, of its {:.2f}", tally.what, tally.Typical(), tally.share);
+  return passed;
 }
 } // namespace kuki

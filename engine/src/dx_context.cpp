@@ -41,6 +41,12 @@ auto DescribeRaytracingTier(const D3D12_RAYTRACING_TIER tier) -> std::string {
     return "1.0";
   return "unsupported";
 }
+/// @brief Whether Windows' Developer Mode is on, as its settings page leaves it in the registry.
+auto IsDeveloperMode() -> bool {
+  DWORD enabled{};
+  DWORD size = sizeof(enabled);
+  return RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\AppModelUnlock", L"AllowDevelopmentWithoutDevLicense", RRF_RT_REG_DWORD, nullptr, &enabled, &size) == ERROR_SUCCESS && enabled != 0;
+}
 } // namespace
 DXContext::~DXContext() {
   Shutdown();
@@ -61,6 +67,14 @@ auto DXContext::Initialize(GLFWwindow *window) -> bool {
   glfwGetFramebufferSize(window, &width, &height);
   if (!(preparing.valid() ? preparing.get() : CreateDeviceAndQueue()))
     return false;
+  if (clockHeld) {
+    // Asked of Windows first: without Developer Mode the call does not just fail, it takes the
+    // device with it.
+    if (!IsDeveloperMode())
+      spdlog::warn("[DX12] The GPU's clock is not held, which takes Windows' Developer Mode: it slows down when it has little to do, and its times rise");
+    else if (DXFailed(device->SetStablePowerState(TRUE), "SetStablePowerState"))
+      return false;
+  }
   if (!CreateSwapChain())
     return false;
   if (!CreateFrameResources())
@@ -310,6 +324,9 @@ auto DXContext::SetLowestLatency(const bool enabled) -> void {
   // settings menu, in the middle of a frame whose list already names this swap chain's buffer.
   latencyChanged = swapChain != nullptr;
   spdlog::info("[DX12] Frame latency {}", enabled ? LOWEST_FRAME_LATENCY : FRAME_LATENCY);
+}
+auto DXContext::HoldClock() -> void {
+  clockHeld = true;
 }
 auto DXContext::RecreateSwapChain() -> void {
   // Made again rather than told the new latency, which a swap chain under way takes wrongly (see
