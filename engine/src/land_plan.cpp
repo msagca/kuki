@@ -105,6 +105,7 @@ namespace {
     float fromRailway{};
     float fromHighway{};
     LandUse use{LandUse::Country};
+    bool isReached{};
     bool isBuildable{};
     std::set<uint32_t> neighbours;
   };
@@ -449,7 +450,8 @@ namespace {
       ward.middle /= all;
       ward.fromRailway = DistanceTo(LandRouteKind::Railway, ward.middle);
       ward.fromHighway = DistanceTo(LandRouteKind::Highway, ward.middle);
-      ward.isBuildable = reachedIn[i] > 0 && ward.area >= LEAST_WARD;
+      ward.isReached = reachedIn[i] > 0;
+      ward.isBuildable = ward.isReached && ward.area >= LEAST_WARD;
       ward.time /= static_cast<float>(std::max(reachedIn[i], 1u));
       ward.fromStation /= static_cast<float>(std::max(reachedIn[i], 1u));
     }
@@ -570,6 +572,14 @@ namespace {
     const auto IsPressed = [&](const glm::vec2 &p) {
       return settings.railwayWidth > .0f && (glm::distance(p, station) < PRESS_REACH || (market && glm::distance(p, *market) < PRESS_REACH));
     };
+    auto lines = routes;
+    for (auto &line : lines) {
+      if (line.kind == LandRouteKind::Highway)
+        line.clearances.assign(line.points.size(), settings.highwayClearance);
+      else if (line.kind == LandRouteKind::Railway)
+        for (const auto &p : line.points)
+          line.clearances.push_back(IsPressed(p) ? .0f : settings.railwayClearance);
+    }
     std::vector<uint16_t> owners(count);
     std::vector<float> soonest(districts.size(), FAR);
     for (size_t tile = 0; tile < count; ++tile) {
@@ -582,10 +592,10 @@ namespace {
         owner = LandPlan::CORRIDOR;
       else if (Within(LandRouteKind::River, settings.riverWidth, .0f))
         owner = LandPlan::WATER;
-      else if (wardOf[tile] != NOBODY)
+      else if (wardOf[tile] != NOBODY && wards[wardOf[tile]].isReached)
         owner = districtOf[wardOf[tile]];
       else
-        // Beside a line narrower than a tile, where no walk was let through.
+        // Cut off, or beside a line narrower than a tile, where no walk was let through.
         owner = LandPlan::CORRIDOR;
       if (time[tile] < soonest[owner]) {
         soonest[owner] = time[tile];
@@ -614,7 +624,7 @@ namespace {
       districts[i].population = upTo - given;
       given = upTo;
     }
-    return {tiles, settings.tileSize, std::move(owners), std::move(districts), routes, crossings, middle, station};
+    return {tiles, settings.tileSize, std::move(owners), std::move(districts), std::move(lines), crossings, middle, station};
   }
   auto Planner::Plan() -> LandPlan {
     LayRoutes();

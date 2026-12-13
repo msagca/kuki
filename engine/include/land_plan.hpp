@@ -10,7 +10,8 @@ namespace kuki {
 /// @brief What a piece of land is for.
 enum class LandUse : uint8_t {
   Water,
-  /// @brief The ground a railway or a highway takes up, with the strip on either side nobody lives on.
+  /// @brief The ground a railway or a highway takes up, with the strip on either side nobody lives on,
+  /// and what little such lines cut off with no road to it.
   Corridor,
   /// @brief Where the settlement began, by the river crossing: low, tight and crooked.
   OldTown,
@@ -54,6 +55,8 @@ struct LandRoute {
   /// @brief From edge to edge of the water, the tracks or the surface.
   float width{};
   std::vector<glm::vec2> points;
+  /// @brief How much ground is left empty on either side at each point, or nothing where none is.
+  std::vector<float> clearances;
 };
 /// @brief Where a road gets over a river, a railway or a highway, which nothing else does anywhere
 /// else.

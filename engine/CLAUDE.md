@@ -157,4 +157,11 @@ population and a range of storeys, and the river, railway, highway and roads the
 use in turn the ones it wants most, by how long they take to reach. A barrier is crossed only where a
 road crosses it, and at a cost, and the station stands clear of the old town, which is what puts the
 centre between the two and not behind the tracks. It is worked out whole, as everything in it depends
-on the rest; what is made from it is made in pieces.
+on the rest.
+
+`GenerateStreets` (`planned_streets.hpp`) fills a plan in, whole too, each district by the
+`StreetStyle` of its use: crooked, in rows or in a grid. What the plan lays down comes first: its
+roads, a street along either side of each barrier, and points on both where the lanes beside them run
+in. What is grown between them is joined to what it can see, so nothing crosses a line, and every
+place is reached: as above, a street is only left out when it is the heaviest of some ring. How much
+street leads into one says whether it is wide, so wide streets lead out to the main roads.
