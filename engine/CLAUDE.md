@@ -142,3 +142,12 @@ mending contradictions by local repair. `NavMesh` is A* and a funnel over convex
 cost each (`FromGrid`: polygon `i` is cell `i`). `Flock` is boids; `MeshBuilder` puts flat-shaded
 meshes together.
 
+`StreetNetwork` (`street_network.hpp`) is streets as plain data: nodes, and links with a shape, a
+width and who may use them, however they were made; `Parts` says who can reach what and `FindBlocks`
+gives the ground between them. `GenerateStreets` (`street_generator.hpp`) grows an unplanned town,
+whole or any cells of it, and `LayPlots` cuts the ground along the streets. A piece must come out as
+it does in the whole town, so every choice there is drawn from a key (a lattice square's, or a
+street's two ends') and looks no further than a fixed reach: no choice may wait on another's outcome,
+and whatever looks further widens the margin in `Grow`. A street is only left out when it is the
+longest of some ring, which is what keeps everything reachable without looking at the whole.
+
