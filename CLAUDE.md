@@ -326,8 +326,8 @@ intensity are what a field holds, and any change to them winds back every probe,
 swings keeps its mean there and the swing in `pulse`.
 
 Procedural generation is windowless and deterministic, so a map is shared by its seed: `Random`
-(never `<random>`), `noise.hpp`, `IrregularGrid`, `WaveFunctionCollapse`, `NavMesh`, `Flock` and
-`MeshBuilder` (`engine/CLAUDE.md`).
+(never `<random>`), `noise.hpp`, `IrregularGrid`, `GenerateStreets`, `WaveFunctionCollapse`,
+`NavMesh`, `Flock` and `MeshBuilder` (`engine/CLAUDE.md`).
 
 An asset's one identity is its `AssetID`, the hash of its name (`MakeAssetID`): a file's name is
 its path beside the executable (`LoadAsset<ModelAsset>("model/pawn.glb")`), and one made in code
