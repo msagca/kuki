@@ -151,3 +151,10 @@ street's two ends') and looks no further than a fixed reach: no choice may wait 
 and whatever looks further widens the margin in `Grow`. A street is only left out when it is the
 longest of some ring, which is what keeps everything reachable without looking at the whole.
 
+`LandPlan` (`land_plan.hpp`) says which part of a map is for what: districts with a use, an area, a
+population and a range of storeys, and the river, railway, highway and roads they lie between.
+`GenerateLandPlan` lays the lines, cuts the ground between them into neighbourhoods, and gives each
+use in turn the ones it wants most, by how long they take to reach. A barrier is crossed only where a
+road crosses it, and at a cost, and the station stands clear of the old town, which is what puts the
+centre between the two and not behind the tracks. It is worked out whole, as everything in it depends
+on the rest; what is made from it is made in pieces.
