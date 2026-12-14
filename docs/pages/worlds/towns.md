@@ -12,6 +12,7 @@ const auto plots = LayPlots(plan, streets, {.seed = seed});
 const auto fields = LayFields(plan, streets, plots, {.seed = seed});
 const auto surface = LaySurface(streets);
 const auto services = LayServices(plan, streets, plots, {.seed = seed});
+const auto landmarks = LayLandmarks(plan, streets, plots, {.seed = seed});
 ```
 
 ```mermaid
@@ -25,6 +26,8 @@ flowchart LR
   plots --> fields["Fields"]
   streets --> services
   plots --> services["Shops and services"]
+  plots --> landmarks[Landmarks]
+  streets --> landmarks
 ```
 
 Each step reads the ones before it. A game may stop after any of them, or replace one with its own:
@@ -154,6 +157,26 @@ building and its residents on each.
 So a shopping street forms where the town is busiest, with no rule that says where, and every district
 has a few shops of its own.
 
+## Landmarks
+
+People find their way by what stands out. [`LayLandmarks`](../api/landmarks.md) gives every part of
+town something tall, where it is seen from the main roads. What it is, a minaret or a water tower, is
+the game's.
+
+```mermaid
+flowchart TB
+  part(["A part of town"]) --> try["Try buildings in it"]
+  try --> raise["Make each taller than all near it"]
+  raise --> look["Look at its top from along the main roads, over the roofs between"]
+  look --> best["Take the one seen most, most of all straight ahead"]
+  best --> more{"Is the part large enough for another?"}
+  more -- yes --> next["Take the next best, well away from the first"]
+  next --> more
+  more -- no --> done([Landmarks])
+```
+
+Each also gives the place on a main road with the best view of it, for the game to face it to.
+
 ## Fields
 
 [`LayFields`](../api/strip_fields.md) turns the country into long narrow fields.
@@ -174,6 +197,8 @@ and never through one.
 - K. R. Gabriel and R. R. Sokal, "A New Statistical Approach to Geographic Variation Analysis", 1969:
   the graph the streets are joined by.
 - E. Catmull and R. Rom, "A Class of Local Interpolating Splines", 1974.
+- K. Lynch, *The Image of the City*, 1960: paths, edges, districts, nodes and landmarks, the five things
+  people know a city by. A plan gives the first three, its junctions the fourth, and this the fifth.
 - W. Christaller, *Central Places in Southern Germany*, 1933: how many people it takes to keep a trade
   going, and how far they come for it.
 - S. Porta et al., "Street centrality and densities of retail and services in Bologna, Italy", 2009:
