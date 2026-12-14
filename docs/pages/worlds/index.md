@@ -6,6 +6,14 @@ shared by sharing its seed, and nothing has to be stored or sent.
 These are tools, not a map generator to switch on. A game picks the ones it needs and puts them in
 its own order.
 
+| Page | What is on it |
+| --- | --- |
+| This one | The tools, [irregular grids](#an-irregular-grid), and [wave function collapse](#filling-it-in). |
+| [Navigation and flocks](navigation.md) | The navmesh, A\*, the funnel, and flocks. |
+| [Towns](towns.md) | Land use, streets, curves, surfaces, plots, buildings and fields. |
+
+## The tools
+
 ```mermaid
 flowchart TB
   seed([Seed]) --> random["Random and noise"]

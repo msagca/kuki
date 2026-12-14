@@ -44,6 +44,9 @@ are Kuki's icon, which `make_api.py` copies in from `assets/icon/` to the pages'
   for what it does in which order, a sequence diagram for two sides that talk. They are Mermaid
   blocks, so they are text in a diff, and GitHub draws them too. Labels with punctuation are quoted.
 - The change that alters how a part works, or an algorithm, alters its page.
+- Every page is listed in its folder's `index.md`, with what is on it, and in the root `INDEX.md`, with
+  the code it is about. A new page, or a new header a game would look for, gets its row in the same
+  change.
 - A page names an algorithm by the name it is known by, and lists what to read under Reading.
 - The rules Claude follows, and what only matters to someone changing the engine, stay in the
   `CLAUDE.md` files.
