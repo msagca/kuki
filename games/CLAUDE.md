@@ -21,7 +21,8 @@ game is put together. Each game's own `CLAUDE.md` says what it is.
   and held, as in a fighting or sports game, and a press shows on screen as soon as the frame
   allows. Responsiveness outranks looks.
 - **Low-poly, in an anime or cozy style.** Flat-shaded and coloured by vertex, cel-shaded and inked
-  or soft and warm; never realism.
+  or soft and warm. Not photorealistic, but never so far from life that a thing loses what it is
+  known by: a road or a river runs in smooth curves, not from corner to corner.
 
 ## What a game shows
 
