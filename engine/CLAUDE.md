@@ -162,6 +162,11 @@ longest of some ring, which is what keeps everything reachable without looking a
 streets there are is settled between straight lines, and only then is each given its curve, two that
 leave a junction nearly opposite ways along one line (`FindWays`, `internal/street_growth.hpp`).
 
+`LaySurface` (`street_surface.hpp`) is what a network covers of the ground, flat and for a game to
+raise and colour: a `Strip` for each street, an outline for each junction, and the round kerbs
+between them. `MeshBuilder::Ribbon` and `MeshBuilder::Polygon` draw them. `CutPlots` keeps off the same
+corners, so a change to how one is rounded moves the plots too.
+
 `LandPlan` (`land_plan.hpp`) says which part of a map is for what: districts with a use, an area, a
 population and a range of storeys, and the river, railway, highway and roads they lie between.
 `GenerateLandPlan` lays the lines, cuts the ground between them into neighbourhoods, and gives each

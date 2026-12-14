@@ -39,7 +39,9 @@ auto Curve::Cut(const float start, const float end, const float tolerance) const
   return points;
 }
 auto CurveBetween(const glm::vec2 &from, const glm::vec2 &way, const glm::vec2 &to, const glm::vec2 &arriving) -> Curve {
-  const auto reach = glm::distance(from, to) / 3.f;
+  // How long the handles of an arc are, by the cosine of half the angle it turns through.
+  const auto half = std::sqrt(std::max((1.f + glm::dot(way, arriving)) * .5f, .0f));
+  const auto reach = glm::distance(from, to) * (2.f / 3.f) / (1.f + half);
   return {from, from + way * reach, to - arriving * reach, to};
 }
 auto SmoothLine(const std::span<const glm::vec2> points, const float tolerance) -> std::vector<glm::vec2> {
@@ -92,12 +94,7 @@ auto RoundCorners(const std::span<const glm::vec2> points, const float reach, co
       line.push_back(points[next]);
     const auto [from, leaving] = PlaceAt(corner - room);
     const auto [to, arriving] = PlaceAt(corner + room);
-    // An arc: how long the handles are for one, by the tangent of half the angle it turns through.
-    const auto cosine = std::clamp(glm::dot(leaving, arriving), -.98f, 1.f);
-    const auto squared = std::max((1.f - cosine) / (1.f + cosine), 1e-4f);
-    const auto handle = room * 4.f / 3.f * (std::sqrt(1.f + squared) - 1.f) / squared;
-    const Curve curve{from, from + leaving * handle, to - arriving * handle, to};
-    const auto between = curve.Cut();
+    const auto between = CurveBetween(from, leaving, to, arriving).Cut();
     line.push_back(from);
     line.insert(line.end(), between.begin(), between.end());
     line.push_back(to);

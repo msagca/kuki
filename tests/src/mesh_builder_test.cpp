@@ -1,6 +1,10 @@
+#include <algorithm>
+#include <cmath>
 #include <glm/geometric.hpp>
+#include <glm/gtc/constants.hpp>
 #include <gtest/gtest.h>
 #include <mesh_builder.hpp>
+#include <vector>
 using namespace kuki;
 namespace {
 /// @brief Whether every triangle's normal is its own face's, out of the side it was asked to face.
@@ -17,7 +21,42 @@ auto FacesOutFrom(const Mesh &mesh, const glm::vec3 &centre) -> bool {
   }
   return true;
 }
+auto AreaOf(const Mesh &mesh) -> float {
+  auto area = .0f;
+  for (size_t i = 0; i + 2 < mesh.vertices.size(); i += 3)
+    area += .5f * glm::length(glm::cross(mesh.vertices[i + 1].position - mesh.vertices[i].position, mesh.vertices[i + 2].position - mesh.vertices[i].position));
+  return area;
+}
+constexpr glm::vec3 UP{.0f, 1.f, .0f};
 } // namespace
+TEST(MeshBuilder, FillsARibbonBetweenLinesOfAnyPoints) {
+  // Half a ring, with more points on the outside.
+  std::vector<glm::vec3> inner;
+  std::vector<glm::vec3> outer;
+  for (auto i = 0; i <= 20; ++i)
+    inner.emplace_back(8.f * std::cos(glm::pi<float>() * static_cast<float>(i) / 20.f), .0f, 8.f * std::sin(glm::pi<float>() * static_cast<float>(i) / 20.f));
+  for (auto i = 0; i <= 50; ++i)
+    outer.emplace_back(12.f * std::cos(glm::pi<float>() * static_cast<float>(i) / 50.f), .0f, 12.f * std::sin(glm::pi<float>() * static_cast<float>(i) / 50.f));
+  MeshBuilder builder;
+  builder.Ribbon(inner, outer, UP);
+  EXPECT_EQ(builder.VertexCount(), 70u * 3u);
+  EXPECT_NEAR(AreaOf(builder.GetMesh()), glm::pi<float>() * (144.f - 64.f) * .5f, 1.f);
+  for (const auto &vertex : builder.GetMesh().vertices)
+    EXPECT_GT(vertex.normal.y, .99f);
+}
+TEST(MeshBuilder, FillsAPolygonThatTurnsIn) {
+  // An L, either way round.
+  std::vector<glm::vec3> ring{{.0f, .0f, .0f}, {4.f, .0f, .0f}, {4.f, .0f, 1.f}, {1.f, .0f, 1.f}, {1.f, .0f, 4.f}, {.0f, .0f, 4.f}};
+  for (auto turn = 0; turn < 2; ++turn) {
+    MeshBuilder builder;
+    builder.Polygon(ring, UP);
+    EXPECT_EQ(builder.VertexCount(), 4u * 3u);
+    EXPECT_NEAR(AreaOf(builder.GetMesh()), 7.f, 1e-4f);
+    for (const auto &vertex : builder.GetMesh().vertices)
+      EXPECT_GT(vertex.normal.y, .99f);
+    std::ranges::reverse(ring);
+  }
+}
 TEST(MeshBuilder, BuildsClosedSolidsFacingOut) {
   MeshBuilder builder;
   builder.Box({-1.f, -1.f, -1.f}, {1.f, 1.f, 1.f});

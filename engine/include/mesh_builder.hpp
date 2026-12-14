@@ -38,6 +38,12 @@ public:
   /// sides when the middle stands above the ring. Each triangle faces away from `towards`'s
   /// opposite -- see `Oriented` -- so pass the polygon's up.
   auto Fan(const glm::vec3 &middle, const std::span<const glm::vec3> ring, const glm::vec3 &towards) -> MeshBuilder &;
+  /// @brief A surface between two lines that run the same way, such as a road between its edges. The
+  /// lines need not have as many points as each other.
+  auto Ribbon(const std::span<const glm::vec3> left, const std::span<const glm::vec3> right, const glm::vec3 &towards) -> MeshBuilder &;
+  /// @brief A flat surface inside a closed ring of points, turning in and out as it likes but never
+  /// crossing itself: a junction, or a pond.
+  auto Polygon(const std::span<const glm::vec3> ring, const glm::vec3 &towards) -> MeshBuilder &;
   /// @brief A solid of `sides` faces round the Y axis, from `bottom` to `top` high, `lower` across
   /// at its foot and `upper` at its head; capped at both ends. An upper radius of nought is a cone,
   /// and three sides a pyramid that looks like it was cut with a knife.

@@ -10,6 +10,7 @@ const auto plan = GenerateLandPlan({.seed = seed});
 const auto streets = GenerateStreets(plan, {.seed = seed});
 const auto plots = LayPlots(plan, streets, {.seed = seed});
 const auto fields = LayFields(plan, streets, plots, {.seed = seed});
+const auto surface = LaySurface(streets);
 ```
 
 Each step reads the ones before it. A game may stop after any of them, or replace one with its own:
@@ -83,6 +84,26 @@ nothing that follows has to be curved by the game.
 A curve is stored as short straight pieces that stay within four centimetres of it
 (`CURVE_TOLERANCE`): long pieces where it is nearly straight, short ones where it turns.
 
+## The surface of the streets
+
+[`LaySurface`](../api/street_surface.md) turns the streets into shapes to draw: a strip for each street
+and one shape for each junction.
+
+1. **Edges.** Each street's two edges are laid beside its middle line (`LineBeside`).
+2. **Corners.** Round a junction, the edge of each street is followed to where it meets the edge of the
+   next. That corner is replaced by an arc, the kerb, rounder between wide streets than narrow ones.
+3. **Run-ons.** Where a street changes width, its edges are drawn together over some metres.
+4. **Cutting.** Each street's strip ends where its corners begin, and the junction is what lies between.
+   A railway and a highway have a surface of their own, so a road passes over one whole.
+
+The shapes are flat. A game gives them a height and a colour, and puts them in a mesh with
+[`MeshBuilder`](../api/mesh_builder.md): `Ribbon` for a strip, `Polygon` for a junction. A river is a
+strip too, from its line and its width:
+
+```cpp
+const auto river = StripAlong(route.points, route.width);
+```
+
 ## Plots and buildings
 
 [`LayPlots`](../api/planned_plots.md) cuts the ground along every street into plots, and puts a
@@ -90,7 +111,7 @@ building and its residents on each.
 
 1. **Whose ground it is.** Ground belongs to the street whose edge is nearest, and to the part of that
    street it is nearest to. Two streets that meet share the corner along a line between them, so their
-   plots cannot overlap.
+   plots cannot overlap. The round corner of a junction belongs to nobody.
 2. **How deep it goes.** At each step along a street, a few halvings find how far back its ground
    reaches.
 3. **Cutting.** Walking along the street, each plot draws a width and a depth from the style of its
