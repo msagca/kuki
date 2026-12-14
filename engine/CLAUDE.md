@@ -166,8 +166,15 @@ in. What is grown between them is joined to what it can see, so nothing crosses 
 place is reached: as above, a street is only left out when it is the heaviest of some ring. How much
 street leads into one says whether it is wide, so wide streets lead out to the main roads.
 
+`LayPlots` (`planned_plots.hpp`) builds the plan up along those streets, each district by the `PlotStyle`
+of its use: a plot, the footprint on it, its storeys and who lives there, every district's people
+shared out by floor. Both `LayPlots` are `CutPlots` (`internal/plot_cutting.hpp`) under a rule for each
+place. Ground is the street's whose edge is nearest, so two streets share a corner along a slanted
+line; a plan's plots reach into it (`PlotSettings::fillsCorners`), as where junctions are close most of
+the frontage is corner.
+
 `LayFields` (`strip_fields.hpp`) cuts the plan's country into strip fields, from the ground between the
-tracks and not as part of the plan, so a track runs along the fields or past their ends by how they
-are made. `FindBlocks` gives that ground only once the streets are closed in by a ring round the map,
+tracks and round the plots on them, and not as part of the plan, so a track runs along the fields or
+past their ends by how they are made. `FindBlocks` gives that ground only once the streets are closed in by a ring round the map,
 which a street must not bend out over: its ends are then in the wrong order round the ring, and the
 ground beside it is in no block.
