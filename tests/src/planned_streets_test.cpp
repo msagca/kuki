@@ -104,6 +104,20 @@ TEST(PlannedStreets, CrossBarriersOnlyByMainRoad) {
     }
   }
 }
+TEST(PlannedStreets, StayOnTheMap) {
+  for (uint64_t seed = 0; seed < TOWNS; ++seed) {
+    const auto &[plan, streets] = Get(seed);
+    const auto size = glm::vec2(plan.GetTiles()) * plan.GetTileSize();
+    // As far in as the streets that run off the map end, which what bends must not get round.
+    auto edge = size.x;
+    for (const auto &node : streets.GetNodes())
+      edge = std::min({edge, node.position.x, node.position.y, size.x - node.position.x, size.y - node.position.y});
+    EXPECT_GT(edge, .0f);
+    for (uint32_t i = 0; i < streets.GetLinks().size(); ++i)
+      for (const auto &p : streets.GetShape(i))
+        EXPECT_GT(std::min({p.x, p.y, size.x - p.x, size.y - p.y}), edge - .01f) << "seed " << seed << " at " << p.x << ", " << p.y;
+  }
+}
 TEST(PlannedStreets, MeetOnlyAtJunctions) {
   const auto &streets = Get(1).streets;
   const auto links = streets.GetLinks();

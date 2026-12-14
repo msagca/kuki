@@ -11,6 +11,8 @@
 /// What the street generators have in common: keys that every choice is drawn from, so that a street
 /// is the same in whichever piece of a town it is made, and finding the points near a place.
 namespace kuki::growth {
+/// How far inside the map's edge the streets of a plan end.
+inline constexpr auto EDGE_INSET = 6.f;
 inline auto Mix(uint64_t x) -> uint64_t {
   x ^= x >> 30u;
   x *= 0xbf58476d1ce4e5b9ull;

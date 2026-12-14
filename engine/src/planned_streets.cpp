@@ -39,8 +39,6 @@ namespace {
   /// How far round a street another way past it is looked for, in spacings, and at least in metres.
   constexpr auto DETOUR = 3.f;
   constexpr auto LEAST_DETOUR = 110.f;
-  /// How far the map's edge is kept clear.
-  constexpr auto INSET = 6.f;
   /// Between the street along a barrier and the barrier's clear strip.
   constexpr auto BANK_GAP = 1.f;
   /// How far apart the points on a line may be, in a town and outside it, and how near each other.
@@ -148,7 +146,7 @@ namespace {
   class Skeleton {
   public:
     Skeleton(const LandPlan &plan, const PlannedStreetSettings &settings)
-      : plan(plan), settings(settings), low(INSET), high(glm::vec2(plan.GetTiles()) * plan.GetTileSize() - INSET) {
+      : plan(plan), settings(settings), low(EDGE_INSET), high(glm::vec2(plan.GetTiles()) * plan.GetTileSize() - EDGE_INSET) {
       for (uint16_t id = 0; id < plan.GetDistricts().size(); ++id)
         lattices.push_back(LatticeOf(plan, settings, id));
       LayLines();
@@ -410,7 +408,7 @@ namespace {
     }
   }
   auto Skeleton::IndexSteps() -> void {
-    buckets = glm::max(glm::ivec2(glm::ceil((high + INSET) / BUCKET)), glm::ivec2(1));
+    buckets = glm::max(glm::ivec2(glm::ceil((high + EDGE_INSET) / BUCKET)), glm::ivec2(1));
     stepsIn.resize(static_cast<size_t>(buckets.x) * buckets.y);
     for (uint32_t i = 0; i < steps.size(); ++i) {
       const auto &a = vertices[steps[i].a].position;
@@ -788,10 +786,14 @@ namespace {
     const auto isCrooked = style.pattern == StreetPattern::Crooked && joint.step == NONE;
     auto random = RandomFor(settings, joint.key, 6);
     const auto length = std::sqrt(joint.squared);
-    const auto bend = isCrooked ? random.Range(-BEND, BEND) : .0f;
+    constexpr auto PARTS = 4;
+    auto bend = isCrooked ? random.Range(-BEND, BEND) : .0f;
+    // One that sets out from the map's edge may bend out over it, where both its ends are within.
+    for (auto k = 1; k < PARTS; ++k)
+      if (!skeleton.IsOnMap(OnBend(a, b, bend, static_cast<float>(k) / PARTS)))
+        bend = .0f;
     StreetLink link{.uses = StreetUse::Walk | StreetUse::Drive};
     const auto Add = [&](const uint32_t from, const uint32_t to, const float start, const float end, const uint64_t key) {
-      constexpr auto PARTS = 4;
       link.from = from;
       link.to = to;
       link.key = key;
