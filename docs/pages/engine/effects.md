@@ -39,6 +39,46 @@ figure's outline. Fog comes before the bloom, so a shaft of light glows.
 their material's `sway`, water by its `waves`. The passes that draw depth move them in the same way, so
 a tree's shadow and outline stay with it.
 
+```mermaid
+flowchart LR
+  weather["Weather: calm, breezy, ..."] --> system[WeatherSystem] --> wind([Wind])
+  wind --> added["How far gusts, shiver and waves have got"] --> vertices["Grass, trees, water"]
+  wind --> particles["Particles, by their drift"]
+  system --> clouds[Clouds]
+```
+
+**Gusts** are patches that drift over the ground, of different sizes and strengths. `gustCover` says how
+much of the ground is under one at a time, and the rest is in a lull. Each plant reads the gust where it
+stands, so a field bends plant by plant as one crosses it.
+
+**What bends** does so by how stiff it is. `sway` is how far its top leans, as a share of its height
+(`swayHeight`):
+
+| | `sway` | How it moves |
+| --- | --- | --- |
+| Tree | About 0.04 | Near its tip, slowly. Its base hardly moves. |
+| Bush | About 0.12 | Along its height. |
+| Grass | About 0.35 | Along its height, trembling. A storm lays it flat. |
+
+Below [`STIFF_SWAY`](../api/material_fallback.md#stiff-sway) a thing bends as a tree does.
+
+**The weather** is how the wind behaves over minutes: how hard it blows at its least and most, how long
+its lulls are, how far it turns. List [`WeatherSystem`](../api/weather_system.md#weathersystem) among
+the game's systems, and tell it what the weather is:
+
+```cpp
+auto *weather = GetSystem<WeatherSystem>();
+weather->Set(CALM_WEATHER, 0.f);
+weather->Set(STORMY_WEATHER, 20.f);
+```
+
+The first is there at once, as a game's `Start` wants it, and the second comes on over twenty seconds.
+[`Weather`](../api/weather.md#weather) is plain numbers. `STILL_WEATHER`, `CALM_WEATHER`,
+`BREEZY_WEATHER` and `STORMY_WEATHER` are four to begin with. A change never makes a tree or a wave
+jump, as what moves goes on from where it was. `--weather stormy` starts a game in another, to look at.
+
+A game that wants none of this leaves the system out and writes `Wind` itself.
+
 ## What an effect may cost
 
 Performance comes before looks. An effect that is not cheap is a setting the player can turn down or

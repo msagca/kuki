@@ -313,6 +313,7 @@ namespace {
       leaves.gravity = {.0f, -.35f, .0f};
       leaves.drag = 1.f;
       leaves.turbulence = 2.2f;
+      leaves.drift = CARRY;
       leaves.blend = ParticleBlend::Opaque;
       leaves.sprite = ParticleSprite::Petal;
       leaves.startSize = .09f;
@@ -332,6 +333,7 @@ namespace {
       pollen.gravity = {.0f, .03f, .0f};
       pollen.drag = .8f;
       pollen.turbulence = .7f;
+      pollen.drift = CARRY;
       pollen.startSize = .03f;
       pollen.endSize = .02f;
       pollen.startColor = {1.f, .9f, .55f};
@@ -359,6 +361,7 @@ namespace {
         spray.gravity = {.0f, -3.f, .0f};
         spray.drag = 1.2f;
         spray.turbulence = .6f;
+        spray.drift = CARRY;
         spray.blend = ParticleBlend::Alpha;
         spray.opacity = .5f;
         spray.startSize = .12f;

@@ -103,6 +103,7 @@ auto PlacementSystem::Build(const int type, const std::vector<CellIndex> &cells,
       smoke->gravity = {.0f, .25f, .0f};
       smoke->drag = .5f;
       smoke->turbulence = .5f;
+      smoke->drift = CARRY;
       smoke->startSize = .1f;
       smoke->endSize = .9f;
       smoke->startColor = {.85f, .85f, .85f};

@@ -50,14 +50,14 @@ namespace {
       {"water/shallows", {.albedo = {.12f, .46f, .5f}, .roughness = .08f, .toon = .45f, .waves = 1.f}},
       {"water/coast", {.albedo = {.22f, .58f, .57f}, .roughness = .1f, .toon = .5f, .waves = 1.f}},
       {"water/foam", {.albedo = {.95f, .98f, 1.f}, .toon = .0f, .waves = 1.f, .alpha = .55f, .unlit = true}},
-      // The props.
-      {"prop/bark", {.albedo = {.4f, .28f, .2f}, .roughness = .9f, .sway = .03f}},
-      {"prop/pine", {.albedo = {.12f, .32f, .2f}, .roughness = .9f, .sway = .03f}},
-      {"prop/leaves", {.albedo = {.32f, .58f, .2f}, .roughness = .9f, .sway = .035f}},
-      {"prop/leaves_autumn", {.albedo = {.88f, .6f, .3f}, .roughness = .9f, .sway = .035f}},
-      {"prop/bush", {.albedo = {.24f, .48f, .2f}, .roughness = .9f, .sway = .12f}},
-      {"prop/berries", {.albedo = {.82f, .3f, .34f}, .roughness = .4f, .emissive = {.05f, .0f, .0f}, .sway = .12f}},
-      {"prop/grass", {.albedo = {.42f, .66f, .24f}, .roughness = .9f, .sway = 1.6f}},
+      // The props. A tree is stiff and heavy, so the wind hardly moves it where it lays the grass over.
+      {"prop/bark", {.albedo = {.4f, .28f, .2f}, .roughness = .9f, .sway = .04f, .swayHeight = 1.2f}},
+      {"prop/pine", {.albedo = {.12f, .32f, .2f}, .roughness = .9f, .sway = .04f, .swayHeight = 1.2f}},
+      {"prop/leaves", {.albedo = {.32f, .58f, .2f}, .roughness = .9f, .sway = .04f, .swayHeight = 1.2f}},
+      {"prop/leaves_autumn", {.albedo = {.88f, .6f, .3f}, .roughness = .9f, .sway = .04f, .swayHeight = 1.2f}},
+      {"prop/bush", {.albedo = {.24f, .48f, .2f}, .roughness = .9f, .sway = .12f, .swayHeight = .34f}},
+      {"prop/berries", {.albedo = {.82f, .3f, .34f}, .roughness = .4f, .emissive = {.05f, .0f, .0f}, .sway = .12f, .swayHeight = .34f}},
+      {"prop/grass", {.albedo = {.42f, .66f, .24f}, .roughness = .9f, .sway = .36f, .swayHeight = .25f}},
       {"prop/stone", {.albedo = {.66f, .64f, .61f}, .roughness = .85f}},
       {"prop/crystal", {.albedo = {.45f, .85f, .92f}, .roughness = .2f, .emissive = {.3f, 1.2f, 1.5f}}},
       {"prop/crystal_rock", {.albedo = {.42f, .4f, .46f}, .roughness = .85f}},
@@ -65,13 +65,14 @@ namespace {
       {"build/plaster", {.albedo = {.95f, .91f, .83f}, .roughness = .9f}},
       {"build/stone", {.albedo = {.68f, .65f, .62f}, .roughness = .85f}},
       {"build/wood", {.albedo = {.58f, .42f, .28f}, .roughness = .85f}},
+      {"build/log", {.albedo = {.4f, .28f, .2f}, .roughness = .9f}},
       {"build/dark", {.albedo = {.28f, .25f, .25f}, .roughness = .7f}},
       {"build/roof_red", {.albedo = {.78f, .36f, .25f}, .roughness = .6f}},
       {"build/roof_blue", {.albedo = {.32f, .46f, .7f}, .roughness = .55f}},
       {"build/roof_thatch", {.albedo = {.82f, .68f, .42f}, .roughness = .95f}},
       {"build/vermilion", {.albedo = {.82f, .32f, .22f}, .roughness = .55f}},
       {"build/soil", {.albedo = {.46f, .34f, .24f}, .roughness = .95f}},
-      {"build/wheat", {.albedo = {.93f, .8f, .45f}, .roughness = .9f, .sway = 1.4f}},
+      {"build/wheat", {.albedo = {.93f, .8f, .45f}, .roughness = .9f, .sway = .3f, .swayHeight = .26f}},
       {"build/sail", {.albedo = {.96f, .94f, .88f}, .roughness = .9f}},
       {"build/window", {.albedo = {.95f, .78f, .48f}, .roughness = .4f, .emissive = {.7f, .45f, .2f}}},
       // The birds.
@@ -302,7 +303,7 @@ namespace {
       Add(mill, "stone", stone, "build/stone");
       Add(mill, "shed", shed, "build/wood");
       Add(mill, "roof", roof, "build/dark");
-      Add(mill, "logs", logs, "prop/bark");
+      Add(mill, "logs", logs, "build/log");
       types.push_back(std::move(mill));
     }
     {
@@ -421,6 +422,7 @@ auto AddMaterial(Application &app, const std::string &name, const Paint &paint) 
   material->fallback.metalness = paint.metalness;
   material->fallback.toon = paint.toon;
   material->fallback.sway = paint.sway;
+  material->fallback.swayHeight = paint.swayHeight;
   material->fallback.waves = paint.waves;
   material->fallback.alphaMode = paint.alpha < 1.f ? AlphaMode::Blend : AlphaMode::Opaque;
   return material;

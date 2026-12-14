@@ -35,13 +35,19 @@ struct MaterialFallback {
   /// the commonest reason to want both in one frame. Read only where the backend draws the bands
   /// (`RendererCapabilities::stylization`).
   float toon{.0f};
-  /// @brief How far the scene's `Wind` bends the surface, per unit of height above its entity's
-  /// origin squared, so a tree stood on its origin keeps its foot still and bends most at the top.
+  /// @brief How far the scene's `Wind` leans the top of what the surface is on, at a strength of one,
+  /// as a share of its height (`swayHeight`).
   ///
-  /// A few hundredths for a tree a couple of units tall, a tenth or more for grass. Kept off the
-  /// ground and off anything built: a material either sways or does not. Read by the Direct3D 12
-  /// backend, in every pass that draws the surface, so its shadow and its outline move with it.
+  /// A foot stood on its entity's origin stays where it is, and the lean grows towards the top. What is
+  /// stiff, below `STIFF_SWAY`, bends near its tip and hardly at its base, and rocks slowly; what is not
+  /// bends along its length and trembles. About a twenty-fifth for a tree, an eighth for a bush and a third
+  /// for grass. Kept off the ground and off anything built: a material either sways or does not. Read
+  /// by the Direct3D 12 backend, in every pass that draws the surface, so its shadow and its outline
+  /// move with it.
   float sway{.0f};
+  /// @brief How tall what sways is, in units: the height at which it leans by `sway`. The parts of one
+  /// thing share it, a trunk with its crown, or they would part in the wind.
+  float swayHeight{1.f};
   /// @brief How much of the wind's waves the surface heaves with, from nought to one, and whether it
   /// is drawn faceted, a flat facet a triangle, the way low-poly water catches the light.
   ///
@@ -50,4 +56,7 @@ struct MaterialFallback {
   /// moves: the sea wants triangles about a unit across.
   float waves{.0f};
 };
+/// @brief The least `MaterialFallback::sway` of what is not stiff: below it the wind bends a thing near its
+/// tip and rocks it slowly, as it does a tree, and from it on along its length and quickly.
+inline constexpr float STIFF_SWAY = .06f;
 } // namespace kuki

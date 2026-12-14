@@ -52,7 +52,7 @@ flowchart TB
 | Input | Turns keys into rebindable bindings, buttons and gestures. | [Input](input.md) | Chords, holds, sequences |
 | Rendering | Draws the scene through a graph of passes. | [Rendering](rendering.md) | Every pass, the tone curve, timings |
 | | Lights every surface. | [Lighting and materials](lighting.md) | Physically based shading, shadows, the sky, cel shading |
-| | Lays air, water and light over the picture. | [Effects](effects.md) | Outlines, fog, clouds, particles, reflections, focus, bloom, wind |
+| | Lays air, water and light over the picture. | [Effects](effects.md) | Outlines, fog, clouds, particles, reflections, focus, bloom, wind, weather |
 | Animation | Plays clips on skeletons, blends them and corrects them. | [Animation](animation.md) | States, events, root motion, inverse kinematics |
 | Networking | Keeps two machines playing one match in step. | [Networking](networking.md) | Rollback, the handshake, lost messages |
 | Assets | Loads files, and spreads long work over frames. | [Assets and loading](assets.md) | Background loading, models, what is saved |

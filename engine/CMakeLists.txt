@@ -17,6 +17,13 @@ file(
   CONFIGURE_DEPENDS
   "${SHADER_SOURCE_DIR}/*.hlsl"
 )
+# What the shaders include (`wind.hlsli`): not compiled for itself, but a change to one compiles them
+# again.
+file(
+  GLOB_RECURSE SHADER_INCLUDES
+  CONFIGURE_DEPENDS
+  "${SHADER_SOURCE_DIR}/*.hlsli"
+)
 add_library(${PROJECT_NAME} ${C_SOURCES} ${CPP_SOURCES})
 if(KUKI_ENABLE_LINTING AND CLANG_TIDY_EXE)
   enable_clang_tidy(${PROJECT_NAME})
@@ -128,9 +135,10 @@ endif()
 # its stage (`VSMain`, `PSMain`, `CSTrace`) -- and failing the build with X3501 before a single
 # translation unit was compiled. FXC would be the wrong compiler even if it found one: these are
 # Shader Model 6, which only dxc emits.
-target_sources(${PROJECT_NAME} PRIVATE ${SHADER_SOURCES})
+target_sources(${PROJECT_NAME} PRIVATE ${SHADER_SOURCES} ${SHADER_INCLUDES})
 set_source_files_properties(
   ${SHADER_SOURCES}
+  ${SHADER_INCLUDES}
   PROPERTIES HEADER_FILE_ONLY TRUE VS_TOOL_OVERRIDE "None"
 )
 # The shaders are compiled while the engine is built, by a tool built first for the purpose, and
@@ -188,7 +196,7 @@ if(WIN32)
       KukiShaderCompiler --output "${COMPILED_SHADER_SOURCE}"
       "$<$<CONFIG:Debug>:--debug;--pdb;${CMAKE_CURRENT_BINARY_DIR}/shader_pdb_$<CONFIG>>"
       ${SHADER_SOURCES}
-    DEPENDS KukiShaderCompiler ${SHADER_SOURCES}
+    DEPENDS KukiShaderCompiler ${SHADER_SOURCES} ${SHADER_INCLUDES}
     COMMENT "Compiling the shaders to DXIL"
     COMMAND_EXPAND_LISTS
     VERBATIM

@@ -26,6 +26,8 @@ namespace frontier {
 Frontier::Frontier()
   : SystemApplication(ApplicationDescription{.name = "Kuki Frontier", .settingsKey = Key::Escape, .screenshotKey = Key::F12}) {}
 auto Frontier::Start() -> void {
+  // A fine day: the map is for looking at, and a field heaving under every gust was all the eye went to.
+  GetSystem<WeatherSystem>()->Set(CALM_WEATHER, .0f);
   SetupFrontier(*this);
 }
 auto SetupFrontier(Application &app) -> void {

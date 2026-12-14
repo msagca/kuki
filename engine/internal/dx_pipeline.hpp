@@ -95,11 +95,11 @@ struct DXFrameConstants {
   float toonShade[4]{};
   /// @brief The rim's width, and three floats kept for whatever the bands need next.
   float toonRim[4]{};
-  /// @brief The scene's `Wind`: its direction along the ground, made unit, its strength and the
-  /// clock; the gusts' strength, spacing and speed and the flutter's rate; the flutter's amount and
-  /// the waves' height, length and speed. All nought for a scene with no wind, which stills it.
+  /// @brief The scene's `Wind` and how far it has carried everything, as `WindMotion` packs them. All
+  /// nought for a scene with no wind, which stills it.
   float wind[4]{};
   float gust[4]{};
+  float air[4]{};
   float waves[4]{};
   /// @brief The ground's albedo, from the scene's `IndirectLighting::groundAlbedo`: what the scene
   /// pass throws the sun and the sky back up with where no probe field is bound (`GroundBounce`).
@@ -124,8 +124,8 @@ struct DXSceneConstants {
   uint32_t unlit{};
   float alphaCutoff{};
   uint32_t alphaMode{};
-  /// @brief How far the surface is cel shaded, bends in the wind and heaves with the waves, then a
-  /// float free. A row of its own so the block stays whole float4 rows, as the HLSL side packs it.
+  /// @brief How far the surface is cel shaded, bends in the wind and heaves with the waves, then how
+  /// tall what bends is. A row of its own so the block stays whole float4 rows, as the HLSL side packs it.
   float style[4]{};
 };
 /// @brief Root constants for the fullscreen post-processing pipelines.
@@ -618,12 +618,13 @@ struct DXShadowConstants {
   /// exactly where the scene pass draws it.
   float wind[4]{};
   float gust[4]{};
+  float air[4]{};
   float waves[4]{};
   /// @brief The pool being drawn: its material's sway and waves, then, for a pick, the draw's number
-  /// as a `uint32_t`'s bits, and a float free. Set alone, per draw, with an offset into these
+  /// as a `uint32_t`'s bits, then how tall what sways is. Set alone, per draw, with an offset into these
   /// constants (`DRAW_OFFSET`).
   float draw[4]{};
-  static constexpr uint32_t DRAW_OFFSET = 28;
+  static constexpr uint32_t DRAW_OFFSET = 32;
 };
 static_assert(offsetof(DXShadowConstants, draw) == DXShadowConstants::DRAW_OFFSET * sizeof(uint32_t), "DRAW_OFFSET is where `draw` starts, in words");
 /// @brief One compiled graphics pipeline plus the root signature it was created against.

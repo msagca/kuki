@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <light_limits.hpp>
+#include <material_fallback.hpp>
 #include <particle_emitter.hpp>
 #include <particle_limits.hpp>
 #include <probe_limits.hpp>
@@ -50,6 +51,8 @@ inline constexpr ShaderDefinition SHADER_DEFINITIONS[]{
   {"KUKI_PARTICLE_GROUP_SIZE", PARTICLE_GROUP_SIZE},
   {"KUKI_SKY_VIEW_WIDTH", SKY_VIEW_WIDTH},
   {"KUKI_SKY_VIEW_HEIGHT", SKY_VIEW_HEIGHT},
+  // In thousandths, as every value here is a whole number.
+  {"KUKI_STIFF_SWAY_THOUSANDTHS", static_cast<uint32_t>(STIFF_SWAY * 1000.f + .5f)},
   // An enumerator and not a count, but the shader compares a `uint` against it all the same.
   {"KUKI_PARTICLE_SHAPE_MESH", static_cast<uint32_t>(ParticleShape::Mesh)},
   {"KUKI_PARTICLE_SHAPE_BOX", static_cast<uint32_t>(ParticleShape::Box)},

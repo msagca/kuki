@@ -37,6 +37,7 @@
 #include <vector>
 #include <volumetric_clouds.hpp>
 #include <volumetric_fog.hpp>
+#include <wind_motion.hpp>
 namespace kuki {
 /// @brief One pool of the scene as this frame draws it: what it is drawn with, where its entities are
 /// in the world, and where its matrices and entities went in the frame's arena.
@@ -532,9 +533,9 @@ private:
   /// @brief The scene pass's opaque pools, nearest first, with how far each is. A member so a frame
   /// sorts into what the last one left rather than allocating; see `RenderScene`.
   std::vector<std::pair<float, const DXPoolDraw *>> opaqueOrder;
-  /// @brief Seconds the wind has blown for, which every sway and wave is a function of. Its own clock
-  /// for the reason the stylize pass has one: the grass keeps moving while a game is paused.
-  float windTime{};
+  /// @brief How far the wind has carried everything, which every sway and wave is a function of. Kept
+  /// here for the reason the stylize pass has a clock: the grass keeps moving while a game is paused.
+  WindMotion windMotion;
   /// @brief What is bound where the surface samples go for an emitter that has none.
   ///
   /// The step's shader names the samples whether or not a given emitter reads them, and a root

@@ -50,24 +50,25 @@ namespace kuki {
 namespace {
   /// @brief The scene's wind as the scene shader and the depth shader both read it. See
   /// `DXFrameConstants::wind`.
-  auto PackWind(Scene &scene, const float time, float (&wind)[4], float (&gust)[4], float (&waves)[4]) -> void {
+  auto PackWind(Scene &scene, const WindMotion &motion, auto &constants) -> void {
     const auto *source = scene.Entities().GetAny<Wind>();
     if (!source)
       return;
-    const auto length = glm::length(source->direction);
-    const auto direction = length > 1e-5f ? source->direction / length : glm::vec2(1.f, .0f);
-    wind[0] = direction.x;
-    wind[1] = direction.y;
-    wind[2] = std::max(source->strength, .0f);
-    wind[3] = time;
-    gust[0] = std::max(source->gustStrength, .0f);
-    gust[1] = std::max(source->gustScale, .1f);
-    gust[2] = source->gustSpeed;
-    gust[3] = std::max(source->flutter, .0f);
-    waves[0] = std::max(source->flutterAmount, .0f);
-    waves[1] = std::max(source->waveHeight, .0f);
-    waves[2] = std::max(source->waveLength, .1f);
-    waves[3] = source->waveSpeed;
+    const auto rows = motion.Pack(*source);
+    memcpy(constants.wind, &rows[0], sizeof(constants.wind));
+    memcpy(constants.gust, &rows[1], sizeof(constants.gust));
+    memcpy(constants.air, &rows[2], sizeof(constants.air));
+    memcpy(constants.waves, &rows[3], sizeof(constants.waves));
+  }
+  /// @brief How much the wind and the waves move what a material is on, and how tall that is: the share
+  /// of each draw's constants that `Displace` reads.
+  struct Yield {
+    float sway{};
+    float waves{};
+    float height{};
+  };
+  auto YieldOf(const MaterialFallback &fallback) -> Yield {
+    return {std::max(fallback.sway, .0f), std::clamp(fallback.waves, .0f, 1.f), std::max(fallback.swayHeight, .01f)};
   }
 } // namespace
 namespace {
@@ -1896,6 +1897,12 @@ auto DXRenderer::DrawParticles(std::span<std::string> inputs, std::span<std::str
   const auto sunRadiance = sun ? sun->color * sun->pulse * sun->intensity * glm::one_over_pi<float>() : glm::vec3(.0f);
   const auto ambient = sun ? indirect.ambient : glm::vec3(1.f);
   auto computeBound = false;
+  // What the wind pushes a particle by, for each unit of its emitter's `drift`.
+  glm::vec3 carry{};
+  if (const auto *wind = scene->Entities().GetAny<Wind>(); wind && glm::length(wind->direction) > 1e-5f) {
+    const auto push = glm::normalize(wind->direction) * std::max(wind->strength, .0f);
+    carry = {push.x, .0f, push.y};
+  }
   scene->Entities().ForEach<ParticleEmitter, WorldMatrix>([&](const EntityID id, const ParticleEmitter *emitter, const WorldMatrix *transform) {
     const auto capacity = std::clamp(emitter->capacity, 1u, PARTICLE_MAX_CAPACITY);
     auto &pool = particlePools[id];
@@ -1985,7 +1992,8 @@ auto DXRenderer::DrawParticles(std::span<std::string> inputs, std::span<std::str
     constants.radius = std::max(.0f, emitter->radius);
     memcpy(constants.axis, glm::value_ptr(axis), sizeof(constants.axis));
     constants.spreadCosine = std::cos(glm::radians(std::clamp(emitter->spread, .0f, 180.f)));
-    memcpy(constants.gravity, glm::value_ptr(emitter->gravity), sizeof(constants.gravity));
+    const auto pull = emitter->gravity + carry * emitter->drift;
+    memcpy(constants.gravity, glm::value_ptr(pull), sizeof(constants.gravity));
     constants.drag = std::max(.0f, emitter->drag);
     constants.lifetime = std::max(.0f, emitter->lifetime);
     constants.lifetimeVariance = std::clamp(emitter->lifetimeVariance, .0f, 1.f);
@@ -2927,7 +2935,8 @@ auto DXRenderer::DrawPoolDepth(const bool culled) -> void {
     if (draw.material && draw.material->fallback.alphaMode == AlphaMode::Blend)
       continue;
     const auto fallback = draw.material ? draw.material->fallback : MaterialFallback{};
-    const float constants[4]{std::max(fallback.sway, .0f), std::clamp(fallback.waves, .0f, 1.f), .0f, .0f};
+    const auto yield = YieldOf(fallback);
+    const float constants[4]{yield.sway, yield.waves, .0f, yield.height};
     commandList->SetGraphicsRoot32BitConstants(0, 4, constants, DXShadowConstants::DRAW_OFFSET);
     commandList->SetGraphicsRootShaderResourceView(1, draw.matrices);
     commandList->IASetVertexBuffers(0, 1, &draw.mesh->vertexBufferView);
@@ -3209,7 +3218,7 @@ auto DXRenderer::BuildFrameConstants(Scene &scene, const Camera &camera, const b
     constants.toonRim[0] = std::clamp(look.rimWidth, .0f, 1.f);
   }
   // Before the early return as well: a field of grass moves whether or not there are probes.
-  PackWind(scene, windTime, constants.wind, constants.gust, constants.waves);
+  PackWind(scene, windMotion, constants);
   memcpy(constants.ground, glm::value_ptr(indirect.groundAlbedo), sizeof(float) * 3);
   // How much of the creases' shade the direct light takes, in the spare fourth of the indirect
   // scales; whether there is any shade to take is said by the scene pass, which knows if it ran.
@@ -3721,8 +3730,10 @@ auto DXRenderer::RenderScene(std::span<std::string> inputs, std::span<std::strin
     constants.alphaCutoff = fallback.alphaCutoff;
     constants.alphaMode = static_cast<uint32_t>(fallback.alphaMode);
     constants.style[0] = std::clamp(fallback.toon, .0f, 1.f);
-    constants.style[1] = std::max(fallback.sway, .0f);
-    constants.style[2] = std::clamp(fallback.waves, .0f, 1.f);
+    const auto yield = YieldOf(fallback);
+    constants.style[1] = yield.sway;
+    constants.style[2] = yield.waves;
+    constants.style[3] = yield.height;
     commandList->SetGraphicsRoot32BitConstants(0, sizeof(DXSceneConstants) / sizeof(uint32_t), &constants, 0);
     D3D12_GPU_DESCRIPTOR_HANDLE materialTable{hasTable ? material->textureTableGPU : fallbackMaterialTable.ptr};
     commandList->SetGraphicsRootDescriptorTable(2, materialTable);
@@ -3907,7 +3918,7 @@ auto DXRenderer::CreateDepthPrepass(std::span<std::string>, std::span<std::strin
   DXShadowConstants constants{};
   const auto viewProjection = camera->transform.projection * camera->transform.view;
   memcpy(constants.lightViewProjection, glm::value_ptr(viewProjection), sizeof(constants.lightViewProjection));
-  PackWind(*scene, windTime, constants.wind, constants.gust, constants.waves);
+  PackWind(*scene, windMotion, constants);
   Transition(target, D3D12_RESOURCE_STATE_DEPTH_WRITE);
   const auto dsv = context->GetDSVHeap().GetCPUHandle(target.dsvIndex);
   commandList->OMSetRenderTargets(0, nullptr, FALSE, &dsv);
@@ -4039,7 +4050,8 @@ auto DXRenderer::DrawPick(Scene &scene, const DXRenderTarget &prepass) -> void {
     frame.firstOfDraw.push_back(static_cast<uint32_t>(frame.entities.size()));
     frame.entities.insert(frame.entities.end(), draw.table->entities.begin(), draw.table->entities.begin() + draw.count);
     const auto fallback = draw.material ? draw.material->fallback : MaterialFallback{};
-    float constants[4]{std::max(fallback.sway, .0f), std::clamp(fallback.waves, .0f, 1.f), .0f, .0f};
+    const auto yield = YieldOf(fallback);
+    float constants[4]{yield.sway, yield.waves, .0f, yield.height};
     memcpy(&constants[2], &number, sizeof(number));
     commandList->SetGraphicsRoot32BitConstants(0, 4, constants, DXShadowConstants::DRAW_OFFSET);
     commandList->SetGraphicsRootShaderResourceView(1, draw.matrices);
@@ -4207,7 +4219,7 @@ auto DXRenderer::CreateShadowMap(std::span<std::string>, std::span<std::string> 
   DXShadowConstants constants{};
   if (!BuildShadowMatrix(*scene, constants.lightViewProjection))
     return;
-  PackWind(*scene, windTime, constants.wind, constants.gust, constants.waves);
+  PackWind(*scene, windMotion, constants);
   const auto pipeline = pipelines.GetShadowPipeline(context->GetDevice());
   if (!pipeline || !*pipeline)
     return;
@@ -4269,7 +4281,7 @@ auto DXRenderer::CreateSpotShadowMap(std::span<std::string>, std::span<std::stri
     spotShadowViewProjection[layer] = projection * view;
     DXShadowConstants constants{};
     memcpy(constants.lightViewProjection, glm::value_ptr(spotShadowViewProjection[layer]), sizeof(constants.lightViewProjection));
-    PackWind(*scene, windTime, constants.wind, constants.gust, constants.waves);
+    PackWind(*scene, windMotion, constants);
     const auto dsv = context->GetDSVHeap().GetCPUHandle(target.layerDsvIndices[layer]);
     commandList->OMSetRenderTargets(0, nullptr, FALSE, &dsv);
     commandList->ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH, 1.f, 0, 0, nullptr);
@@ -4413,8 +4425,9 @@ auto DXRenderer::LoadScene(Scene &scene) -> void {
   if (const auto camera = scene.GetActiveCamera(); camera)
     exposure = camera->exposure;
   ReadPick();
-  // Once a frame, here, because every pass that moves a surface by the wind has to see one clock.
-  windTime += std::clamp(app.DeltaTime(), .0f, .25f);
+  // Once a frame, here, because every pass that moves a surface by the wind has to see it in one place.
+  if (const auto *wind = scene.Entities().GetAny<Wind>())
+    windMotion.Step(*wind, std::clamp(app.DeltaTime(), .0f, .25f));
   EnsureSceneResources(scene);
   ResolvePools(scene);
 }

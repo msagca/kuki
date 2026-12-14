@@ -10,19 +10,13 @@
 #include <light.hpp>
 #include <light_type.hpp>
 #include <material_asset.hpp>
-#include <noise.hpp>
-#include <particle_emitter.hpp>
 #include <props.hpp>
 #include <settings_menu.hpp>
 #include <sky.hpp>
 #include <transform.hpp>
-#include <volumetric_clouds.hpp>
-#include <wind.hpp>
 using namespace kuki;
 namespace frontier {
 namespace {
-/// How hard the wind carries what drifts, in units a second squared for each unit of its strength.
-constexpr float CARRY = .9f;
 /// Seconds from dawn to dusk while the day is passing.
 constexpr float DAY_LENGTH = 150.f;
 auto Mix(const glm::vec3 &a, const glm::vec3 &b, const float t) -> glm::vec3 {
@@ -47,39 +41,10 @@ auto AmbienceSystem::Update(const float deltaTime) -> void {
       day = std::clamp(day, .0f, 1.f);
     }
   }
-  Weather();
+  Foam();
   Sun();
 }
-auto AmbienceSystem::Weather() -> void {
-  auto *wind = app.GetSceneSingleton<Wind>();
-  if (!wind)
-    return;
-  // Turning through about a quarter of the compass over a minute or two, and rising and falling
-  // faster than it turns, as wind does. A breeze and never a gale: at twice this the grass lay flat
-  // under every gust and the field's heaving was all the eye went to, which is not what the map is
-  // for. Everything the wind moves -- the sway, the drift, the birds, the sails -- is scaled by the
-  // strength, so this one range calms all of it together.
-  const auto heading = .5f + 1.4f * GradientNoise({clock * .012f, .5f}, 7u);
-  const auto strength = std::clamp(.45f + .25f * FractalNoise({clock * .05f, 3.5f}, 3, 11u), .2f, .75f);
-  wind->direction = {std::cos(heading), std::sin(heading)};
-  wind->strength = strength;
-  wind->gustStrength = .3f + .3f * strength;
-  wind->flutterAmount = .2f;
-  // Higher waves in a stronger wind, a little behind it, as a sea is.
-  wind->waveHeight = .1f + .06f * strength;
-  if (auto *clouds = app.GetSceneSingleton<VolumetricClouds>()) {
-    clouds->windDirection = wind->direction;
-    clouds->windSpeed = .008f + .008f * strength;
-  }
-  const glm::vec3 carry{wind->direction.x * strength * CARRY, .0f, wind->direction.y * strength * CARRY};
-  // Every emitter whose particles wander is one the wind carries; the rings on the water and the
-  // like have none, and are left as they are.
-  FrontierWorld::ForEach<ParticleEmitter>(app, [&](const EntityID, ParticleEmitter *emitter) {
-    if (emitter->turbulence <= .0f)
-      return;
-    emitter->gravity.x = carry.x;
-    emitter->gravity.z = carry.z;
-  });
+auto AmbienceSystem::Foam() -> void {
   // The foam along the shore thickens and thins as the waves come in.
   if (auto *foam = app.GetAsset<MaterialAsset>(MaterialId("water/foam")))
     foam->fallback.albedo.w = .42f + .2f * std::sin(clock * 1.1f) + .08f * std::sin(clock * 2.9f + 1.f);
