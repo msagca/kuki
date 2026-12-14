@@ -63,10 +63,17 @@ struct PlotSettings {
   float maxDepth{18.f};
   /// @brief The share of plots left out, for the gaps a town has.
   float gaps{.06f};
+  /// @brief Whether a plot reaches into the corner where two streets meet, its side slanted along the
+  /// line the two share the ground by. Otherwise every plot is about square to its street, and corners
+  /// stay open: most of the ground, where they are close together.
+  bool fillsCorners{};
+  /// @brief The least a plot in a corner is wide at its back.
+  float minBack{1.5f};
 };
 /// @brief A piece of ground with a street before it, for something to be built on.
 struct StreetPlot {
-  /// @brief Counter-clockwise. The first two are on the edge of the street, the last two behind.
+  /// @brief Counter-clockwise. The first two are on the edge of the street, the last two behind, and
+  /// nearer each other where the plot is in a corner.
   std::array<glm::vec2, 4> corners{};
   uint32_t link{};
   /// @brief How far along the link the middle of its front is, and on which side of it: what an

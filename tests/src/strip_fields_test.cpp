@@ -1,14 +1,15 @@
 #include <algorithm>
 #include <array>
+#include <flat_shapes.hpp>
 #include <glm/common.hpp>
 #include <glm/geometric.hpp>
 #include <gtest/gtest.h>
 #include <limits>
 #include <map>
+#include <planned_plots.hpp>
 #include <planned_streets.hpp>
 #include <set>
 #include <strip_fields.hpp>
-#include <utility>
 #include <vector>
 using namespace kuki;
 namespace {
@@ -25,26 +26,9 @@ auto Get(const uint64_t seed) -> const Farmland & {
     auto &place = entry->second;
     place.plan = GenerateLandPlan({.seed = seed});
     place.streets = GenerateStreets(place.plan, {.seed = seed});
-    place.fields = LayFields(place.plan, place.streets, {.seed = seed});
+    place.fields = LayFields(place.plan, place.streets, {}, {.seed = seed});
   }
   return entry->second;
-}
-auto Turned(const glm::vec2 &a, const glm::vec2 &b, const glm::vec2 &p) -> float {
-  return (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
-}
-/// How far apart two convex shapes are along the sides of the first, less than nought where none of
-/// these parts them.
-auto GapAlongSides(const auto &shape, const auto &other) -> float {
-  auto gap = std::numeric_limits<float>::lowest();
-  for (size_t i = 0; i < shape.size(); ++i) {
-    const auto &a = shape[i];
-    const auto &b = shape[(i + 1) % shape.size()];
-    auto nearest = std::numeric_limits<float>::max();
-    for (const auto &p : other)
-      nearest = std::min(nearest, -Turned(a, b, p) / glm::distance(a, b));
-    gap = std::max(gap, nearest);
-  }
-  return gap;
 }
 /// How near a line comes to a field, looked at every metre along it.
 auto DistanceTo(const std::array<glm::vec2, 4> &field, const std::array<glm::vec2, 2> &line) -> float {
@@ -64,26 +48,6 @@ auto DistanceTo(const std::array<glm::vec2, 4> &field, const std::array<glm::vec
   }
   return nearest;
 }
-/// What is in each square of the map, as everything against everything else is too much.
-class Squares {
-public:
-  auto Visit(const auto &points, const float margin, auto &&visit) -> void {
-    auto low = points.front();
-    auto high = low;
-    for (const auto &p : points) {
-      low = glm::min(low, p);
-      high = glm::max(high, p);
-    }
-    const auto from = glm::ivec2(glm::floor((low - margin) / SIZE));
-    const auto to = glm::ivec2(glm::floor((high + margin) / SIZE));
-    for (auto y = from.y; y <= to.y; ++y)
-      for (auto x = from.x; x <= to.x; ++x)
-        visit(squares[{x, y}]);
-  }
-private:
-  static constexpr float SIZE = 64.f;
-  std::map<std::pair<int, int>, std::vector<uint32_t>> squares;
-};
 } // namespace
 TEST(StripFields, CoverMostOfTheCountryAndNothingElse) {
   for (uint64_t seed = 0; seed < TOWNS; ++seed) {
@@ -163,6 +127,28 @@ TEST(StripFields, LieBetweenTheStreets) {
     }
   }
 }
+TEST(StripFields, KeepOffThePlots) {
+  const auto &[plan, streets, without] = Get(0);
+  const auto plots = LayPlots(plan, streets, {.seed = 0});
+  const auto fields = LayFields(plan, streets, plots, {.seed = 0});
+  Squares squares;
+  for (uint32_t i = 0; i < fields.size(); ++i)
+    squares.Visit(fields[i].corners, .0f, [&](auto &square) { square.push_back(i); });
+  for (const auto &planned : plots)
+    squares.Visit(planned.plot.corners, .0f, [&](auto &square) {
+      for (const auto field : square)
+        EXPECT_GT(std::max(GapAlongSides(planned.plot.corners, fields[field].corners), GapAlongSides(fields[field].corners, planned.plot.corners)), .0f) << "at " << planned.plot.corners[0].x << ", " << planned.plot.corners[0].y;
+    });
+  // A hut at the end of a field shortens it, and hardly ever costs the whole of it.
+  const auto AreaOf = [](const std::vector<StripField> &all) {
+    auto area = .0f;
+    for (const auto &field : all)
+      area += field.area;
+    return area;
+  };
+  EXPECT_LT(AreaOf(fields), AreaOf(without));
+  EXPECT_GT(AreaOf(fields), .9f * AreaOf(without));
+}
 TEST(StripFields, DoNotOverlap) {
   for (uint64_t seed = 0; seed < TOWNS; ++seed) {
     const auto &fields = Get(seed).fields;
@@ -177,7 +163,7 @@ TEST(StripFields, DoNotOverlap) {
 }
 TEST(StripFields, AreTheSameEveryTime) {
   const auto &[plan, streets, fields] = Get(2);
-  const auto again = LayFields(plan, streets, {.seed = 2});
+  const auto again = LayFields(plan, streets, {}, {.seed = 2});
   ASSERT_EQ(again.size(), fields.size());
   std::set<uint64_t> keys;
   for (size_t i = 0; i < again.size(); ++i) {
@@ -185,5 +171,5 @@ TEST(StripFields, AreTheSameEveryTime) {
     keys.insert(again[i].key);
   }
   EXPECT_EQ(keys.size(), fields.size());
-  EXPECT_TRUE(LayFields({}, {}, {}).empty());
+  EXPECT_TRUE(LayFields({}, {}, {}, {}).empty());
 }

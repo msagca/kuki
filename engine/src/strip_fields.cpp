@@ -6,6 +6,7 @@
 #include <glm/geometric.hpp>
 #include <limits>
 #include <random.hpp>
+#include <span>
 #include <street_growth.hpp>
 #include <strip_fields.hpp>
 #include <utility>
@@ -27,6 +28,22 @@ namespace {
   }
   auto Turned(const glm::vec2 &a, const glm::vec2 &b, const glm::vec2 &p) -> float {
     return (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+  }
+  /// @brief How far some points are from a convex shape, past the side that has them furthest out.
+  ///
+  /// Less than nought where no side has all of them past it. Two convex shapes are apart where the gap
+  /// of either to the other is more.
+  auto Gap(const std::array<glm::vec2, 4> &shape, const auto &points) -> float {
+    auto gap = std::numeric_limits<float>::lowest();
+    for (size_t i = 0; i < shape.size(); ++i) {
+      const auto &a = shape[i];
+      const auto &b = shape[(i + 1) % shape.size()];
+      auto nearest = std::numeric_limits<float>::max();
+      for (const auto &p : points)
+        nearest = std::min(nearest, -Turned(a, b, p));
+      gap = std::max(gap, nearest / glm::distance(a, b));
+    }
+    return gap;
   }
   /// A part of a line that is free, from nought at the line's own origin.
   struct Run {
@@ -55,9 +72,10 @@ namespace {
   };
   class Farmer {
   public:
-    Farmer(const LandPlan &plan, const StreetNetwork &streets, const FieldSettings &settings)
+    Farmer(const LandPlan &plan, const StreetNetwork &streets, const std::span<const PlannedPlot> plots, const FieldSettings &settings)
       : plan(plan), settings(settings), low(EDGE_INSET), high(glm::vec2(plan.GetTiles()) * plan.GetTileSize() - EDGE_INSET), network(Enclose(streets)), streetCount(streets.GetLinks().size()) {
       IndexStreets();
+      IndexPlots(plots);
     }
     auto Farm() -> std::vector<StripField>;
   private:
@@ -79,9 +97,11 @@ namespace {
     size_t streetCount;
     glm::ivec2 buckets{};
     std::vector<std::vector<Piece>> piecesIn;
+    std::vector<std::vector<std::array<glm::vec2, 4>>> plotsIn;
     std::vector<StripField> fields;
     auto Enclose(const StreetNetwork &streets) const -> StreetNetwork;
     auto IndexStreets() -> void;
+    auto IndexPlots(const std::span<const PlannedPlot>) -> void;
     auto BucketOf(const glm::vec2 &p) const -> glm::ivec2 {
       return glm::clamp(glm::ivec2(glm::floor(p / BUCKET)), glm::ivec2(0), buckets - 1);
     }
@@ -153,17 +173,31 @@ namespace {
       }
     }
   }
-  /// Whether a place is in the country and on no street.
+  auto Farmer::IndexPlots(const std::span<const PlannedPlot> plots) -> void {
+    plotsIn.resize(piecesIn.size());
+    for (const auto &planned : plots) {
+      const auto &[a, b, c, d] = planned.plot.corners;
+      const auto from = BucketOf(glm::min(glm::min(a, b), glm::min(c, d)) - settings.verge);
+      const auto to = BucketOf(glm::max(glm::max(a, b), glm::max(c, d)) + settings.verge);
+      for (auto y = from.y; y <= to.y; ++y)
+        for (auto x = from.x; x <= to.x; ++x)
+          plotsIn[static_cast<size_t>(y) * buckets.x + x].push_back(planned.plot.corners);
+    }
+  }
+  /// Whether a place is in the country, and on neither a street nor a plot.
   auto Farmer::IsFree(const glm::vec2 &p) const -> bool {
     if (p.x < low.x || p.y < low.y || p.x > high.x || p.y > high.y || plan.UseAt(p) != LandUse::Country)
       return false;
-    const auto bucket = BucketOf(p);
-    return std::ranges::none_of(piecesIn[static_cast<size_t>(bucket.y) * buckets.x + bucket.x], [&](const Piece &piece) {
+    const auto at = BucketOf(p);
+    const auto bucket = static_cast<size_t>(at.y) * buckets.x + at.x;
+    if (std::ranges::any_of(plotsIn[bucket], [&](const auto &plot) { return Gap(plot, std::array{p}) < settings.verge; }))
+      return false;
+    return std::ranges::none_of(piecesIn[bucket], [&](const Piece &piece) {
       const auto offset = p - piece.start;
       return Square(offset - piece.along * std::clamp(glm::dot(offset, piece.along) * piece.inverse, .0f, 1.f)) < piece.reach * piece.reach;
     });
   }
-  /// Whether no street comes over a field, its verge aside.
+  /// Whether neither a street nor a plot comes over a field, their verges aside.
   auto Farmer::IsClear(const std::array<glm::vec2, 4> &corners) const -> bool {
     const auto Touches = [&](const Piece &piece) {
       const auto end = piece.start + piece.along;
@@ -182,9 +216,11 @@ namespace {
     const auto from = BucketOf(glm::min(glm::min(corners[0], corners[1]), glm::min(corners[2], corners[3])));
     const auto to = BucketOf(glm::max(glm::max(corners[0], corners[1]), glm::max(corners[2], corners[3])));
     for (auto y = from.y; y <= to.y; ++y)
-      for (auto x = from.x; x <= to.x; ++x)
-        if (std::ranges::any_of(piecesIn[static_cast<size_t>(y) * buckets.x + x], Touches))
+      for (auto x = from.x; x <= to.x; ++x) {
+        const auto bucket = static_cast<size_t>(y) * buckets.x + x;
+        if (std::ranges::any_of(piecesIn[bucket], Touches) || std::ranges::any_of(plotsIn[bucket], [&](const auto &plot) { return std::max(Gap(plot, corners), Gap(corners, plot)) <= .0f; }))
           return false;
+      }
     return true;
   }
   /// Whether there is any country near a block, which for most of a town's there is not.
@@ -372,9 +408,9 @@ namespace {
     return std::move(fields);
   }
 } // namespace
-auto LayFields(const LandPlan &plan, const StreetNetwork &streets, const FieldSettings &settings) -> std::vector<StripField> {
+auto LayFields(const LandPlan &plan, const StreetNetwork &streets, const std::span<const PlannedPlot> plots, const FieldSettings &settings) -> std::vector<StripField> {
   if (plan.GetTiles().x < 1 || plan.GetTiles().y < 1)
     return {};
-  return Farmer(plan, streets, settings).Farm();
+  return Farmer(plan, streets, plots, settings).Farm();
 }
 } // namespace kuki

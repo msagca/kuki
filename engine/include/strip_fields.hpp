@@ -4,6 +4,8 @@
 #include <glm/ext/vector_float2.hpp>
 #include <kuki_engine_export.h>
 #include <land_plan.hpp>
+#include <planned_plots.hpp>
+#include <span>
 #include <street_network.hpp>
 #include <vector>
 namespace kuki {
@@ -21,7 +23,7 @@ struct FieldSettings {
   /// @brief The share of furlongs ploughed across the way the longest street beside them runs, rather
   /// than along it.
   float turned{.35f};
-  /// @brief The unploughed ground between two fields, and between a field and the edge of a street.
+  /// @brief The unploughed ground between two fields, and between a field and a street or a plot.
   float balk{.8f};
   float verge{1.5f};
 };
@@ -38,13 +40,10 @@ struct StripField {
 ///
 /// The ground between the tracks is cut into furlongs, and each of these into fields side by side,
 /// along the longest street beside them or across it. So a track runs along the fields or past their
-/// ends and never through one. Fields overlap neither one another nor a street, and every one is in the
-/// country whole, but for what a corner of one takes of a tile beside it.
+/// ends and never through one. Fields overlap neither one another, a street nor any of `plots`, and
+/// every one is in the country whole, but for what a corner of one takes of a tile beside it.
 ///
 /// The whole map's are cut at once, some three thousand of them for a town of the usual size, which is
 /// work for a worker thread.
-///
-/// A plot that `LayPlots` opens onto a track takes ground a field has too: the two know nothing of each
-/// other.
-KUKI_ENGINE_API auto LayFields(const LandPlan &, const StreetNetwork &, const FieldSettings &) -> std::vector<StripField>;
+KUKI_ENGINE_API auto LayFields(const LandPlan &, const StreetNetwork &, const std::span<const PlannedPlot> plots, const FieldSettings &) -> std::vector<StripField>;
 } // namespace kuki

@@ -6,6 +6,7 @@
 #include <noise.hpp>
 #include <numeric>
 #include <optional>
+#include <plot_cutting.hpp>
 #include <random.hpp>
 #include <street_generator.hpp>
 #include <street_growth.hpp>
@@ -396,11 +397,11 @@ auto GenerateStreets(const StreetSettings &settings) -> StreetNetwork {
 auto GenerateStreets(const StreetSettings &settings, const glm::ivec2 &low, const glm::ivec2 &high) -> StreetNetwork {
   return Grower(settings).Grow(glm::vec2(low) * settings.cellSize, glm::vec2(high) * settings.cellSize);
 }
-auto LayPlots(const StreetNetwork &network, const PlotSettings &settings) -> std::vector<StreetPlot> {
+auto growth::CutPlots(const StreetNetwork &network, const uint64_t seed, const float maxDepth, const PlotRule &rule) -> std::vector<StreetPlot> {
   const auto links = network.GetLinks();
   // No point of a plot is further from its own street's edge than the depth, so a street further
   // than that from the point has no claim on it.
-  const auto reach = 2.f * settings.maxDepth;
+  const auto reach = 2.f * maxDepth;
   const auto bucketSize = std::max(reach, 1.f);
   const auto BucketKey = [](const int x, const int y) {
     return static_cast<uint64_t>(static_cast<uint32_t>(x)) << 32u | static_cast<uint32_t>(y);
@@ -428,6 +429,8 @@ auto LayPlots(const StreetNetwork &network, const PlotSettings &settings) -> std
     glm::vec2 along{};
     float inverse{};
     float halfWidth{};
+    /// How far along the street it starts.
+    float distance{};
   };
   const auto SquareTo = [](const Segment &segment, const glm::vec2 &point) {
     const auto offset = point - segment.start;
@@ -435,29 +438,80 @@ auto LayPlots(const StreetNetwork &network, const PlotSettings &settings) -> std
   };
   const auto AddSegments = [&](std::vector<Segment> &segments, const uint32_t link) {
     const auto shape = network.GetShape(link);
+    auto distance = .0f;
     for (size_t p = 1; p < shape.size(); ++p) {
       const auto along = shape[p] - shape[p - 1];
       const auto squared = Square(along);
-      segments.push_back({shape[p - 1], along, squared > .0f ? 1.f / squared : .0f, links[link].width * .5f});
+      segments.push_back({shape[p - 1], along, squared > .0f ? 1.f / squared : .0f, links[link].width * .5f, distance});
+      distance += std::sqrt(squared);
     }
   };
-  std::vector<Segment> own;
-  std::vector<Segment> others;
   std::vector<uint32_t> near;
   std::vector<float> depths;
+  std::array<std::vector<const PlotSettings *>, 2> rulesOf;
+  // How much nearer ground has to be to one street than to any other to be that one's.
+  constexpr auto MARGIN = .35f;
+  // A road from one side of a map to the other has every street along it near some part of it. So of a
+  // street with much near it, what is near each square of ground is picked out the first time
+  // anything there is asked about.
+  struct Surroundings {
+    std::vector<Segment> own;
+    std::vector<Segment> others;
+  };
+  constexpr auto SQUARE = 32.f;
+  constexpr size_t MANY = 48;
+  std::unordered_map<uint64_t, Surroundings> squares;
+  Surroundings all;
+  auto &own = all.own;
+  auto &others = all.others;
+  auto deepestHere = .0f;
+  const auto Around = [&](const glm::vec2 &point) -> const Surroundings & {
+    if (own.size() + others.size() < MANY)
+      return all;
+    const auto square = glm::ivec2(glm::floor(point / SQUARE));
+    const auto [entry, isNew] = squares.try_emplace(BucketKey(square.x, square.y));
+    if (isNew) {
+      const auto middle = (glm::vec2(square) + .5f) * SQUARE;
+      const auto Pick = [&](const std::vector<Segment> &from, std::vector<Segment> &to) {
+        for (const auto &segment : from) {
+          // No place asked about is further than the depth from its own street's edge, and only what is
+          // nearer to it than that has a claim on it.
+          const auto far = SQUARE * .70711f + deepestHere + MARGIN + 1.f + segment.halfWidth;
+          if (SquareTo(segment, middle) <= far * far)
+            to.push_back(segment);
+        }
+      };
+      Pick(own, entry->second.own);
+      Pick(others, entry->second.others);
+    }
+    return entry->second;
+  };
   // Ground belongs to the street whose edge it is nearest, which is what keeps the plots of two
   // streets apart without either knowing what the other laid.
-  const auto Belongs = [&](const glm::vec2 &point) {
-    constexpr auto MARGIN = .35f;
+  //
+  // It is also the ground of the part of the street it is nearest, which has to be between `from` and
+  // `to`. On the inside of a bend, what is straight back from one part is another's.
+  const auto Belongs = [&](const glm::vec2 &point, const float from = std::numeric_limits<float>::lowest(), const float to = std::numeric_limits<float>::max()) {
+    const auto &[own, others] = Around(point);
+    if (own.empty())
+      return false;
     auto squared = std::numeric_limits<float>::max();
+    const Segment *nearest = nullptr;
     for (const auto &segment : own)
-      squared = std::min(squared, SquareTo(segment, point));
+      if (const auto other = SquareTo(segment, point); other < squared) {
+        squared = other;
+        nearest = &segment;
+      }
     const auto away = std::sqrt(squared) - own.front().halfWidth;
     if (away < -.05f)
       return false;
+    constexpr auto SLACK = .1f;
+    const auto at = nearest->distance + std::sqrt(Square(nearest->along)) * std::clamp(glm::dot(point - nearest->start, nearest->along) * nearest->inverse, .0f, 1.f);
+    if (at < from - SLACK || at > to + SLACK)
+      return false;
     return std::ranges::all_of(others, [&](const Segment &segment) {
-      const auto least = std::max(away, .0f) + MARGIN + segment.halfWidth;
-      return SquareTo(segment, point) > least * least;
+      const auto apart = std::max(away, .0f) + MARGIN + segment.halfWidth;
+      return SquareTo(segment, point) > apart * apart;
     });
   };
   std::vector<StreetPlot> plots;
@@ -465,12 +519,34 @@ auto LayPlots(const StreetNetwork &network, const PlotSettings &settings) -> std
     // Nobody's front door is on a highway or a railway.
     if (links[i].kind == StreetKind::Highway || links[i].kind == StreetKind::Railway)
       continue;
+    // A corner of a plot, `back` behind the street's edge.
+    const auto CornerOf = [&](const bool left, const float along, const float back) {
+      const auto [position, direction] = network.At(i, along);
+      const auto out = left ? glm::vec2(-direction.y, direction.x) : glm::vec2(direction.y, -direction.x);
+      return position + out * (links[i].width * .5f + back);
+    };
+    const auto steps = std::max(1, static_cast<int>(std::lround(links[i].length / 1.25f)));
+    const auto step = links[i].length / static_cast<float>(steps);
+    deepestHere = .0f;
+    for (const auto left : {false, true}) {
+      auto &rules = rulesOf[left ? 1 : 0];
+      rules.assign(static_cast<size_t>(steps) + 1, nullptr);
+      for (auto k = 0; k <= steps; ++k) {
+        const auto along = static_cast<float>(k) * step;
+        const auto edge = CornerOf(left, along, .0f);
+        rules[k] = rule(edge, CornerOf(left, along, 1.f) - edge);
+        deepestHere = std::max(deepestHere, rules[k] ? rules[k]->maxDepth : .0f);
+      }
+    }
+    if (deepestHere <= .0f)
+      continue;
+    squares.clear();
     own.clear();
     others.clear();
     near.clear();
     AddSegments(own, i);
-    const auto low = boxes[i].low - reach;
-    const auto high = boxes[i].high + reach;
+    const auto low = boxes[i].low - 2.f * deepestHere;
+    const auto high = boxes[i].high + 2.f * deepestHere;
     const auto from = glm::ivec2(glm::floor(low / bucketSize));
     const auto to = glm::ivec2(glm::floor(high / bucketSize));
     for (auto y = from.y; y <= to.y; ++y)
@@ -483,45 +559,110 @@ auto LayPlots(const StreetNetwork &network, const PlotSettings &settings) -> std
       if (other != i && glm::all(glm::lessThan(boxes[other].low, high)) && glm::all(glm::greaterThan(boxes[other].high, low)))
         AddSegments(others, other);
     for (const auto left : {false, true}) {
-      Random random(Key(links[i].key, left ? 1 : 2), settings.seed);
-      // A corner of a plot, `back` behind the street's edge.
+      Random random(Key(links[i].key, left ? 1 : 2), seed);
+      const auto &rules = rulesOf[left ? 1 : 0];
       const auto Corner = [&](const float along, const float back) {
-        const auto [position, direction] = network.At(i, along);
-        const auto out = left ? glm::vec2(-direction.y, direction.x) : glm::vec2(direction.y, -direction.x);
-        return position + out * (links[i].width * .5f + back);
+        return CornerOf(left, along, back);
       };
-      const auto IsClear = [&](const glm::vec2 &a, const glm::vec2 &b) {
-        constexpr auto STEPS = 4;
-        for (auto k = 0; k <= STEPS; ++k)
-          if (!Belongs(glm::mix(a, b, static_cast<float>(k) / STEPS)))
+      const auto Add = [&](const std::array<glm::vec2, 4> &corners, const float along, const int first) {
+        plots.push_back({.corners = left ? corners : std::array{corners[1], corners[0], corners[3], corners[2]}, .link = i, .along = along, .left = left, .key = Key(Key(links[i].key, left ? 3 : 4), static_cast<uint64_t>(first))});
+      };
+      const auto IsClear = [&](const glm::vec2 &a, const glm::vec2 &b, const float from = std::numeric_limits<float>::lowest(), const float to = std::numeric_limits<float>::max()) {
+        const auto count = std::max(4, static_cast<int>(glm::distance(a, b) / 4.f));
+        for (auto k = 0; k <= count; ++k)
+          if (!Belongs(glm::mix(a, b, static_cast<float>(k) / static_cast<float>(count)), from, to))
             return false;
         return true;
       };
       // How deep the street's own ground is at each step along it, or less than nought where even its
       // edge is another's. The ground straight back from an edge is the street's up to some depth
       // and not beyond, so a few halvings find it, once, however many plots are then tried on it.
-      const auto steps = std::max(1, static_cast<int>(std::lround(links[i].length / 1.25f)));
-      const auto step = links[i].length / static_cast<float>(steps);
       depths.assign(static_cast<size_t>(steps) + 1, -1.f);
       for (auto k = 0; k <= steps; ++k) {
         const auto along = static_cast<float>(k) * step;
-        if (!Belongs(Corner(along, settings.minDepth)) || !Belongs(Corner(along, .0f)))
+        if (!rules[k])
           continue;
-        if (Belongs(Corner(along, settings.maxDepth))) {
+        const auto &settings = *rules[k];
+        // A plot in a corner is as shallow at one end as the corner is.
+        const auto least = settings.fillsCorners ? .0f : settings.minDepth;
+        if (!Belongs(Corner(along, least)) || !Belongs(Corner(along, .0f)))
+          continue;
+        const auto GoesBack = [&](const float depth) {
+          return settings.fillsCorners ? Belongs(Corner(along, depth), along, along) : Belongs(Corner(along, depth));
+        };
+        if (GoesBack(settings.maxDepth)) {
           depths[k] = settings.maxDepth;
           continue;
         }
-        auto enough = settings.minDepth;
+        auto enough = least;
         auto tooFar = settings.maxDepth;
-        for (auto halving = 0; halving < 4; ++halving) {
+        for (auto halving = 0; halving < (settings.fillsCorners ? 6 : 4); ++halving) {
           const auto middle = (enough + tooFar) * .5f;
-          (Belongs(Corner(along, middle)) ? enough : tooFar) = middle;
+          (GoesBack(middle) ? enough : tooFar) = middle;
         }
         depths[k] = enough;
       }
-      const auto fewest = std::max(1, static_cast<int>(std::ceil(settings.minFrontage / step)));
-      const auto most = std::max(fewest, static_cast<int>(settings.maxFrontage / step));
-      for (auto first = 0; first + fewest <= steps;) {
+      // The most ground to be had between two steps and no deeper than asked, back from the whole of the
+      // front or, where a corner is in the way, from as much of it as the ground goes back from.
+      const auto FitCorner = [&](const int from, const int to, const float deepest, const PlotSettings &settings) {
+        constexpr auto TRIES = 5;
+        std::optional<std::array<glm::vec2, 4>> best;
+        auto most = .6f * settings.minFrontage * settings.minDepth;
+        for (auto k = 0; k <= TRIES; ++k) {
+          const auto depth = glm::mix(deepest, std::min(deepest, .7f * settings.minDepth), static_cast<float>(k) / TRIES);
+          auto start = from;
+          while (start < to && depths[start] < depth)
+            ++start;
+          auto end = to;
+          while (end > start && depths[end] < depth)
+            --end;
+          const auto area = static_cast<float>(to - from + end - start) * .5f * step * depth;
+          if (end == start || area <= most)
+            continue;
+          const auto low = static_cast<float>(from) * step;
+          const auto high = static_cast<float>(to) * step;
+          const std::array corners{Corner(low, .0f), Corner(high, .0f), Corner(static_cast<float>(end) * step, depth), Corner(static_cast<float>(start) * step, depth)};
+          // Less than the steps are long, on the inside of a bend.
+          if (glm::distance(corners[2], corners[3]) < settings.minBack)
+            continue;
+          if (!IsClear(corners[0], corners[1], low, high) || !IsClear(corners[1], corners[2], low, high) || !IsClear(corners[2], corners[3], low, high) || !IsClear(corners[3], corners[0], low, high))
+            continue;
+          best = corners;
+          most = area;
+        }
+        return best;
+      };
+      for (auto first = 0; first < steps;) {
+        if (!rules[first]) {
+          ++first;
+          continue;
+        }
+        const auto &settings = *rules[first];
+        const auto fewest = std::max(1, static_cast<int>(std::ceil(settings.minFrontage / step)));
+        const auto most = std::max(fewest, static_cast<int>(settings.maxFrontage / step));
+        if (settings.fillsCorners) {
+          auto last = first;
+          while (last < steps && rules[last + 1] == &settings && depths[last + 1] >= .0f)
+            ++last;
+          if (depths[first] < .0f || last == first) {
+            ++first;
+            continue;
+          }
+          auto count = std::clamp(static_cast<int>(std::lround(random.Range(settings.minFrontage, settings.maxFrontage) / step)), fewest, most);
+          const auto deepest = random.Range(settings.minDepth, settings.maxDepth);
+          const auto gap = random.Chance(settings.gaps);
+          if (last - first - count < fewest)
+            count = std::min(last - first, most + fewest);
+          const auto corners = FitCorner(first, first + count, deepest, settings);
+          if (corners && !gap)
+            Add(*corners, (static_cast<float>(first) + static_cast<float>(count) * .5f) * step, first);
+          first += corners ? count : 1;
+          continue;
+        }
+        if (first + fewest > steps) {
+          ++first;
+          continue;
+        }
         auto count = std::clamp(static_cast<int>(std::lround(random.Range(settings.minFrontage, settings.maxFrontage) / step)), fewest, most);
         const auto deepest = random.Range(settings.minDepth, settings.maxDepth);
         const auto gap = random.Chance(settings.gaps);
@@ -531,7 +672,7 @@ auto LayPlots(const StreetNetwork &network, const PlotSettings &settings) -> std
         // As wide as the ground allows, for the corners.
         auto depth = deepest;
         auto wide = -1;
-        for (; wide < count && depths[first + wide + 1] >= .0f; ++wide)
+        for (; wide < count && rules[first + wide + 1] == &settings && depths[first + wide + 1] >= .0f; ++wide)
           depth = std::min(depth, depths[first + wide + 1]);
         auto laid = false;
         // Between two steps of a bent street a plot's straight sides are a little off what was
@@ -544,7 +685,7 @@ auto LayPlots(const StreetNetwork &network, const PlotSettings &settings) -> std
             continue;
           laid = true;
           if (!gap)
-            plots.push_back({.corners = left ? corners : std::array{corners[1], corners[0], corners[3], corners[2]}, .link = i, .along = (start + end) * .5f, .left = left, .key = Key(Key(links[i].key, left ? 3 : 4), static_cast<uint64_t>(first))});
+            Add(corners, (start + end) * .5f, first);
           first += wide;
         }
         if (!laid)
@@ -553,5 +694,8 @@ auto LayPlots(const StreetNetwork &network, const PlotSettings &settings) -> std
     }
   }
   return plots;
+}
+auto LayPlots(const StreetNetwork &network, const PlotSettings &settings) -> std::vector<StreetPlot> {
+  return CutPlots(network, settings.seed, settings.maxDepth, [&](const glm::vec2 &, const glm::vec2 &) { return &settings; });
 }
 } // namespace kuki
