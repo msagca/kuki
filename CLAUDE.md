@@ -197,6 +197,11 @@ game shows are in `games/CLAUDE.md`.
   game's `CLAUDE.md` says otherwise. **Vary instances, not variants**: one mesh and material with
   per-instance transforms and parameters (a tint) is one pool and one draw; each new mesh or
   material is another.
+- **Curved where life is curved.** Low-poly is about few faces, not about corners. What people know by
+  its curve -- a road and its kerbs, a river, a railway, a shore -- has a smooth edge, cut into pieces
+  short enough that no corner shows from where it is seen, and no shorter. The curve is in the data
+  the rules read and not only in the picture, so that what stands beside it or moves along it follows
+  the same line.
 - **No heap allocation on the hot path** (`Tick`, `Update`, `LateUpdate`) once a scene runs: buffers
   are sized at start and reused.
 - **One world, which may be larger than memory.** A game has one scene, never switched, loaded or
