@@ -165,3 +165,9 @@ roads, a street along either side of each barrier, and points on both where the 
 in. What is grown between them is joined to what it can see, so nothing crosses a line, and every
 place is reached: as above, a street is only left out when it is the heaviest of some ring. How much
 street leads into one says whether it is wide, so wide streets lead out to the main roads.
+
+`LayFields` (`strip_fields.hpp`) cuts the plan's country into strip fields, from the ground between the
+tracks and not as part of the plan, so a track runs along the fields or past their ends by how they
+are made. `FindBlocks` gives that ground only once the streets are closed in by a ring round the map,
+which a street must not bend out over: its ends are then in the wrong order round the ring, and the
+ground beside it is in no block.
