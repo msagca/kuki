@@ -1,0 +1,85 @@
+# Rendering
+
+A frame is drawn in passes, each reading what others wrote. The order is worked out from what each
+needs, by a render graph. Direct3D 12 does the drawing.
+
+A game never talks to the renderer. It sets components and materials, and the renderer reads them.
+
+## From scene to screen
+
+```mermaid
+flowchart LR
+  scene["Pools, lights, sky, effects"] --> system[RenderingSystem]
+  system --> graph_["Render graph: order and targets"]
+  graph_ --> renderer["Renderer: one method for each pass"]
+  renderer --> gpu["Direct3D 12"]
+  gpu --> screen([Screen])
+```
+
+[`RenderGraphBuilder`](../api/render_graph_builder.md#rendergraphbuilder) describes the passes by the
+names of what they read and write. From that the graph orders them and makes their targets.
+
+## The passes
+
+```mermaid
+flowchart TB
+  sky[Sky] --> scene
+  sun["Shadow map: the sun"] --> scene
+  spots["Shadow maps: spot lights"] --> scene
+  depth[Depth prepass] --> ao[Ambient occlusion]
+  ao --> scene["Scene: lighting and materials"]
+  scene --> ink["Ink: smooth the edges, draw the outlines"]
+  depth --> ink
+  ink --> mirror[Planar reflection]
+  mirror --> particles[Particles]
+  particles --> fog["Volumetric fog: lay the air over the picture"]
+  depth --> clouds[Volumetric clouds]
+  sky --> clouds
+  clouds --> fog
+  sun --> scatter["Volumetric scatter: march the air"]
+  spots --> scatter
+  scene -. runs after .-> scatter
+  scatter --> fog
+  fog --> dof[Depth of field]
+  dof --> bright["Bright pass and blur: bloom"]
+  dof --> composite
+  bright --> composite["Composite: exposure, tone curve, grade"]
+  composite --> overlay[Overlay]
+```
+
+Most passes after the first read the depth prepass too, which the diagram leaves out.
+
+| Pass | What it makes |
+| --- | --- |
+| Sky | A small table of the sky, and the light it throws, only when it changes. |
+| Shadow maps | Depth as the sun sees it, and as each spot light does. |
+| Depth prepass | How far everything solid is. The outlines, the fog and the reflections are found in it. |
+| Scene | Every surface, lit. See [Lighting and materials](lighting.md). |
+| Ink to overlay | What is done to the finished picture. See [Effects](effects.md). |
+
+A pass the player has turned off is not taken out. It runs a cheap stand-in, so the passes after it
+always have something to read.
+
+## Drawing many things
+
+Each [pool](entities.md#pools) is one draw call. The graphics card reads where each entity is straight
+from the pool's world matrices, so the processor does nothing for each one. A pool outside the view is
+skipped as a whole, by its bounds.
+
+## Colour on the way to the screen
+
+Light is worked out in linear, high range colour, and turned into what a screen can show at the end:
+
+1. Bloom is added.
+2. The picture is exposed by the camera's setting.
+3. A tone curve brings it into the screen's range. It is AgX, which lets very bright colours go pale
+   rather than change hue.
+4. The grade is applied: saturation, contrast, and a tint for the darks and the lights.
+
+Text is drawn after all of this, so its brightness never depends on the scene.
+
+## Measuring it
+
+Each pass is timed on the graphics card. The Timings choice on the graphics page shows the costliest
+in the corner of the screen. `--stress` ramps up a load and reports every step.
+See [`GpuTimings`](../api/gpu_timings.md#gputimings).

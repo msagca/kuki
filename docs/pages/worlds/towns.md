@@ -1,4 +1,4 @@
-# Generating a town
+# Towns
 
 The engine can lay out a whole town from one number: its river and roads, what each part of it is
 for, its streets, its buildings with the people who live in them, and the fields around it. It comes
@@ -12,6 +12,17 @@ const auto plots = LayPlots(plan, streets, {.seed = seed});
 const auto fields = LayFields(plan, streets, plots, {.seed = seed});
 const auto surface = LaySurface(streets);
 const auto services = LayServices(plan, streets, plots, {.seed = seed});
+```
+
+```mermaid
+flowchart LR
+  seed([Seed]) --> plan["Land use: LandPlan"]
+  plan --> streets["Streets: StreetNetwork"]
+  plan --> plots
+  streets --> plots["Plots and buildings"]
+  streets --> surface["Surface: what to draw"]
+  streets --> fields
+  plots --> fields["Fields"]
 ```
 
 Each step reads the ones before it. A game may stop after any of them, or replace one with its own:
