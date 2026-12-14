@@ -1,7 +1,9 @@
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <glm/common.hpp>
 #include <glm/geometric.hpp>
+#include <glm/trigonometric.hpp>
 #include <gtest/gtest.h>
 #include <land_plan.hpp>
 #include <limits>
@@ -150,6 +152,15 @@ TEST(LandPlan, CrossesBarriersOnlyWhereItSays) {
     // A way over each, the river's bridge above all.
     EXPECT_EQ(crossed.size(), 3u) << "seed " << seed;
   }
+}
+TEST(LandPlan, LaysItsLinesAlongSmoothCurves) {
+  for (uint64_t seed = 0; seed < TOWNS; ++seed)
+    for (const auto &route : Plan(seed).GetRoutes())
+      for (size_t i = 2; i < route.points.size(); ++i) {
+        const auto before = glm::normalize(route.points[i - 1] - route.points[i - 2]);
+        const auto after = glm::normalize(route.points[i] - route.points[i - 1]);
+        EXPECT_LT(glm::degrees(std::acos(std::clamp(glm::dot(before, after), -1.f, 1.f))), 6.f) << "seed " << seed << " at " << route.points[i].x << ", " << route.points[i].y;
+      }
 }
 TEST(LandPlan, PutsTheCentreBetweenTheOldTownAndTheStation) {
   for (uint64_t seed = 0; seed < TOWNS; ++seed) {

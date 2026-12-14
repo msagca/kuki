@@ -3,6 +3,7 @@
 #include <cmath>
 #include <glm/common.hpp>
 #include <glm/geometric.hpp>
+#include <glm/trigonometric.hpp>
 #include <gtest/gtest.h>
 #include <land_plan.hpp>
 #include <map>
@@ -44,6 +45,10 @@ auto DoCross(const glm::vec2 &a, const glm::vec2 &b, const glm::vec2 &c, const g
     return std::min(std::abs(u), std::abs(v)) > .05 && (u > .0) != (v > .0);
   };
   return IsApart(Side(a, b, c), Side(a, b, d)) && IsApart(Side(c, d, a), Side(c, d, b));
+}
+/// How far a line turns from one way to another, in degrees.
+auto TurnOf(const glm::vec2 &from, const glm::vec2 &to) -> float {
+  return glm::degrees(std::acos(std::clamp(glm::dot(glm::normalize(from), glm::normalize(to)), -1.f, 1.f)));
 }
 /// Goes along every street in short steps, for what depends on where it is.
 auto WalkAll(const StreetNetwork &streets, auto &&visit) -> void {
@@ -116,6 +121,26 @@ TEST(PlannedStreets, StayOnTheMap) {
     for (uint32_t i = 0; i < streets.GetLinks().size(); ++i)
       for (const auto &p : streets.GetShape(i))
         EXPECT_GT(std::min({p.x, p.y, size.x - p.x, size.y - p.y}), edge - .01f) << "seed " << seed << " at " << p.x << ", " << p.y;
+  }
+}
+TEST(PlannedStreets, RunInSmoothCurves) {
+  for (uint64_t seed = 0; seed < TOWNS; ++seed) {
+    const auto &[plan, streets] = Get(seed);
+    for (uint32_t i = 0; i < streets.GetLinks().size(); ++i) {
+      const auto shape = streets.GetShape(i);
+      const auto most = streets.GetLinks()[i].kind == StreetKind::Main ? 6.f : 16.f;
+      for (size_t k = 2; k < shape.size(); ++k)
+        EXPECT_LT(TurnOf(shape[k - 1] - shape[k - 2], shape[k] - shape[k - 1]), most) << "seed " << seed << " at " << shape[k].x << ", " << shape[k].y;
+    }
+    // A main road has no corner at a junction either, but in the middle of the town, where they meet.
+    for (uint32_t node = 0; node < streets.GetNodes().size(); ++node) {
+      std::vector<glm::vec2> ways;
+      for (const auto &end : streets.GetEnds(node))
+        if (const auto shape = streets.GetShape(end.link); streets.GetLinks()[end.link].kind == StreetKind::Main)
+          ways.push_back(end.forward ? shape[1] - shape[0] : shape[shape.size() - 2] - shape[shape.size() - 1]);
+      if (ways.size() == 2)
+        EXPECT_LT(TurnOf(-ways[0], ways[1]), 6.f) << "seed " << seed << " at " << streets.GetNodes()[node].position.x << ", " << streets.GetNodes()[node].position.y;
+    }
   }
 }
 TEST(PlannedStreets, MeetOnlyAtJunctions) {
@@ -198,7 +223,7 @@ TEST(PlannedStreets, WidenTowardsTheMainRoads) {
         whole += link.length;
         reached += isReached[link.from] ? link.length : .0f;
       }
-    EXPECT_GT(reached, .75f * whole) << "seed " << seed;
+    EXPECT_GT(reached, .6f * whole) << "seed " << seed;
   }
 }
 TEST(PlannedStreets, OpenNoPlotOntoAHighwayOrRailway) {

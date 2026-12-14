@@ -35,8 +35,12 @@ namespace {
     const StreetNetwork &streets;
     const PlannedPlotSettings &settings;
     std::array<PlotSettings, LAND_USE_COUNT> rules;
-    /// By tile, whether a barrier or the ground beside one may come over it.
-    std::vector<bool> isNearBarrier;
+    /// By tile, the pieces of the barriers that it, or the ground kept clear beside it, may come over.
+    struct Piece {
+      uint32_t route{};
+      uint32_t point{};
+    };
+    std::vector<std::vector<Piece>> barriersAt;
     auto FindBarriers() -> void;
     auto IsOnBarrier(const glm::vec2 &) const -> bool;
     auto DistrictBehind(const glm::vec2 &edge, const glm::vec2 &out) const -> std::optional<uint16_t>;
@@ -46,40 +50,38 @@ namespace {
   auto Surveyor::FindBarriers() -> void {
     const auto &tiles = plan.GetTiles();
     const auto tile = plan.GetTileSize();
-    isNearBarrier.resize(static_cast<size_t>(tiles.x) * tiles.y);
-    for (const auto &route : plan.GetRoutes()) {
+    barriersAt.resize(static_cast<size_t>(tiles.x) * tiles.y);
+    const auto routes = plan.GetRoutes();
+    for (uint32_t r = 0; r < routes.size(); ++r) {
+      const auto &route = routes[r];
       if (route.kind == LandRouteKind::Road)
         continue;
       const auto clearance = route.clearances.empty() ? .0f : std::ranges::max(route.clearances);
       const auto reach = route.width * .5f + clearance;
-      for (size_t i = 1; i < route.points.size(); ++i) {
+      for (uint32_t i = 1; i < route.points.size(); ++i) {
         const auto &a = route.points[i - 1];
         const auto &b = route.points[i];
         const auto from = glm::clamp(glm::ivec2(glm::floor((glm::min(a, b) - reach) / tile)), glm::ivec2(0), tiles - 1);
         const auto to = glm::clamp(glm::ivec2(glm::floor((glm::max(a, b) + reach) / tile)), glm::ivec2(0), tiles - 1);
         for (auto y = from.y; y <= to.y; ++y)
           for (auto x = from.x; x <= to.x; ++x)
-            isNearBarrier[static_cast<size_t>(y) * tiles.x + x] = true;
+            barriersAt[static_cast<size_t>(y) * tiles.x + x].push_back({r, i});
       }
     }
   }
   /// Whether a place is on a river, a railway or a highway, or on the ground kept clear beside one.
   auto Surveyor::IsOnBarrier(const glm::vec2 &p) const -> bool {
     const auto at = glm::clamp(glm::ivec2(glm::floor(p / plan.GetTileSize())), glm::ivec2(0), plan.GetTiles() - 1);
-    if (!isNearBarrier[static_cast<size_t>(at.y) * plan.GetTiles().x + at.x])
-      return false;
-    for (const auto &route : plan.GetRoutes()) {
-      if (route.kind == LandRouteKind::Road)
-        continue;
-      for (size_t i = 1; i < route.points.size(); ++i) {
-        const auto &a = route.points[i - 1];
-        const auto along = route.points[i] - a;
-        const auto share = std::clamp(glm::dot(p - a, along) / std::max(Square(along), 1e-6f), .0f, 1.f);
-        const auto clearance = i < route.clearances.size() ? glm::mix(route.clearances[i - 1], route.clearances[i], share) : .0f;
-        const auto reach = route.width * .5f + clearance;
-        if (Square(p - a - along * share) < reach * reach)
-          return true;
-      }
+    for (const auto &piece : barriersAt[static_cast<size_t>(at.y) * plan.GetTiles().x + at.x]) {
+      const auto &route = plan.GetRoutes()[piece.route];
+      const auto i = piece.point;
+      const auto &a = route.points[i - 1];
+      const auto along = route.points[i] - a;
+      const auto share = std::clamp(glm::dot(p - a, along) / std::max(Square(along), 1e-6f), .0f, 1.f);
+      const auto clearance = i < route.clearances.size() ? glm::mix(route.clearances[i - 1], route.clearances[i], share) : .0f;
+      const auto reach = route.width * .5f + clearance;
+      if (Square(p - a - along * share) < reach * reach)
+        return true;
     }
     return false;
   }

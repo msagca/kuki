@@ -2,6 +2,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <curve.hpp>
 #include <functional>
 #include <glm/common.hpp>
 #include <glm/geometric.hpp>
@@ -30,6 +31,8 @@ namespace {
   constexpr auto SHARPEST = .766f;
   /// How far a bent street's middle is from the straight line, as a share of its length.
   constexpr auto BEND = .05f;
+  /// How far before a corner a street begins to turn, where it turns sharply by itself.
+  constexpr auto CORNER = 10.f;
   /// How far a point keeps from a line the plan lays down, and from another district, in spacings.
   constexpr auto CLEARANCE = .55f;
   constexpr auto BORDER = .35f;
@@ -140,6 +143,14 @@ namespace {
     uint32_t route{NONE};
     /// Whether the roads lead to it.
     bool isReached{};
+    /// What its line runs through between the two. A step is short enough to be taken for straight but
+    /// for how it is built.
+    std::vector<glm::vec2> shape;
+  };
+  /// A vertex of a line, and how far along it, counted in the line's own points.
+  struct Stop {
+    float along{};
+    uint32_t vertex{};
   };
   /// @brief The lines of a plan, cut where they meet: the streets that are there whatever is grown
   /// between them, and the walls nothing grown goes through.
@@ -219,7 +230,7 @@ namespace {
     }
     auto LayLines() -> void;
     auto CutLines() -> void;
-    auto AddSteps(const Line &line, const uint32_t from, const uint32_t to) -> void;
+    auto AddSteps(const Line &line, const Stop &from, const Stop &to) -> void;
     auto LaneEnds(const glm::vec2 &a, const glm::vec2 &b) const -> std::vector<float>;
     auto FindReached() -> void;
     auto IndexSteps() -> void;
@@ -235,12 +246,10 @@ namespace {
       if (isRoad)
         continue;
       for (const auto side : {-1.f, 1.f}) {
-        Line bank{.role = Role::Bank, .route = i};
-        for (size_t k = 0; k < points.size(); ++k) {
-          const auto along = glm::normalize(points[std::min(k + 1, points.size() - 1)] - points[k > 0 ? k - 1 : 0]);
-          bank.points.push_back(points[k] + glm::vec2(-along.y, along.x) * (side * BankOffset(i, k)));
-        }
-        lines.push_back(std::move(bank));
+        std::vector<float> offsets;
+        for (size_t k = 0; k < points.size(); ++k)
+          offsets.push_back(side * BankOffset(i, k));
+        lines.push_back({.role = Role::Bank, .route = i, .points = LineBeside(points, offsets)});
       }
     }
     lines.push_back({.role = Role::Edge, .points = {low, {high.x, low.y}, high, {low.x, high.y}, low}});
@@ -281,26 +290,29 @@ namespace {
     for (size_t i = 0; i < lines.size(); ++i) {
       const auto &line = lines[i];
       std::ranges::sort(cuts[i]);
-      std::vector<uint32_t> run;
+      std::vector<Stop> run;
       size_t cut = 0;
       for (size_t k = 0; k < line.points.size(); ++k) {
         for (; cut < cuts[i].size() && cuts[i][cut].first < static_cast<float>(k); ++cut)
-          run.push_back(cuts[i][cut].second);
+          run.push_back({cuts[i][cut].first, cuts[i][cut].second});
+        // Where a line only bends nothing meets it. It is there for the shape alone.
+        if (line.role != Role::Edge && k > 0 && k + 1 < line.points.size())
+          continue;
         const auto isMiddle = line.role == Role::Road && k == 0;
         if (isMiddle && middle) {
-          run.push_back(*middle);
+          run.push_back({.0f, *middle});
           continue;
         }
         // A point of the line's own this near to where another meets it is one junction too many.
         if (!isMiddle && std::ranges::any_of(cuts[i], [&](const auto &entry) { return glm::distance(vertices[entry.second].position, line.points[k]) < LEAST_STEP; }))
           continue;
-        run.push_back(static_cast<uint32_t>(vertices.size()));
+        run.push_back({static_cast<float>(k), static_cast<uint32_t>(vertices.size())});
         vertices.push_back({.position = line.points[k], .key = Key(Key(i, 77), k)});
         if (isMiddle)
-          middle = run.back();
+          middle = run.back().vertex;
       }
       for (; cut < cuts[i].size(); ++cut)
-        run.push_back(cuts[i][cut].second);
+        run.push_back({cuts[i][cut].first, cuts[i][cut].second});
       for (size_t k = 1; k < run.size(); ++k)
         AddSteps(line, run[k - 1], run[k]);
     }
@@ -347,40 +359,58 @@ namespace {
     return ends;
   }
   /// The way from one vertex of a line to the next, with points on it for streets to join.
-  auto Skeleton::AddSteps(const Line &line, const uint32_t from, const uint32_t to) -> void {
-    const auto a = vertices[from].position;
-    const auto b = vertices[to].position;
-    const auto middle = (a + b) * .5f;
+  auto Skeleton::AddSteps(const Line &line, const Stop &from, const Stop &to) -> void {
     const auto isEdge = line.role == Role::Edge;
-    // A barrier goes on past the edge, or the edge would be a way round the end of it.
-    if (((line.role == Role::Road || line.role == Role::Bank) && !IsOnMap(middle)) || ((isEdge || line.role == Role::Bank) && IsInCorridor(middle, line.route)))
+    const auto isJoined = line.role == Role::Road || line.role == Role::Bank;
+    // What the line runs through between the two, and how far along each is.
+    std::vector<glm::vec2> way{vertices[from.vertex].position};
+    for (auto k = static_cast<size_t>(std::floor(from.along)) + 1; k < line.points.size() && static_cast<float>(k) < to.along; ++k)
+      if (line.points[k] != way.back())
+        way.push_back(line.points[k]);
+    way.push_back(vertices[to.vertex].position);
+    std::vector<float> along{.0f};
+    for (size_t k = 1; k < way.size(); ++k)
+      along.push_back(along.back() + glm::distance(way[k - 1], way[k]));
+    const auto length = along.back();
+    if (length <= .0f)
       return;
-    std::vector<float> shares{.0f};
-    const auto length = glm::distance(a, b);
-    if (line.role == Role::Road || line.role == Role::Bank) {
-      for (const auto share : LaneEnds(a, b))
-        if ((share - shares.back()) * length >= LEAST_STEP && (1.f - share) * length >= LEAST_STEP)
-          shares.push_back(share);
-      shares.push_back(1.f);
-      const auto longest = IsTown(plan.UseAt(middle)) ? TOWN_STEP : COUNTRY_STEP;
-      for (size_t i = 1; i < shares.size(); ++i) {
-        const auto start = shares[i - 1];
-        const auto gap = shares[i] - start;
-        const auto count = static_cast<int>(std::ceil(gap * length / longest));
+    const auto PlaceAt = [&](const float distance) {
+      const auto k = std::clamp<size_t>(static_cast<size_t>(std::ranges::upper_bound(along, distance) - along.begin()), 1, way.size() - 1);
+      return glm::mix(way[k - 1], way[k], std::clamp((distance - along[k - 1]) / std::max(along[k] - along[k - 1], 1e-6f), .0f, 1.f));
+    };
+    std::vector<float> stops{.0f};
+    if (isJoined)
+      for (size_t k = 1; k < way.size(); ++k)
+        for (const auto share : LaneEnds(way[k - 1], way[k]))
+          if (const auto stop = glm::mix(along[k - 1], along[k], share); stop - stops.back() >= LEAST_STEP && length - stop >= LEAST_STEP)
+            stops.push_back(stop);
+    stops.push_back(length);
+    if (!isEdge)
+      for (size_t i = 1; i < stops.size(); ++i) {
+        const auto start = stops[i - 1];
+        const auto gap = stops[i] - start;
+        const auto longest = !isJoined || IsTown(plan.UseAt(PlaceAt(start + gap * .5f))) ? TOWN_STEP : COUNTRY_STEP;
+        const auto count = static_cast<int>(std::ceil(gap / longest));
         for (auto k = 1; k < count; ++k, ++i)
-          shares.insert(shares.begin() + static_cast<std::ptrdiff_t>(i), start + gap * static_cast<float>(k) / static_cast<float>(count));
+          stops.insert(stops.begin() + static_cast<std::ptrdiff_t>(i), start + gap * static_cast<float>(k) / static_cast<float>(count));
       }
-    } else
-      shares.push_back(1.f);
-    const auto base = Key(vertices[from].key, vertices[to].key);
-    auto last = from;
-    for (size_t i = 1; i < shares.size(); ++i) {
-      auto next = to;
-      if (i + 1 < shares.size()) {
+    // By the line too, as a road and the street along a river may run between the same two places.
+    const auto base = Key(Key(vertices[from.vertex].key, vertices[to.vertex].key), Key(static_cast<uint64_t>(&line - lines.data()), 79));
+    auto last = from.vertex;
+    for (size_t i = 1; i < stops.size(); ++i) {
+      auto next = to.vertex;
+      if (i + 1 < stops.size()) {
         next = static_cast<uint32_t>(vertices.size());
-        vertices.push_back({.position = glm::mix(a, b, shares[i]), .key = Key(base, i)});
+        vertices.push_back({.position = PlaceAt(stops[i]), .key = Key(base, i)});
       }
-      steps.push_back({.a = last, .b = next, .role = line.role, .route = line.route});
+      const auto middle = PlaceAt((stops[i - 1] + stops[i]) * .5f);
+      // A barrier goes on past the edge, or the edge would be a way round the end of it.
+      if ((!isJoined || IsOnMap(middle)) && ((!isEdge && line.role != Role::Bank) || !IsInCorridor(middle, line.route))) {
+        auto &step = steps.emplace_back(Step{.a = last, .b = next, .role = line.role, .route = line.route});
+        for (size_t k = 1; k + 1 < way.size(); ++k)
+          if (along[k] > stops[i - 1] + .01f && along[k] < stops[i] - .01f)
+            step.shape.push_back(way[k]);
+      }
       last = next;
     }
   }
@@ -468,6 +498,8 @@ namespace {
     std::vector<Joint> joints;
     /// The needed joints that leave each point.
     std::vector<std::vector<uint32_t>> drivable;
+    /// Which way each joint leaves either end. See `FindWays`.
+    std::vector<std::array<glm::vec2, 2>> ways;
     std::vector<StreetNode> nodes;
     std::vector<StreetLink> links;
     std::vector<std::vector<glm::vec2>> shapes;
@@ -499,7 +531,8 @@ namespace {
       return entry->second;
     }
     auto BuildBarriers() -> void;
-    auto Build(const Joint &) -> void;
+    auto Build(const uint32_t joint) -> void;
+    auto TurnStreets() -> void;
     auto Join() -> StreetNetwork;
   };
   /// Whether a junction may stand at a place: in its district, and with room round it.
@@ -581,7 +614,7 @@ namespace {
         continue;
       const auto first = PointOf(step.a);
       const auto second = PointOf(step.b);
-      joints.push_back({.a = first, .b = second, .squared = Square(a.position - b.position), .key = PairKey(a.key, b.key), .isNeeded = true, .step = i});
+      joints.push_back({.a = first, .b = second, .squared = Square(a.position - b.position), .key = Key(PairKey(a.key, b.key), Key(static_cast<uint64_t>(step.role), step.route)), .isNeeded = true, .step = i});
     }
   }
   /// @brief Joins every two points that see each other and have no third, seen by both, in the circle
@@ -594,7 +627,7 @@ namespace {
     const PointIndex index(points, 48.f);
     std::unordered_set<uint64_t> known;
     for (const auto &joint : joints)
-      known.insert(joint.key);
+      known.insert(PairKey(points[joint.a].key, points[joint.b].key));
     std::vector<std::pair<glm::vec2, glm::vec2>> walls;
     std::vector<std::pair<glm::vec2, glm::vec2>> barriers;
     std::vector<std::pair<float, uint32_t>> near;
@@ -772,12 +805,24 @@ namespace {
       const auto isRailway = route.kind == LandRouteKind::Railway;
       const auto from = NodeOf(a.position, a.key);
       const auto to = NodeOf(b.position, b.key);
-      links.push_back({.from = from, .to = to, .width = route.width, .uses = isRailway ? StreetUse::Rail : StreetUse::Drive, .kind = isRailway ? StreetKind::Railway : StreetKind::Highway, .key = PairKey(a.key, b.key)});
-      shapes.emplace_back();
+      links.push_back({.from = from, .to = to, .width = route.width, .uses = isRailway ? StreetUse::Rail : StreetUse::Drive, .kind = isRailway ? StreetKind::Railway : StreetKind::Highway, .key = Key(PairKey(a.key, b.key), Key(static_cast<uint64_t>(step.role), step.route))});
+      shapes.push_back(step.shape);
     }
   }
+  /// Has the streets run on through the junctions with no corner. Not the plan's own, which are curved
+  /// already, nor what was never there.
+  auto Filler::TurnStreets() -> void {
+    std::vector<std::vector<uint32_t>> at(points.size());
+    for (uint32_t i = 0; i < joints.size(); ++i)
+      if (!joints[i].isBlocked || !joints[i].isPassage) {
+        at[joints[i].a].push_back(i);
+        at[joints[i].b].push_back(i);
+      }
+    ways = FindWays(points, at, joints.size(), [&](const uint32_t i) { return std::pair(joints[i].a, joints[i].b); }, [&](const uint32_t i) { return joints[i].key; }, [](uint32_t) { return false; }, [&](const uint32_t i) { return joints[i].step == NONE; });
+  }
   /// What comes of one joint: a street, two dead ends, or nothing.
-  auto Filler::Build(const Joint &joint) -> void {
+  auto Filler::Build(const uint32_t index) -> void {
+    const auto &joint = joints[index];
     const auto &first = points[joint.a];
     const auto &second = points[joint.b];
     const auto a = first.position;
@@ -786,23 +831,17 @@ namespace {
     const auto isCrooked = style.pattern == StreetPattern::Crooked && joint.step == NONE;
     auto random = RandomFor(settings, joint.key, 6);
     const auto length = std::sqrt(joint.squared);
-    constexpr auto PARTS = 4;
-    auto bend = isCrooked ? random.Range(-BEND, BEND) : .0f;
+    auto curve = StreetCurve(a, b, ways[index], isCrooked ? random.Range(-BEND, BEND) : .0f);
     // One that sets out from the map's edge may bend out over it, where both its ends are within.
-    for (auto k = 1; k < PARTS; ++k)
-      if (!skeleton.IsOnMap(OnBend(a, b, bend, static_cast<float>(k) / PARTS)))
-        bend = .0f;
+    if (!std::ranges::all_of(curve.Cut(), [&](const glm::vec2 &p) { return skeleton.IsOnMap(p); }))
+      curve = StreetCurve(a, b, {}, .0f);
     StreetLink link{.uses = StreetUse::Walk | StreetUse::Drive};
     const auto Add = [&](const uint32_t from, const uint32_t to, const float start, const float end, const uint64_t key) {
       link.from = from;
       link.to = to;
       link.key = key;
       links.push_back(link);
-      auto &shape = shapes.emplace_back();
-      // Short steps of an arc this shallow are straight to the eye.
-      if (std::abs(bend) * length > .25f)
-        for (auto k = 1; k < PARTS; ++k)
-          shape.push_back(OnBend(a, b, bend, start + (end - start) * static_cast<float>(k) / PARTS));
+      shapes.push_back(joint.step != NONE ? skeleton.steps[joint.step].shape : curve.Cut(start, end));
     };
     if (joint.step != NONE) {
       const auto &step = skeleton.steps[joint.step];
@@ -840,7 +879,7 @@ namespace {
         continue;
       const auto key = Key(joint.key, isStart ? 8 : 9);
       const auto junction = isStart ? NodeOf(a, first.key) : NodeOf(b, second.key);
-      const auto wallNode = NodeOf(OnBend(a, b, bend, isStart ? end : start), key);
+      const auto wallNode = NodeOf(curve.At(isStart ? end : start), key);
       Add(isStart ? junction : wallNode, isStart ? wallNode : junction, start, end, Key(key, 10));
     }
   }
@@ -892,6 +931,14 @@ namespace {
         shape.push_back(nodes[node].position);
         i = at[node][0] == i ? at[node][1] : at[node][0];
       }
+      // Where a street turned sharply with no other there, the junction is gone and its corner is not.
+      if (link.kind != StreetKind::Railway && link.kind != StreetKind::Highway) {
+        std::vector<glm::vec2> whole{nodes[start].position};
+        whole.insert(whole.end(), shape.begin(), shape.end());
+        whole.push_back(nodes[node].position);
+        whole = RoundCorners(whole, CORNER);
+        shape.assign(whole.begin() + 1, whole.end() - 1);
+      }
       link.from = Keep(start);
       link.to = Keep(node);
       joined.push_back(link);
@@ -911,8 +958,9 @@ namespace {
     BlockStreets();
     FindLoads();
     BuildBarriers();
-    for (const auto &joint : joints)
-      Build(joint);
+    TurnStreets();
+    for (uint32_t i = 0; i < joints.size(); ++i)
+      Build(i);
     return Join();
   }
 } // namespace

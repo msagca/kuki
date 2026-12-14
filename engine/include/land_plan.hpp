@@ -54,6 +54,7 @@ struct LandRoute {
   LandRouteKind kind{};
   /// @brief From edge to edge of the water, the tracks or the surface.
   float width{};
+  /// @brief A smooth curve, cut into pieces too short for a corner to show.
   std::vector<glm::vec2> points;
   /// @brief How much ground is left empty on either side at each point, or nothing where none is.
   std::vector<float> clearances;
