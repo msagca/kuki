@@ -1,11 +1,14 @@
 # The documentation site
 
 The site at https://msagca.github.io/kuki/, built by Zensical and published by
-`.github/workflows/docs.yml` from main, is two parts:
+`.github/workflows/docs.yml` from main, is hand-written Markdown in `pages/`, for someone using the
+engine and not for Claude, and an API reference written from the headers:
 
-- **The manual**, `pages/` (but its api folder): hand-written Markdown for someone making a game, not
-  for Claude. It walks through what a game does, with the template's code (`template/game/`) as the
-  example; the rules and the engine's internals stay in the `CLAUDE.md` files.
+- **The manual**, `pages/manual/`: what to do. It walks through making a game, with the template's code
+  (`template/game/`) as the example.
+- **How it works**, `pages/engine/`: the design of each part of the engine, a page each. A new subsystem
+  gets a page here, and a row in the table of `pages/engine/index.md`.
+- **Building worlds**, `pages/worlds/`: the generators, and which algorithms they are.
 - **The API reference**, pages/api: one page per header in `engine/include/`, written by
   `make_api.py` from Doxygen's XML (`Doxyfile`) and never committed. What a page says is the
   header's `///` comments, so the reference is improved in the header, not here.
@@ -37,7 +40,12 @@ are Kuki's icon, which `make_api.py` copies in from `assets/icon/` to the pages'
   joined by a hyphen (application.md#application-registerbinding).
 - Names between backticks in a manual page must exist, as in a `CLAUDE.md` (`Docs.NamesExist`);
   paths are resolved against `template/` too, since the manual describes a game's repository.
-- A generator's algorithm is explained in the manual, in `pages/manual/generating-a-town.md` for a town,
-  and the change that alters the algorithm alters the page.
-- The manual says what the code does now, in plain words, for a reader who has not seen the
+- A page about how something works has a diagram: a block diagram for what it is made of, a flow chart
+  for what it does in which order, a sequence diagram for two sides that talk. They are Mermaid
+  blocks, so they are text in a diff, and GitHub draws them too. Labels with punctuation are quoted.
+- The change that alters how a part works, or an algorithm, alters its page.
+- A page names an algorithm by the name it is known by, and lists what to read under Reading.
+- The rules Claude follows, and what only matters to someone changing the engine, stay in the
+  `CLAUDE.md` files.
+- A page says what the code does now, in plain words, for a reader who has not seen the
   `CLAUDE.md` files. A planned feature is not mentioned.

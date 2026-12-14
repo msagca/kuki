@@ -18,8 +18,24 @@ nav = [
     "manual/index.md",
     "manual/getting-started.md",
     "manual/making-a-game.md",
-    "manual/generating-a-town.md",
     "manual/building.md",
+  ] },
+  { "How it works" = [
+    "engine/index.md",
+    "engine/frame.md",
+    "engine/entities.md",
+    "engine/input.md",
+    "engine/rendering.md",
+    "engine/lighting.md",
+    "engine/effects.md",
+    "engine/animation.md",
+    "engine/networking.md",
+    "engine/assets.md",
+  ] },
+  { "Building worlds" = [
+    "worlds/index.md",
+    "worlds/navigation.md",
+    "worlds/towns.md",
   ] },
   { "API reference" = [
     "api/index.md",
@@ -81,5 +97,8 @@ pymdownx.highlight.anchor_linenums = true
 pymdownx.highlight.pygments_lang_class = true
 pymdownx.inlinehilite = {}
 pymdownx.keys = {}
-pymdownx.superfences = {}
+# Diagrams, drawn in the reader's browser from a `mermaid` block.
+pymdownx.superfences.custom_fences = [
+  { name = "mermaid", class = "mermaid", format = "pymdownx.superfences.fence_code_format" },
+]
 pymdownx.tabbed.alternate_style = true

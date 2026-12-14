@@ -10,7 +10,7 @@ A game engine written in C++23, made up of:
 
 ## Documentation
 
-The manual and the API reference are at [msagca.github.io/kuki](https://msagca.github.io/kuki/).
+The manual, how each part of the engine works, and the API reference are at [msagca.github.io/kuki](https://msagca.github.io/kuki/).
 
 | Read | For |
 | --- | --- |
