@@ -25,7 +25,11 @@ enum class StreetKind : uint8_t {
   Main,
   Street,
   Lane,
-  Footpath
+  Footpath,
+  /// @brief Wheels only, with nothing opening onto it.
+  Highway,
+  /// @brief Tracks: trains only.
+  Railway
 };
 /// @brief A place where streets meet, turn or end.
 struct StreetNode {

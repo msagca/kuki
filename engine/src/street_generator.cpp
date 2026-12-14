@@ -8,9 +8,11 @@
 #include <optional>
 #include <random.hpp>
 #include <street_generator.hpp>
+#include <street_growth.hpp>
 #include <unordered_map>
 #include <unordered_set>
 namespace kuki {
+using namespace growth;
 namespace {
   constexpr auto NONE = StreetNetwork::NONE;
   constexpr auto TAU = 6.2831853f;
@@ -41,23 +43,6 @@ namespace {
   constexpr auto MAIN_LEAST = 4.f;
   /// How far round a street another way past it is looked for, in spacings, from its middle.
   constexpr auto DETOUR = 3.f;
-  auto Mix(uint64_t x) -> uint64_t {
-    x ^= x >> 30u;
-    x *= 0xbf58476d1ce4e5b9ull;
-    x ^= x >> 27u;
-    x *= 0x94d049bb133111ebull;
-    return x ^ (x >> 31u);
-  }
-  auto Key(const uint64_t a, const uint64_t b) -> uint64_t {
-    return Mix(a * 0x9e3779b97f4a7c15ull ^ Mix(b + 0x632be59bd9b4e019ull));
-  }
-  /// A key for the two ends of a street, whichever way round they come.
-  auto PairKey(const uint64_t a, const uint64_t b) -> uint64_t {
-    return Key(std::min(a, b), std::max(a, b));
-  }
-  auto Square(const glm::vec2 &v) -> float {
-    return glm::dot(v, v);
-  }
   struct Point {
     glm::vec2 position{};
     uint64_t key{};
@@ -75,51 +60,6 @@ namespace {
   auto IsShorter(const Joint &a, const Joint &b) -> bool {
     return a.squared != b.squared ? a.squared < b.squared : a.key < b.key;
   }
-  /// Points in buckets, for finding the ones near a place.
-  class PointIndex {
-  public:
-    PointIndex(const std::vector<Point> &points, const float size)
-      : points(points), size(size) {
-      low = glm::vec2(std::numeric_limits<float>::max());
-      auto high = glm::vec2(std::numeric_limits<float>::lowest());
-      for (const auto &p : points) {
-        low = glm::min(low, p.position);
-        high = glm::max(high, p.position);
-      }
-      if (points.empty())
-        return;
-      count = glm::ivec2((high - low) / size) + 1;
-      offsets.assign(static_cast<size_t>(count.x) * count.y + 1, 0);
-      for (const auto &p : points)
-        ++offsets[Bucket(p.position) + 1];
-      std::partial_sum(offsets.begin(), offsets.end(), offsets.begin());
-      order.resize(points.size());
-      auto next = offsets;
-      for (uint32_t i = 0; i < points.size(); ++i)
-        order[next[Bucket(points[i].position)]++] = i;
-    }
-    auto Near(const glm::vec2 &at, const float radius, auto &&visit) const -> void {
-      if (points.empty())
-        return;
-      const auto from = glm::clamp(glm::ivec2(glm::floor((at - radius - low) / size)), glm::ivec2(0), count - 1);
-      const auto to = glm::clamp(glm::ivec2(glm::floor((at + radius - low) / size)), glm::ivec2(0), count - 1);
-      for (auto y = from.y; y <= to.y; ++y)
-        for (auto k = offsets[static_cast<size_t>(y) * count.x + from.x]; k < offsets[static_cast<size_t>(y) * count.x + to.x + 1]; ++k)
-          if (Square(points[order[k]].position - at) <= radius * radius)
-            visit(order[k]);
-    }
-  private:
-    const std::vector<Point> &points;
-    float size;
-    glm::vec2 low{};
-    glm::ivec2 count{};
-    std::vector<uint32_t> offsets;
-    std::vector<uint32_t> order;
-    auto Bucket(const glm::vec2 &p) const -> size_t {
-      const auto cell = glm::ivec2((p - low) / size);
-      return static_cast<size_t>(cell.y) * count.x + cell.x;
-    }
-  };
   /// @brief Every two points with no third in the circle between them (a Gabriel graph), for those
   /// with an end `wanted` says yes to.
   ///
@@ -156,11 +96,6 @@ namespace {
       }
     }
     return joints;
-  }
-  /// Where a street bent by `bend` of its length to one side is, from nought at one end to one at the other.
-  auto OnBend(const glm::vec2 &from, const glm::vec2 &to, const float bend, const float t) -> glm::vec2 {
-    const auto along = to - from;
-    return from + along * t + glm::vec2(-along.y, along.x) * (bend * 4.f * t * (1.f - t));
   }
   /// A piece of a town as it is worked out: points, and the streets between them.
   class Grower {
@@ -527,6 +462,9 @@ auto LayPlots(const StreetNetwork &network, const PlotSettings &settings) -> std
   };
   std::vector<StreetPlot> plots;
   for (uint32_t i = 0; i < links.size(); ++i) {
+    // Nobody's front door is on a highway or a railway.
+    if (links[i].kind == StreetKind::Highway || links[i].kind == StreetKind::Railway)
+      continue;
     own.clear();
     others.clear();
     near.clear();

@@ -75,7 +75,8 @@ struct StreetPlot {
   bool left{};
   uint64_t key{};
 };
-/// @brief Cuts the ground beside every street into plots that open onto it.
+/// @brief Cuts the ground beside every street into plots that open onto it, but for a highway or a
+/// railway, which nothing does.
 ///
 /// Plots do not overlap one another or any street, and what is too far from a street or too tight a
 /// corner stays open: the yards behind the houses. A link's plots depend only on the streets near it,
