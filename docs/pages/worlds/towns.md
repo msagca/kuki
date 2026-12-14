@@ -23,6 +23,8 @@ flowchart LR
   streets --> surface["Surface: what to draw"]
   streets --> fields
   plots --> fields["Fields"]
+  streets --> services
+  plots --> services["Shops and services"]
 ```
 
 Each step reads the ones before it. A game may stop after any of them, or replace one with its own:

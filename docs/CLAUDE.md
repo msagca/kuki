@@ -46,7 +46,7 @@ are Kuki's icon, which `make_api.py` copies in from `assets/icon/` to the pages'
 - The change that alters how a part works, or an algorithm, alters its page.
 - Every page is listed in its folder's `index.md`, with what is on it, and in the root `INDEX.md`, with
   the code it is about. A new page, or a new header a game would look for, gets its row in the same
-  change.
+  change. `Docs.NamesExist` fails on a page with no row, or a link from `INDEX.md` that leads nowhere.
 - A page names an algorithm by the name it is known by, and lists what to read under Reading.
 - The rules Claude follows, and what only matters to someone changing the engine, stay in the
   `CLAUDE.md` files.
