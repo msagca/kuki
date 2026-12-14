@@ -197,6 +197,10 @@ betweenness weighted by who lives where, and each `Trade` opens where many pass 
 are in reach. All trades open in turn, as one after another the first takes every busy street. Which
 trades there are is the game's, with `CommonTrade` to begin with.
 
+`LayLandmarks` (`landmarks.hpp`) picks the building in each part of town whose top is seen from the most
+of the main roads, by walking each line of sight over a map of the roofs, and raises it above all near
+it. Who lives there and what it sells stay as they were.
+
 `LayFields` (`strip_fields.hpp`) cuts the plan's country into strip fields, from the ground between the
 tracks and round the plots on them, and not as part of the plan, so a track runs along the fields or
 past their ends by how they are made. `FindBlocks` gives that ground only once the streets are closed in by a ring round the map,
