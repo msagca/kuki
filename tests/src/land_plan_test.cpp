@@ -10,16 +10,13 @@
 #include <map>
 #include <numeric>
 #include <set>
+#include <towns.hpp>
 #include <vector>
 using namespace kuki;
 namespace {
 constexpr uint64_t TOWNS = 6;
 auto Plan(const uint64_t seed) -> const LandPlan & {
-  static std::map<uint64_t, LandPlan> plans;
-  const auto [entry, isNew] = plans.try_emplace(seed);
-  if (isNew)
-    entry->second = GenerateLandPlan({.seed = seed});
-  return entry->second;
+  return PlanOf(TownSize::Full, seed);
 }
 auto PlaceOf(const LandPlan &plan, const int x, const int y) -> glm::vec2 {
   return (glm::vec2(x, y) + .5f) * plan.GetTileSize();
@@ -36,6 +33,40 @@ auto DistanceTo(const LandPlan &plan, const LandRouteKind kind, const glm::vec2 
       }
   return nearest;
 }
+/// The same for a great many places: the pieces of the routes are kept by square, so that each place is
+/// measured against those near it. Right up to `REACH`, and at the least that from anywhere further.
+class Nearness {
+public:
+  static constexpr float REACH = 80.f;
+  Nearness(const LandPlan &plan, const LandRouteKind kind)
+    : count(glm::ivec2(glm::ceil(glm::vec2(plan.GetTiles()) * plan.GetTileSize() / SQUARE))), pieces(static_cast<size_t>(count.x) * count.y) {
+    for (const auto &route : plan.GetRoutes())
+      if (route.kind == kind)
+        for (size_t i = 1; i < route.points.size(); ++i) {
+          const auto &a = route.points[i - 1];
+          const auto &b = route.points[i];
+          const auto from = glm::max(glm::ivec2(glm::floor((glm::min(a, b) - REACH) / SQUARE)), glm::ivec2(0));
+          const auto to = glm::min(glm::ivec2(glm::floor((glm::max(a, b) + REACH) / SQUARE)), count - 1);
+          for (auto y = from.y; y <= to.y; ++y)
+            for (auto x = from.x; x <= to.x; ++x)
+              pieces[static_cast<size_t>(y) * count.x + x].push_back({a, b});
+        }
+  }
+  auto DistanceTo(const glm::vec2 &p) const -> float {
+    const auto square = glm::clamp(glm::ivec2(glm::floor(p / SQUARE)), glm::ivec2(0), count - 1);
+    auto nearest = REACH;
+    for (const auto &[a, b] : pieces[static_cast<size_t>(square.y) * count.x + square.x]) {
+      const auto along = b - a;
+      const auto t = std::clamp(glm::dot(p - a, along) / glm::dot(along, along), .0f, 1.f);
+      nearest = std::min(nearest, glm::distance(p, a + along * t));
+    }
+    return nearest;
+  }
+private:
+  static constexpr float SQUARE = 48.f;
+  glm::ivec2 count;
+  std::vector<std::vector<std::array<glm::vec2, 2>>> pieces;
+};
 auto ForEachTile(const LandPlan &plan, auto &&visit) -> void {
   for (auto y = 0; y < plan.GetTiles().y; ++y)
     for (auto x = 0; x < plan.GetTiles().x; ++x)
@@ -118,14 +149,18 @@ TEST(LandPlan, KeepsHomesOffTheHighwayAndTheRailway) {
   const LandSettings settings;
   for (uint64_t seed = 0; seed < TOWNS; ++seed) {
     const auto &plan = Plan(seed);
+    const Nearness highway(plan, LandRouteKind::Highway);
+    const Nearness tracks(plan, LandRouteKind::Railway);
+    ASSERT_GT(Nearness::REACH, settings.highwayWidth * .5f + settings.highwayClearance);
+    ASSERT_GT(Nearness::REACH, settings.railwayWidth * .5f + settings.railwayClearance + plan.GetTileSize());
     auto beside = 0;
     auto pressed = 0;
     ForEachTile(plan, [&](const glm::vec2 &p) {
       const auto use = plan.UseAt(p);
       if (use == LandUse::Water || use == LandUse::Corridor)
         return;
-      EXPECT_GT(DistanceTo(plan, LandRouteKind::Highway, p), settings.highwayWidth * .5f + settings.highwayClearance);
-      const auto railway = DistanceTo(plan, LandRouteKind::Railway, p);
+      EXPECT_GT(highway.DistanceTo(p), settings.highwayWidth * .5f + settings.highwayClearance);
+      const auto railway = tracks.DistanceTo(p);
       EXPECT_GT(railway, settings.railwayWidth * .5f);
       if (railway < settings.railwayWidth * .5f + settings.railwayClearance + plan.GetTileSize())
         ++beside;

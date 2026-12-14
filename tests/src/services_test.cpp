@@ -8,11 +8,12 @@
 #include <planned_streets.hpp>
 #include <services.hpp>
 #include <set>
+#include <towns.hpp>
 #include <vector>
 using namespace kuki;
 namespace {
 constexpr uint64_t TOWNS = 3;
-constexpr uint32_t PEOPLE = 24000;
+constexpr uint32_t PEOPLE = SMALL_TOWN_POPULATION;
 struct Town {
   LandPlan plan;
   StreetNetwork streets;
@@ -25,9 +26,9 @@ auto Get(const uint64_t seed) -> const Town & {
   const auto [entry, isNew] = towns.try_emplace(seed);
   if (isNew) {
     auto &town = entry->second;
-    town.plan = GenerateLandPlan({.seed = seed, .size = {1900.f, 1900.f}, .population = PEOPLE});
-    town.streets = GenerateStreets(town.plan, {.seed = seed});
-    town.plots = LayPlots(town.plan, town.streets, {.seed = seed});
+    town.plan = PlanOf(TownSize::Small, seed);
+    town.streets = StreetsOf(TownSize::Small, seed);
+    town.plots = PlotsOf(TownSize::Small, seed);
     town.walkers = CountWalkers(town.plan, town.streets, town.plots, {});
     town.services = LayServices(town.plan, town.streets, town.plots, {.seed = seed});
   }

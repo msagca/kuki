@@ -6,6 +6,7 @@
 #include <numeric>
 #include <planned_streets.hpp>
 #include <set>
+#include <towns.hpp>
 #include <vector>
 using namespace kuki;
 namespace {
@@ -21,9 +22,9 @@ auto Get(const uint64_t seed) -> const Town & {
   const auto [entry, isNew] = towns.try_emplace(seed);
   if (isNew) {
     auto &town = entry->second;
-    town.plan = GenerateLandPlan({.seed = seed, .size = {1900.f, 1900.f}, .population = 24000});
-    town.streets = GenerateStreets(town.plan, {.seed = seed});
-    town.plots = LayPlots(town.plan, town.streets, {.seed = seed});
+    town.plan = PlanOf(TownSize::Small, seed);
+    town.streets = StreetsOf(TownSize::Small, seed);
+    town.plots = PlotsOf(TownSize::Small, seed);
     town.landmarks = LayLandmarks(town.plan, town.streets, town.plots, {.seed = seed});
   }
   return entry->second;

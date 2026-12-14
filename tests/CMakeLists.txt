@@ -112,7 +112,36 @@ endif()
 # Discovered when the tests are run and not when the binary links. Discovery runs the binary, and
 # in a shared build it does not start until the engine has been staged beside it, which happens
 # after the link and not as part of it.
-gtest_discover_tests(${PROJECT_NAME} DISCOVERY_MODE PRE_TEST)
+#
+# Each case is a test of its own, in a program of its own, but for those of a generated town. A town
+# takes seconds to make in a debug build, and as separate programs the cases made the same few over
+# and over, which was most of the time the tests took. They are one test, and share the towns they look
+# at (`towns.hpp`). A suite that is not listed here only runs slower.
+set(
+  TOWN_SUITES
+  LandPlan
+  Landmarks
+  PlannedPlots
+  PlannedStreets
+  Services
+  StreetGenerator
+  StreetPlots
+  StreetSurface
+  StripFields
+)
+list(TRANSFORM TOWN_SUITES APPEND ".*")
+list(JOIN TOWN_SUITES ":" TOWN_FILTER)
+gtest_discover_tests(
+  ${PROJECT_NAME}
+  TEST_FILTER "-${TOWN_FILTER}"
+  DISCOVERY_MODE PRE_TEST
+)
+add_test(
+  NAME Towns
+  COMMAND
+    ${PROJECT_NAME} "--gtest_filter=${TOWN_FILTER}"
+    --gtest_fail_if_no_test_selected
+)
 install(
   TARGETS ${PROJECT_NAME}
   DESTINATION "${CMAKE_INSTALL_BINDIR}"
