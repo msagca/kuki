@@ -11,6 +11,7 @@
 #include <set>
 #include <street_generator.hpp>
 #include <street_network.hpp>
+#include <towns.hpp>
 #include <utility>
 #include <vector>
 using namespace kuki;
@@ -24,8 +25,8 @@ auto Get(const uint64_t seed) -> const Town & {
   static std::map<uint64_t, Town> towns;
   const auto [entry, isNew] = towns.try_emplace(seed);
   if (isNew) {
-    entry->second.plan = GenerateLandPlan({.seed = seed});
-    entry->second.streets = GenerateStreets(entry->second.plan, {.seed = seed});
+    entry->second.plan = PlanOf(TownSize::Full, seed);
+    entry->second.streets = StreetsOf(TownSize::Full, seed);
   }
   return entry->second;
 }
@@ -227,9 +228,14 @@ TEST(PlannedStreets, WidenTowardsTheMainRoads) {
   }
 }
 TEST(PlannedStreets, OpenNoPlotOntoAHighwayOrRailway) {
-  const auto &streets = Get(0).streets;
+  const auto &streets = StreetsOf(TownSize::Small, 0);
+  const auto Count = [&](const StreetKind kind) {
+    return std::ranges::count(streets.GetLinks(), kind, &StreetLink::kind);
+  };
+  ASSERT_GT(Count(StreetKind::Highway), 0);
+  ASSERT_GT(Count(StreetKind::Railway), 0);
   const auto plots = LayPlots(streets, {.seed = 0});
-  EXPECT_GT(plots.size(), 3000u);
+  EXPECT_GT(plots.size(), 1500u);
   for (const auto &plot : plots) {
     const auto kind = streets.GetLinks()[plot.link].kind;
     EXPECT_TRUE(kind != StreetKind::Highway && kind != StreetKind::Railway);

@@ -23,7 +23,7 @@ cmake --workflow Lint                                  # configure + build with 
 cmake --workflow Package                               # release build + test + installer, for a release
 cmake --preset Debug && cmake --build --preset Debug   # iterate
 cmake --preset Test && cmake --build --preset Test     # iterate with the tests
-ctest --preset Test [-R <TestName>]                    # one test per gtest case
+ctest --preset Test [-R <TestName>]                    # one test per gtest case, the towns' in `Towns`
 ```
 
 Presets: `Debug`, `Release` (build only), `Test` (`Debug` with the tests), `Lint` (`Test` with

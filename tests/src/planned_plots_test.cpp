@@ -10,6 +10,7 @@
 #include <planned_plots.hpp>
 #include <planned_streets.hpp>
 #include <set>
+#include <towns.hpp>
 #include <vector>
 using namespace kuki;
 namespace {
@@ -24,10 +25,9 @@ auto Get(const uint64_t seed) -> const Town & {
   const auto [entry, isNew] = towns.try_emplace(seed);
   if (isNew) {
     auto &town = entry->second;
-    // Smaller than usual, as each test makes its own.
-    town.plan = GenerateLandPlan({.seed = seed, .size = {1800.f, 1800.f}, .population = 20000});
-    town.streets = GenerateStreets(town.plan, {.seed = seed});
-    town.plots = LayPlots(town.plan, town.streets, {.seed = seed});
+    town.plan = PlanOf(TownSize::Small, seed);
+    town.streets = StreetsOf(TownSize::Small, seed);
+    town.plots = PlotsOf(TownSize::Small, seed);
   }
   return entry->second;
 }

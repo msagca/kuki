@@ -10,6 +10,7 @@
 #include <planned_streets.hpp>
 #include <set>
 #include <strip_fields.hpp>
+#include <towns.hpp>
 #include <vector>
 using namespace kuki;
 namespace {
@@ -24,8 +25,8 @@ auto Get(const uint64_t seed) -> const Farmland & {
   const auto [entry, isNew] = places.try_emplace(seed);
   if (isNew) {
     auto &place = entry->second;
-    place.plan = GenerateLandPlan({.seed = seed});
-    place.streets = GenerateStreets(place.plan, {.seed = seed});
+    place.plan = PlanOf(TownSize::Full, seed);
+    place.streets = StreetsOf(TownSize::Full, seed);
     place.fields = LayFields(place.plan, place.streets, {}, {.seed = seed});
   }
   return entry->second;
@@ -129,7 +130,7 @@ TEST(StripFields, LieBetweenTheStreets) {
 }
 TEST(StripFields, KeepOffThePlots) {
   const auto &[plan, streets, without] = Get(0);
-  const auto plots = LayPlots(plan, streets, {.seed = 0});
+  const auto &plots = PlotsOf(TownSize::Full, 0);
   const auto fields = LayFields(plan, streets, plots, {.seed = 0});
   Squares squares;
   for (uint32_t i = 0; i < fields.size(); ++i)

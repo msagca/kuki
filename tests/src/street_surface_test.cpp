@@ -8,6 +8,8 @@
 #include <planned_plots.hpp>
 #include <planned_streets.hpp>
 #include <street_surface.hpp>
+#include <towns.hpp>
+#include <utility>
 #include <vector>
 using namespace kuki;
 namespace {
@@ -21,8 +23,8 @@ auto Get(const uint64_t seed) -> const Town & {
   static std::map<uint64_t, Town> towns;
   const auto [entry, isNew] = towns.try_emplace(seed);
   if (isNew) {
-    entry->second.plan = GenerateLandPlan({.seed = seed, .size = {1800.f, 1800.f}, .population = 20000});
-    entry->second.streets = GenerateStreets(entry->second.plan, {.seed = seed});
+    entry->second.plan = PlanOf(TownSize::Small, seed);
+    entry->second.streets = StreetsOf(TownSize::Small, seed);
     entry->second.surface = LaySurface(entry->second.streets);
   }
   return entry->second;
@@ -142,30 +144,48 @@ TEST(StreetSurface, TurnsAlongCurvesAtEveryJunction) {
 TEST(StreetSurface, IsKeptOffByThePlots) {
   for (uint64_t seed = 0; seed < TOWNS; ++seed) {
     const auto &[plan, streets, surface] = Get(seed);
-    std::map<std::pair<int, int>, std::vector<const StreetCorner *>> near;
-    for (const auto &corner : surface.corners)
-      for (auto y = -1; y <= 1; ++y)
-        for (auto x = -1; x <= 1; ++x)
-          near[{static_cast<int>(std::floor(corner.tip.x / 32.f)) + x, static_cast<int>(std::floor(corner.tip.y / 32.f)) + y}].push_back(&corner);
+    // Each corner's ground, with the box it lies in: nothing outside that is inside the corner.
+    struct Ground {
+      std::vector<glm::vec2> ring;
+      glm::vec2 low{};
+      glm::vec2 high{};
+    };
+    std::vector<Ground> grounds;
+    std::map<std::pair<int, int>, std::vector<uint32_t>> near;
+    for (const auto &corner : surface.corners) {
+      Ground ground{.ring = corner.kerb, .low = corner.tip, .high = corner.tip};
+      for (const auto &p : corner.kerb) {
+        ground.low = glm::min(ground.low, p);
+        ground.high = glm::max(ground.high, p);
+      }
+      ground.ring.push_back(corner.tip);
+      for (auto y = static_cast<int>(std::floor(ground.low.y / 32.f)); y <= static_cast<int>(std::floor(ground.high.y / 32.f)); ++y)
+        for (auto x = static_cast<int>(std::floor(ground.low.x / 32.f)); x <= static_cast<int>(std::floor(ground.high.x / 32.f)); ++x)
+          near[{x, y}].push_back(static_cast<uint32_t>(grounds.size()));
+      grounds.push_back(std::move(ground));
+    }
     auto overlaps = 0;
-    const auto plots = LayPlots(plan, streets, {.seed = seed});
+    const auto &plots = PlotsOf(TownSize::Small, seed);
     for (const auto &planned : plots)
       for (size_t i = 0; i < 4; ++i)
         for (auto k = 0; k < 8; ++k) {
           const auto p = glm::mix(planned.plot.corners[i], planned.plot.corners[(i + 1) % 4], static_cast<float>(k) / 8.f);
-          for (const auto *corner : near[{static_cast<int>(std::floor(p.x / 32.f)), static_cast<int>(std::floor(p.y / 32.f))}]) {
-            // Well inside the corner's ground: nearer to the tip than any of the kerb is, the same way.
+          const auto found = near.find({static_cast<int>(std::floor(p.x / 32.f)), static_cast<int>(std::floor(p.y / 32.f))});
+          if (found == near.end())
+            continue;
+          for (const auto index : found->second) {
+            const auto &[ring, low, high] = grounds[index];
+            if (p.x < low.x || p.y < low.y || p.x > high.x || p.y > high.y)
+              continue;
             auto inside = false;
-            auto last = corner->tip;
-            auto ring = corner->kerb;
-            ring.push_back(corner->tip);
+            auto last = ring.back();
             for (const auto &next : ring) {
               if ((last.y > p.y) != (next.y > p.y) && p.x < last.x + (next.x - last.x) * (p.y - last.y) / (next.y - last.y))
                 inside = !inside;
               last = next;
             }
             auto nearest = 1e9f;
-            for (const auto &q : corner->kerb)
+            for (const auto &q : surface.corners[index].kerb)
               nearest = std::min(nearest, glm::distance(p, q));
             overlaps += inside && nearest > .5f;
           }
