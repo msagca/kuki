@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <curve.hpp>
 #include <functional>
 #include <glm/common.hpp>
 #include <glm/geometric.hpp>
@@ -59,7 +60,7 @@ namespace {
   constexpr auto TAU = 6.2831853f;
   constexpr auto FAR = std::numeric_limits<float>::max();
   constexpr auto NOBODY = std::numeric_limits<uint32_t>::max();
-  /// How far apart the points a route runs through are, in metres.
+  /// How far apart the points a route's curve is laid through are, in metres.
   constexpr auto STEP = 40.f;
   /// How much sooner a road gets somewhere than the streets and lanes beside it.
   constexpr auto ROAD_COST = .4f;
@@ -266,6 +267,9 @@ namespace {
       }
       routes.push_back(std::move(road));
     }
+    // Curved before anything is worked out from them, so that all of it is by the same line.
+    for (auto &route : routes)
+      route.points = SmoothLine(route.points);
   }
   auto Planner::FindCrossings() -> void {
     for (uint32_t r = 0; r < routes.size(); ++r) {
@@ -533,7 +537,9 @@ namespace {
       for (auto i = 0; const auto &route : routes) {
         if (route.kind != LandRouteKind::Road)
           continue;
-        const auto &at = route.points[std::min(static_cast<size_t>(distance / STEP), route.points.size() - 1)];
+        // A road only ever goes further out.
+        const auto further = std::ranges::lower_bound(route.points, distance, {}, [&](const glm::vec2 &p) { return glm::distance(p, middle); });
+        const auto &at = further == route.points.end() ? route.points.back() : *further;
         // The road last passed going round: the least turn back to it.
         const auto road = at - middle;
         auto turn = std::atan2(way.y, way.x) - std::atan2(road.y, road.x);
@@ -572,13 +578,38 @@ namespace {
     const auto IsPressed = [&](const glm::vec2 &p) {
       return settings.railwayWidth > .0f && (glm::distance(p, station) < PRESS_REACH || (market && glm::distance(p, *market) < PRESS_REACH));
     };
+    // How much of the clearance beside the tracks is kept, which goes over some way from none to all of
+    // it, as the street along them follows it.
+    const auto Kept = [&](const glm::vec2 &p) {
+      const auto From = [&](const glm::vec2 &place) {
+        return glm::smoothstep(.7f * PRESS_REACH, 1.3f * PRESS_REACH, glm::distance(p, place));
+      };
+      return market ? std::min(From(station), From(*market)) : From(station);
+    };
     auto lines = routes;
     for (auto &line : lines) {
       if (line.kind == LandRouteKind::Highway)
         line.clearances.assign(line.points.size(), settings.highwayClearance);
-      else if (line.kind == LandRouteKind::Railway)
+      else if (line.kind == LandRouteKind::Railway) {
+        // The tracks run straight for longer than the clearance takes to change, so there are more
+        // points where it does.
+        constexpr auto NEAR = 4.f;
+        std::vector<glm::vec2> points;
+        for (size_t i = 0; i < line.points.size(); ++i) {
+          if (i > 0) {
+            const auto &a = line.points[i - 1];
+            const auto &b = line.points[i];
+            const auto count = static_cast<int>(std::ceil(glm::distance(a, b) / NEAR));
+            for (auto k = 1; k < count; ++k)
+              if (const auto p = glm::mix(a, b, static_cast<float>(k) / static_cast<float>(count)); std::abs(Kept(p) - Kept(a)) + std::abs(Kept(p) - Kept(b)) > .0f)
+                points.push_back(p);
+          }
+          points.push_back(line.points[i]);
+        }
+        line.points = std::move(points);
         for (const auto &p : line.points)
-          line.clearances.push_back(IsPressed(p) ? .0f : settings.railwayClearance);
+          line.clearances.push_back(settings.railwayClearance * Kept(p));
+      }
     }
     std::vector<uint16_t> owners(count);
     std::vector<float> soonest(districts.size(), FAR);

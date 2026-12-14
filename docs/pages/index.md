@@ -40,7 +40,8 @@ cozy style.
   run again when a peer's input arrives late.
 - **Animation.** Skeletal animation with state machines, crossfades and inverse kinematics.
 - **Procedural generation.** Irregular grids, wave function collapse over any graph, noise,
-  navigation meshes and flocking, all deterministic, so a map is shared by its seed.
+  navigation meshes, flocking and [whole towns](manual/generating-a-town.md), all deterministic, so a
+  map is shared by its seed.
 - **A render graph on Direct3D 12.** Physically based and cel-shaded lighting, shadows, light
   from the sky and bounced off the ground, a computed sky with clouds and fog, bloom and anti-aliasing, each
   effect a graphics setting the player can turn down or off.
