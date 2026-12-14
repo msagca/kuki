@@ -11,6 +11,7 @@ const auto streets = GenerateStreets(plan, {.seed = seed});
 const auto plots = LayPlots(plan, streets, {.seed = seed});
 const auto fields = LayFields(plan, streets, plots, {.seed = seed});
 const auto surface = LaySurface(streets);
+const auto services = LayServices(plan, streets, plots, {.seed = seed});
 ```
 
 Each step reads the ones before it. A game may stop after any of them, or replace one with its own:
@@ -122,6 +123,24 @@ building and its residents on each.
 5. **Residents.** The people of a district are shared out over its buildings by how much floor each
    has, so they add up to the district's population.
 
+## Shops and services
+
+[`LayServices`](../api/services.md) decides which ground floors are shops, and of what kind.
+
+1. **Who walks where.** Everybody walks to where others live, to the station and to the old town, less
+   to what is further (a gravity model). Dijkstra's algorithm finds their shortest ways, and the walkers
+   on each street are added up (`CountWalkers`). This is betweenness, weighted by who lives where.
+   Counts of real streets show it predicts well how many people walk on one.
+2. **How many of each.** Each [`Trade`](../api/services.md#trade) has one place for every so many
+   people: a grocery for a few hundred, a school for a few thousand. This is the threshold of central
+   place theory.
+3. **Where they open.** All trades open side by side, one place at a time, each where it would do best
+   by then: where many pass, among people within reach who have none of its kind yet, and for some next
+   to other shops.
+
+So a shopping street forms where the town is busiest, with no rule that says where, and every district
+has a few shops of its own.
+
 ## Fields
 
 [`LayFields`](../api/strip_fields.md) turns the country into long narrow fields.
@@ -142,5 +161,9 @@ and never through one.
 - K. R. Gabriel and R. R. Sokal, "A New Statistical Approach to Geographic Variation Analysis", 1969:
   the graph the streets are joined by.
 - E. Catmull and R. Rom, "A Class of Local Interpolating Splines", 1974.
+- W. Christaller, *Central Places in Southern Germany*, 1933: how many people it takes to keep a trade
+  going, and how far they come for it.
+- S. Porta et al., "Street centrality and densities of retail and services in Bologna, Italy", 2009:
+  shops stand where the streets' betweenness is highest.
 - T. Lechner et al., "Procedural modeling of urban land use", 2007: another way to do the first step,
   by simulated settlers.

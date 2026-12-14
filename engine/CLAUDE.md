@@ -189,6 +189,11 @@ place. Ground is the street's whose edge is nearest, so two streets share a corn
 line; a plan's plots reach into it (`PlotSettings::fillsCorners`), as where junctions are close most of
 the frontage is corner.
 
+`LayServices` (`services.hpp`) opens the shops: `CountWalkers` is how many pass each street, a
+betweenness weighted by who lives where, and each `Trade` opens where many pass and few of its kind
+are in reach. All trades open in turn, as one after another the first takes every busy street. Which
+trades there are is the game's, with `CommonTrade` to begin with.
+
 `LayFields` (`strip_fields.hpp`) cuts the plan's country into strip fields, from the ground between the
 tracks and round the plots on them, and not as part of the plan, so a track runs along the fields or
 past their ends by how they are made. `FindBlocks` gives that ground only once the streets are closed in by a ring round the map,
