@@ -77,7 +77,9 @@ place has: crooked in an old town, long parallel lanes in dense housing, a grid 
    joined the way people would join them.
 4. **Leaving some out.** A street may go only if there is another way round it along streets that
    matter more. A street like that is never the only link between two places, so dead ends and long
-   blocks appear and everybody can still reach everything, on foot and on wheels.
+   blocks appear and everybody can still reach everything, on foot and on wheels. A street that runs
+   into the next district always stays. So does the way from the end of one lane to the next, and
+   together these make a lane along the edge of a district of rows.
 5. **Widths.** Every junction takes its shortest way to a main road. The streets that many others lead
    into are the wide ones, so wide streets run together and lead out.
 

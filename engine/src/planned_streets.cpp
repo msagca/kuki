@@ -507,6 +507,10 @@ namespace {
     auto StyleOf(const LandUse use) const -> const StreetStyle & {
       return settings.styles[static_cast<size_t>(use)];
     }
+    /// Whether a point is a junction of a pattern drawn up on paper, rather than grown.
+    auto IsPlanned(const Point &point) const -> bool {
+      return point.district != NO_DISTRICT && StyleOf(point.use).pattern != StreetPattern::Crooked;
+    }
     /// The style a joint is in: that of an end in a district, and between two, always of the same one.
     auto StyleOf(const Joint &joint) const -> const StreetStyle & {
       const auto isFirst = points[joint.a].key < points[joint.b].key;
@@ -522,6 +526,7 @@ namespace {
     auto Describe(Joint &) const -> void;
     auto ThinShortcuts() -> void;
     auto HasWayRound(const uint32_t joint) const -> bool;
+    auto IsOverEdge(const Joint &) const -> bool;
     auto BlockStreets() -> void;
     auto FindLoads() -> void;
     auto NodeOf(const glm::vec2 &position, const uint64_t key) -> uint32_t {
@@ -686,9 +691,16 @@ namespace {
   }
   /// Leaves out the short cuts that set out too close beside another street, or lose a draw.
   auto Filler::ThinShortcuts() -> void {
+    // A pattern drawn up on paper has no short cuts, but where one is the only way on from a junction.
+    std::vector<uint32_t> needed(points.size());
+    for (const auto &joint : joints)
+      if (joint.isNeeded)
+        for (const auto i : {joint.a, joint.b})
+          ++needed[i];
     std::erase_if(joints, [&](const Joint &joint) {
       const auto &style = StyleOf(joint);
-      return !joint.isNeeded && (style.pattern != StreetPattern::Crooked || !RandomFor(settings, joint.key, 5).Chance(style.shortcuts));
+      const auto isWayOn = std::ranges::any_of(std::array{joint.a, joint.b}, [&](const uint32_t i) { return IsPlanned(points[i]) && needed[i] < 2; });
+      return !joint.isNeeded && !isWayOn && (style.pattern != StreetPattern::Crooked || !RandomFor(settings, joint.key, 5).Chance(style.shortcuts));
     });
     std::vector<std::vector<uint32_t>> at(points.size());
     for (uint32_t i = 0; i < joints.size(); ++i) {
@@ -744,13 +756,35 @@ namespace {
     }
     return false;
   }
+  /// Whether a street is in more than one district. An end on one of the plan's own lines counts for
+  /// neither side, as the line is often the edge.
+  auto Filler::IsOverEdge(const Joint &joint) const -> bool {
+    const auto &a = points[joint.a];
+    const auto &b = points[joint.b];
+    const auto At = [&](const float share) {
+      return plan.DistrictAt(glm::mix(a.position, b.position, share));
+    };
+    return std::ranges::any_of(std::array{a.district, b.district, At(.25f), At(.75f)}, [&, middle = At(.5f)](const uint16_t district) { return district != NO_DISTRICT && district != middle; });
+  }
   auto Filler::BlockStreets() -> void {
     for (uint32_t i = 0; i < joints.size(); ++i) {
       auto &joint = joints[i];
       const auto &style = StyleOf(joint);
-      const auto canGo = joint.step == NONE && joint.isNeeded && (joint.isPassage || style.pattern == StreetPattern::Crooked);
+      // One from a district into the next is never built across: few go over an edge, and a wall there
+      // is a street that stops short of it.
+      const auto canGo = joint.step == NONE && joint.isNeeded && !IsOverEdge(joint) && (joint.isPassage || style.pattern == StreetPattern::Crooked);
       joint.isBlocked = canGo && RandomFor(settings, joint.key, 7).Chance(style.blocked) && HasWayRound(i);
     }
+    // What was drawn up on paper has no dead ends. The way through to the next lane is the only way on
+    // from the end of one, by the edge of its district: there it stays, and these together are a lane
+    // along the edge. All the ends are found before any is opened, or it would depend on the order.
+    std::vector<uint32_t> ends;
+    for (uint32_t i = 0; i < points.size(); ++i)
+      if (IsPlanned(points[i]) && std::ranges::count_if(drivable[i], [&](const uint32_t joint) { return !joints[joint].isBlocked; }) < 2)
+        ends.push_back(i);
+    for (const auto end : ends)
+      for (const auto i : drivable[end])
+        joints[i].isBlocked = false;
   }
   /// @brief Works out what leads into what, every place taking the shortest way to one of the plan's
   /// own streets.

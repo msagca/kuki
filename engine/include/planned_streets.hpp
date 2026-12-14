@@ -27,7 +27,8 @@ struct StreetStyle {
   float shortcuts{};
   float footpaths{};
   /// @brief Of the streets a vehicle can do without, the share that is not there: built across, or
-  /// for rows, the ways through from one lane to the next.
+  /// for rows, the ways through from one lane to the next. One from a district into the next always
+  /// stays, and so do the ways through at a lane's end, which make a lane along the district's edge.
   float blocked{};
   /// @brief How many metres of other streets lead into one before it is wide enough for two vehicles to
   /// pass. Of rows, the cross streets always are and the lanes never.

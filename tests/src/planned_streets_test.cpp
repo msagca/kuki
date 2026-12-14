@@ -165,6 +165,35 @@ TEST(PlannedStreets, MeetOnlyAtJunctions) {
       for (size_t k = i + 1; k < pieces.size(); ++k)
         EXPECT_FALSE(DoCross(pieces[i][0], pieces[i][1], pieces[k][0], pieces[k][1])) << "at " << pieces[i][0].x << ", " << pieces[i][0].y;
 }
+TEST(PlannedStreets, RunOnOverDistrictEdges) {
+  for (uint64_t seed = 0; seed < TOWNS; ++seed) {
+    const auto &[plan, streets] = Get(seed);
+    const auto size = glm::vec2(plan.GetTiles()) * plan.GetTileSize();
+    // What was drawn up on paper has no dead ends at all. What grew has, but hardly one facing an edge:
+    // there were thirty to sixty to a town, most where rows of lanes stopped side by side.
+    auto inPlanned = 0;
+    auto facingEdge = 0;
+    for (uint32_t node = 0; node < streets.GetNodes().size(); ++node) {
+      const auto ends = streets.GetEnds(node);
+      const auto position = streets.GetNodes()[node].position;
+      if (ends.size() != 1 || std::min({position.x, position.y, size.x - position.x, size.y - position.y}) < 30.f)
+        continue;
+      const auto kind = streets.GetLinks()[ends[0].link].kind;
+      if (kind == StreetKind::Highway || kind == StreetKind::Railway)
+        continue;
+      const auto use = plan.UseAt(position);
+      inPlanned += use == LandUse::Dense || use == LandUse::Estate || use == LandUse::Industry;
+      const auto shape = streets.GetShape(ends[0].link);
+      const auto way = glm::normalize(ends[0].forward ? shape[0] - shape[1] : shape[shape.size() - 1] - shape[shape.size() - 2]);
+      facingEdge += std::ranges::any_of(std::array{6.f, 12.f, 18.f, 24.f}, [&](const float ahead) {
+        const auto there = position + way * ahead;
+        return plan.DistrictAt(there) != plan.DistrictAt(position) && plan.UseAt(there) != LandUse::Water && plan.UseAt(there) != LandUse::Corridor;
+      });
+    }
+    EXPECT_LE(inPlanned, 1) << "seed " << seed;
+    EXPECT_LE(facingEdge, 6) << "seed " << seed;
+  }
+}
 TEST(PlannedStreets, ThinOutWithTheTown) {
   for (uint64_t seed = 0; seed < TOWNS; ++seed) {
     const auto densities = DensitiesOf(Get(seed));
