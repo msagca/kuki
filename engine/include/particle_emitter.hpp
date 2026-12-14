@@ -176,6 +176,9 @@ struct ParticleEmitter {
   /// drawn from its slot, so snow drifts and petals wander rather than falling in lines. Nought is
   /// still air.
   float turbulence{};
+  /// @brief How hard the scene's `Wind` carries each particle along, in scene units a second squared for
+  /// each unit of its strength. Nought for what the wind does not reach, such as rings on water.
+  float drift{};
   /// @brief Width of a particle's quad when it is spawned, in scene units.
   float startSize{.07f};
   /// @brief Width when it dies. The size in between is a straight line from one to the other.

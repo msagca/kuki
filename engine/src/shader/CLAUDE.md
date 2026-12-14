@@ -18,8 +18,10 @@ a shader not given one fails to compile rather than using a stale copy.
 Shader files are `HEADER_FILE_ONLY` with `VS_TOOL_OVERRIDE "None"`, or MSBuild hands `.hlsl` to FXC
 and the build fails.
 
-`Displace` (wind sway and waves) is kept word for word in `scene.hlsl` and `shadow.hlsl`: change
-both, or shadows and the prepass (and so the ink) stop moving with the surface.
+`wind.hlsli` holds `Displace` (wind sway and waves), included by `scene.hlsl` and `shadow.hlsl`, so that
+shadows and the prepass (and so the ink) move with the surface. A `.hlsli` is not compiled for itself;
+a change to one compiles every shader again. Each shader that includes it declares `u_wind`, `u_gust`,
+`u_air` and `u_waves` in its own constants.
 
 `SkyViewUV` (where a direction falls in the sky-view table) is kept word for word in
 `atmosphere.hlsl` and `skybox.hlsl`: change both, or the background is drawn from the wrong

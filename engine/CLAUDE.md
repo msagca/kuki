@@ -109,10 +109,13 @@ apart. What the driver compiled is kept between runs in a pipeline library under
 `GetUserDataPath()`, in cache/pipeline, stamped with `CompiledShadersDigest` and written back by `Clear`.
 Constants shared with C++ are `SHADER_DEFINITIONS` (`shader_definitions.hpp`).
 
-`Wind` (`wind.hpp`) is a scene singleton; a material's `MaterialFallback::sway` and `waves` say how
-much of it a surface takes. Both are displaced in the vertex shader by `Displace`, kept word for
-word in `scene.hlsl` and `shadow.hlsl` so shadows and the prepass (and so the ink) move too; the
-depth passes set them as root constants per pool.
+`Wind` (`wind.hpp`) is a scene singleton; a material's `MaterialFallback::sway` (with `swayHeight`) and
+`waves` say how much of it a surface takes, and an emitter's `drift` how much its particles do. Surfaces
+are displaced in the vertex shader by `Displace` (`wind.hlsli`), in the scene pass and the depth passes
+alike, so shadows and the prepass (and so the ink) move too; the depth passes set them as root constants
+per pool. What moves with time is added up on the CPU (`WindMotion`) and never a clock times a speed,
+which would jump whenever the speed changed. `WeatherSystem` plays a `Weather` on the `Wind` and the
+clouds (`weather.hpp`).
 
 A texture read from a file -- `LoadAsset<TextureAsset>`, or a map a model's material names, which
 the importer finds beside the model (`ResolveTexturePath`) or in it and makes a `TextureAsset` of

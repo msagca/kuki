@@ -20,7 +20,9 @@ struct Paint {
   /// tenths keeps that tint while leaving the rest physically lit; the sea takes a little less.
   float toon{.6f};
   glm::vec3 emissive{.0f};
+  /// @brief How far the wind leans it, and how tall it is. See `MaterialFallback::sway`.
   float sway{};
+  float swayHeight{1.f};
   float waves{};
   /// @brief Below one draws it see-through, over everything solid.
   float alpha{1.f};
@@ -37,6 +39,8 @@ auto MaterialId(const std::string &name) -> kuki::AssetID;
 auto MeshId(const std::string &name) -> kuki::AssetID;
 /// @brief How many variants of each kind of prop there are, so no two neighbours look stamped.
 inline constexpr int VARIANTS = 4;
+/// @brief How hard the wind carries what drifts over the map. See `ParticleEmitter::drift`.
+inline constexpr float CARRY = .9f;
 /// @brief The name of one variant of a prop's part: `Prop("pine", 2, "crown")` is `pine/2/crown`.
 auto Prop(const std::string_view kind, const int variant, const std::string_view part = "") -> std::string;
 /// @brief Makes every material and every prop: trees, bushes, grass, stones, crystals and birds.
