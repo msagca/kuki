@@ -10,6 +10,7 @@
 #include <random.hpp>
 #include <street_generator.hpp>
 #include <street_growth.hpp>
+#include <street_surface.hpp>
 #include <unordered_map>
 #include <unordered_set>
 namespace kuki {
@@ -449,6 +450,45 @@ auto growth::CutPlots(const StreetNetwork &network, const uint64_t seed, const f
             ground[BucketKey(x, y)].push_back(segment);
     }
   }
+  // The corners of the junctions, which are rounded off the ground beside them, by square too.
+  const auto corners = LaySurface(network).corners;
+  std::unordered_map<uint64_t, std::vector<uint32_t>> cornersAt;
+  for (uint32_t i = 0; i < corners.size(); ++i) {
+    auto low = corners[i].tip;
+    auto high = low;
+    for (const auto &p : corners[i].kerb) {
+      low = glm::min(low, p);
+      high = glm::max(high, p);
+    }
+    const auto from = glm::ivec2(glm::floor((low - MARGIN) / SQUARE));
+    const auto to = glm::ivec2(glm::floor((high + MARGIN) / SQUARE));
+    for (auto y = from.y; y <= to.y; ++y)
+      for (auto x = from.x; x <= to.x; ++x)
+        cornersAt[BucketKey(x, y)].push_back(i);
+  }
+  const auto IsInCorner = [&](const StreetCorner &corner, const glm::vec2 &p) {
+    // On either street's edge before the kerb has come back to it.
+    for (const auto &end : {corner.kerb.front(), corner.kerb.back()}) {
+      const auto way = end - corner.tip;
+      const auto length = glm::length(way);
+      if (length < .1f)
+        continue;
+      const auto along = glm::dot(p - corner.tip, way) / length;
+      if (along > -.1f && along < length - .05f && std::abs((p.x - corner.tip.x) * way.y - (p.y - corner.tip.y) * way.x) < .1f * length)
+        return true;
+    }
+    auto isInside = false;
+    auto last = corner.tip;
+    const auto Pass = [&](const glm::vec2 &next) {
+      if ((last.y > p.y) != (next.y > p.y) && p.x < last.x + (next.x - last.x) * (p.y - last.y) / (next.y - last.y))
+        isInside = !isInside;
+      last = next;
+    };
+    for (const auto &next : corner.kerb)
+      Pass(next);
+    Pass(corner.tip);
+    return isInside;
+  };
   std::vector<StreetPoint> places;
   std::vector<float> depths;
   std::array<std::vector<const PlotSettings *>, 2> rulesOf;
@@ -457,6 +497,7 @@ auto growth::CutPlots(const StreetNetwork &network, const uint64_t seed, const f
   struct Surroundings {
     std::vector<Segment> own;
     std::vector<Segment> others;
+    const std::vector<uint32_t> *corners{};
   };
   std::unordered_map<uint64_t, Surroundings> squares;
   uint32_t street = 0;
@@ -472,6 +513,8 @@ auto growth::CutPlots(const StreetNetwork &network, const uint64_t seed, const f
         if (SquareTo(segment, middle) <= reach * reach)
           (segment.link == street ? entry->second.own : entry->second.others).push_back(segment);
       }
+      if (const auto near = cornersAt.find(key); near != cornersAt.end())
+        entry->second.corners = &near->second;
     }
     return entry->second;
   };
@@ -481,7 +524,7 @@ auto growth::CutPlots(const StreetNetwork &network, const uint64_t seed, const f
   // It is also the ground of the part of the street it is nearest, which has to be between `from` and
   // `to`. On the inside of a bend, what is straight back from one part is another's.
   const auto Belongs = [&](const glm::vec2 &point, const float from = std::numeric_limits<float>::lowest(), const float to = std::numeric_limits<float>::max()) {
-    const auto &[own, others] = Around(point);
+    const auto &[own, others, near] = Around(point);
     if (own.empty())
       return false;
     auto squared = std::numeric_limits<float>::max();
@@ -498,6 +541,8 @@ auto growth::CutPlots(const StreetNetwork &network, const uint64_t seed, const f
     const auto slack = .1f + .06f * std::max(away, .0f);
     const auto at = nearest->distance + std::sqrt(Square(nearest->along)) * std::clamp(glm::dot(point - nearest->start, nearest->along) * nearest->inverse, .0f, 1.f);
     if (at < from - slack || at > to + slack)
+      return false;
+    if (near && std::ranges::any_of(*near, [&](const uint32_t corner) { return IsInCorner(corners[corner], point); }))
       return false;
     return std::ranges::all_of(others, [&](const Segment &segment) {
       const auto apart = std::max(away, .0f) + MARGIN + segment.halfWidth;

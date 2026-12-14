@@ -85,7 +85,7 @@ struct StreetPlot {
 /// @brief Cuts the ground beside every street into plots that open onto it, but for a highway or a
 /// railway, which nothing does.
 ///
-/// Plots do not overlap one another or any street, and what is too far from a street or too tight a
+/// Plots do not overlap one another, any street or the round corner of a junction (`LaySurface`), and what is too far from a street or too tight a
 /// corner stays open: the yards behind the houses. A link's plots depend only on the streets near it,
 /// so they are the same in any piece of a town that reaches a cell further than the link on every side.
 KUKI_ENGINE_API auto LayPlots(const StreetNetwork &, const PlotSettings &) -> std::vector<StreetPlot>;

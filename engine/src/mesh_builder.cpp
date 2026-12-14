@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <glm/geometric.hpp>
@@ -72,6 +73,68 @@ auto MeshBuilder::OrientedQuad(const glm::vec3 &a, const glm::vec3 &b, const glm
 auto MeshBuilder::Fan(const glm::vec3 &middle, const std::span<const glm::vec3> ring, const glm::vec3 &towards) -> MeshBuilder & {
   for (size_t i = 0; i < ring.size(); ++i)
     Oriented(middle, ring[i], ring[(i + 1) % ring.size()], towards);
+  return *this;
+}
+auto MeshBuilder::Ribbon(const std::span<const glm::vec3> left, const std::span<const glm::vec3> right, const glm::vec3 &towards) -> MeshBuilder & {
+  if (left.empty() || right.empty())
+    return *this;
+  // Up whichever side the next point makes the shorter way across, so that the triangles stay as square
+  // to the ribbon as they can.
+  size_t l = 0;
+  size_t r = 0;
+  while (l + 1 < left.size() || r + 1 < right.size()) {
+    const auto goesLeft = r + 1 >= right.size() || (l + 1 < left.size() && glm::distance(left[l + 1], right[r]) <= glm::distance(left[l], right[r + 1]));
+    if (goesLeft) {
+      Oriented(left[l], right[r], left[l + 1], towards);
+      ++l;
+    } else {
+      Oriented(left[l], right[r], right[r + 1], towards);
+      ++r;
+    }
+  }
+  return *this;
+}
+auto MeshBuilder::Polygon(const std::span<const glm::vec3> ring, const glm::vec3 &towards) -> MeshBuilder & {
+  std::vector<size_t> left(ring.size());
+  for (size_t i = 0; i < left.size(); ++i)
+    left[i] = i;
+  const auto Facing = [&](const glm::vec3 &a, const glm::vec3 &b, const glm::vec3 &c) {
+    return glm::dot(glm::cross(b - a, c - a), towards);
+  };
+  auto whole = .0f;
+  for (size_t i = 1; i + 1 < ring.size(); ++i)
+    whole += Facing(ring[0], ring[i], ring[i + 1]);
+  if (whole < .0f)
+    std::ranges::reverse(left);
+  // One corner at a time that sticks out and has none of the others in it.
+  while (left.size() > 3) {
+    auto best = left.size();
+    auto widest = .0f;
+    for (size_t i = 0; i < left.size(); ++i) {
+      const auto &a = ring[left[(i + left.size() - 1) % left.size()]];
+      const auto &b = ring[left[i]];
+      const auto &c = ring[left[(i + 1) % left.size()]];
+      const auto area = Facing(a, b, c);
+      if (area <= .0f)
+        continue;
+      // The best shaped, or the thin ones would be left to the end.
+      const auto longest = std::max({glm::distance(a, b), glm::distance(b, c), glm::distance(c, a)});
+      if (const auto shape = area / (longest * longest); shape > widest && std::ranges::none_of(left, [&](const size_t other) {
+            const auto &p = ring[other];
+            return p != a && p != b && p != c && Facing(a, b, p) >= .0f && Facing(b, c, p) >= .0f && Facing(c, a, p) >= .0f;
+          })) {
+        best = i;
+        widest = shape;
+      }
+    }
+    // What is left has no area, or crosses itself.
+    if (best == left.size())
+      return *this;
+    Oriented(ring[left[(best + left.size() - 1) % left.size()]], ring[left[best]], ring[left[(best + 1) % left.size()]], towards);
+    left.erase(left.begin() + static_cast<std::ptrdiff_t>(best));
+  }
+  if (left.size() == 3 && Facing(ring[left[0]], ring[left[1]], ring[left[2]]) > .0f)
+    Oriented(ring[left[0]], ring[left[1]], ring[left[2]], towards);
   return *this;
 }
 auto MeshBuilder::Frustum(const glm::vec3 &base, const float lower, const float upper, const float height, const int sides, const float turn) -> MeshBuilder & {
