@@ -3,6 +3,8 @@
 Guidance for Claude Code here. This file holds what nearly every change needs; the rest loads where
 it is used:
 
+- `INDEX.md` says where everything is: the page that explains a subject and the code that does it. Look
+  there before searching.
 - `engine/`, `engine/src/shader/`, `games/`, `games/duel/`, `games/frontier/` and `docs/` have a
   `CLAUDE.md` of their own: the engine's internals, the shaders, what a game is and how one is made,
   each game, and the documentation site.

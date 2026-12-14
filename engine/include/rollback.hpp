@@ -160,9 +160,9 @@ struct RollbackStats {
 /// Each datagram carries every input of the sender's that it has not heard acknowledged, up to a
 /// limit, so one that is lost is made up by the next and nothing is ever asked for again.
 ///
-/// Not here yet, and needed before it can be played over the internet: agreeing to begin on the same
-/// tick, and on which player is which; and acting on `GetAdvantage` by running the tick clock slow
-/// when this machine is ahead.
+/// Agreeing to begin on the same tick, and on which player is which, is `RollbackHandshake`'s, before
+/// the session starts. Running the tick clock slow when this machine is ahead (`GetAdvantage`) is the
+/// caller's, as `Netplay` does.
 class KUKI_ENGINE_API RollbackSession {
 public:
   /// How many ticks of input are kept, a power of two so that a tick's place is a mask.
