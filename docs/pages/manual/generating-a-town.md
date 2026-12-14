@@ -1,0 +1,125 @@
+# Generating a town
+
+The engine can lay out a whole town from one number: its river and roads, what each part of it is
+for, its streets, its buildings with the people who live in them, and the fields around it. It comes
+as plain data for a game to draw and use. Nothing here needs a window, and the same seed gives the
+same town on every machine, so players can share a map by sharing its seed.
+
+```cpp
+const auto plan = GenerateLandPlan({.seed = seed});
+const auto streets = GenerateStreets(plan, {.seed = seed});
+const auto plots = LayPlots(plan, streets, {.seed = seed});
+const auto fields = LayFields(plan, streets, plots, {.seed = seed});
+```
+
+Each step reads the ones before it. A game may stop after any of them, or replace one with its own:
+a [`LandPlan`](../api/land_plan.md#landplan) or a
+[`StreetNetwork`](../api/street_network.md#streetnetwork) drawn by hand works as well as a generated
+one. A town of the usual size, three kilometres across with 60,000 people, takes about a second in
+all, so make it on a worker thread.
+
+The rest of this page is how each step works.
+
+## Land use
+
+[`GenerateLandPlan`](../api/land_plan.md) decides where everything goes, from the lines down to the
+districts.
+
+1. **The lines.** The old town is placed first, beside the river. The river, the railway, the highway
+   and the main roads are laid around it, bent by gradient noise.
+2. **Neighbourhoods.** The map is a grid of tiles. One point is scattered in each cell of a coarser
+   grid, and every tile goes to the point that is cheapest to reach over ground made uneven by noise.
+   This is a Voronoi diagram with ragged edges. No neighbourhood crosses a river, a railway or a
+   highway.
+3. **Travel time.** Dijkstra's algorithm finds how long it takes to reach every tile from the old town
+   and from the station. Roads are quick, and a barrier can be crossed only where a road crosses it,
+   at a cost. Land just behind the railway is therefore far away, as it is in life.
+4. **Uses.** Each use takes the neighbourhoods it wants most, in the order a town comes by them: the
+   old town, the centre, industry, the estate, dense housing, then suburbs. Each scores the land by its
+   own wish. The centre wants to be near both the old town and the station, industry near the railway
+   and the highway. What nobody takes is country.
+5. **People.** A use takes land until its share of the population is housed at its density. Whatever
+   it is short of is made up in density, so the districts always add up to the population asked for.
+
+Deciding by travel time rather than distance follows the bid rent theory of land use: those who gain
+most from a place that is quick to reach outbid the rest for it.
+
+## Streets
+
+[`GenerateStreets`](../api/planned_streets.md) fills the plan in, each district with the streets such a
+place has: crooked in an old town, long parallel lanes in dense housing, a grid in an estate.
+
+1. **Walls first.** The plan's roads come first, with a street along either side of every river,
+   railway and highway. Nothing grown later crosses one of these lines.
+2. **Junctions.** Each district scatters points over a grid of its own, turned to face the nearest
+   road. For a crooked district a point may be almost anywhere in its cell. For rows and grids it
+   hardly moves.
+3. **Joining them.** Two points are joined when they can see each other and no third point stands in
+   the circle between them. This is a Gabriel graph. Its streets never cross, and neighbours are
+   joined the way people would join them.
+4. **Leaving some out.** A street may go only if there is another way round it along streets that
+   matter more. A street like that is never the only link between two places, so dead ends and long
+   blocks appear and everybody can still reach everything, on foot and on wheels.
+5. **Widths.** Every junction takes its shortest way to a main road. The streets that many others lead
+   into are the wide ones, so wide streets run together and lead out.
+
+A town can also be grown with no plan, by the [`GenerateStreets`](../api/street_generator.md) that
+takes `StreetSettings`. It scatters and joins points in the same way, denser towards the middle. Every
+choice in it is drawn from a hash of where it is made, and looks no further than a fixed distance. So
+any piece of the town can be made alone, and matches the rest, which suits a world that is loaded as
+the player moves.
+
+## Curves
+
+Which streets there are is decided between straight lines. Each line is then given its curve, so
+nothing that follows has to be curved by the game.
+
+- A river, a road or a railway is a Catmull-Rom spline through the points it was laid through
+  ([`SmoothLine`](../api/curve.md)).
+- A street is a cubic Bézier curve. Where two streets leave a junction in nearly opposite directions,
+  both are given the same direction there, so one runs into the other with no corner.
+- A street that turns sharply by itself has its corner replaced by an arc (`RoundCorners`).
+
+A curve is stored as short straight pieces that stay within four centimetres of it
+(`CURVE_TOLERANCE`): long pieces where it is nearly straight, short ones where it turns.
+
+## Plots and buildings
+
+[`LayPlots`](../api/planned_plots.md) cuts the ground along every street into plots, and puts a
+building and its residents on each.
+
+1. **Whose ground it is.** Ground belongs to the street whose edge is nearest, and to the part of that
+   street it is nearest to. Two streets that meet share the corner along a line between them, so their
+   plots cannot overlap.
+2. **How deep it goes.** At each step along a street, a few halvings find how far back its ground
+   reaches.
+3. **Cutting.** Walking along the street, each plot draws a width and a depth from the style of its
+   district ([`PlotStyle`](../api/planned_plots.md#plotstyle)) and takes as much as fits. In a corner
+   its side is slanted.
+4. **Building.** The style says how much is left open around the building: nothing in an old town, a
+   garden in a suburb. The district says how tall it may be, and a wide street has more of the tallest.
+5. **Residents.** The people of a district are shared out over its buildings by how much floor each
+   has, so they add up to the district's population.
+
+## Fields
+
+[`LayFields`](../api/strip_fields.md) turns the country into long narrow fields.
+
+1. **Blocks.** The ground between the tracks is found by walking round it, always taking the next turn
+   the same way ([`FindBlocks`](../api/street_network.md)).
+2. **Furlongs.** Each block is cut into furlongs: patches whose fields all lie one way, along the
+   block's longest street or across it.
+3. **Strips.** A furlong is cut into strips. Lines are scanned across each, and a field is the longest
+   piece that is free of streets and plots on all of them.
+
+Because fields are cut from the ground between the tracks, a track runs along them or past their ends,
+and never through one.
+
+## Reading
+
+- W. Alonso, *Location and Land Use*, 1964: bid rent.
+- K. R. Gabriel and R. R. Sokal, "A New Statistical Approach to Geographic Variation Analysis", 1969:
+  the graph the streets are joined by.
+- E. Catmull and R. Rom, "A Class of Local Interpolating Splines", 1974.
+- T. Lechner et al., "Procedural modeling of urban land use", 2007: another way to do the first step,
+  by simulated settlers.

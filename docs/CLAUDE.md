@@ -37,5 +37,7 @@ are Kuki's icon, which `make_api.py` copies in from `assets/icon/` to the pages'
   joined by a hyphen (application.md#application-registerbinding).
 - Names between backticks in a manual page must exist, as in a `CLAUDE.md` (`Docs.NamesExist`);
   paths are resolved against `template/` too, since the manual describes a game's repository.
+- A generator's algorithm is explained in the manual, in `pages/manual/generating-a-town.md` for a town,
+  and the change that alters the algorithm alters the page.
 - The manual says what the code does now, in plain words, for a reader who has not seen the
   `CLAUDE.md` files. A planned feature is not mentioned.

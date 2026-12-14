@@ -18,6 +18,7 @@ nav = [
     "manual/index.md",
     "manual/getting-started.md",
     "manual/making-a-game.md",
+    "manual/generating-a-town.md",
     "manual/building.md",
   ] },
   { "API reference" = [
