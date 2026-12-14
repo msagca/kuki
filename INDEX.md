@@ -34,6 +34,7 @@ Code is in `engine/include/` (what a game sees), `engine/src/` (how it is done) 
 | Streets, with a plan or without | [Towns](docs/pages/worlds/towns.md#streets) | [planned_streets.hpp](engine/include/planned_streets.hpp), [street_generator.hpp](engine/include/street_generator.hpp), [street_network.hpp](engine/include/street_network.hpp) |
 | Splines, round corners, edges of roads | [Towns](docs/pages/worlds/towns.md#curves) | [curve.hpp](engine/include/curve.hpp), [street_surface.hpp](engine/include/street_surface.hpp) |
 | Plots, buildings, who lives where | [Towns](docs/pages/worlds/towns.md#plots-and-buildings) | [planned_plots.hpp](engine/include/planned_plots.hpp) |
+| Shops, and how many people walk along a street | [Towns](docs/pages/worlds/towns.md#shops-and-services) | [services.hpp](engine/include/services.hpp) |
 | Fields | [Towns](docs/pages/worlds/towns.md#fields) | [strip_fields.hpp](engine/include/strip_fields.hpp) |
 
 ## Working on it

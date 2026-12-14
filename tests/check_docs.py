@@ -28,6 +28,11 @@ That is deliberately loose -- `Camera::transform` passes if `Camera` and `transf
 somewhere, not only if one is a member of the other -- because what goes stale in practice is a name
 that has gone altogether, and a checker that needed the C++ parsed would be a project of its own.
 
+The indexes are checked as well, since one that leaves something out is worse than none: whoever
+looks there stops looking. Every link in the root `INDEX.md` has to lead to a file, and to a heading
+in it where it names one, and every hand-written page has to be linked there and in the `index.md` of
+its own folder. The site's own build checks the links between its pages, but does not read `INDEX.md`.
+
 Run by hand: `python tests/check_docs.py` from anywhere in the repository.
 """
 
@@ -45,6 +50,8 @@ SOURCE_NAMES = {"CMakeLists.txt", ".clang-format", ".clang-tidy", ".gitattribute
 COMMANDS = ("git ", "gh ", "cmake ", "ctest ", "python ", "dxc ")
 PATH_SUFFIX = re.compile(r"\.(hpp|cpp|h|hlsl|py|md|json|yml|yaml|txt|cmake|blend|glb|png|ttf)$")
 IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+LINK = re.compile(r"\]\(([^)\s]+)\)")
+HEADING = re.compile(r"^#+ (.+)$", re.MULTILINE)
 SPAN = re.compile(r"`([^`\n]+)`")
 # Bases a path with a slash is resolved from, besides the document's own directory.
 PATH_BASES = [PurePosixPath("."), PurePosixPath("engine")]
@@ -113,6 +120,34 @@ def path_exists(span: str, document: PurePosixPath, files: set[str], directories
     return False
 
 
+def links(text: str) -> list[tuple[str, str]]:
+    """(path, heading) for each link to a file, the heading empty where none is named."""
+    return [(path, heading) for path, _, heading in (link.partition("#") for link in LINK.findall(text)) if path and "://" not in path]
+
+
+def headings(text: str) -> set[str]:
+    """The anchors of a page's headings, as GitHub and the site make them."""
+    return {re.sub(r"[^\w -]", "", heading.lower()).strip().replace(" ", "-") for heading in HEADING.findall(text)}
+
+
+def index_faults(files: list[PurePosixPath], directories: set[str]) -> list[str]:
+    faults = []
+    file_set = {str(f) for f in files}
+    listed = links((REPO / "INDEX.md").read_text(encoding="utf-8"))
+    for path, heading in listed:
+        if path not in file_set and path.rstrip("/") not in directories:
+            faults.append(f"INDEX.md links to {path}, which is not in the repository")
+        elif heading and heading not in headings((REPO / path).read_text(encoding="utf-8")):
+            faults.append(f"INDEX.md links to #{heading} in {path}, which has no such heading")
+    for page in (f for f in files if is_manual(f) and len(f.parts) > 3):
+        if str(page) not in {path for path, _ in listed}:
+            faults.append(f"{page} is not in INDEX.md")
+        index = page.parent / "index.md"
+        if page.name != "index.md" and str(index) in file_set and page.name not in {path for path, _ in links((REPO / index).read_text(encoding="utf-8"))}:
+            faults.append(f"{page} is not in {index}")
+    return faults
+
+
 def main() -> int:
     files = tracked_files()
     file_set = {str(f) for f in files}
@@ -147,10 +182,14 @@ def main() -> int:
             for word in IDENTIFIER.findall(re.sub(r"<[a-z][^>]*>", "", span)):
                 if len(word) >= 3 and word not in words:
                     stale.append(f"{document}:{number}: `{span}` names `{word}`, which no source file has")
-    for line in stale:
+    faults = index_faults(files, directories)
+    for line in stale + faults:
         print(line)
+    if faults:
+        print(f"\n{len(faults)} fault(s) in the indexes. Give the page its row, or the link a file that is there.")
     if stale:
         print(f"\n{len(stale)} stale name(s). Bring the text along with the rename, or put the name back.")
+    if stale or faults:
         return 1
     print(f"Every name in {len(documents(files))} documents was found.")
     return 0
