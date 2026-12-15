@@ -27,7 +27,10 @@ with more eased in between (`through`), and only edges sharper than `SHARP_ANGLE
 a strap -- are creased. Faces are laid on the measured skull (`on_head`), fists are curled fingers
 and a thumb, hair is in locks (`lock`) over a cap cut along a hairline, and cloth has a thickness
 and a hem. What hangs below the hips (`skirt`) is split down the middle so each half follows its
-own thigh through a kick.
+own thigh through a kick. What should swing -- ponytails, the headband's and sashes' tails, Rin's
+scarf, Sen's beard -- is made with `hang`, which gives it a spring chain of bones of its own,
+weighted along it; the duel names every fighter's chains and the head and chest colliders on every
+figure (`SPRING_CHAINS`, `SPRING_COLLIDERS`), and a model without a chain skips it.
 
 The four stages (alley, temple, rooftop, shrine) are made in code (`MakeStageParts`, in
 `stage_parts.cpp`), each the first time it is shown, so a launch makes only the one it opens on, and

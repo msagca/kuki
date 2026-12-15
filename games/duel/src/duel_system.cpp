@@ -29,6 +29,7 @@
 #include <settings_menu.hpp>
 #include <skeleton.hpp>
 #include <spdlog/spdlog.h>
+#include <spring_bones.hpp>
 #include <string>
 #include <transform.hpp>
 #include <unordered_map>
@@ -41,6 +42,27 @@ namespace {
 /// quickly that comes and goes -- a share of the way each second.
 constexpr float WATCH_LIMIT = 60.f;
 constexpr float WATCH_EASE = 8.f;
+/// What swings on the fighters (`tools/make_fighter.py`'s `hang`), every fighter's named on every
+/// figure: a model without a chain has nothing it names, and swings nothing for it. Each is
+/// weighed by what it is -- a heavy ponytail slow to follow and slow to settle, a headband's light
+/// ends quick to both, a beard held near the shape it was given.
+const std::array SPRING_CHAINS{
+    SpringChain{.bone = "Ponytail1", .stiffness = .06f, .drag = .12f, .gravity = 3.f, .radius = .03f},
+    SpringChain{.bone = "BandL1", .stiffness = .12f, .drag = .1f, .gravity = 2.f, .radius = .01f},
+    SpringChain{.bone = "BandR1", .stiffness = .12f, .drag = .1f, .gravity = 2.f, .radius = .01f},
+    SpringChain{.bone = "TailA1", .stiffness = .1f, .drag = .15f, .gravity = 4.f, .radius = .015f},
+    SpringChain{.bone = "TailB1", .stiffness = .1f, .drag = .15f, .gravity = 4.f, .radius = .015f},
+    SpringChain{.bone = "Scarf1", .stiffness = .05f, .drag = .1f, .gravity = 3.f, .radius = .015f},
+    SpringChain{.bone = "Beard1", .stiffness = .2f, .drag = .25f, .gravity = 3.f, .radius = .01f},
+};
+/// The skull and the chest, which hair and a scarf swing round and not through. In the model's own
+/// axes, up and back from each bone's joint, which the script puts at the base of the skull and
+/// at the bottom of the ribs.
+const std::array SPRING_COLLIDERS{
+    SpringCollider{.bone = "Head", .offset = {.0f, .11f, .0f}, .radius = .1f},
+    SpringCollider{.bone = "Chest", .offset = {.0f, .02f, .0f}, .radius = .12f},
+};
+static_assert(SPRING_CHAINS.size() <= MAX_SPRING_CHAINS && SPRING_COLLIDERS.size() <= MAX_SPRING_COLLIDERS, "an animator holds no more chains and colliders than that");
 /// The id of the one controller every figure in the scene shares: the moves are the same for all.
 const auto CONTROLLER = MakeAssetID("Duel States");
 /// How the camera follows: how far back it stands with the figures together and how much further
@@ -287,6 +309,10 @@ auto DuelSystem::Spawn(const int index, const size_t character, const bool alter
   if (!app.GetAsset(CONTROLLER))
     app.AddAsset(std::make_unique<AnimatorController>(DuelController(CONTROLLER)));
   animator->controller = CONTROLLER;
+  for (const auto &chain : SPRING_CHAINS)
+    animator->springs.push_back(chain);
+  for (const auto &collider : SPRING_COLLIDERS)
+    animator->colliders.push_back(collider);
   return entity;
 }
 auto DuelSystem::PlaceFigures() -> void {

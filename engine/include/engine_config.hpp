@@ -32,6 +32,9 @@ struct KUKI_ENGINE_API EngineConfig {
   /// one at all of them, and the difference is a millisecond or more of the GPU's frame.
   FogQuality fog{FogQuality::Medium};
   bool fogLamps{true};
+  /// @brief Whether spring chains swing (`SpringChain`): hair, scarves and belts trailing after the
+  /// body. Only drawing, and about 0.04 ms of the processor's frame for the duel's two figures.
+  bool secondaryMotion{true};
   bool showFrameRate{};
   /// @brief The frame's timings in the corner instead of the frame rate alone: the frame time's
   /// mean, 95th percentile and worst, and the profiler's costliest scopes by their own time. What a

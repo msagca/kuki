@@ -2,6 +2,7 @@
 #include <animator.hpp>
 #include <cstdint>
 #include <id.hpp>
+#include <spring_bones.hpp>
 #include <vector>
 namespace kuki {
 /// @brief What a placed model with a skeleton has that varies in length, kept by its scene.
@@ -20,6 +21,10 @@ struct Rig {
   std::vector<BonePose> scratch;
   /// @brief The bones the goals turned, with the turn the pose gave each and the one they left. See `IKHeld`.
   std::vector<IKHeld> held;
+  /// @brief The animator's spring chains, joint by joint and top down, as they swung last frame, and
+  /// which chains they were found for (`ApplySpringBones`).
+  std::vector<SpringJoint> springs;
+  uint64_t springKey{};
   /// @brief The animator's `entries` when the pose was last drawn.
   ///
   /// When the animator's count has moved on, a state has been entered since, and the pose showing

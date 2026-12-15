@@ -39,6 +39,7 @@ auto EngineConfig::Load() -> EngineConfig {
     Flag("reflections", config.reflections);
     Flag("ambientOcclusion", config.ambientOcclusion);
     Flag("depthOfField", config.depthOfField);
+    Flag("secondaryMotion", config.secondaryMotion);
     Flag("showFrameRate", config.showFrameRate);
     Flag("showTimings", config.showTimings);
     // By name, so that a level added between two others reads back as itself.
@@ -81,6 +82,7 @@ auto EngineConfig::Save() const -> bool {
   json["reflections"] = reflections;
   json["ambientOcclusion"] = ambientOcclusion;
   json["depthOfField"] = depthOfField;
+  json["secondaryMotion"] = secondaryMotion;
   json["lighting"] = lighting == LightingQuality::Low ? "low" : lighting == LightingQuality::Medium ? "medium"
                                                                                                    : "high";
   json["fog"] = fog == FogQuality::Low ? "low" : fog == FogQuality::Medium ? "medium"

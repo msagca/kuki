@@ -6,6 +6,7 @@
 #include <glm/gtc/quaternion.hpp>
 #include <id.hpp>
 #include <kuki_engine_export.h>
+#include <spring_bones.hpp>
 #include <string_view>
 namespace kuki {
 struct AnimatorController;
@@ -134,6 +135,10 @@ struct Animator {
   /// @brief Points for bones to reach or to face, solved after the pose from the top of the
   /// skeleton down, so that no goal moves a bone another has already put in place. See `IKGoal`.
   FixedVector<IKGoal, MAX_IK_GOALS> ik;
+  /// @brief Chains of bones that swing after the body, solved after the goals (`SpringChain`), and
+  /// the spheres they stay out of.
+  FixedVector<SpringChain, MAX_SPRING_CHAINS> springs;
+  FixedVector<SpringCollider, MAX_SPRING_COLLIDERS> colliders;
 };
 /// @brief Enters a state by its place in the controller, from its first tick.
 ///
