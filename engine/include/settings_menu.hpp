@@ -188,6 +188,9 @@ private:
   /// pad's button. Moved by Left and Right, which a binding's row has no other use for, and kept
   /// from row to row so going down a column of keys stays in it.
   size_t bindingSlot{};
+  /// @brief Whose keys the controls page shows and changes: the first player's, or where more than
+  /// one may play, another's.
+  size_t controlsPlayer{};
   /// @brief A modifier pressed while waiting for a key, which becomes the key itself if it comes back
   /// up with nothing pressed meanwhile -- the only way to bind Shift on its own.
   int pendingModifier{};

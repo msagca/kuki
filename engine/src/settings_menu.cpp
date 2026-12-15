@@ -265,11 +265,17 @@ auto SettingsMenu::BuildRows() const -> std::vector<Row> {
   if (page == SettingsPage::Controls) {
     // The menu's own binding heads the list by its name, whenever it was registered: it is the one
     // every game has, and the one a player who has lost their way looks for.
+    // Who is playing and whose keys are shown come first, where more than one may play.
+    for (size_t index = 0; index < entries.size(); ++index)
+      if (entries[index].page == page && (!entries[index].visible || entries[index].visible()))
+        rows.push_back({Row::Kind::Entry, index});
     const auto &names = app.inputManager.GetBindingNames();
-    if (std::ranges::contains(names, BINDING))
+    if (controlsPlayer == 0 && std::ranges::contains(names, BINDING))
       rows.push_back({Row::Kind::Binding, 0, BINDING});
+    // Another player's page lists what is theirs alone: the settings and the screenshot are
+    // everyone's, on the first player's keys.
     for (const auto &name : names)
-      if (name != BINDING)
+      if (name != BINDING && (controlsPlayer == 0 || !app.inputManager.IsShared(name)))
         rows.push_back({Row::Kind::Binding, 0, name});
     rows.push_back({Row::Kind::ResetBindings});
     return rows;
@@ -283,6 +289,19 @@ auto SettingsMenu::Start() -> void {
   graphics = EngineConfig::Load();
   ApplyGraphics();
   AddGraphicsEntries();
+  // Where more than one may play: how many do, and whose keys the page shows, at the top of it.
+  if (app.MaxLocalPlayers() > 1) {
+    std::vector<SettingsOption> counts;
+    std::vector<SettingsOption> players;
+    for (size_t count = 1; count <= app.MaxLocalPlayers(); ++count) {
+      counts.push_back({std::to_string(count)});
+      players.push_back({std::format("Player {}", count)});
+    }
+    AddChoice(SettingsPage::Controls, "Players", std::move(counts), [this] { return app.GetLocalPlayers() - 1; }, [this](const size_t index) { app.SetLocalPlayers(index + 1); });
+    AddChoice(SettingsPage::Controls, "Keys of", std::move(players), [this] { return controlsPlayer; }, [this](const size_t index) {
+      controlsPlayer = index;
+      capturing.clear(); });
+  }
   if (const auto name = GetFlagValue(GetCommandLineArguments(), SETTINGS_FLAG); name) {
     Open();
     for (const auto each : Pages()) {
@@ -550,13 +569,14 @@ auto SettingsMenu::SaveBindings() -> void {
   auto &input = app.inputManager;
   auto &preferences = app.GetPreferences();
   for (const auto &name : input.GetBindingNames())
-    for (size_t slot = 0; slot < InputManager::SLOTS; ++slot) {
-      const auto key = BindingPreference(name, slot);
-      if (const auto trigger = input.GetBinding(name, slot); trigger == input.GetDefaultBinding(name, slot))
-        preferences.Remove(key);
-      else
-        preferences.Set(key, FormatTrigger(trigger));
-    }
+    for (size_t player = 0; player < InputManager::PLAYERS; ++player)
+      for (size_t slot = 0; slot < InputManager::SLOTS; ++slot) {
+        const auto key = BindingPreference(name, slot, player);
+        if (const auto trigger = input.GetBinding(name, slot, player); trigger == input.GetDefaultBinding(name, slot, player))
+          preferences.Remove(key);
+        else
+          preferences.Set(key, FormatTrigger(trigger));
+      }
   // Now as well as on the way out, so a rebinding survives a game that does not get to shut down.
   preferences.Save();
 }
@@ -582,12 +602,13 @@ auto SettingsMenu::Assign(const std::string &name, const InputManager::Trigger &
   std::string displaced;
   if (trigger.key != 0)
     for (const auto &other : input.GetBindingNames())
-      for (size_t otherSlot = 0; otherSlot < InputManager::SLOTS; ++otherSlot)
-        if (other != name && input.GetBinding(other, otherSlot) == trigger)
-          displaced = other;
-  input.SetBinding(name, trigger, slot);
+      for (size_t player = 0; player < InputManager::PLAYERS; ++player)
+        for (size_t otherSlot = 0; otherSlot < InputManager::SLOTS; ++otherSlot)
+          if ((other != name || player != controlsPlayer) && (!InputManager::IsGamepadInput(trigger.key) || player == controlsPlayer) && input.GetBinding(other, otherSlot, player) == trigger)
+            displaced = player == controlsPlayer ? Label(other) : std::format("Player {}'s {}", player + 1, Label(other));
+  input.SetBinding(name, trigger, slot, controlsPlayer);
   if (!displaced.empty())
-    ShowNotice(std::format("{} is now unbound", Label(displaced)));
+    ShowNotice(std::format("{} is now unbound", displaced));
   SaveBindings();
 }
 auto SettingsMenu::Step(const Row &row, const int delta, const bool coarse) -> void {
@@ -657,8 +678,9 @@ auto SettingsMenu::Activate(const int id, const std::vector<Row> &rows) -> void 
   case Row::Kind::ResetBindings: {
     auto &input = app.inputManager;
     for (const auto &name : input.GetBindingNames())
-      for (size_t slot = 0; slot < InputManager::SLOTS; ++slot)
-        input.SetBinding(name, input.GetDefaultBinding(name, slot), slot);
+      for (size_t player = 0; player < InputManager::PLAYERS; ++player)
+        for (size_t slot = 0; slot < InputManager::SLOTS; ++slot)
+          input.SetBinding(name, input.GetDefaultBinding(name, slot, player), slot, player);
     SaveBindings();
     ShowNotice("Every key is back where it started");
     return;
@@ -751,7 +773,7 @@ auto SettingsMenu::Handle(const Event &event, const std::vector<Row> &rows) -> v
       if (row.kind != Row::Kind::Binding)
         return;
       if (key == GLFW_KEY_BACKSPACE)
-        Assign(row.binding, app.inputManager.GetDefaultBinding(row.binding, bindingSlot), bindingSlot);
+        Assign(row.binding, app.inputManager.GetDefaultBinding(row.binding, bindingSlot, controlsPlayer), bindingSlot);
       else if (row.binding != BINDING || bindingSlot != 0)
         Assign(row.binding, {}, bindingSlot);
       return;
@@ -831,7 +853,7 @@ auto SettingsMenu::KeyText(const Row &row, const size_t slot) const -> std::stri
   const auto &input = app.inputManager;
   if (capturing == row.binding && capturingSlot == slot)
     return slot == InputManager::PAD_SLOT ? "Press a button" : "Press a key";
-  const auto trigger = input.GetBinding(row.binding, slot);
+  const auto trigger = input.GetBinding(row.binding, slot, controlsPlayer);
   // A dash for an alternate left empty, which most are: a column of "Unbound" down the right would
   // say the same thing on every row as loudly as the keys that are there.
   return trigger.key != 0 ? input.GetTriggerName(trigger) : slot == 0 ? "Unbound"
@@ -1025,7 +1047,7 @@ auto SettingsMenu::Draw(const std::vector<Row> &rows) -> void {
       for (size_t slot = 0; slot < slots; ++slot) {
         const auto text = KeyText(row, slot);
         const auto waiting = capturing == row.binding && capturingSlot == slot;
-        const auto unbound = !waiting && app.inputManager.GetBinding(row.binding, slot).key == 0;
+        const auto unbound = !waiting && app.inputManager.GetBinding(row.binding, slot, controlsPlayer).key == 0;
         const auto edge = right - SIDE * unit - static_cast<float>(slots - 1 - slot) * KEY_COLUMN * unit;
         const auto lit = focused && slot == bindingSlot;
         const auto colour = waiting ? ACCENT : unbound ? FAINT

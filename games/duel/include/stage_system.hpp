@@ -48,8 +48,8 @@ private:
   /// pressed by a hand that meant a blow. The stage is swapped with nothing between, as soon as
   /// the new one is ready to draw: it is only the place, and the fight goes on in the new one.
   static constexpr std::array STAGE_KEYS{
-    StageKey{"Duel.NextStage", kuki::Key::Down, "Next stage", 1},
-    StageKey{"Duel.PreviousStage", kuki::Key::Up, "Previous stage", -1},
+    StageKey{"Duel.NextStage", kuki::Key::PageDown, "Next stage", 1},
+    StageKey{"Duel.PreviousStage", kuki::Key::PageUp, "Previous stage", -1},
   };
   StageScene stage;
   /// @brief The stage asked for, built once it is ready (`PrepareStage`) with the last one drawn until

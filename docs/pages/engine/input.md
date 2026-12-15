@@ -57,6 +57,30 @@ Everything a player does in a tick is one `ButtonMask`: which of up to 32 button
 each. Everything else follows from a run of these, such as what was just pressed or how long something
 was held. This is why a match over a network only has to send these numbers.
 
+## Two players on one machine
+
+A game that lets two people play side by side says so in its description
+([`localPlayers`](../api/application_description.md#applicationdescription-localplayers)). The game
+still names each action once. Each player has their own keys and pad for it, and their own
+`ButtonMask`: `GetButtons(1)` is the second player's, with the bits in the same order.
+
+The second player's keys are the game's to name, as keys the first player does not use:
+
+```cpp
+app.SetPlayerKeys("Duel.Punch", 1, Key::Keypad1);
+```
+
+Their pad's button is the first player's, pressed on their own pad. A key belongs to one player,
+but every player has the same pad buttons, each on their own pad.
+
+A pad belongs to nobody until a button is pressed on it. It goes to the first player playing who has
+no pad yet. The second player joins by pressing Start on a pad nobody holds, once the first player
+is on a pad of their own or has pressed a key. They can also join from the controls page, which
+shows each player's keys, or with `--players 2`. A pad that is pulled out belongs to nobody again.
+
+While the second player plays, the network system gives them the second seat in place of the
+computer's player. A game's rules see nothing new: a mask for each seat, as before.
+
 ## Gestures
 
 [`GestureRecognizer`](../api/gesture.md#gesturerecognizer) finds movements in the masks. They are

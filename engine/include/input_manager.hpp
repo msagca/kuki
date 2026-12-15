@@ -34,6 +34,9 @@ public:
   using Triggers = std::array<Trigger, SLOTS>;
   /// @brief What was saved for each slot of a binding, if anything was.
   using SavedTriggers = std::array<std::optional<Trigger>, SLOTS>;
+  /// @brief How many people can play on one machine at once, each with their own triggers for
+  /// every binding and their own mask. Player 0 is the one who plays alone.
+  static constexpr size_t PLAYERS = 2;
   enum class CaptureState : uint8_t { Pending,
     Cancelled,
     Captured };
@@ -53,14 +56,15 @@ public:
   auto BeginKeyCapture() -> void;
   auto CancelKeyCapture() -> void;
   auto CursorPosCallback(GLFWwindow *, double, double) -> void;
-  /// @brief The trigger in one slot of a binding, the primary (0) unless asked for another.
-  auto GetBinding(const std::string &, const size_t slot = 0) const -> Trigger;
+  /// @brief The trigger in one slot of a player's binding, the first player's primary (0) unless
+  /// asked for another.
+  auto GetBinding(const std::string &, const size_t slot = 0, const size_t player = 0) const -> Trigger;
   /// @brief The trigger a binding's slot was registered with, which is what resetting the controls
   /// puts back.
   ///
   /// Kept apart from the binding itself because a registration may be handed a saved trigger to use
   /// instead -- see `RegisterBinding` -- and then the two differ from the first frame.
-  auto GetDefaultBinding(const std::string &, const size_t slot = 0) const -> Trigger;
+  auto GetDefaultBinding(const std::string &, const size_t slot = 0, const size_t player = 0) const -> Trigger;
   auto GetBindingDescription(const std::string &) const -> std::string;
   auto GetBindingNames() const -> const std::vector<std::string> &;
   /// @brief Which registered buttons are down for the tick being run, a bit each in the order they were registered.
@@ -68,15 +72,29 @@ public:
   /// As of the last `LatchTick`, and unchanged until the next: every reader inside one tick gets the
   /// same answer however the keyboard moves meanwhile. See `ButtonMask` in `gesture.hpp` for why the
   /// whole of a tick's input is this one number.
-  auto GetButtons() const -> uint32_t;
+  ///
+  /// Each player's mask is their own, from their own triggers, in the same bit order; a player who
+  /// has not joined (`GetLocalPlayers`) holds nothing.
+  auto GetButtons(const size_t player = 0) const -> uint32_t;
   auto GetButtonNames() const -> const std::vector<std::string> &;
   auto GetInactivityTime() const -> double;
   auto GetMousePosition() const -> glm::vec2;
   auto GetScrollOffset() const -> glm::vec2;
   auto GetState(int) const -> bool;
   auto GetTriggerName(const Trigger &) const -> std::string;
-  auto IsBindingHeld(const std::string &) const -> bool;
-  auto IsBindingPressed(const std::string &) const -> bool;
+  /// @brief Whether a player's triggers for a binding are held, or went down this frame. A player
+  /// who has not joined holds nothing.
+  auto IsBindingHeld(const std::string &, const size_t player = 0) const -> bool;
+  auto IsBindingPressed(const std::string &, const size_t player = 0) const -> bool;
+  /// @brief Whether a binding is the engine's and the same for everyone (the settings, the
+  /// screenshot): it has the first player's triggers alone.
+  auto IsShared(const std::string &) const -> bool;
+  /// @brief How many players are playing on this machine, from one to `PLAYERS`, and whether any key
+  /// has reached the game: the application decides which pad is whose by them.
+  auto GetLocalPlayers() const -> size_t;
+  auto HasKeyboardBeenUsed() const -> bool;
+  /// @brief Sets how many play here. A player who leaves lets go of everything they held.
+  auto SetLocalPlayers(const size_t) -> void;
   auto IsPressed(int) const -> bool;
   auto IsReleased(int) const -> bool;
   /// @brief A key, or a gamepad's input (`GamepadButton`), going down or coming up.
@@ -85,6 +103,10 @@ public:
   /// pads once a frame and hands on what changed as a press or a release, with no window. From here
   /// on a pad's button is a key like any other, held, latched for a tick and bound the same way.
   auto KeyCallback(GLFWwindow *, int, int, int, int) -> void;
+  /// @brief A gamepad's input going down or coming up on the pad a player holds. Each player's pad is
+  /// kept apart, so the same button on two pads is two players' presses. `KeyCallback` hands a pad's
+  /// input to the first player.
+  auto PadCallback(const size_t player, const int key, const int action) -> void;
   /// @brief Fixes what the keyboard is taken to be doing for the tick about to run.
   ///
   /// A key counts as down for a tick if it is down now or went down at any point since the last
@@ -108,7 +130,15 @@ public:
   /// trigger is taken at registration rather than applied after it, because applying it after would
   /// let the default claim its key first: a player who swapped punch and kick would find the kick's
   /// default taking the key the punch had been saved on, and the punch left with nothing.
-  auto RegisterBinding(const std::string &, const Triggers &, std::string = "", const SavedTriggers & = {}) -> void;
+  ///
+  /// Every player but the first starts with the pad's button alone, on their own pad, until
+  /// `SetPlayerDefaults` gives them keys. A `shared` binding is the engine's and has the first
+  /// player's triggers alone.
+  auto RegisterBinding(const std::string &, const Triggers &, std::string = "", const SavedTriggers & = {}, const bool shared = false) -> void;
+  /// @brief A player's defaults for a binding, and what was saved for them: the triggers that player
+  /// starts on, as `RegisterBinding` gives the first player theirs. For any player but the first,
+  /// after the binding is registered.
+  auto SetPlayerDefaults(const std::string &, const size_t player, const Triggers &, const SavedTriggers & = {}) -> void;
   /// @brief Registers a binding that is also one of the game's buttons, and answers its bit.
   ///
   /// A button is a binding and nothing less: it has a name, it is rebound the same way, and it loses
@@ -138,8 +168,10 @@ public:
   /// released then, rather than left down until a release the menu has kept for itself. Each reads
   /// as released this frame, so a drag that was under way ends the way a drag ends.
   auto ReleaseAll() -> void;
-  /// @brief Puts a trigger in one slot of a binding, taking it from wherever else it was.
-  auto SetBinding(const std::string &, const Trigger &, const size_t slot = 0) -> void;
+  /// @brief Puts a trigger in one slot of a player's binding, taking it from wherever else it was: a
+  /// key from any binding of any player, and a pad's button from the same player's other bindings
+  /// alone, as each player's pad is their own.
+  auto SetBinding(const std::string &, const Trigger &, const size_t slot = 0, const size_t player = 0) -> void;
   /// @brief Turns one half of the input space on or off, or both.
   ///
   /// In place of six `EnableX`/`DisableX` methods over two booleans. The shape is the one
@@ -155,6 +187,8 @@ private:
   bool captureResolved{};
   bool keysEnabled{true};
   bool gamepadConnected{};
+  bool keyboardUsed{};
+  size_t localPlayers{1};
   double lastInputTime{};
   glm::vec2 mousePosition{};
   glm::vec2 scrollOffset{};
@@ -163,16 +197,25 @@ private:
   std::bitset<256> pressState{0};
   std::bitset<256> releaseState{0};
   std::bitset<256> tickLatch{0};
-  uint32_t tickButtons{};
+  std::array<uint32_t, PLAYERS> tickButtons{};
+  struct Binding {
+    std::array<Triggers, PLAYERS> triggers{};
+    std::array<Triggers, PLAYERS> defaults{};
+    std::string description;
+    bool shared{};
+  };
   std::vector<std::string> buttonOrder;
-  std::unordered_map<std::string, Triggers> nameToBinding;
-  std::unordered_map<std::string, std::string> nameToDescription;
-  std::unordered_map<std::string, Triggers> nameToDefault;
+  std::unordered_map<std::string, Binding> bindings;
   std::vector<std::string> bindingOrder;
-  auto AssignBinding(const std::string &, const Trigger &, const size_t slot) -> void;
-  /// @brief Whether either of a binding's triggers is satisfied by an input state: down in `state`
-  /// with its modifiers held.
-  auto AnySlot(const Triggers &, const std::bitset<256> &, const int mods) const -> bool;
+  auto AssignBinding(const std::string &, const Trigger &, const size_t slot, const size_t player) -> void;
+  /// @brief Whether any of a player's triggers for a binding is satisfied by an input state: down in
+  /// `state` with its modifiers held, a pad's button on that player's pad.
+  auto AnySlot(const Triggers &, const std::bitset<256> &, const int mods, const size_t player) const -> bool;
+  /// @brief Records a key or a pad's input going down or up at its place in the input state.
+  auto Apply(const unsigned char index, const int action) -> void;
+  /// @brief Where a trigger's key is in the input state for a player: a key's place for everyone,
+  /// a pad's button's in that player's block.
+  static auto StateIndex(const int key, const size_t player) -> unsigned char;
   auto CurrentMods() const -> int;
   /// @brief Whether the held modifiers are this trigger's, given every binding on its key.
   ///
@@ -195,10 +238,11 @@ private:
 /// another is unbound by choice, and loading the default in its place would take the key back.
 auto KUKI_ENGINE_API FormatTrigger(const InputManager::Trigger &) -> std::string;
 auto KUKI_ENGINE_API ParseTrigger(const std::string_view) -> std::optional<InputManager::Trigger>;
-/// @brief The preference a binding's slot is saved under: `input.<name>` for the primary,
-/// `input.<name>.alternate` for the alternate and `input.<name>.pad` for the pad's button.
+/// @brief The preference a binding's slot is saved under: `input.<name>` for the first player's
+/// primary, `input.<name>.alternate` for the alternate and `input.<name>.pad` for the pad's button,
+/// and the same after `input.<name>.p2` for the second player's.
 ///
 /// The primary under the name alone, so a preferences file written when a binding held one trigger
 /// loads that trigger into the primary, and the alternate, saved nowhere there, is its default.
-auto KUKI_ENGINE_API BindingPreference(const std::string_view name, const size_t slot) -> std::string;
+auto KUKI_ENGINE_API BindingPreference(const std::string_view name, const size_t slot, const size_t player = 0) -> std::string;
 } // namespace kuki

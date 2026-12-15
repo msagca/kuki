@@ -20,7 +20,7 @@
 using namespace kuki;
 namespace duel {
 Duel::Duel()
-  : SystemApplication(ApplicationDescription{.name = "Kuki Duel", .settingsKey = Key::Escape, .screenshotKey = Key::F12}) {}
+  : SystemApplication(ApplicationDescription{.name = "Kuki Duel", .settingsKey = Key::Escape, .screenshotKey = Key::F12, .localPlayers = 2}) {}
 auto Duel::Start() -> void {
   SetupDuel(*this);
 }

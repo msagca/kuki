@@ -53,6 +53,15 @@ auto NetworkSystem::Begin(std::shared_ptr<RollbackGame> rules) -> void {
   config.protocol = protocol;
   config.seats = seats;
   config.bot = bot;
+  // Alone, the second seat is the second local player's while they play here, and its own function
+  // otherwise, asked tick by tick, so that a player who joins or leaves mid-match takes the seat or
+  // gives it back at once.
+  if (!options)
+    config.seats[1] = [&app = app, seat = seats[1]](const int64_t tick) {
+      if (app.GetLocalPlayers() > 1)
+        return app.GetButtons(1);
+      return seat ? seat(tick) : ButtonMask{};
+    };
   if (!options && botAlone && bot && !config.seats[0])
     config.seats[0] = [bot = bot](const int64_t tick) { return bot(0, tick); };
   netplay = std::make_unique<Netplay>(std::move(config));

@@ -189,3 +189,70 @@ TEST(InputBinding, HoldsThroughThePadButton) {
   input.LatchTick();
   EXPECT_EQ(input.GetButtons(), 0u);
 }
+TEST(InputBinding, SavesTheSecondPlayersApart) {
+  EXPECT_EQ(kuki::BindingPreference("Duel.Punch", 0, 1), "input.Duel.Punch.p2");
+  EXPECT_EQ(kuki::BindingPreference("Duel.Punch", 1, 1), "input.Duel.Punch.p2.alternate");
+  EXPECT_EQ(kuki::BindingPreference("Duel.Punch", InputManager::PAD_SLOT, 1), "input.Duel.Punch.p2.pad");
+}
+// Each player's pad is their own: the same button on the second player's pad is the second
+// player's press, in the second mask, and nothing to the first.
+TEST(InputPlayers, KeepsEachPlayersPadApart) {
+  kuki::Application app(kuki::ApplicationDescription{.settingsKey = kuki::Key::Escape});
+  InputManager input(app);
+  input.RegisterButton("Punch", {J, {}, PAD_A});
+  EXPECT_EQ(input.GetBinding("Punch", InputManager::PAD_SLOT, 1), PAD_A);
+  input.SetLocalPlayers(2);
+  input.PadCallback(1, PAD_A.key, GLFW_PRESS);
+  input.LatchTick();
+  EXPECT_EQ(input.GetButtons(0), 0u);
+  EXPECT_EQ(input.GetButtons(1), 1u);
+  EXPECT_TRUE(input.IsBindingHeld("Punch", 1));
+  EXPECT_FALSE(input.IsBindingHeld("Punch", 0));
+  input.PadCallback(0, PAD_A.key, GLFW_PRESS);
+  input.LatchTick();
+  EXPECT_EQ(input.GetButtons(0), 1u);
+}
+// A player who has not joined holds nothing, whatever their keys and pad do; one who leaves lets
+// go of their pad.
+TEST(InputPlayers, HearsNothingFromAPlayerWhoIsNotPlaying) {
+  kuki::Application app(kuki::ApplicationDescription{.settingsKey = kuki::Key::Escape});
+  InputManager input(app);
+  input.RegisterButton("Punch", {J, {}, PAD_A});
+  input.SetPlayerDefaults("Punch", 1, {InputManager::Trigger{GLFW_KEY_KP_1, 0}, {}, PAD_A});
+  Press(input, GLFW_KEY_KP_1);
+  input.LatchTick();
+  EXPECT_EQ(input.GetButtons(1), 0u);
+  EXPECT_FALSE(input.IsBindingHeld("Punch", 1));
+  input.SetLocalPlayers(2);
+  input.LatchTick();
+  EXPECT_EQ(input.GetButtons(1), 1u);
+  Release(input, GLFW_KEY_KP_1);
+  input.PadCallback(1, PAD_A.key, GLFW_PRESS);
+  input.SetLocalPlayers(1);
+  input.SetLocalPlayers(2);
+  input.LatchTick();
+  EXPECT_EQ(input.GetButtons(1), 0u);
+}
+// A key is one player's, so the second player's taking it leaves the first without it; a pad's
+// button is each player's own, so both keep it.
+TEST(InputPlayers, TakesAKeyButNotAPadButtonFromTheOtherPlayer) {
+  kuki::Application app(kuki::ApplicationDescription{.settingsKey = kuki::Key::Escape});
+  InputManager input(app);
+  input.RegisterBinding("Forward", {W, UP, PAD_A});
+  input.SetPlayerDefaults("Forward", 1, {UP, {}, PAD_A});
+  EXPECT_EQ(input.GetBinding("Forward", 1, 0).key, 0);
+  EXPECT_EQ(input.GetBinding("Forward", 0, 1), UP);
+  EXPECT_EQ(input.GetBinding("Forward", InputManager::PAD_SLOT, 0), PAD_A);
+  EXPECT_EQ(input.GetBinding("Forward", InputManager::PAD_SLOT, 1), PAD_A);
+  EXPECT_EQ(input.GetDefaultBinding("Forward", 0, 1), UP);
+}
+// The engine's bindings are everyone's, on the first player's triggers alone.
+TEST(InputPlayers, LeavesSharedBindingsToTheFirstPlayer) {
+  kuki::Application app(kuki::ApplicationDescription{.settingsKey = kuki::Key::Escape});
+  InputManager input(app);
+  input.RegisterBinding("Settings", {InputManager::Trigger{GLFW_KEY_ESCAPE, 0}, {}, PAD_A}, "", {}, true);
+  input.SetPlayerDefaults("Settings", 1, {J, {}, PAD_A});
+  EXPECT_TRUE(input.IsShared("Settings"));
+  EXPECT_EQ(input.GetBinding("Settings", 0, 1).key, 0);
+  EXPECT_EQ(input.GetBinding("Settings", InputManager::PAD_SLOT, 1).key, 0);
+}

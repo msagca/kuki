@@ -6,7 +6,9 @@
 #include <array>
 #include <asset_type.hpp>
 #include <bounding_box.hpp>
+#include <charconv>
 #include <chrono>
+#include <command_line.hpp>
 #include <component.hpp>
 #include <component_type.hpp>
 #include <concepts.hpp>
@@ -129,9 +131,17 @@ auto Application::PreStart() -> void {
     // lists the settings binding first by its name, not because it came first here.
     // On a pad it is Start, on every pad and in every game alike, which is what Start is for; a
     // keyboard's key differs between games, so that one is the game's to name.
-    RegisterBinding(SettingsMenu::BINDING, desc.settingsKey.key, GamepadButton::Start, "Open or close the settings");
+    // Shared, as they are nobody's in particular: the first player's triggers are everyone's.
+    inputManager.RegisterBinding(SettingsMenu::BINDING, DefaultTriggers(desc.settingsKey.key, {}, GamepadButton::Start), "Open or close the settings", SavedBinding(SettingsMenu::BINDING), true);
     if (desc.screenshotKey)
-      RegisterBinding(RenderingSystem::SCREENSHOT_BINDING, *desc.screenshotKey, "Take a screenshot");
+      inputManager.RegisterBinding(RenderingSystem::SCREENSHOT_BINDING, DefaultTriggers(*desc.screenshotKey, {}, {}), "Take a screenshot", SavedBinding(RenderingSystem::SCREENSHOT_BINDING), true);
+    if (const auto players = GetFlagValue(GetCommandLineArguments(), PLAYERS_FLAG); players) {
+      size_t count{};
+      if (const auto [end, error] = std::from_chars(players->data(), players->data() + players->size(), count); error == std::errc{} && end == players->data() + players->size())
+        SetLocalPlayers(count);
+      else
+        spdlog::warn("[App] --players takes a count, not {}", *players);
+    }
   }
   if (!CreateWindow())
     return;
@@ -451,20 +461,20 @@ auto Application::GetNetwork() const -> NetworkSystem * {
 auto Application::SetTickRate(const int rate) -> void {
   tickClock.SetRate(rate);
 }
-auto Application::GetButtons() const -> uint32_t {
-  return inputManager.GetButtons();
+auto Application::GetButtons(const size_t player) const -> uint32_t {
+  return inputManager.GetButtons(player);
 }
 auto Application::RegisterButton(const std::string &name, const Key key, std::string description) -> int {
-  return inputManager.RegisterButton(name, DefaultTriggers(key, {}, {}), std::move(description), SavedBinding(name));
+  return AddBinding(name, DefaultTriggers(key, {}, {}), std::move(description), true);
 }
 auto Application::RegisterButton(const std::string &name, const Key key, const Key alternate, std::string description) -> int {
-  return inputManager.RegisterButton(name, DefaultTriggers(key, alternate, {}), std::move(description), SavedBinding(name));
+  return AddBinding(name, DefaultTriggers(key, alternate, {}), std::move(description), true);
 }
 auto Application::RegisterButton(const std::string &name, const Key key, const GamepadButton pad, std::string description) -> int {
-  return inputManager.RegisterButton(name, DefaultTriggers(key, {}, pad), std::move(description), SavedBinding(name));
+  return AddBinding(name, DefaultTriggers(key, {}, pad), std::move(description), true);
 }
 auto Application::RegisterButton(const std::string &name, const Key key, const Key alternate, const GamepadButton pad, std::string description) -> int {
-  return inputManager.RegisterButton(name, DefaultTriggers(key, alternate, pad), std::move(description), SavedBinding(name));
+  return AddBinding(name, DefaultTriggers(key, alternate, pad), std::move(description), true);
 }
 auto Application::DefaultTriggers(const Key key, const std::optional<Key> alternate, const std::optional<GamepadButton> pad) -> InputManager::Triggers {
   InputManager::Triggers triggers{};
@@ -475,12 +485,45 @@ auto Application::DefaultTriggers(const Key key, const std::optional<Key> altern
     triggers[InputManager::PAD_SLOT] = {std::to_underlying(*pad), 0};
   return triggers;
 }
-auto Application::SavedBinding(const std::string &name) const -> InputManager::SavedTriggers {
+auto Application::SavedBinding(const std::string &name, const size_t player) const -> InputManager::SavedTriggers {
   InputManager::SavedTriggers saved;
   for (size_t slot = 0; slot < InputManager::SLOTS; ++slot)
-    if (const auto key = BindingPreference(name, slot); preferences.Has(key))
+    if (const auto key = BindingPreference(name, slot, player); preferences.Has(key))
       saved[slot] = ParseTrigger(preferences.GetString(key));
   return saved;
+}
+auto Application::AddBinding(const std::string &name, const InputManager::Triggers &triggers, std::string description, const bool button) -> int {
+  auto bit = -1;
+  if (button)
+    bit = inputManager.RegisterButton(name, triggers, std::move(description), SavedBinding(name));
+  else
+    inputManager.RegisterBinding(name, triggers, std::move(description), SavedBinding(name));
+  // What the others saved, on the pad's button the first was given until the game names their keys.
+  for (size_t player = 1; player < MaxLocalPlayers(); ++player)
+    inputManager.SetPlayerDefaults(name, player, {InputManager::Trigger{}, InputManager::Trigger{}, triggers[InputManager::PAD_SLOT]}, SavedBinding(name, player));
+  return bit;
+}
+auto Application::SetPlayerKeys(const std::string &name, const size_t player, const Key key, const std::optional<Key> alternate) -> void {
+  if (player == 0 || player >= InputManager::PLAYERS)
+    return;
+  inputManager.SetPlayerDefaults(name, player, {InputManager::Trigger{std::to_underlying(key), 0}, InputManager::Trigger{alternate ? std::to_underlying(*alternate) : 0, 0}, inputManager.GetDefaultBinding(name, InputManager::PAD_SLOT, player)}, SavedBinding(name, player));
+}
+auto Application::MaxLocalPlayers() const -> size_t {
+  return std::clamp(desc.localPlayers, size_t{1}, InputManager::PLAYERS);
+}
+auto Application::GetLocalPlayers() const -> size_t {
+  return inputManager.GetLocalPlayers();
+}
+auto Application::SetLocalPlayers(const size_t players) -> void {
+  const auto count = std::clamp(players, size_t{1}, MaxLocalPlayers());
+  if (count == inputManager.GetLocalPlayers())
+    return;
+  // Whoever leaves lets go of their pad, for the next to claim.
+  for (auto &owner : padOwner)
+    if (owner > count)
+      owner = 0;
+  inputManager.SetLocalPlayers(count);
+  spdlog::info("[Input] {} playing on this machine", count);
 }
 auto Application::GetEntityParent(const EntityID id) const -> EntityID {
   return scene->Entities().GetParent(id);
@@ -549,23 +592,23 @@ auto Application::LoadPrimitive(const std::string &name) -> void {
     meshAsset->material = defaultLit->id;
   assetManager.Add(std::move(meshAsset));
 }
-auto Application::IsBindingHeld(const std::string &name) const -> bool {
-  return inputManager.IsBindingHeld(name);
+auto Application::IsBindingHeld(const std::string &name, const size_t player) const -> bool {
+  return inputManager.IsBindingHeld(name, player);
 }
-auto Application::IsBindingPressed(const std::string &name) const -> bool {
-  return inputManager.IsBindingPressed(name);
+auto Application::IsBindingPressed(const std::string &name, const size_t player) const -> bool {
+  return inputManager.IsBindingPressed(name, player);
 }
 auto Application::RegisterBinding(const std::string &name, const Key key, std::string description) -> void {
-  inputManager.RegisterBinding(name, DefaultTriggers(key, {}, {}), std::move(description), SavedBinding(name));
+  AddBinding(name, DefaultTriggers(key, {}, {}), std::move(description), false);
 }
 auto Application::RegisterBinding(const std::string &name, const Key key, const Key alternate, std::string description) -> void {
-  inputManager.RegisterBinding(name, DefaultTriggers(key, alternate, {}), std::move(description), SavedBinding(name));
+  AddBinding(name, DefaultTriggers(key, alternate, {}), std::move(description), false);
 }
 auto Application::RegisterBinding(const std::string &name, const Key key, const GamepadButton pad, std::string description) -> void {
-  inputManager.RegisterBinding(name, DefaultTriggers(key, {}, pad), std::move(description), SavedBinding(name));
+  AddBinding(name, DefaultTriggers(key, {}, pad), std::move(description), false);
 }
 auto Application::RegisterBinding(const std::string &name, const Key key, const Key alternate, const GamepadButton pad, std::string description) -> void {
-  inputManager.RegisterBinding(name, DefaultTriggers(key, alternate, pad), std::move(description), SavedBinding(name));
+  AddBinding(name, DefaultTriggers(key, alternate, pad), std::move(description), false);
 }
 auto Application::RequestPick(const glm::vec2 &position) -> uint32_t {
   auto *renderingSystem = GetRenderingSystem();
@@ -750,21 +793,56 @@ auto Application::PollGamepads() -> void {
   // Every slot GLFW has, as a pad keeps the one it was given when it was connected: the first may
   // be empty while the second is held. A slot with nothing in it, or with a joystick GLFW has no
   // gamepad mapping for, answers false at once.
-  uint32_t held = 0;
+  static_assert(PADS == GLFW_JOYSTICK_LAST + 1, "a pad in every slot GLFW has");
+  const auto claiming = MaxLocalPlayers() > 1;
   auto connected = false;
-  for (auto joystick = GLFW_JOYSTICK_1; joystick <= GLFW_JOYSTICK_LAST; ++joystick) {
+  for (size_t pad = 0; pad < PADS; ++pad) {
     GLFWgamepadstate state;
-    if (glfwGetGamepadState(joystick, &state) == GLFW_TRUE) {
-      connected = true;
-      held |= InputManager::GamepadHeld(state, gamepadHeld);
+    const auto present = glfwGetGamepadState(static_cast<int>(pad), &state) == GLFW_TRUE;
+    connected = connected || present;
+    // A pad pulled out holds nothing from then on, so what it held is let go here like anything else.
+    const auto held = present ? InputManager::GamepadHeld(state, padHeld[pad]) : 0u;
+    const auto changed = std::exchange(padHeld[pad], held) ^ held;
+    // Claimed on its first press, but not while the menu is open: a press there is the menu's.
+    auto joined = false;
+    if (claiming && padOwner[pad] == 0 && (changed & held) != 0 && !settingsMenu.IsOpen())
+      joined = ClaimPad(pad, changed & held);
+    const auto owner = claiming ? static_cast<int>(padOwner[pad]) - 1 : 0;
+    for (auto bit = 0; changed >> bit != 0; ++bit) {
+      if (!(changed & uint32_t{1} << bit))
+        continue;
+      const auto key = std::to_underlying(GamepadButton::A) + bit;
+      const auto action = held & uint32_t{1} << bit ? GLFW_PRESS : GLFW_RELEASE;
+      if (joined && key == std::to_underlying(GamepadButton::Start))
+        continue;
+      // Any pad works the menu, whoever holds it; the game hears a pad only from whoever does.
+      if (!settingsMenu.OnKey(key, action, 0) && owner >= 0)
+        inputManager.PadCallback(static_cast<size_t>(owner), key, action);
     }
+    if (!present)
+      padOwner[pad] = 0;
   }
   inputManager.SetGamepadConnected(connected);
-  // A pad pulled out holds nothing from then on, so what it held is let go here like anything else.
-  const auto changed = std::exchange(gamepadHeld, held) ^ held;
-  for (auto bit = 0; changed >> bit != 0; ++bit)
-    if (changed & uint32_t{1} << bit)
-      OnKey(std::to_underlying(GamepadButton::A) + bit, held & uint32_t{1} << bit ? GLFW_PRESS : GLFW_RELEASE, 0);
+}
+auto Application::ClaimPad(const size_t pad, const uint32_t pressed) -> bool {
+  const auto players = inputManager.GetLocalPlayers();
+  const auto Holds = [&](const size_t player) { return std::ranges::contains(padOwner, static_cast<uint8_t>(player + 1)); };
+  // Start on a pad nobody holds is a player joining, as on any console -- but only once the first
+  // player is playing on something else, a pad of their own or the keyboard: until then it is the
+  // first player picking a pad up and asking for the settings.
+  const auto start = (pressed & uint32_t{1} << (std::to_underlying(GamepadButton::Start) - std::to_underlying(GamepadButton::A))) != 0;
+  if (start && players < MaxLocalPlayers() && (Holds(0) || inputManager.HasKeyboardBeenUsed())) {
+    SetLocalPlayers(players + 1);
+    padOwner[pad] = static_cast<uint8_t>(players + 1);
+    spdlog::info("[Input] Player {} joined on a pad", players + 1);
+    return true;
+  }
+  for (size_t player = 0; player < players; ++player)
+    if (!Holds(player)) {
+      padOwner[pad] = static_cast<uint8_t>(player + 1);
+      return false;
+    }
+  return false;
 }
 auto Application::MouseButtonCallback(GLFWwindow *window, int button, int action, int mods) -> void {
   if (auto instance = static_cast<Application *>(glfwGetWindowUserPointer(window)); instance && !instance->settingsMenu.OnMouseButton(button, action))

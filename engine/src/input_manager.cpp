@@ -45,7 +45,7 @@ static_assert(std::to_underlying(Key::Keypad0) == GLFW_KEY_KP_0 && std::to_under
 static_assert(std::to_underlying(Key::LeftShift) == GLFW_KEY_LEFT_SHIFT && std::to_underlying(Key::Menu) == GLFW_KEY_MENU);
 static_assert(std::to_underlying(GamepadButton::A) == GAMEPAD_FIRST + GLFW_GAMEPAD_BUTTON_A && std::to_underlying(GamepadButton::Left) == GAMEPAD_FIRST + GLFW_GAMEPAD_BUTTON_DPAD_LEFT);
 static_assert(GAMEPAD_FIRST > GLFW_KEY_LAST, "a gamepad's input is numbered past every key, so the two never share a trigger");
-static_assert(GAMEPAD_COUNT <= 32 && GAMEPAD_INDEX + GAMEPAD_COUNT < 255, "a pad's inputs fit one mask, and their places in the input state below its no-input index");
+static_assert(GAMEPAD_COUNT <= 32 && GAMEPAD_INDEX + static_cast<int>(InputManager::PLAYERS) * GAMEPAD_COUNT < 255, "a pad's inputs fit one mask, and every player's places in the input state below its no-input index");
 static_assert(std::to_underlying(MouseButton::Left) == GLFW_MOUSE_BUTTON_LEFT && std::to_underlying(MouseButton::Right) == GLFW_MOUSE_BUTTON_RIGHT && std::to_underlying(MouseButton::Middle) == GLFW_MOUSE_BUTTON_MIDDLE);
 static inline auto IsASCII(unsigned int codepoint) -> bool {
   return codepoint <= 0x7F;
@@ -82,34 +82,38 @@ auto InputManager::CursorPosCallback(GLFWwindow *window, double xpos, double ypo
   mousePosition.x = xpos;
   mousePosition.y = ypos;
 }
-auto InputManager::GetBinding(const std::string &name, const size_t slot) const -> Trigger {
-  auto it = nameToBinding.find(name);
-  return it != nameToBinding.end() && slot < SLOTS ? it->second[slot] : Trigger{};
+auto InputManager::GetBinding(const std::string &name, const size_t slot, const size_t player) const -> Trigger {
+  const auto it = bindings.find(name);
+  return it != bindings.end() && slot < SLOTS && player < PLAYERS ? it->second.triggers[player][slot] : Trigger{};
 }
-auto InputManager::GetDefaultBinding(const std::string &name, const size_t slot) const -> Trigger {
-  auto it = nameToDefault.find(name);
-  return it != nameToDefault.end() && slot < SLOTS ? it->second[slot] : Trigger{};
+auto InputManager::GetDefaultBinding(const std::string &name, const size_t slot, const size_t player) const -> Trigger {
+  const auto it = bindings.find(name);
+  return it != bindings.end() && slot < SLOTS && player < PLAYERS ? it->second.defaults[player][slot] : Trigger{};
 }
 auto InputManager::GetBindingDescription(const std::string &name) const -> std::string {
-  auto it = nameToDescription.find(name);
-  return it != nameToDescription.end() ? it->second : "";
+  const auto it = bindings.find(name);
+  return it != bindings.end() ? it->second.description : "";
 }
 auto InputManager::GetBindingNames() const -> const std::vector<std::string> & {
   return bindingOrder;
 }
-auto InputManager::GetButtons() const -> uint32_t {
-  return tickButtons;
+auto InputManager::GetButtons(const size_t player) const -> uint32_t {
+  return player < PLAYERS ? tickButtons[player] : 0;
 }
 auto InputManager::GetButtonNames() const -> const std::vector<std::string> & {
   return buttonOrder;
 }
 auto InputManager::LatchTick() -> void {
   const auto mods = CurrentMods();
-  tickButtons = 0;
   const auto down = inputState | tickLatch;
-  for (size_t bit = 0; bit < buttonOrder.size(); ++bit)
-    if (const auto it = nameToBinding.find(buttonOrder[bit]); it != nameToBinding.end() && AnySlot(it->second, down, mods))
-      tickButtons |= uint32_t{1} << bit;
+  for (size_t player = 0; player < PLAYERS; ++player) {
+    tickButtons[player] = 0;
+    if (player >= localPlayers)
+      continue;
+    for (size_t bit = 0; bit < buttonOrder.size(); ++bit)
+      if (const auto it = bindings.find(buttonOrder[bit]); it != bindings.end() && AnySlot(it->second.triggers[player], down, mods, player))
+        tickButtons[player] |= uint32_t{1} << bit;
+  }
   tickLatch.reset();
 }
 auto InputManager::RegisterButton(const std::string &name, const Triggers &triggers, std::string description, const SavedTriggers &saved) -> int {
@@ -191,17 +195,41 @@ auto InputManager::GetTriggerName(const Trigger &trigger) const -> std::string {
   name += GLFWKeyToString(trigger.key);
   return name;
 }
-auto InputManager::IsBindingHeld(const std::string &name) const -> bool {
-  auto it = nameToBinding.find(name);
-  return it != nameToBinding.end() && AnySlot(it->second, inputState, CurrentMods());
+auto InputManager::IsBindingHeld(const std::string &name, const size_t player) const -> bool {
+  const auto it = bindings.find(name);
+  return it != bindings.end() && player < localPlayers && AnySlot(it->second.triggers[player], inputState, CurrentMods(), player);
 }
-auto InputManager::IsBindingPressed(const std::string &name) const -> bool {
-  auto it = nameToBinding.find(name);
-  return it != nameToBinding.end() && AnySlot(it->second, pressState, CurrentMods());
+auto InputManager::IsBindingPressed(const std::string &name, const size_t player) const -> bool {
+  const auto it = bindings.find(name);
+  return it != bindings.end() && player < localPlayers && AnySlot(it->second.triggers[player], pressState, CurrentMods(), player);
 }
-auto InputManager::AnySlot(const Triggers &triggers, const std::bitset<256> &state, const int mods) const -> bool {
+auto InputManager::IsShared(const std::string &name) const -> bool {
+  const auto it = bindings.find(name);
+  return it != bindings.end() && it->second.shared;
+}
+auto InputManager::GetLocalPlayers() const -> size_t {
+  return localPlayers;
+}
+auto InputManager::HasKeyboardBeenUsed() const -> bool {
+  return keyboardUsed;
+}
+auto InputManager::SetLocalPlayers(const size_t players) -> void {
+  const auto count = std::clamp(players, size_t{1}, PLAYERS);
+  // A player who leaves lets go of what their pad held, as a pad pulled out does; their keys are
+  // everyone's keys and stay as they are.
+  for (auto player = count; player < localPlayers; ++player)
+    for (auto key = GAMEPAD_FIRST; key < GAMEPAD_FIRST + GAMEPAD_COUNT; ++key) {
+      const auto index = StateIndex(key, player);
+      if (inputState[index])
+        Apply(index, GLFW_RELEASE);
+      // Nor does a tap they made before leaving count for them if they come back.
+      tickLatch[index] = false;
+    }
+  localPlayers = count;
+}
+auto InputManager::AnySlot(const Triggers &triggers, const std::bitset<256> &state, const int mods, const size_t player) const -> bool {
   for (const auto &trigger : triggers) {
-    const auto index = GLFWInputToIndex(trigger.key);
+    const auto index = StateIndex(trigger.key, player);
     if (trigger.key != 0 && index != 255 && state[index] && ModsSatisfy(trigger, mods))
       return true;
   }
@@ -230,6 +258,18 @@ auto InputManager::KeyCallback(GLFWwindow *window, int key, int scancode, int ac
   }
   if (!keysEnabled)
     return;
+  if (IsGamepadInput(key)) {
+    PadCallback(0, key, action);
+    return;
+  }
+  keyboardUsed = keyboardUsed || action == GLFW_PRESS;
+  Apply(index, action);
+}
+auto InputManager::PadCallback(const size_t player, const int key, const int action) -> void {
+  if (player < PLAYERS && IsGamepadInput(key))
+    Apply(StateIndex(key, player), action);
+}
+auto InputManager::Apply(const unsigned char index, const int action) -> void {
   lastInputTime = glfwGetTime();
   inputState[index] = action == GLFW_PRESS || action == GLFW_REPEAT;
   pressState[index] = pressState[index] || action == GLFW_PRESS;
@@ -254,15 +294,31 @@ auto InputManager::PollKeyCapture() -> CaptureOutcome {
   captureResolved = false;
   return capturedResult;
 }
-auto InputManager::RegisterBinding(const std::string &name, const Triggers &triggers, std::string description, const SavedTriggers &saved) -> void {
-  if (nameToBinding.contains(name))
+auto InputManager::RegisterBinding(const std::string &name, const Triggers &triggers, std::string description, const SavedTriggers &saved, const bool shared) -> void {
+  if (bindings.contains(name))
     return;
   bindingOrder.push_back(name);
-  nameToDescription[name] = std::move(description);
-  nameToDefault[name] = triggers;
-  nameToBinding[name] = {};
+  auto &binding = bindings[name];
+  binding.description = std::move(description);
+  binding.shared = shared;
+  binding.defaults[0] = triggers;
   for (size_t slot = 0; slot < SLOTS; ++slot)
-    AssignBinding(name, saved[slot].value_or(triggers[slot]), slot);
+    AssignBinding(name, saved[slot].value_or(triggers[slot]), slot, 0);
+  // The others on the same pad's button, each on their own pad, and on no keys until the game names
+  // some: two players cannot share a key, and the engine cannot guess which ones a game would give.
+  if (!shared)
+    for (size_t player = 1; player < PLAYERS; ++player) {
+      bindings[name].defaults[player][PAD_SLOT] = triggers[PAD_SLOT];
+      AssignBinding(name, triggers[PAD_SLOT], PAD_SLOT, player);
+    }
+}
+auto InputManager::SetPlayerDefaults(const std::string &name, const size_t player, const Triggers &triggers, const SavedTriggers &saved) -> void {
+  const auto it = bindings.find(name);
+  if (it == bindings.end() || it->second.shared || player == 0 || player >= PLAYERS)
+    return;
+  it->second.defaults[player] = triggers;
+  for (size_t slot = 0; slot < SLOTS; ++slot)
+    AssignBinding(name, saved[slot].value_or(triggers[slot]), slot, player);
 }
 auto InputManager::ReleaseAll() -> void {
   for (size_t index = 0; index < inputState.size(); ++index)
@@ -271,14 +327,14 @@ auto InputManager::ReleaseAll() -> void {
       releaseState[index] = true;
     }
   tickLatch.reset();
-  tickButtons = 0;
+  tickButtons = {};
   scrollOffset = {};
 }
-auto InputManager::SetBinding(const std::string &name, const Trigger &trigger, const size_t slot) -> void {
-  if (slot < SLOTS && nameToBinding.contains(name))
-    AssignBinding(name, trigger, slot);
+auto InputManager::SetBinding(const std::string &name, const Trigger &trigger, const size_t slot, const size_t player) -> void {
+  if (slot < SLOTS && player < PLAYERS && bindings.contains(name) && (player == 0 || !bindings.at(name).shared))
+    AssignBinding(name, trigger, slot, player);
 }
-auto InputManager::AssignBinding(const std::string &name, const Trigger &trigger, const size_t slot) -> void {
+auto InputManager::AssignBinding(const std::string &name, const Trigger &trigger, const size_t slot, const size_t player) -> void {
   // A key belongs to one binding, so claiming it takes it from whoever had it. That has always been
   // the rule; what is new is that it says so. Silence here is what made two bindings wanting the
   // same key look like one of them simply not working -- the later one wins, and the earlier stops
@@ -291,15 +347,20 @@ auto InputManager::AssignBinding(const std::string &name, const Trigger &trigger
   //
   // From whichever slot held it, this binding's other slot included: one key in both of a binding's
   // slots is the alternate wasted.
+  //
+  // A key is one player's: two people cannot both mean it. A pad's button is the pad's, and each
+  // player has their own, so it is taken from the same player's bindings alone.
+  const auto pad = IsGamepadInput(trigger.key);
   if (trigger.key != 0)
-    for (auto &[otherName, otherTriggers] : nameToBinding)
-      for (size_t otherSlot = 0; otherSlot < SLOTS; ++otherSlot)
-        if ((otherName != name || otherSlot != slot) && otherTriggers[otherSlot] == trigger) {
-          if (otherName != name)
-            spdlog::warn("[InputManager] {} took {} from {}, which no longer answers to it", name, GetTriggerName(trigger), otherName);
-          otherTriggers[otherSlot] = Trigger{};
-        }
-  nameToBinding[name][slot] = trigger;
+    for (auto &[otherName, other] : bindings)
+      for (size_t otherPlayer = 0; otherPlayer < PLAYERS; ++otherPlayer)
+        for (size_t otherSlot = 0; otherSlot < SLOTS; ++otherSlot)
+          if ((otherName != name || otherPlayer != player || otherSlot != slot) && (!pad || otherPlayer == player) && other.triggers[otherPlayer][otherSlot] == trigger) {
+            if (otherName != name || otherPlayer != player)
+              spdlog::warn("[InputManager] {} (player {}) took {} from {} (player {}), which no longer answers to it", name, player + 1, GetTriggerName(trigger), otherName, otherPlayer + 1);
+            other.triggers[otherPlayer][otherSlot] = Trigger{};
+          }
+  bindings[name].triggers[player][slot] = trigger;
 }
 auto InputManager::ResetPulses() -> void {
   pressState.reset();
@@ -330,11 +391,15 @@ auto InputManager::CurrentMods() const -> int {
 auto InputManager::ModsSatisfy(const Trigger &trigger, const int mods) const -> bool {
   if ((mods & trigger.mods) != trigger.mods)
     return false;
-  for (const auto &[name, triggers] : nameToBinding)
-    for (const auto &other : triggers)
-      if (other.key == trigger.key && other.mods != trigger.mods && (other.mods & trigger.mods) == trigger.mods && (mods & other.mods) == other.mods)
-        return false;
+  for (const auto &[name, binding] : bindings)
+    for (const auto &triggers : binding.triggers)
+      for (const auto &other : triggers)
+        if (other.key == trigger.key && other.mods != trigger.mods && (other.mods & trigger.mods) == trigger.mods && (mods & other.mods) == other.mods)
+          return false;
   return true;
+}
+auto InputManager::StateIndex(const int key, const size_t player) -> unsigned char {
+  return IsGamepadInput(key) ? static_cast<unsigned char>(GAMEPAD_INDEX + static_cast<int>(player) * GAMEPAD_COUNT + key - GAMEPAD_FIRST) : GLFWInputToIndex(key);
 }
 auto InputManager::GLFWInputToIndex(int key) -> unsigned char {
   if (key >= GLFW_KEY_SPACE && key <= GLFW_KEY_GRAVE_ACCENT)
@@ -518,9 +583,10 @@ auto InputManager::GLFWKeyToString(int key) -> std::string {
 auto FormatTrigger(const InputManager::Trigger &trigger) -> std::string {
   return std::to_string(trigger.key) + " " + std::to_string(trigger.mods);
 }
-auto BindingPreference(const std::string_view name, const size_t slot) -> std::string {
-  return std::format("input.{}{}", name, slot == 0 ? "" : slot == InputManager::PAD_SLOT ? ".pad"
-                                                                                         : ".alternate");
+auto BindingPreference(const std::string_view name, const size_t slot, const size_t player) -> std::string {
+  const auto *const kind = slot == 0 ? "" : slot == InputManager::PAD_SLOT ? ".pad"
+                                                                           : ".alternate";
+  return player == 0 ? std::format("input.{}{}", name, kind) : std::format("input.{}.p{}{}", name, player + 1, kind);
 }
 auto ParseTrigger(const std::string_view text) -> std::optional<InputManager::Trigger> {
   InputManager::Trigger trigger;

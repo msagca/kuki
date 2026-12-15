@@ -109,10 +109,24 @@ public:
   /// @brief `RegisterButton` with a gamepad's button as well as a key, as `RegisterBinding` takes one.
   auto RegisterButton(const std::string &, const Key, const GamepadButton, std::string = "") -> int;
   auto RegisterButton(const std::string &, const Key, const Key alternate, const GamepadButton, std::string = "") -> int;
-  auto IsBindingHeld(const std::string &) const -> bool;
-  auto IsBindingPressed(const std::string &) const -> bool;
-  /// @brief Which registered buttons are down for the tick being run. See `InputManager::GetButtons`.
-  auto GetButtons() const -> uint32_t;
+  /// @brief A second player's keys for a binding, beside the first player's that registering it
+  /// named: player 1 is the second player. Their pad's button is the first player's, on their own
+  /// pad. A key belongs to one player, so these must be keys the first player's do not use.
+  auto SetPlayerKeys(const std::string &, const size_t player, const Key, const std::optional<Key> alternate = {}) -> void;
+  /// @brief Whether a player's keys or pad hold a binding, or pressed it this frame; the first
+  /// player's unless another is named. A player who has not joined holds nothing.
+  auto IsBindingHeld(const std::string &, const size_t player = 0) const -> bool;
+  auto IsBindingPressed(const std::string &, const size_t player = 0) const -> bool;
+  /// @brief Which registered buttons a player has down for the tick being run, the first player's
+  /// unless another is named. See `InputManager::GetButtons`.
+  auto GetButtons(const size_t player = 0) const -> uint32_t;
+  /// @brief How many are playing on this machine, from one to `ApplicationDescription::localPlayers`.
+  ///
+  /// The second joins by pressing Start on a pad nobody holds -- once the first is on a pad of their
+  /// own or has pressed a key -- or by this, which the controls page and `--players` call. One who
+  /// leaves lets go of their pad.
+  auto GetLocalPlayers() const -> size_t;
+  auto SetLocalPlayers(const size_t) -> void;
   /// @brief Whether a mouse button is down now, went down this frame, or came up this frame.
   ///
   /// Read directly, since a mouse button cannot be rebound. There is no counterpart for keys: a key
@@ -387,22 +401,38 @@ private:
   auto SetPlayState(const PlayState) -> void;
   /// @brief Takes the window to borderless fullscreen on the primary monitor, or back to a window.
   auto SetFullscreen(const bool) -> void;
-  /// @brief The triggers a binding's slots were last saved on, each if it was.
-  auto SavedBinding(const std::string &) const -> InputManager::SavedTriggers;
+  /// @brief The triggers a player's binding's slots were last saved on, each if it was.
+  auto SavedBinding(const std::string &, const size_t player = 0) const -> InputManager::SavedTriggers;
+  /// @brief Registers a binding, or a button when `button`, for the first player and with what was
+  /// saved for the others, and answers a button's bit.
+  auto AddBinding(const std::string &, const InputManager::Triggers &, std::string, const bool button) -> int;
+  /// @brief How many may play here: `ApplicationDescription::localPlayers`, at most `InputManager::PLAYERS`.
+  auto MaxLocalPlayers() const -> size_t;
   /// @brief A binding's defaults, as the `Register...` overloads name them: no alternate and no
   /// pad's button where they name none.
   static auto DefaultTriggers(const Key, const std::optional<Key> alternate, const std::optional<GamepadButton>) -> InputManager::Triggers;
-  /// @brief The gamepads' inputs held at the last read, a bit each from `GamepadButton::A`.
-  uint32_t gamepadHeld{};
+  /// @brief How many pads GLFW can have connected at once, each in a slot of its own.
+  static constexpr size_t PADS = 16;
+  /// @brief Each pad's inputs held at the last read, a bit each from `GamepadButton::A`, and the
+  /// player who holds it, plus one: nought for a pad nobody holds.
+  std::array<uint32_t, PADS> padHeld{};
+  std::array<uint8_t, PADS> padOwner{};
+  /// @brief Gives a pad nobody holds to a player, on its first press: to the first player playing
+  /// here who has none, or, on Start, to a player joining. Answers whether the press was the join,
+  /// which goes no further.
+  auto ClaimPad(const size_t pad, const uint32_t pressed) -> bool;
   /// @brief The thread GLFW finds the pads on, and whether it has: see `CreateWindow`.
   std::jthread gamepadStart;
   std::atomic<bool> gamepadsReady{};
   /// @brief Reads every gamepad connected and hands what changed since the last read to the input
-  /// manager, as presses and releases, through the settings menu as a key goes. Once a frame, beside
-  /// the window's events: a pad has no events of its own, only a state to be asked for.
+  /// manager, as presses and releases of the player who holds the pad, through the settings menu as
+  /// a key goes. Once a frame, beside the window's events: a pad has no events of its own, only a
+  /// state to be asked for.
+  ///
+  /// Where only one may play, every pad is that player's. Where more may, a pad is nobody's until
+  /// pressed (`ClaimPad`), and one pulled out is nobody's again.
   auto PollGamepads() -> void;
-  /// @brief A key or a pad's input going down or up: the settings menu's if it keeps it, otherwise
-  /// the input manager's.
+  /// @brief A key going down or up: the settings menu's if it keeps it, otherwise the input manager's.
   auto OnKey(const int key, const int action, const int mods) -> void;
   /// @brief The overlay text under a point in window coordinates. See `ApplicationInternal::PickOverlay`.
   auto PickOverlay(const glm::vec2 &) -> int;
