@@ -6,12 +6,14 @@
 #include <command_line.hpp>
 #include <engine_config.hpp>
 #include <enum_traits.hpp>
+#include <filesystem>
 #include <format>
 #include <functional>
 #include <glm/common.hpp>
 #include <glm/exponential.hpp>
 #include <gpu_timings.hpp>
 #include <graphics_context.hpp>
+#include <graphics_tuning.hpp>
 #include <input_manager.hpp>
 #include <netplay.hpp>
 #include <network_system.hpp>
@@ -21,6 +23,7 @@
 #include <rendering_system.hpp>
 #include <settings_menu.hpp>
 #include <spdlog/spdlog.h>
+#include <stress_system.hpp>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -121,6 +124,13 @@ constexpr float TOP_MARGIN = 72.f;
   constexpr glm::vec4 FAINT{1.f, 1.f, 1.f, .28f};
   constexpr glm::vec4 FOCUS{1.f, 1.f, 1.f, .08f};
   constexpr glm::vec4 RULE{1.f, 1.f, 1.f, .14f};
+  /// @brief How many frames choosing the graphics gives a change to take before measuring, how many
+  /// it measures, how long it waits at most for the scene to be in, and how many steps it takes at
+  /// most. See `SettingsMenu::BeginTuning`.
+  constexpr uint64_t TUNING_SETTLE_FRAMES = 30;
+  constexpr size_t TUNING_FRAMES = 60;
+  constexpr size_t TUNING_WAIT_FRAMES = 600;
+  constexpr size_t TUNING_MAX_STEPS = 20;
   /// @brief An amber, for what is waiting on the player: the binding listening for a key, a notice.
   constexpr glm::vec4 ACCENT{1.f, .8f, .32f, 1.f};
   auto IsModifier(const int key) -> bool {
@@ -289,6 +299,13 @@ auto SettingsMenu::Start() -> void {
   graphics = EngineConfig::Load();
   ApplyGraphics();
   AddGraphicsEntries();
+  // The first start on this machine: its graphics are chosen for it while the game is played. Not
+  // for a run that measures or shows what a build draws as it is set up.
+  const auto arguments = GetCommandLineArguments();
+  std::error_code error;
+  const auto other = HasFlag(arguments, CAPTURE_FLAG) || HasFlag(arguments, RECORD_FLAG) || HasFlag(arguments, STRESS_FLAG) || HasFlag(arguments, BUDGET_CHECK_FLAG);
+  if (!other && !std::filesystem::exists(EngineConfig::GetPath(), error))
+    BeginTuning(false);
   // Where more than one may play: how many do, and whose keys the page shows, at the top of it.
   if (app.MaxLocalPlayers() > 1) {
     std::vector<SettingsOption> counts;
@@ -343,7 +360,74 @@ auto SettingsMenu::ApplyGraphics() -> void {
 auto SettingsMenu::LowestLatency() const -> bool {
   return app.GetPreferences().GetBool(LOWEST_LATENCY_PREFERENCE, app.desc.lowestLatency);
 }
-auto SettingsMenu::SaveGraphics() const -> void {
+auto SettingsMenu::BeginTuning(const bool fromDefaults) -> void {
+  const auto *rendering = app.GetRenderingSystem();
+  if (!rendering || !rendering->GetGpuTimings())
+    return;
+  if (fromDefaults) {
+    auto defaults = EngineConfig{};
+    defaults.fullscreen = graphics.fullscreen;
+    defaults.vsync = graphics.vsync;
+    defaults.secondaryMotion = graphics.secondaryMotion;
+    defaults.showFrameRate = graphics.showFrameRate;
+    defaults.showTimings = graphics.showTimings;
+    defaults.screenshot = graphics.screenshot;
+    graphics = defaults;
+    ApplyGraphics();
+  }
+  tuning = Tuning{.active = true, .mark = rendering->GetGpuTimings()->GetRecorded()};
+  spdlog::info("[Graphics] Choosing the graphics for this machine");
+}
+auto SettingsMenu::UpdateTuning() -> void {
+  if (!tuning.active)
+    return;
+  auto *rendering = app.GetRenderingSystem();
+  const auto *timings = rendering ? rendering->GetGpuTimings() : nullptr;
+  if (!timings) {
+    tuning.active = false;
+    return;
+  }
+  // Not until the scene is in, the work queue done making what it draws, as a frame of half a scene
+  // costs less than the game will; but not for ever either, for a game whose queue is never idle.
+  if ((!rendering->HasPicture() || !app.GetWorkQueue().IsEmpty()) && ++tuning.waited < TUNING_WAIT_FRAMES) {
+    tuning.mark = timings->GetRecorded();
+    return;
+  }
+  if (timings->GetRecorded() < tuning.mark + TUNING_SETTLE_FRAMES + TUNING_FRAMES)
+    return;
+  const auto frame = timings->GetFrameMean(TUNING_FRAMES);
+  GpuTimings::PassMillis passes{};
+  for (size_t pass = 0; pass < RENDER_PASS_COUNT; ++pass)
+    passes[pass] = timings->GetPassMean(static_cast<RenderPass>(pass), TUNING_FRAMES);
+  // A raise that took the frame over is taken back, and that is as high as this machine goes.
+  if (tuning.beforeRaise && frame > TUNING_TARGET_MS) {
+    spdlog::info("[Graphics] {:.1f} ms of GPU is too much, so back down", frame);
+    graphics = *tuning.beforeRaise;
+    FinishTuning(frame);
+    return;
+  }
+  tuning.beforeRaise.reset();
+  const auto step = NextTuningStep(graphics, frame, passes, rendering->GetCapabilities());
+  if (!step || ++tuning.steps > TUNING_MAX_STEPS) {
+    FinishTuning(frame);
+    return;
+  }
+  spdlog::info("[Graphics] {:.1f} ms of GPU: {}", frame, step->change);
+  if (frame < TUNING_TARGET_MS)
+    tuning.beforeRaise = graphics;
+  graphics = step->config;
+  ApplyGraphics();
+  tuning.mark = timings->GetRecorded();
+}
+auto SettingsMenu::FinishTuning(const float frame) -> void {
+  tuning.active = false;
+  ApplyGraphics();
+  SaveGraphics();
+  spdlog::info("[Graphics] Chose the graphics for this machine, at {:.1f} ms of GPU", frame);
+}
+auto SettingsMenu::SaveGraphics() -> void {
+  // The player's choice, or the end of choosing for them: either way nothing goes on choosing.
+  tuning.active = false;
   // Read again and only these fields written, so that the backend and the tone mapper -- set by
   // hand in the file -- are left as it has them.
   auto config = EngineConfig::Load();
@@ -429,6 +513,10 @@ auto SettingsMenu::AddGraphicsEntries() -> void {
       graphics.screenshot = static_cast<ScreenshotContent>(std::min<size_t>(index, 2));
       ApplyGraphics();
       SaveGraphics(); });
+  // What the first start does, again: from the defaults, for a new graphics card or a new display.
+  // An action, so the menu closes first and what is measured is the game.
+  if (capabilities.gpuTimings)
+    AddAction(SettingsPage::Graphics, "Choose for this machine", [this] { BeginTuning(true); });
 }
 auto SettingsMenu::DrawTimings(const float deltaTime, const float unit) -> void {
   const auto &profiler = Profiler::Get();
@@ -861,6 +949,7 @@ auto SettingsMenu::KeyText(const Row &row, const size_t slot) const -> std::stri
 }
 auto SettingsMenu::Update(const float deltaTime) -> void {
   noticeLeft = std::max(noticeLeft - deltaTime, .0f);
+  UpdateTuning();
   auto &overlay = app.GetOverlay();
   const auto *context = app.graphicsContext.get();
   const auto [width, height] = context ? context->GetSurfaceSize() : std::pair{0, 0};

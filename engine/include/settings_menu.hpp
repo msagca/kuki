@@ -8,6 +8,7 @@
 #include <glm/ext/vector_float4.hpp>
 #include <input_manager.hpp>
 #include <kuki_engine_export.h>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -211,8 +212,31 @@ private:
   EngineConfig graphics;
   /// @brief Puts `graphics` into effect on the renderer and the window.
   auto ApplyGraphics() -> void;
+  /// @brief Choosing the graphics for this machine by measuring the game it is drawing: under way or
+  /// not, when the settings last changed (`GpuTimings::GetRecorded`), the settings to go back to if
+  /// a raise took the frame over, and how many frames it has waited for the scene to be in.
+  struct Tuning {
+    bool active{};
+    uint64_t mark{};
+    std::optional<EngineConfig> beforeRaise;
+    size_t waited{};
+    size_t steps{};
+  };
+  Tuning tuning;
+  /// @brief Starts choosing the graphics for this machine: at the first start, before there is any
+  /// `kuki.config.json`, from the settings as loaded; from the graphics page, from the defaults,
+  /// keeping what is not about the GPU (the display, vertical sync, the readouts).
+  ///
+  /// The game is played meanwhile, and what is measured is it: no scene of its own is drawn and
+  /// nothing is shown, as nothing may stand between the player and the game. Each change is given
+  /// `TUNING_SETTLE_FRAMES` to take, then measured over `TUNING_FRAMES` with the GPU's timestamps,
+  /// and the next is chosen by `NextTuningStep` until the frame fits; then the settings are saved.
+  /// A setting the player changes meanwhile stops it, keeping what they chose.
+  auto BeginTuning(const bool fromDefaults) -> void;
+  auto UpdateTuning() -> void;
+  auto FinishTuning(const float frame) -> void;
   /// @brief Writes the fields this menu owns into the config file, leaving the rest as they are.
-  auto SaveGraphics() const -> void;
+  auto SaveGraphics() -> void;
   /// @brief Applies the saved graphics settings and lists them on the graphics page. After the
   /// systems have started, so the renderer they reach is there.
   auto Start() -> void;

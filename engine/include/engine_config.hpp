@@ -11,6 +11,10 @@ namespace kuki {
 ///
 /// They say how this machine should draw, not anything about the game, so every game on it shares
 /// them, and the engine is what reads them.
+///
+/// The defaults are what a capable machine gets. A machine's first start, with no file yet, measures
+/// the game it opens on and turns down what does not fit before the first save, and the graphics
+/// page's "Choose for this machine" does it again (`SettingsMenu`).
 struct KUKI_ENGINE_API EngineConfig {
   /// @brief What a player chose in a game's settings menu. See `SettingsMenu`.
   ///

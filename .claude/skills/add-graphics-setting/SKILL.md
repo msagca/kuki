@@ -26,11 +26,15 @@ measure it with `KUKI_PROFILE_SCOPE` and give the cost in the commit.
      only the fields listed there are written.
    - `SettingsMenu::AddGraphicsEntries` adds its row: `Flag("Label", &EngineConfig::field)` for a
      switch, `AddChoice` for a level, in the order the page should read.
-4. If not every backend can act on it, a flag in `RendererCapabilities`
+4. `engine/src/graphics_tuning.cpp` -- a rung on `NextTuningStep`'s ladder for each level it can
+   be turned down (`DOWN`, placed by how much the eye misses it, the passes it saves beside it),
+   and on `UP` if its default is below its highest. Otherwise the first start never turns it down
+   on a machine it does not fit; `GraphicsTuning` in the tests walks the whole ladder.
+5. If not every backend can act on it, a flag in `RendererCapabilities`
    (`renderer_capabilities.hpp`, false by default), set in `DXRenderer::GetCapabilities`, and
    both the `ApplyGraphics` call and the entry behind `capabilities.<flag>` -- as `volumetrics` is.
    A control that does nothing is worse than none.
-5. A new pass behind it follows the `add-render-pass` skill.
+6. A new pass behind it follows the `add-render-pass` skill.
 
 Then open the page with `--settings graphics` and the `capture` skill, turn it off and on, and
 check `kuki.config.json` holds it after a restart -- beside the executable in the build tree.
