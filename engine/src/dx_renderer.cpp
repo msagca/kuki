@@ -461,6 +461,9 @@ auto DXRenderer::BypassPass(const RenderPass pass, std::span<std::string> inputs
   // and have the shading sample a map that was cleared out from under it.
   if (pass == RenderPass::SpotShadowMap)
     spotShadowCount = 0;
+  // The sun's squares for the same reason.
+  if (pass == RenderPass::ShadowMap)
+    sunShadow = {};
   Renderer::BypassPass(pass, inputs, outputs);
 }
 auto DXRenderer::BypassCopy(std::span<std::string> inputs, std::span<std::string> outputs) -> void {
@@ -2923,13 +2926,15 @@ auto DXRenderer::PreparePools() -> std::span<const DXPoolDraw> {
   }
   return poolDraws;
 }
-auto DXRenderer::DrawPoolDepth(const bool culled) -> void {
+auto DXRenderer::DrawPoolDepth(const bool culled, std::span<const uint8_t> casts, const uint32_t cascade) -> void {
   auto context = GetContext();
   auto *commandList = context ? context->GetCommandList() : nullptr;
   if (!commandList)
     return;
-  for (const auto &draw : PreparePools()) {
-    if (draw.skinned || !draw.matrices || (culled && !draw.visible))
+  const auto pools = PreparePools();
+  for (size_t index = 0; index < pools.size(); ++index) {
+    const auto &draw = pools[index];
+    if (draw.skinned || !draw.matrices || (culled && !draw.visible) || (index < casts.size() && !(casts[index] >> cascade & 1u)))
       continue;
     // A see-through surface casts no shadow and hides nothing behind it.
     if (draw.material && draw.material->fallback.alphaMode == AlphaMode::Blend)
@@ -3299,10 +3304,8 @@ auto DXRenderer::DrawSkybox(const Camera &camera, const DXRenderTarget &target) 
   commandList->IASetVertexBuffers(0, 0, nullptr);
   commandList->DrawInstanced(3, 1, 0, 0);
 }
-auto DXRenderer::BuildShadowMatrix(Scene &scene, float *out) const -> bool {
-  KUKI_PROFILE_SCOPE("BuildShadowMatrix");
-  if (!out)
-    return false;
+auto DXRenderer::FitSunShadow(Scene &scene, const int resolution) const -> ShadowCascades {
+  KUKI_PROFILE_SCOPE("FitSunShadow");
   const Light *directional{};
   glm::mat4 directionalWorld{1.f};
   scene.Entities().ForEach<Light, WorldMatrix>([&](const EntityID, const Light *light, const WorldMatrix *world) {
@@ -3312,7 +3315,7 @@ auto DXRenderer::BuildShadowMatrix(Scene &scene, float *out) const -> bool {
     }
   });
   if (!directional)
-    return false;
+    return {};
   BoundingBox sceneBounds{};
   // Not a skinned pool's: its bounds are not where its figures are (see `PrepareSkinned`), and a
   // figure's root carries bounds of its own, which the walk below gathers.
@@ -3331,41 +3334,7 @@ auto DXRenderer::BuildShadowMatrix(Scene &scene, float *out) const -> bool {
     sceneBounds.min = glm::min(sceneBounds.min, worldBounds.min);
     sceneBounds.max = glm::max(sceneBounds.max, worldBounds.max);
   });
-  glm::mat4 view{1.f};
-  glm::mat4 projection{1.f};
-  // A flat scene -- a floor alone -- has bounds to fit to; one that is a single point has no size to
-  // stand back from, and the light's own box is all there is.
-  if (!sceneBounds || sceneBounds.min == sceneBounds.max) {
-    view = ViewFrom(directionalWorld);
-    projection = glm::orthoRH_ZO(-directional->orthoSize, directional->orthoSize, -directional->orthoSize, directional->orthoSize, directional->nearPlane, directional->farPlane);
-  } else {
-    const auto center = (sceneBounds.min + sceneBounds.max) * .5f;
-    const auto radius = glm::length(sceneBounds.max - sceneBounds.min) * .5f;
-    view = glm::lookAtRH(center - WorldForward(directionalWorld) * radius * 2.f, center, WorldUp(directionalWorld));
-    auto boundsMin = glm::vec3(std::numeric_limits<float>::max());
-    auto boundsMax = glm::vec3(std::numeric_limits<float>::lowest());
-    const glm::vec3 corners[8]{
-      {sceneBounds.min.x, sceneBounds.min.y, sceneBounds.min.z},
-      {sceneBounds.max.x, sceneBounds.min.y, sceneBounds.min.z},
-      {sceneBounds.min.x, sceneBounds.max.y, sceneBounds.min.z},
-      {sceneBounds.max.x, sceneBounds.max.y, sceneBounds.min.z},
-      {sceneBounds.min.x, sceneBounds.min.y, sceneBounds.max.z},
-      {sceneBounds.max.x, sceneBounds.min.y, sceneBounds.max.z},
-      {sceneBounds.min.x, sceneBounds.max.y, sceneBounds.max.z},
-      {sceneBounds.max.x, sceneBounds.max.y, sceneBounds.max.z}};
-    for (const auto &corner : corners) {
-      const auto viewSpace = glm::vec3(view * glm::vec4(corner, 1.f));
-      boundsMin = glm::min(boundsMin, viewSpace);
-      boundsMax = glm::max(boundsMax, viewSpace);
-    }
-    constexpr auto PADDING = .5f;
-    const auto nearPlane = std::max(.01f, -boundsMax.z - PADDING);
-    const auto farPlane = -boundsMin.z + PADDING;
-    projection = glm::orthoRH_ZO(boundsMin.x - PADDING, boundsMax.x + PADDING, boundsMin.y - PADDING, boundsMax.y + PADDING, nearPlane, farPlane);
-  }
-  const auto matrix = projection * view;
-  memcpy(out, glm::value_ptr(matrix), sizeof(float) * 16);
-  return true;
+  return FitShadowCascades(*directional, directionalWorld, sceneBounds, scene.GetActiveCamera(), resolution);
 }
 auto DXRenderer::RequestTarget(const std::string &name, const TargetDescription &desc) -> void {
   const auto pending = pendingTargets.find(name);
@@ -3667,14 +3636,16 @@ auto DXRenderer::RenderScene(std::span<std::string> inputs, std::span<std::strin
       spotShadowSrv = inputIt->second.srvGPU;
       continue;
     }
-    if (hasShadowMap)
+    if (hasShadowMap || sunShadow.count == 0)
       continue;
-    if (float matrix[16]{}; BuildShadowMatrix(*scene, matrix)) {
-      Transition(inputIt->second, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-      memcpy(frameConstants.lightViewProjection, matrix, sizeof(matrix));
-      shadowSrv = inputIt->second.srvGPU;
-      hasShadowMap = true;
+    Transition(inputIt->second, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    for (auto i = 0u; i < sunShadow.count; ++i) {
+      memcpy(frameConstants.sunShadowViewProjection[i], glm::value_ptr(sunShadow.cascades[i].sampling), sizeof(frameConstants.sunShadowViewProjection[i]));
+      memcpy(frameConstants.sunShadowTiles[i], glm::value_ptr(sunShadow.cascades[i].tile), sizeof(frameConstants.sunShadowTiles[i]));
     }
+    frameConstants.sunShadowCascades[0] = sunShadow.count;
+    shadowSrv = inputIt->second.srvGPU;
+    hasShadowMap = true;
   }
   // A probe field, where a graph traces one, was filled by the `ProbeTrace` pass, which has to be put
   // ahead of this one by naming `ProbeField` among this pass's inputs. That ordering is also what
@@ -4203,6 +4174,7 @@ auto DXRenderer::ApplyOverlay(std::span<std::string> inputs, std::span<std::stri
 }
 auto DXRenderer::CreateShadowMap(std::span<std::string>, std::span<std::string> outputs) -> void {
   ClearOutputs(outputs);
+  sunShadow = {};
   auto context = GetContext();
   if (!context || outputs.empty())
     return;
@@ -4216,9 +4188,10 @@ auto DXRenderer::CreateShadowMap(std::span<std::string>, std::span<std::string> 
   auto scene = Internal(app).GetScene();
   if (!scene)
     return;
-  DXShadowConstants constants{};
-  if (!BuildShadowMatrix(*scene, constants.lightViewProjection))
+  const auto fit = FitSunShadow(*scene, target.desc.width);
+  if (fit.count == 0)
     return;
+  DXShadowConstants constants{};
   PackWind(*scene, windMotion, constants);
   const auto pipeline = pipelines.GetShadowPipeline(context->GetDevice());
   if (!pipeline || !*pipeline)
@@ -4227,17 +4200,37 @@ auto DXRenderer::CreateShadowMap(std::span<std::string>, std::span<std::string> 
   const auto dsv = context->GetDSVHeap().GetCPUHandle(target.dsvIndex);
   commandList->OMSetRenderTargets(0, nullptr, FALSE, &dsv);
   commandList->ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH, 1.f, 0, 0, nullptr);
-  const auto viewport = CD3DX12_VIEWPORT(0.f, 0.f, static_cast<float>(target.desc.width), static_cast<float>(target.desc.height));
-  const auto scissor = CD3DX12_RECT(0, 0, static_cast<LONG>(target.desc.width), static_cast<LONG>(target.desc.height));
-  commandList->RSSetViewports(1, &viewport);
-  commandList->RSSetScissorRects(1, &scissor);
   commandList->SetGraphicsRootSignature(pipeline->rootSignature.Get());
   commandList->SetPipelineState(pipeline->pipelineState.Get());
   commandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-  commandList->SetGraphicsRoot32BitConstants(0, sizeof(DXShadowConstants) / sizeof(uint32_t), &constants, 0);
-  // Every pool, seen or not: a caster out of shot can still throw its shadow into it.
-  DrawPoolDepth(false);
-  DrawSkinnedDepth(*scene, nullptr);
+  const auto whole = fit.count == 1;
+  // Each pool taken into the light's view once, and asked of every square there.
+  sunCasts.clear();
+  if (!whole)
+    for (const auto &draw : poolDraws) {
+      const auto seen = SeenFromLight(fit, draw.bounds);
+      uint8_t mask{};
+      for (auto i = 0u; i < fit.count; ++i)
+        mask |= static_cast<uint8_t>(CastsInto(fit.cascades[i], seen) ? 1u << i : 0u);
+      sunCasts.push_back(mask);
+    }
+  static_assert(MAX_SHADOW_CASCADES <= 8, "a pool's cascades are a bit each of a byte");
+  for (auto i = 0u; i < fit.count; ++i) {
+    const auto &cascade = fit.cascades[i];
+    const auto viewport = CD3DX12_VIEWPORT(static_cast<float>(cascade.viewport.x), static_cast<float>(cascade.viewport.y), static_cast<float>(cascade.viewport.z), static_cast<float>(cascade.viewport.w));
+    const auto scissor = CD3DX12_RECT(cascade.viewport.x, cascade.viewport.y, cascade.viewport.x + cascade.viewport.z, cascade.viewport.y + cascade.viewport.w);
+    commandList->RSSetViewports(1, &viewport);
+    commandList->RSSetScissorRects(1, &scissor);
+    memcpy(constants.lightViewProjection, glm::value_ptr(cascade.viewProjection), sizeof(constants.lightViewProjection));
+    commandList->SetGraphicsRoot32BitConstants(0, sizeof(DXShadowConstants) / sizeof(uint32_t), &constants, 0);
+    // Every pool, seen or not: a caster out of shot can still throw its shadow into it. A map fitted
+    // to the whole scene is drawn from all of them; a cascade from those that can reach its square,
+    // which leaves the far side of a wide world out of the near ones.
+    DrawPoolDepth(false, sunCasts, i);
+    // The figures into every square, not culled for `PrepareSkinned`'s reason: a handful of them.
+    DrawSkinnedDepth(*scene, whole ? nullptr : pipeline);
+  }
+  sunShadow = fit;
 }
 auto DXRenderer::CreateSpotShadowMap(std::span<std::string>, std::span<std::string> outputs) -> void {
   ClearOutputs(outputs);

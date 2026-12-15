@@ -28,6 +28,7 @@
 // come from the same place rather than being written down again. See `shader_definitions.hpp`.
 static const uint MAX_POINT_LIGHTS = KUKI_MAX_POINT_LIGHTS;
 static const uint MAX_SPOT_LIGHTS = KUKI_MAX_SPOT_LIGHTS;
+static const uint MAX_SHADOW_CASCADES = KUKI_MAX_SHADOW_CASCADES;
 static const float PI = 3.14159265359;
 static const float EPSILON = 1.0e-6;
 /// @brief Depth bias for a shadow lookup taken in mid air, in the shadow map's own depth units.
@@ -92,7 +93,11 @@ cbuffer VolumetricConstants : register(b0) {
 // past it and read somebody else's numbers. The unread ones are here to hold the layout.
 cbuffer FrameConstants : register(b1) {
   float4x4 u_viewProjection;
-  float4x4 u_lightViewProjection;
+  // The sun's map as each of its squares is read, the finest first: the world into the whole map's
+  // clip space, where the square lies (least u and v, then greatest), and how many there are in `x`.
+  float4x4 u_sunShadowViewProjection[MAX_SHADOW_CASCADES];
+  float4 u_sunShadowTiles[MAX_SHADOW_CASCADES];
+  uint4 u_sunShadowCascades;
   float4x4 u_spotLightViewProjection[MAX_SPOT_LIGHTS];
   float4 u_viewPosition;
   float4 u_directionalDirection;
@@ -159,19 +164,26 @@ bool OutsideShadowMap(float3 projected) {
 /// and doing it twice would only soften the edge of the shaft, which is the one thing about it that
 /// should stay sharp.
 ///
-/// Outside the map counts as lit. The directional map covers what the scene casts shadows within,
-/// and a point beyond it is a point the sun has nothing in the way of.
+/// Read from the first of the map's squares the point lies in, the finest that holds it; one tap
+/// reads nothing beyond its own texel, so the whole square will do. Outside every square counts as
+/// lit. The directional map covers what the scene casts shadows within, and a point beyond it is a
+/// point the sun has nothing in the way of.
 float DirectionalVisibility(float3 position) {
   if (u_counts.w == 0)
     return 1.0;
-  float4 positionLight = mul(u_lightViewProjection, float4(position, 1.0));
-  if (positionLight.w <= 0.0)
-    return 1.0;
-  float3 projected = ProjectToShadowMap(positionLight);
-  if (OutsideShadowMap(projected))
-    return 1.0;
-  float mapDepth = g_shadowMap.SampleLevel(g_pointSampler, projected.xy, 0).r;
-  return projected.z - VOLUMETRIC_SHADOW_BIAS > mapDepth ? 0.0 : 1.0;
+  uint count = min(u_sunShadowCascades.x, MAX_SHADOW_CASCADES);
+  for (uint i = 0; i < count; ++i) {
+    float4 positionLight = mul(u_sunShadowViewProjection[i], float4(position, 1.0));
+    if (positionLight.w <= 0.0)
+      continue;
+    float3 projected = ProjectToShadowMap(positionLight);
+    float4 tile = u_sunShadowTiles[i];
+    if (projected.z < 0.0 || projected.z > 1.0 || any(projected.xy < tile.xy) || any(projected.xy > tile.zw))
+      continue;
+    float mapDepth = g_shadowMap.SampleLevel(g_pointSampler, projected.xy, 0).r;
+    return projected.z - VOLUMETRIC_SHADOW_BIAS > mapDepth ? 0.0 : 1.0;
+  }
+  return 1.0;
 }
 /// @brief The same question of one spot light's layer.
 ///

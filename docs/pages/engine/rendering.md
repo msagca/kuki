@@ -52,7 +52,7 @@ Most passes after the first read the depth prepass too, which the diagram leaves
 | Pass | What it makes |
 | --- | --- |
 | Sky | A small table of the sky, and the light it throws, only when it changes. |
-| Shadow maps | Depth as the sun sees it, and as each spot light does. |
+| Shadow maps | Depth as the sun sees it, whole or in four cascades, and as each spot light does. |
 | Depth prepass | How far everything solid is. The outlines, the fog and the reflections are found in it. |
 | Scene | Every surface, lit. See [Lighting and materials](lighting.md). |
 | Ink to overlay | What is done to the finished picture. See [Effects](effects.md). |

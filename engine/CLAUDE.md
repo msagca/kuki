@@ -96,6 +96,14 @@ the grade in `Composite`.
 Direct3D 12 draws a pool as one instanced draw from its `WorldMatrix` column and culls per pool;
 skinned meshes are not culled.
 
+The sun's map is fitted once a frame by `FitShadowCascades` (`internal/shadow_cascades.hpp`, tested
+windowless): whole round the scene where that is as fine as its first cascade would be, and
+otherwise in `MAX_SHADOW_CASCADES` quarters of the one target, each drawn from the pools that
+`CastsInto` it. The scene pass and the fog read a point from the first square it lies in, the scene
+pass `SHADOW_FILTER_REACH` texels inside every square but the last, so its filter never reads a
+neighbour. The squares lead the frame constants, which `scene.hlsl`, `volumetric.hlsl` and
+`probe_trace.hlsl` each declare alike.
+
 A new pass follows the `add-render-pass` skill, and a new graphics setting the
 `add-graphics-setting` skill. There is no backend choice: `GraphicsContext::Create` and
 `RenderingSystem::SetRenderer` make the Direct3D 12 ones.

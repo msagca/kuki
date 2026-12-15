@@ -53,6 +53,27 @@ The sun and the spot lights cast shadows, from depth maps drawn from where they 
 they are in life: sharp where something touches the ground, wider the further it is above. The shader
 looks for what blocks the light, and blurs by how far away that is and how large the light is.
 
+The sun's map is fitted whole round a scene that it covers finely enough, such as a board or an arena.
+A wider world is shadowed in cascades instead: four squares of the one map, each fitted round a
+stretch of the camera's view, the nearest the shortest and so the finest. A point takes its shadow from
+the finest square that holds it. The cascades reach out to the light's
+[`shadowDistance`](../api/light.md#light-shadowdistance), and the shadow fades out at the edge of the
+last. Each square is the same size whichever way the camera turns and moves only by whole texels, so
+shadows do not crawl as the camera moves. A square is drawn only from what can cast into it, which
+includes whatever stands between it and the sun out of the camera's view.
+
+```mermaid
+flowchart LR
+  view["The camera's view, cut into four stretches"] --> fit["A square round each stretch, held to whole texels"]
+  scene["The scene's bounds, seen from the sun"] --> fit
+  fit --> draw["Each square drawn from the pools that reach it"]
+  draw --> shade["Each point shaded from the finest square that holds it"]
+```
+
+Reading: Zhang et al., *Parallel-Split Shadow Maps for Large-scale Virtual Environments* (2006), for the
+split of the view; Valient, *Stable Rendering of Cascaded Shadow Maps* (ShaderX6, 2008), for the
+squares that do not crawl.
+
 ## Indirect light
 
 What no light reaches is lit by the rest of the scene:

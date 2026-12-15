@@ -39,4 +39,18 @@ inline constexpr uint32_t MAX_SPOT_LIGHTS = 8;
 /// or not. That is precisely why it cannot live in `gl_renderer.hpp`, which is where it used to.
 inline constexpr uint32_t MAX_SPOT_SHADOW_LIGHTS = 8;
 static_assert(MAX_SPOT_SHADOW_LIGHTS <= MAX_SPOT_LIGHTS, "a spot light with a shadow map layer nobody shades is a map drawn and never read");
+/// @brief How many cascades the sun's map is cut into where the scene is too large for it to cover
+/// whole and finely (`FitShadowCascades`).
+///
+/// Four, as quarters of the one map: each is a square half its side, so the cascades cost no more
+/// memory or fill than the map they replace, and the render graph, which sizes the target, knows
+/// nothing of them. The scene pass and the fog read the matrices from the frame constants, sized by this.
+inline constexpr uint32_t MAX_SHADOW_CASCADES = 4;
+/// @brief The widest a shadow's filter reaches from the point it shades, in texels of the sun's map:
+/// the soft shadow's widest search (`SHADOW_MAX_RADIUS` in `scene.hlsl`, which is given this).
+///
+/// A cascade's square is kept this far inside its quarter. A point is shaded from the first cascade
+/// it lies this far inside, so its filter never reads a neighbour's quarter, and the fit grows each
+/// cascade by as much so that what it was fitted to still lies inside that.
+inline constexpr uint32_t SHADOW_FILTER_REACH = 32;
 } // namespace kuki
