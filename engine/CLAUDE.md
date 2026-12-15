@@ -93,8 +93,9 @@ because each reads only its own pixel of the one before), `Overlay`. The cel loo
 by the scene's `Stylization`), `Ink`'s outlines (from prepass depth, skinned meshes included) and
 the grade in `Composite`.
 
-Direct3D 12 draws a pool as one instanced draw from its `WorldMatrix` column and culls per pool;
-skinned meshes are not culled.
+Direct3D 12 draws a pool as one instanced draw from its `WorldMatrix` and `Tint` columns, copied as
+they lie, and culls per pool; skinned meshes are not culled. The tint is multiplied into the vertex
+colour in the scene pass alone.
 
 The sun's map is fitted once a frame by `FitShadowCascades` (`internal/shadow_cascades.hpp`, tested
 windowless): whole round the scene where that is as fine as its first cascade would be, and

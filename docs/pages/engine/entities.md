@@ -35,8 +35,9 @@ moves the last row into the gap, so a column never has holes.
 Everything drawn is in a pool: a table whose entities share one mesh and one material. A pool is drawn
 with one draw call, however many entities it has, straight from its column of world matrices.
 
-So many copies of one thing, varied by where they stand and how large they are, cost one draw. Each
-new mesh or material is another. See [`pool.hpp`](../api/pool.md).
+So many copies of one thing, varied by where they stand, how large they are and the colour each is
+tinted with ([`Tint`](../api/tint.md#tint)), cost one draw. Each new mesh or material is another. See
+[`pool.hpp`](../api/pool.md).
 
 ## Queries
 

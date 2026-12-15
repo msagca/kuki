@@ -31,6 +31,9 @@ namespace detail {
   /// A transform brings the world matrix it works out to, unless the archetype named it already.
   template <typename List>
   using WithWorldMatrix = std::conditional_t<Contains<List, Transform> && !Contains<List, WorldMatrix>, Concat<List, TypeList<WorldMatrix>>, List>;
+  /// A drawn archetype brings the tint each of its entities is drawn with, unless it named it already.
+  template <typename List>
+  using WithTint = std::conditional_t<Contains<List, Pooled> && !Contains<List, Tint>, Concat<List, TypeList<Tint>>, List>;
   template <typename T>
   struct IsComponentOf {
     static constexpr bool value = IsComponent<T>;
@@ -55,8 +58,9 @@ struct Archetype {
   /// two columns to the table, so that the world matrices a renderer copies are packed together
   /// rather than strided through the transforms (see `Transform`). Added here rather than asked for
   /// in every archetype because a transform without one would be updated into nowhere, and an
-  /// archetype that forgot it is not a mistake worth a compile error to report.
-  using List = detail::WithWorldMatrix<Concat<typename detail::FlattenOne<Ts>::Type...>>;
+  /// archetype that forgot it is not a mistake worth a compile error to report. A `Tint` comes with
+  /// `Pooled` for the same reason: the scene pass reads one for every entity it draws.
+  using List = detail::WithTint<detail::WithWorldMatrix<Concat<typename detail::FlattenOne<Ts>::Type...>>>;
   static_assert(sizeof...(Ts) > 0, "an archetype needs at least one component");
   static_assert(Filter<List, detail::IsComponentOf>::size == List::size, "an archetype names a type that is not a component -- declare it with KUKI_COMPONENT");
   static_assert(IsUnique<List>, "an archetype names a component twice, perhaps once on its own and once in a bundle");

@@ -3,6 +3,7 @@
 #include <glm/ext/matrix_transform.hpp>
 #include <gtest/gtest.h>
 #include <pool.hpp>
+#include <tint.hpp>
 #include <vector>
 #include <world.hpp>
 using namespace kuki;
@@ -56,6 +57,26 @@ TEST(Pool, MovesAnEntityToAnotherPoolAndKeepsItWhole) {
   for (const auto *pool : Pools(manager))
     EXPECT_EQ(pool->entities.size(), 1u) << "the pool it left closed up behind it";
   EXPECT_FALSE(manager.MoveToPool(manager.Create<EmptyNode>(), PoolOf("rock"))) << "an archetype that is not drawn has no pools";
+}
+TEST(Pool, KeepsEachEntitysTintBesideItsMatrix) {
+  EntityManager manager;
+  Declare(manager);
+  const auto rock = PoolOf("rock", "stone");
+  const auto first = manager.Create<MeshObject>(rock);
+  const auto second = manager.Create<MeshObject>(rock);
+  EXPECT_EQ(manager.GetComponent<Tint>(first)->color, glm::vec4(1.f)) << "white until written, which changes nothing";
+  manager.GetComponent<Tint>(second)->color = {.8f, .2f, .1f, 1.f};
+  const auto pools = Pools(manager);
+  ASSERT_EQ(pools.size(), 1u) << "tinted differently, still one pool and one draw";
+  const auto *tints = pools.front()->GetColumn<Tint>();
+  ASSERT_NE(tints, nullptr);
+  ASSERT_EQ(tints->components.size(), 2u) << "the tints are one block, in the order of the entities and their matrices";
+  EXPECT_EQ(tints->components[1].color, glm::vec4(.8f, .2f, .1f, 1.f));
+  // The gap a deleted entity leaves is filled by the last row, its tint with it.
+  manager.Delete(first);
+  EXPECT_EQ(manager.GetComponent<Tint>(second)->color, glm::vec4(.8f, .2f, .1f, 1.f));
+  ASSERT_TRUE(manager.MoveToPool(second, PoolOf("rock", "moss")));
+  EXPECT_EQ(manager.GetComponent<Tint>(second)->color, glm::vec4(.8f, .2f, .1f, 1.f)) << "and it goes with its entity to another pool";
 }
 TEST(Pool, StaysOneBlockWhenAnEntityGoes) {
   EntityManager manager;

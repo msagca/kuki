@@ -128,8 +128,8 @@ private:
   auto BuildPath() -> void;
   /// @brief Places one of the map's own meshes, or of what is drawn over it, where it was made.
   auto Place(const std::string &mesh, const std::string &material) -> void;
-  /// @brief Places an entity of a pool at a point, turned about the vertical and scaled.
-  auto Place(const kuki::PoolKey &, const glm::vec3 &, const float yaw = .0f, const float scale = 1.f) -> kuki::EntityID;
+  /// @brief Places an entity of a pool at a point, turned about the vertical, scaled and tinted.
+  auto Place(const kuki::PoolKey &, const glm::vec3 &, const float yaw = .0f, const float scale = 1.f, const glm::vec3 &tint = glm::vec3(1.f)) -> kuki::EntityID;
   /// @brief The line through the cursor into the scene: where it starts and which way it goes.
   /// Through the pointer or the middle of the picture, as the cursor is the pointer's or the keys'.
   auto CursorRay() const -> std::pair<glm::vec3, glm::vec3>;

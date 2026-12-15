@@ -24,6 +24,7 @@
 #include <settings_menu.hpp>
 #include <spdlog/spdlog.h>
 #include <strategy_camera_system.hpp>
+#include <tint.hpp>
 #include <transform.hpp>
 using namespace kuki;
 namespace frontier {
@@ -185,7 +186,7 @@ auto MapSystem::Build(MapScene laid) -> void {
     Place(part.name, part.material);
   });
   Each("map clearing", cleared, [this](const EntityID id) { app.DeleteEntity(id); });
-  Each("map prop", scene.props, [this](const MapProp &prop) { Place({.mesh = prop.mesh, .material = prop.material}, prop.position, prop.yaw, prop.scale); });
+  Each("map prop", scene.props, [this](const MapProp &prop) { Place({.mesh = prop.mesh, .material = prop.material}, prop.position, prop.yaw, prop.scale, prop.tint); });
   Each("map emitter", scene.emitters, [this](const MapEmitter &placed) {
     const auto id = FrontierWorld::Create<ParticleObject>(app);
     if (auto *emitter = app.GetEntityComponent<ParticleEmitter>(id))
@@ -253,7 +254,7 @@ auto MapSystem::Place(const std::string &mesh, const std::string &material) -> v
   FrontierWorld::CreatePool<MeshObject>(app, pool, {.bounds = BoundingBox{}, .dynamic = overlay});
   Place(pool, {});
 }
-auto MapSystem::Place(const PoolKey &pool, const glm::vec3 &position, const float yaw, const float scale) -> EntityID {
+auto MapSystem::Place(const PoolKey &pool, const glm::vec3 &position, const float yaw, const float scale, const glm::vec3 &tint) -> EntityID {
   const auto id = FrontierWorld::Create<MeshObject>(app, pool);
   if (!id)
     return id;
@@ -262,6 +263,8 @@ auto MapSystem::Place(const PoolKey &pool, const glm::vec3 &position, const floa
     transform->rotation = glm::angleAxis(yaw, UP);
     transform->scale = glm::vec3(scale);
   }
+  if (auto *drawn = app.GetEntityComponent<Tint>(id))
+    drawn->color = glm::vec4(tint, 1.f);
   app.MarkTransformDirty(id);
   entities.push_back(id);
   return id;

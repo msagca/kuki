@@ -18,6 +18,7 @@
 #include <sky.hpp>
 #include <string>
 #include <stylization.hpp>
+#include <tint.hpp>
 #include <transform.hpp>
 #include <type_list.hpp>
 #include <unordered_map>

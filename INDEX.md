@@ -12,7 +12,7 @@ Code is in `engine/include/` (what a game sees), `engine/src/` (how it is done) 
 | --- | --- | --- |
 | How the parts fit together | [Architecture](docs/pages/engine/index.md) | [application.hpp](engine/include/application.hpp), [system_application.hpp](engine/include/system_application.hpp) |
 | Start-up, the loop, ticks, the frame budget | [The frame](docs/pages/engine/frame.md) | [application.cpp](engine/src/application.cpp), [tick_clock.hpp](engine/include/tick_clock.hpp), [frame_budget.hpp](engine/include/frame_budget.hpp) |
-| Components, archetypes, pools, queries | [Entities](docs/pages/engine/entities.md) | [world.hpp](engine/include/world.hpp), [archetype.hpp](engine/include/archetype.hpp), [entity_manager.hpp](engine/include/entity_manager.hpp), [pool.hpp](engine/include/pool.hpp) |
+| Components, archetypes, pools, queries | [Entities](docs/pages/engine/entities.md) | [world.hpp](engine/include/world.hpp), [archetype.hpp](engine/include/archetype.hpp), [entity_manager.hpp](engine/include/entity_manager.hpp), [pool.hpp](engine/include/pool.hpp), [tint.hpp](engine/include/tint.hpp) |
 | Building a scene | [Making a game](docs/pages/manual/making-a-game.md) | [game_builder.hpp](engine/include/game_builder.hpp) |
 | Keys, bindings, buttons, gestures | [Input](docs/pages/engine/input.md) | [input_manager.hpp](engine/include/input_manager.hpp), [gesture.hpp](engine/include/gesture.hpp) |
 | Render graph, passes, tone curve | [Rendering](docs/pages/engine/rendering.md) | [rendering_system.cpp](engine/src/rendering_system.cpp), [render_pass.hpp](engine/include/render_pass.hpp), [dx_renderer.cpp](engine/src/dx_renderer.cpp) |
