@@ -64,6 +64,8 @@ struct DXPoolDraw {
   bool skinned{};
   /// @brief Filled in by `PreparePools`, once a frame, at the first pass that draws.
   D3D12_GPU_VIRTUAL_ADDRESS matrices{};
+  /// @brief The pool's `Tint` column, copied as it lies beside the matrices, for the scene pass alone.
+  D3D12_GPU_VIRTUAL_ADDRESS tints{};
 };
 /// @brief What is kept of a pool between frames, worked out again only when the pool's version
 /// says its entities came, went or moved.
@@ -99,6 +101,7 @@ struct DXDeferredDraw {
   const DXMaterial *material{};
   D3D12_GPU_VIRTUAL_ADDRESS instances{};
   D3D12_GPU_VIRTUAL_ADDRESS bones{};
+  D3D12_GPU_VIRTUAL_ADDRESS tints{};
   uint32_t count{};
   bool skinned{};
   float depth{};
@@ -119,6 +122,8 @@ struct DXSkinnedDraw {
   glm::vec3 position{};
   D3D12_GPU_VIRTUAL_ADDRESS instance{};
   D3D12_GPU_VIRTUAL_ADDRESS bones{};
+  /// @brief The entity's `Tint`, one colour.
+  D3D12_GPU_VIRTUAL_ADDRESS tint{};
 };
 /// @brief One emitter's particles on the GPU, and the little the processor keeps about them.
 ///

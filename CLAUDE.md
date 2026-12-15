@@ -298,7 +298,8 @@ nothing matches and visits only matching archetypes. `Delete` during a query wai
 handed afterwards.
 
 **Every drawn entity is in a pool** (`pool.hpp`), one instanced draw culled as a whole.
-`Renderable` is only the tag `Pooled`; the mesh, material and bounds are the pool's, a `PoolKey` (a
+`Renderable` is only the tag `Pooled`, which brings a `Tint` (white until written) as a `Transform`
+brings a `WorldMatrix`; the mesh, material and bounds are the pool's, a `PoolKey` (a
 mesh or a model's mesh by index, and a material) with a table of its own. An archetype has one
 table for entities with no mesh yet and one per pool; queries visit them all. Create in a pool
 with `World::Create<A>(app, key)`, move with `MoveEntityToPool` (the builder's

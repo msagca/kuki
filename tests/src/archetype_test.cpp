@@ -43,6 +43,8 @@ static_assert(ComponentIdOf<Health> == FIRST_GAME_COMPONENT);
 static_assert(Unit::Has<Health> && !Unit::Has<Tag>);
 static_assert(Archetype<Transform, Renderable>::Has<Pooled>, "a bundle in an archetype is its components");
 static_assert(Archetype<Transform>::Has<WorldMatrix>, "a transform brings its world matrix");
+static_assert(MeshObject::Has<Tint> && !EmptyNode::Has<Tint>, "a drawn archetype brings a tint, and only a drawn one");
+static_assert(Archetype<Transform, Renderable, Tint>::bits == MeshObject::bits, "a tint named as well is the one it would have brought");
 static_assert(Archetype<Transform, Health>::bits == Archetype<Health, Transform>::bits, "the order of an archetype's components does not matter");
 static_assert(TestWorld::Has<Unit> && TestWorld::Has<MeshObject> && !TestWorld::Has<Archetype<Health>>);
 static_assert(TestWorld::Matches<Health> && TestWorld::Matches<Transform, Without<Tag>> && !TestWorld::Matches<Health, Camera>);

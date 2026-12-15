@@ -40,6 +40,7 @@
 #include <stylization.hpp>
 #include <texture.hpp>
 #include <texture_asset.hpp>
+#include <tint.hpp>
 #include <transform.hpp>
 #include <tuple>
 #include <utility>
@@ -2746,8 +2747,9 @@ auto DXRenderer::PrepareSkinned(Scene &scene) -> std::span<const DXSkinnedDraw> 
     const auto *worlds = pool.table->GetColumn<WorldMatrix>();
     if (!worlds)
       continue;
+    const auto *tints = pool.table->GetColumn<Tint>();
     // Reserved for the pool in one go, so the arena grows once rather than part way through it.
-    EnsureInstanceCapacity(instanceCursor + pool.table->entities.size() * (sizeof(glm::mat4) + modelMesh.bones.size() * sizeof(glm::mat4) + 2 * D3D12_RAW_UAV_SRV_BYTE_ALIGNMENT));
+    EnsureInstanceCapacity(instanceCursor + pool.table->entities.size() * (sizeof(glm::mat4) + modelMesh.bones.size() * sizeof(glm::mat4) + sizeof(Tint) + 3 * D3D12_RAW_UAV_SRV_BYTE_ALIGNMENT));
     for (size_t row = 0; row < pool.table->entities.size(); ++row) {
       const auto id = pool.table->entities[row];
       // Not culled. A skinned mesh's vertices are put where they are by its bones, not by its own
@@ -2779,7 +2781,9 @@ auto DXRenderer::PrepareSkinned(Scene &scene) -> std::span<const DXSkinnedDraw> 
       DXSkinnedDraw draw{.entity = id, .mesh = pool.mesh, .material = pool.material, .position = glm::vec3(world[3])};
       draw.instance = AllocateInstances(std::span(&world, 1));
       draw.bones = bonePalette.empty() ? draw.instance : AllocateUpload(bonePalette.data(), bonePalette.size() * sizeof(glm::mat4));
-      if (draw.instance && draw.bones)
+      constexpr Tint white{};
+      draw.tint = AllocateUpload(tints ? &tints->components[row] : &white, sizeof(Tint));
+      if (draw.instance && draw.bones && draw.tint)
         skinnedDraws.push_back(draw);
     }
   }
@@ -2910,7 +2914,7 @@ auto DXRenderer::PreparePools() -> std::span<const DXPoolDraw> {
   auto required = instanceCursor;
   for (const auto &draw : poolDraws)
     if (!draw.skinned)
-      required += draw.count * sizeof(glm::mat4) + D3D12_RAW_UAV_SRV_BYTE_ALIGNMENT;
+      required += draw.count * (sizeof(glm::mat4) + sizeof(Tint)) + 2 * D3D12_RAW_UAV_SRV_BYTE_ALIGNMENT;
   EnsureInstanceCapacity(required);
   for (auto &draw : poolDraws) {
     if (draw.skinned)
@@ -2923,6 +2927,10 @@ auto DXRenderer::PreparePools() -> std::span<const DXPoolDraw> {
     if (!worlds)
       continue;
     draw.matrices = AllocateUpload(worlds->components.data(), worlds->components.size() * sizeof(glm::mat4));
+    // The tints the same way: a colour and nothing else, so its column is read as the shader's float4s.
+    static_assert(sizeof(Tint) == sizeof(glm::vec4));
+    if (const auto *tints = draw.table->GetColumn<Tint>())
+      draw.tints = AllocateUpload(tints->components.data(), tints->components.size() * sizeof(Tint));
   }
   return poolDraws;
 }
@@ -3733,11 +3741,11 @@ auto DXRenderer::RenderScene(std::span<std::string> inputs, std::span<std::strin
   auto drawnPools = 0;
   opaqueOrder.clear();
   for (const auto &draw : pools) {
-    if (draw.skinned || !draw.visible || !draw.matrices)
+    if (draw.skinned || !draw.visible || !draw.matrices || !draw.tints)
       continue;
     ++drawnPools;
     if (Blended(draw.material)) {
-      deferred.push_back({draw.mesh, draw.material, draw.matrices, draw.matrices, draw.count, false, Distance(draw)});
+      deferred.push_back({draw.mesh, draw.material, draw.matrices, draw.matrices, draw.tints, draw.count, false, Distance(draw)});
       continue;
     }
     opaqueOrder.emplace_back(Distance(draw), &draw);
@@ -3747,12 +3755,13 @@ auto DXRenderer::RenderScene(std::span<std::string> inputs, std::span<std::strin
       commandList->SetPipelineState(skinnedPipeline->pipelineState.Get());
       for (const auto &draw : skinnedDraws) {
         if (Blended(draw.material)) {
-          deferred.push_back({draw.mesh, draw.material, draw.instance, draw.bones, 1u, true, glm::distance(draw.position, camera->transform.position)});
+          deferred.push_back({draw.mesh, draw.material, draw.instance, draw.bones, draw.tint, 1u, true, glm::distance(draw.position, camera->transform.position)});
           continue;
         }
         ApplyMaterial(draw.material);
         commandList->SetGraphicsRootShaderResourceView(5, draw.instance);
         commandList->SetGraphicsRootShaderResourceView(6, draw.bones);
+        commandList->SetGraphicsRootShaderResourceView(12, draw.tint);
         DrawMesh(draw.mesh, 1);
         ++drawnInstances;
       }
@@ -3779,6 +3788,7 @@ auto DXRenderer::RenderScene(std::span<std::string> inputs, std::span<std::strin
     ApplyMaterial(draw.material);
     commandList->SetGraphicsRootShaderResourceView(5, draw.matrices);
     commandList->SetGraphicsRootShaderResourceView(6, draw.matrices);
+    commandList->SetGraphicsRootShaderResourceView(12, draw.tints);
     DrawMesh(draw.mesh, draw.count);
     drawnInstances += static_cast<int>(draw.count);
   }
@@ -3803,6 +3813,7 @@ auto DXRenderer::RenderScene(std::span<std::string> inputs, std::span<std::strin
       ApplyMaterial(draw.material);
       commandList->SetGraphicsRootShaderResourceView(5, draw.instances);
       commandList->SetGraphicsRootShaderResourceView(6, draw.bones);
+      commandList->SetGraphicsRootShaderResourceView(12, draw.tints);
       DrawMesh(draw.mesh, draw.count);
       drawnInstances += static_cast<int>(draw.count);
     }

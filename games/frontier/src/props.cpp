@@ -54,7 +54,6 @@ namespace {
       {"prop/bark", {.albedo = {.4f, .28f, .2f}, .roughness = .9f, .sway = .04f, .swayHeight = 1.2f}},
       {"prop/pine", {.albedo = {.12f, .32f, .2f}, .roughness = .9f, .sway = .04f, .swayHeight = 1.2f}},
       {"prop/leaves", {.albedo = {.32f, .58f, .2f}, .roughness = .9f, .sway = .04f, .swayHeight = 1.2f}},
-      {"prop/leaves_autumn", {.albedo = {.88f, .6f, .3f}, .roughness = .9f, .sway = .04f, .swayHeight = 1.2f}},
       {"prop/bush", {.albedo = {.24f, .48f, .2f}, .roughness = .9f, .sway = .12f, .swayHeight = .34f}},
       {"prop/berries", {.albedo = {.82f, .3f, .34f}, .roughness = .4f, .emissive = {.05f, .0f, .0f}, .sway = .12f, .swayHeight = .34f}},
       {"prop/grass", {.albedo = {.42f, .66f, .24f}, .roughness = .9f, .sway = .36f, .swayHeight = .25f}},

@@ -62,8 +62,9 @@ always have something to read.
 
 ## Drawing many things
 
-Each [pool](entities.md#pools) is one draw call. The graphics card reads where each entity is straight
-from the pool's world matrices, so the processor does nothing for each one. A pool outside the view is
+Each [pool](entities.md#pools) is one draw call. The graphics card reads where each entity is and its
+tint straight from the pool's columns of world matrices and tints, so the processor does nothing for
+each one. A pool outside the view is
 skipped as a whole, by its bounds.
 
 ## Colour on the way to the screen

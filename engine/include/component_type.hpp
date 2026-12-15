@@ -25,6 +25,7 @@ enum class ComponentType : uint8_t {
   Skeleton,
   Sky,
   Stylization,
+  Tint,
   Transform,
   VolumetricClouds,
   VolumetricFog,

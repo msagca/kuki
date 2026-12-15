@@ -174,7 +174,7 @@ namespace {
   auto ScatterProps(const TerrainMap &map, MapScene &scene) -> void {
     const auto &grid = map.grid;
     Random random(map.seed, 0x9b05688c2b3e6c1full);
-    const auto Place = [&](const std::string &mesh, const std::string &material, const glm::vec3 &at, const float yaw, const float scale = 1.f) { scene.props.push_back({.mesh = MeshId(mesh), .material = MaterialId(material), .position = at, .yaw = yaw, .scale = scale}); };
+    const auto Place = [&](const std::string &mesh, const std::string &material, const glm::vec3 &at, const float yaw, const float scale = 1.f, const glm::vec3 &tint = glm::vec3(1.f)) { scene.props.push_back({.mesh = MeshId(mesh), .material = MaterialId(material), .position = at, .yaw = yaw, .scale = scale, .tint = tint}); };
     const auto Variant = [&] { return static_cast<int>(random.Below(VARIANTS)); };
     const auto Yaw = [&] { return random.Range(.0f, 6.2831853f); };
     const auto Tree = [&](const glm::vec3 &at, const bool pine, const float scale) {
@@ -182,7 +182,10 @@ namespace {
       const auto yaw = Yaw();
       const auto kind = pine ? "pine" : "broad";
       Place(Prop(kind, v, "trunk"), "prop/bark", at, yaw, scale);
-      Place(Prop(kind, v, "crown"), pine ? "prop/pine" : (random.Chance(.12f) ? "prop/leaves_autumn" : "prop/leaves"), at, yaw, scale);
+      // One broadleaf in eight has turned: the same leaves, tinted from their green to an amber of
+      // .88, .6, .3, so it stays in its crown's pool and draw rather than making one of its own.
+      constexpr auto AUTUMN = glm::vec3(.88f / .32f, .6f / .58f, .3f / .2f);
+      Place(Prop(kind, v, "crown"), pine ? "prop/pine" : "prop/leaves", at, yaw, scale, !pine && random.Chance(.12f) ? AUTUMN : glm::vec3(1.f));
     };
     for (CellIndex c = 0; c < grid.CellCount(); ++c) {
       const auto terrain = map.terrain[c];

@@ -5,7 +5,7 @@
 namespace kuki {
 /// @brief What makes an archetype drawn: its entities live in pools, each pool one mesh and one
 /// material (`pool.hpp`). The mesh, the material, the bounds and what a backend resolved them to are
-/// the pool's, so there is nothing per entity to carry but the tag.
+/// the pool's, so what an entity carries is the tag, and the `Tint` the tag brings with it.
 using Renderable = Components<Pooled>;
 /// @brief What plays a model's clips: the bones' entities and the animator that poses them.
 using Animated = Components<Skeleton, Animator>;

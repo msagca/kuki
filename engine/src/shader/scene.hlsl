@@ -184,6 +184,8 @@ Texture2DArray g_spotShadowMap : register(t7);
 // A pool's world matrices, one per entity, as they lie in the pool's column.
 StructuredBuffer<float4x4> g_instances : register(t8);
 StructuredBuffer<float4x4> g_bones : register(t9);
+// Each entity's `Tint`, in the same order as its matrix, multiplied into the vertex colour.
+StructuredBuffer<float4> g_tints : register(t11);
 // The sky above the horizon as nine spherical harmonics, from `RenderPass::Sky`; read only where
 // `u_flags.x` says the scene has a sky and they hold it.
 StructuredBuffer<float4> g_skyHarmonics : register(t10);
@@ -246,7 +248,7 @@ PSInput BuildVertex(float4x4 world, float3 position, float3 normal, float3 tange
   return output;
 }
 PSInput VSMain(VSInput input, uint instance : SV_InstanceID) {
-  return BuildVertex(g_instances[instance], input.position, input.normal, input.tangent, input.texture0, input.color, u_style.y, u_style.z, u_style.w);
+  return BuildVertex(g_instances[instance], input.position, input.normal, input.tangent, input.texture0, input.color * g_tints[instance], u_style.y, u_style.z, u_style.w);
 }
 PSInput VSSkinned(VSSkinnedInput input, uint instance : SV_InstanceID) {
   float4x4 world = (float4x4)0;
@@ -258,7 +260,7 @@ PSInput VSSkinned(VSSkinnedInput input, uint instance : SV_InstanceID) {
     }
   if (total <= 0.0)
     world = g_instances[instance];
-  return BuildVertex(world, input.position, input.normal, input.tangent, input.texture0, input.color, 0.0, 0.0, 1.0);
+  return BuildVertex(world, input.position, input.normal, input.tangent, input.texture0, input.color * g_tints[instance], 0.0, 0.0, 1.0);
 }
 float DistributionGGX(float3 N, float3 H, float R) {
   float a = R * R;

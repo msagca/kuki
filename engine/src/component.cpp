@@ -19,6 +19,7 @@ const std::unordered_map<ComponentType, std::string> Component::typeToName = {
   {ComponentType::Skeleton, "Skeleton"},
   {ComponentType::Sky, "Sky"},
   {ComponentType::Stylization, "Stylization"},
+  {ComponentType::Tint, "Tint"},
   {ComponentType::Transform, "Transform"},
   {ComponentType::VolumetricClouds, "Volumetric Clouds"},
   {ComponentType::VolumetricFog, "Volumetric Fog"},

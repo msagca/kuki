@@ -5,12 +5,9 @@
 namespace kuki {
 /// @brief Surface values a material uses wherever it has no texture to read them from.
 ///
-/// Split by how often it changes rather than by what it means. The colours and the surface scalars
-/// are uploaded per instance, so two entities can share a mesh and a texture table and still differ
-/// in colour; everything from `alphaCutoff` down is per material and reaches the shader another way.
-/// The Direct3D root constants carry the whole struct either way. The split is what a backend with
-/// a fixed vertex attribute stream needs -- OpenGL's fed the per-instance half through instance
-/// attributes and the rest through uniforms, its sixteen attribute locations all spoken for.
+/// One material for a whole pool: every entity drawn with it takes these values, through the
+/// Direct3D root constants of its pool's draw. Entities of one pool that should differ in colour
+/// differ by their `Tint`, which is multiplied in on top, so they stay one pool and one draw.
 ///
 /// `alphaCutoff` is only consulted when `alphaMode` is `Mask`, and the fourth component of `albedo`
 /// is only consulted at all when `alphaMode` is not `Opaque`.

@@ -16,13 +16,15 @@ struct MapMesh {
   std::string material;
   kuki::Mesh mesh;
 };
-/// @brief A tree, a tuft, a stone: where one stands on the map, turned about the vertical and scaled.
+/// @brief A tree, a tuft, a stone: where one stands on the map, turned about the vertical and
+/// scaled, and the tint it is drawn with (an autumn crown among green ones, in the same pool).
 struct MapProp {
   kuki::AssetID mesh;
   kuki::AssetID material;
   glm::vec3 position{};
   float yaw{};
   float scale{1.f};
+  glm::vec3 tint{1.f};
 };
 struct MapEmitter {
   kuki::ParticleEmitter emitter;
