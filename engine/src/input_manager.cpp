@@ -1,5 +1,6 @@
 #include <GLFW/glfw3.h>
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <charconv>
 #include <format>
@@ -12,6 +13,21 @@
 #include <string>
 #include <utility>
 namespace kuki {
+namespace {
+  /// @brief The first gamepad input's number and how many there are, from `GamepadButton::A` to
+  /// `GamepadButton::RightTrigger`.
+  constexpr int GAMEPAD_FIRST = std::to_underlying(GamepadButton::A);
+  constexpr int GAMEPAD_COUNT = std::to_underlying(GamepadButton::RightTrigger) - GAMEPAD_FIRST + 1;
+  /// @brief Where the pad's inputs begin in the input state, after the mouse's buttons.
+  constexpr int GAMEPAD_INDEX = 130;
+  /// @brief How far an axis goes before it counts as held, and how far back before it counts as let
+  /// go. See `InputManager::GamepadHeld`.
+  constexpr float AXIS_PRESS = .5f;
+  constexpr float AXIS_RELEASE = .4f;
+  auto Bit(const GamepadButton button) -> uint32_t {
+    return uint32_t{1} << (std::to_underlying(button) - GAMEPAD_FIRST);
+  }
+} // namespace
 // `Key` and `MouseButton` are GLFW's numbers under the engine's names, which is what lets a saved
 // binding and a trigger be read as either. Checked at each run of consecutive values, since the
 // enumerators between two checks follow from the first by counting.
@@ -27,6 +43,9 @@ static_assert(std::to_underlying(Key::CapsLock) == GLFW_KEY_CAPS_LOCK && std::to
 static_assert(std::to_underlying(Key::F1) == GLFW_KEY_F1 && std::to_underlying(Key::F12) == GLFW_KEY_F12);
 static_assert(std::to_underlying(Key::Keypad0) == GLFW_KEY_KP_0 && std::to_underlying(Key::KeypadEqual) == GLFW_KEY_KP_EQUAL);
 static_assert(std::to_underlying(Key::LeftShift) == GLFW_KEY_LEFT_SHIFT && std::to_underlying(Key::Menu) == GLFW_KEY_MENU);
+static_assert(std::to_underlying(GamepadButton::A) == GAMEPAD_FIRST + GLFW_GAMEPAD_BUTTON_A && std::to_underlying(GamepadButton::Left) == GAMEPAD_FIRST + GLFW_GAMEPAD_BUTTON_DPAD_LEFT);
+static_assert(GAMEPAD_FIRST > GLFW_KEY_LAST, "a gamepad's input is numbered past every key, so the two never share a trigger");
+static_assert(GAMEPAD_COUNT <= 32 && GAMEPAD_INDEX + GAMEPAD_COUNT < 255, "a pad's inputs fit one mask, and their places in the input state below its no-input index");
 static_assert(std::to_underlying(MouseButton::Left) == GLFW_MOUSE_BUTTON_LEFT && std::to_underlying(MouseButton::Right) == GLFW_MOUSE_BUTTON_RIGHT && std::to_underlying(MouseButton::Middle) == GLFW_MOUSE_BUTTON_MIDDLE);
 static inline auto IsASCII(unsigned int codepoint) -> bool {
   return codepoint <= 0x7F;
@@ -109,6 +128,40 @@ auto InputManager::SetEnabled(const InputKind kind, const bool enabled) -> void 
     keysEnabled = enabled;
   if (kind != InputKind::Keys)
     buttonsEnabled = enabled;
+}
+auto InputManager::GamepadHeld(const GLFWgamepadstate &state, const uint32_t previous) -> uint32_t {
+  uint32_t held = 0;
+  for (auto button = 0; button <= GLFW_GAMEPAD_BUTTON_LAST; ++button)
+    if (state.buttons[button] == GLFW_PRESS)
+      held |= uint32_t{1} << button;
+  // An axis past the press point, or past the release point while it was already held; its sign
+  // says which way. A trigger rests at -1 and is pulled towards 1, so it is moved onto the same
+  // nought-to-one as a stick's half.
+  const auto Axis = [&](const float value, const GamepadButton button) {
+    if (value > AXIS_PRESS || (value > AXIS_RELEASE && (previous & Bit(button))))
+      held |= Bit(button);
+  };
+  const auto *axes = state.axes;
+  Axis(-axes[GLFW_GAMEPAD_AXIS_LEFT_Y], GamepadButton::Up);
+  Axis(axes[GLFW_GAMEPAD_AXIS_LEFT_X], GamepadButton::Right);
+  Axis(axes[GLFW_GAMEPAD_AXIS_LEFT_Y], GamepadButton::Down);
+  Axis(-axes[GLFW_GAMEPAD_AXIS_LEFT_X], GamepadButton::Left);
+  Axis(-axes[GLFW_GAMEPAD_AXIS_RIGHT_Y], GamepadButton::RightStickUp);
+  Axis(axes[GLFW_GAMEPAD_AXIS_RIGHT_X], GamepadButton::RightStickRight);
+  Axis(axes[GLFW_GAMEPAD_AXIS_RIGHT_Y], GamepadButton::RightStickDown);
+  Axis(-axes[GLFW_GAMEPAD_AXIS_RIGHT_X], GamepadButton::RightStickLeft);
+  Axis((axes[GLFW_GAMEPAD_AXIS_LEFT_TRIGGER] + 1.f) * .5f, GamepadButton::LeftTrigger);
+  Axis((axes[GLFW_GAMEPAD_AXIS_RIGHT_TRIGGER] + 1.f) * .5f, GamepadButton::RightTrigger);
+  return held;
+}
+auto InputManager::IsGamepadInput(const int key) -> bool {
+  return key >= GAMEPAD_FIRST && key < GAMEPAD_FIRST + GAMEPAD_COUNT;
+}
+auto InputManager::IsGamepadConnected() const -> bool {
+  return gamepadConnected;
+}
+auto InputManager::SetGamepadConnected(const bool connected) -> void {
+  gamepadConnected = connected;
 }
 auto InputManager::GetInactivityTime() const -> double {
   return glfwGetTime() - lastInputTime;
@@ -364,6 +417,8 @@ auto InputManager::GLFWInputToIndex(int key) -> unsigned char {
     return static_cast<unsigned char>(104 + key - GLFW_KEY_KP_0);
   if (key >= GLFW_MOUSE_BUTTON_1 && key <= GLFW_MOUSE_BUTTON_8)
     return static_cast<unsigned char>(122 + key - GLFW_MOUSE_BUTTON_1);
+  if (IsGamepadInput(key))
+    return static_cast<unsigned char>(GAMEPAD_INDEX + key - GAMEPAD_FIRST);
   return 255;
 }
 auto InputManager::GLFWKeyToString(int key) -> std::string {
@@ -451,13 +506,21 @@ auto InputManager::GLFWKeyToString(int key) -> std::string {
     return "Keypad" + std::to_string(key - GLFW_KEY_KP_0);
   if (key >= GLFW_MOUSE_BUTTON_1 && key <= GLFW_MOUSE_BUTTON_8)
     return "MouseButton" + std::to_string(1 + key - GLFW_MOUSE_BUTTON_1);
+  // A pad's by what is printed on an Xbox pad, which is the layout every pad is read as. The
+  // directions say d-pad, though the left stick works them too, so they are not read as the arrow
+  // keys of the same names in the column beside them.
+  if (IsGamepadInput(key)) {
+    static constexpr std::array<const char *, GAMEPAD_COUNT> NAMES{"A", "B", "X", "Y", "LB", "RB", "Back", "Start", "Guide", "LS", "RS", "D-pad Up", "D-pad Right", "D-pad Down", "D-pad Left", "RS Up", "RS Right", "RS Down", "RS Left", "LT", "RT"};
+    return NAMES[static_cast<size_t>(key - GAMEPAD_FIRST)];
+  }
   return "Unknown";
 }
 auto FormatTrigger(const InputManager::Trigger &trigger) -> std::string {
   return std::to_string(trigger.key) + " " + std::to_string(trigger.mods);
 }
 auto BindingPreference(const std::string_view name, const size_t slot) -> std::string {
-  return std::format("input.{}{}", name, slot == 0 ? "" : ".alternate");
+  return std::format("input.{}{}", name, slot == 0 ? "" : slot == InputManager::PAD_SLOT ? ".pad"
+                                                                                         : ".alternate");
 }
 auto ParseTrigger(const std::string_view text) -> std::optional<InputManager::Trigger> {
   InputManager::Trigger trigger;

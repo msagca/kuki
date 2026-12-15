@@ -382,12 +382,12 @@ auto GameManager::Begin(Application &application) -> void {
   // lists and moves each. The arrows alone step the cursor, as they would on a diagram: the letters
   // are left to name the board's files, so a move can be typed as its squares. Escape is the
   // settings menu's, which is also where quitting is, so putting a piece back is Backspace.
-  app->RegisterBinding(CURSOR_UP_BINDING, Key::Up, "Move the cursor away");
-  app->RegisterBinding(CURSOR_DOWN_BINDING, Key::Down, "Move the cursor nearer");
-  app->RegisterBinding(CURSOR_LEFT_BINDING, Key::Left, "Move the cursor left");
-  app->RegisterBinding(CURSOR_RIGHT_BINDING, Key::Right, "Move the cursor right");
-  app->RegisterBinding(CHOOSE_BINDING, Key::Space, Key::Enter, "Pick up the piece under the cursor, or move to it");
-  app->RegisterBinding(CANCEL_BINDING, Key::Backspace, "Put the piece back");
+  app->RegisterBinding(CURSOR_UP_BINDING, Key::Up, GamepadButton::Up, "Move the cursor away");
+  app->RegisterBinding(CURSOR_DOWN_BINDING, Key::Down, GamepadButton::Down, "Move the cursor nearer");
+  app->RegisterBinding(CURSOR_LEFT_BINDING, Key::Left, GamepadButton::Left, "Move the cursor left");
+  app->RegisterBinding(CURSOR_RIGHT_BINDING, Key::Right, GamepadButton::Right, "Move the cursor right");
+  app->RegisterBinding(CHOOSE_BINDING, Key::Space, Key::Enter, GamepadButton::A, "Pick up the piece under the cursor, or move to it");
+  app->RegisterBinding(CANCEL_BINDING, Key::Backspace, GamepadButton::B, "Put the piece back");
   // A square typed as it is written, `a4`: the letters a to h and the digits 1 to 8 are the board's,
   // so nothing else here is on them, and the board turns on the keys marked < and >.
   for (auto i = 0; i < Board::Size; ++i) {
@@ -396,11 +396,11 @@ auto GameManager::Begin(Application &application) -> void {
   }
   for (auto i = 0; i < Board::Size; ++i)
     app->RegisterBinding(RANK_BINDINGS[i], static_cast<Key>(std::to_underlying(Key::Digit1) + i), std::format("Type rank {}", i + 1));
-  app->RegisterBinding(TURN_LEFT_BINDING, Key::Comma, "Turn the board left");
-  app->RegisterBinding(TURN_RIGHT_BINDING, Key::Period, "Turn the board right");
-  app->RegisterBinding(RAISE_BINDING, Key::Z, "Look from higher");
-  app->RegisterBinding(LOWER_BINDING, Key::X, "Look from lower");
-  app->RegisterBinding(RESTART_BINDING, Key::R, "New game");
+  app->RegisterBinding(TURN_LEFT_BINDING, Key::Comma, GamepadButton::LeftBumper, "Turn the board left");
+  app->RegisterBinding(TURN_RIGHT_BINDING, Key::Period, GamepadButton::RightBumper, "Turn the board right");
+  app->RegisterBinding(RAISE_BINDING, Key::Z, GamepadButton::RightStickUp, "Look from higher");
+  app->RegisterBinding(LOWER_BINDING, Key::X, GamepadButton::RightStickDown, "Look from lower");
+  app->RegisterBinding(RESTART_BINDING, Key::R, GamepadButton::Back, "New game");
   // The engine's orbit camera, about the middle of the board, on the drag the board leaves it and
   // on the keys above; its limits are the board's -- never under the table, never straight down.
   if (auto *chess = dynamic_cast<Chess *>(app))

@@ -6,7 +6,8 @@ A one-on-one fight over the network (`NetworkSystem`: `--host`, `--join`; `--lag
 It opens in a fight between two of the six fighters, drawn at random or from `--seed`, and loads
 only those two before its first frame: a worker reads the others (`TakeInFighters`), and a change to
 one waits until it is on the GPU. A fight is on the keys the hands rest on: H/L step, D punches, F
-kicks, S guards, K jumps and J crouches -- a crouch ducks a punch and a jump clears a kick, each
+kicks, S guards, K jumps and J crouches, or on a pad the d-pad steps, jumps and crouches, X
+punches, A kicks and RT guards -- a crouch ducks a punch and a jump clears a kick, each
 judged by where its clip has the figure (`Avoids`). The arrows change what is seen, Left/Right the
 player's fighter where they stand (`ChangeFighter`) and Up/Down the stage, at once and with nothing
 between: a fighter is the same rig under another mesh, so neither touches the rules. Over the

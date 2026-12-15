@@ -2,6 +2,7 @@
 #include <application_description.hpp>
 #include <archetype.hpp>
 #include <asset_manager.hpp>
+#include <atomic>
 #include <camera.hpp>
 #include <component_type.hpp>
 #include <concepts.hpp>
@@ -24,6 +25,7 @@
 #include <span>
 #include <string_view>
 #include <system.hpp>
+#include <thread>
 #include <tick_clock.hpp>
 #include <utility>
 #include <vector>
@@ -100,6 +102,13 @@ public:
   auto RegisterButton(const std::string &, const Key, std::string = "") -> int;
   /// @brief `RegisterButton` with an alternate default, as `RegisterBinding` takes one.
   auto RegisterButton(const std::string &, const Key, const Key alternate, std::string = "") -> int;
+  /// @brief `RegisterBinding` with a gamepad's button as well as a key, so a player on a pad plays
+  /// without rebinding anything. The pad's button is rebound and saved on its own, as a key is.
+  auto RegisterBinding(const std::string &, const Key, const GamepadButton, std::string = "") -> void;
+  auto RegisterBinding(const std::string &, const Key, const Key alternate, const GamepadButton, std::string = "") -> void;
+  /// @brief `RegisterButton` with a gamepad's button as well as a key, as `RegisterBinding` takes one.
+  auto RegisterButton(const std::string &, const Key, const GamepadButton, std::string = "") -> int;
+  auto RegisterButton(const std::string &, const Key, const Key alternate, const GamepadButton, std::string = "") -> int;
   auto IsBindingHeld(const std::string &) const -> bool;
   auto IsBindingPressed(const std::string &) const -> bool;
   /// @brief Which registered buttons are down for the tick being run. See `InputManager::GetButtons`.
@@ -380,6 +389,21 @@ private:
   auto SetFullscreen(const bool) -> void;
   /// @brief The triggers a binding's slots were last saved on, each if it was.
   auto SavedBinding(const std::string &) const -> InputManager::SavedTriggers;
+  /// @brief A binding's defaults, as the `Register...` overloads name them: no alternate and no
+  /// pad's button where they name none.
+  static auto DefaultTriggers(const Key, const std::optional<Key> alternate, const std::optional<GamepadButton>) -> InputManager::Triggers;
+  /// @brief The gamepads' inputs held at the last read, a bit each from `GamepadButton::A`.
+  uint32_t gamepadHeld{};
+  /// @brief The thread GLFW finds the pads on, and whether it has: see `CreateWindow`.
+  std::jthread gamepadStart;
+  std::atomic<bool> gamepadsReady{};
+  /// @brief Reads every gamepad connected and hands what changed since the last read to the input
+  /// manager, as presses and releases, through the settings menu as a key goes. Once a frame, beside
+  /// the window's events: a pad has no events of its own, only a state to be asked for.
+  auto PollGamepads() -> void;
+  /// @brief A key or a pad's input going down or up: the settings menu's if it keeps it, otherwise
+  /// the input manager's.
+  auto OnKey(const int key, const int action, const int mods) -> void;
   /// @brief The overlay text under a point in window coordinates. See `ApplicationInternal::PickOverlay`.
   auto PickOverlay(const glm::vec2 &) -> int;
   static auto CursorPosCallback(GLFWwindow *, double, double) -> void;

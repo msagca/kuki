@@ -11,6 +11,7 @@
 #include <string_view>
 #include <unordered_map>
 #include <vector>
+struct GLFWgamepadstate;
 struct GLFWwindow;
 namespace kuki {
 class KUKI_ENGINE_API InputManager final : public Manager {
@@ -20,11 +21,16 @@ public:
     int mods{};
     auto operator==(const Trigger &) const -> bool = default;
   };
-  /// @brief How many triggers a binding holds: its primary and an alternate, either of which works
-  /// it. Two so that movement on WASD can also be on the arrow keys, where many players' hands go
-  /// first and where a left-handed player or a compact keyboard may need it.
-  static constexpr size_t SLOTS = 2;
-  /// @brief A binding's triggers, the primary first. An unbound slot holds a trigger with no key.
+  /// @brief How many triggers a binding holds: two keys, its primary and an alternate, and a
+  /// gamepad's button, any of which works it. Two keys so that movement on WASD can also be on the
+  /// arrow keys, where many players' hands go first and where a left-handed player or a compact
+  /// keyboard may need it. A pad's button beside them, so a player on the keyboard and one on a pad
+  /// both play without rebinding anything.
+  static constexpr size_t SLOTS = 3;
+  /// @brief The slot that holds a gamepad's button (`GamepadButton`); the ones before it hold keys.
+  static constexpr size_t PAD_SLOT = 2;
+  /// @brief A binding's triggers, the primary first and the pad's last. An unbound slot holds a
+  /// trigger with no key.
   using Triggers = std::array<Trigger, SLOTS>;
   /// @brief What was saved for each slot of a binding, if anything was.
   using SavedTriggers = std::array<std::optional<Trigger>, SLOTS>;
@@ -73,6 +79,11 @@ public:
   auto IsBindingPressed(const std::string &) const -> bool;
   auto IsPressed(int) const -> bool;
   auto IsReleased(int) const -> bool;
+  /// @brief A key, or a gamepad's input (`GamepadButton`), going down or coming up.
+  ///
+  /// The window's key callback, and also where a pad's buttons arrive: the application reads the
+  /// pads once a frame and hands on what changed as a press or a release, with no window. From here
+  /// on a pad's button is a key like any other, held, latched for a tick and bound the same way.
   auto KeyCallback(GLFWwindow *, int, int, int, int) -> void;
   /// @brief Fixes what the keyboard is taken to be doing for the tick about to run.
   ///
@@ -108,6 +119,19 @@ public:
   ///
   /// Registering a name again answers the bit it already has. Past thirty-two the answer is -1.
   auto RegisterButton(const std::string &, const Triggers &, std::string = "", const SavedTriggers & = {}) -> int;
+  /// @brief Which of `GamepadButton`'s inputs a pad is holding, a bit each from `GamepadButton::A`.
+  ///
+  /// A direction or a trigger is read from its axis, and counts as held past halfway and until it
+  /// is back under two fifths: without that margin a stick resting near halfway, or drifting there,
+  /// would press and let go every frame. `previous` is what the last read answered, which is what
+  /// the margin needs to know.
+  static auto GamepadHeld(const GLFWgamepadstate &, const uint32_t previous) -> uint32_t;
+  /// @brief Whether a key code is a gamepad's input (`GamepadButton`) rather than a key's.
+  static auto IsGamepadInput(const int) -> bool;
+  /// @brief Whether a gamepad was connected when they were last read. Set by the application, which
+  /// reads them.
+  auto IsGamepadConnected() const -> bool;
+  auto SetGamepadConnected(const bool) -> void;
   /// @brief Lets go of everything held, as though every key and button had come up at once.
   ///
   /// For a menu taking the keyboard away from the game: what the game was holding when it opened is
@@ -130,6 +154,7 @@ private:
   bool capturing{};
   bool captureResolved{};
   bool keysEnabled{true};
+  bool gamepadConnected{};
   double lastInputTime{};
   glm::vec2 mousePosition{};
   glm::vec2 scrollOffset{};
@@ -170,8 +195,8 @@ private:
 /// another is unbound by choice, and loading the default in its place would take the key back.
 auto KUKI_ENGINE_API FormatTrigger(const InputManager::Trigger &) -> std::string;
 auto KUKI_ENGINE_API ParseTrigger(const std::string_view) -> std::optional<InputManager::Trigger>;
-/// @brief The preference a binding's slot is saved under: `input.<name>` for the primary and
-/// `input.<name>.alternate` for the alternate.
+/// @brief The preference a binding's slot is saved under: `input.<name>` for the primary,
+/// `input.<name>.alternate` for the alternate and `input.<name>.pad` for the pad's button.
 ///
 /// The primary under the name alone, so a preferences file written when a binding held one trigger
 /// loads that trigger into the primary, and the alternate, saved nowhere there, is its default.
