@@ -54,7 +54,8 @@ public:
   static constexpr kuki::Flag SEED_FLAG{"--seed", kuki::FlagKind::Value, "<number>", "the seed the fighters are drawn from; the same seed draws the same two"};
   static constexpr std::array FLAGS{NO_IK_FLAG, NO_FLASH_FLAG, SEED_FLAG};
   /// @brief The bindings that change the player's fighter for the one before or after them in the
-  /// roster, Left and Right unless rebound. See `ChangeFighter`.
+  /// roster, Q and E unless rebound, and for a second player on the keyboard 4 and 6 on the keypad.
+  /// See `ChangeFighter`.
   static constexpr const char *PREVIOUS_FIGHTER_BINDING = "Duel.PreviousFighter";
   static constexpr const char *NEXT_FIGHTER_BINDING = "Duel.NextFighter";
   /// @brief Keys the two presentation settings are kept under. See `kuki::Preferences`.
@@ -133,8 +134,8 @@ private:
   auto CarryPose(const kuki::EntityID from, const kuki::EntityID to) -> void;
   /// @brief Starts a match between the two in `picks` and hands the rules to the network system.
   auto StartFight() -> void;
-  /// @brief Asks for the player's fighter to be the one a step along the roster, wrapping at its ends.
-  auto ChangeFighter(const int) -> void;
+  /// @brief Asks for a player's fighter to be the one a step along the roster, wrapping at its ends.
+  auto ChangeFighter(const int step, const int player) -> void;
   /// @brief Puts the fighters asked for in the scene, once they are loaded.
   auto ApplyWanted() -> void;
   /// @brief Calls `func(player, id, animator, transform)` for each figure in the scene.

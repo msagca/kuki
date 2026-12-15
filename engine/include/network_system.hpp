@@ -49,7 +49,8 @@ public:
   /// @brief Who plays a seat when nobody is at it: given the tick, its buttons.
   ///
   /// For the other player of a game played alone. Seat 0 is the local player's unless a function is
-  /// given for it, which is how a demonstration plays itself.
+  /// given for it, which is how a demonstration plays itself. Seat 1 is the second local player's
+  /// while one plays here (`Application::GetLocalPlayers`), and this function's while none does.
   auto SetSeat(const int, Seat) -> void;
   /// @brief What `--bot` plays from, given the seat and the tick.
   ///

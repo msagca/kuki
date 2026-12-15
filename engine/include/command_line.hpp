@@ -91,7 +91,11 @@ inline constexpr Flag SETTINGS_FLAG{"--settings", FlagKind::Value, "<page>", "st
 /// work of its neighbours. The frame takes longer for it, so a stress run's budget is judged on a
 /// slower frame than a player gets.
 inline constexpr Flag SERIAL_PASSES_FLAG{"--serial-passes", FlagKind::Switch, "", "run the render passes one at a time, so each pass's GPU time is its own (slower)"};
-inline constexpr std::array ENGINE_FLAGS{HELP_FLAG, CAPTURE_FLAG, CAPTURE_FRAME_FLAG, CAPTURE_UI_FLAG, RECORD_FLAG, RECORD_FRAMES_FLAG, SETTINGS_FLAG, SERIAL_PASSES_FLAG};
+/// @brief Starts with this many playing on the machine, where the game lets more than one
+/// (`ApplicationDescription::localPlayers`), without anyone having to join: each on their own keys,
+/// and on a pad of their own once one is pressed.
+inline constexpr Flag PLAYERS_FLAG{"--players", FlagKind::Value, "<count>", "start with this many playing on this machine, where the game allows more than one"};
+inline constexpr std::array ENGINE_FLAGS{HELP_FLAG, CAPTURE_FLAG, CAPTURE_FRAME_FLAG, CAPTURE_UI_FLAG, RECORD_FLAG, RECORD_FRAMES_FLAG, SETTINGS_FLAG, SERIAL_PASSES_FLAG, PLAYERS_FLAG};
 /// @brief Whether a flag was given.
 KUKI_ENGINE_API auto HasFlag(const std::span<const std::string>, const Flag &) -> bool;
 /// @brief What follows a flag, if it was given with something after it.

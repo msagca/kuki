@@ -95,9 +95,20 @@ auto DuelSystem::PostStart() -> void {
   app.RegisterButton("Duel.Guard", Key::S, GamepadButton::RightTrigger, "Hold up the guard");
   app.RegisterButton("Duel.Jump", Key::K, GamepadButton::Up, "Jump");
   app.RegisterButton("Duel.Crouch", Key::J, GamepadButton::Down, "Crouch");
-  // On the arrows, away from the fight's keys, as the stage is. See `ChangeFighter`.
-  app.RegisterBinding(PREVIOUS_FIGHTER_BINDING, Key::Left, GamepadButton::LeftBumper, "Previous fighter");
-  app.RegisterBinding(NEXT_FIGHTER_BINDING, Key::Right, GamepadButton::RightBumper, "Next fighter");
+  // Away from the fight's keys, under the left hand. See `ChangeFighter`.
+  app.RegisterBinding(PREVIOUS_FIGHTER_BINDING, Key::Q, GamepadButton::LeftBumper, "Previous fighter");
+  app.RegisterBinding(NEXT_FIGHTER_BINDING, Key::E, GamepadButton::RightBumper, "Next fighter");
+  // A second player on the same keyboard steps, jumps and crouches on the arrows under their left
+  // hand, and fights on the keypad under their right, where none of the first player's keys are.
+  app.SetPlayerKeys("Duel.Left", 1, Key::Left);
+  app.SetPlayerKeys("Duel.Right", 1, Key::Right);
+  app.SetPlayerKeys("Duel.Punch", 1, Key::Keypad1);
+  app.SetPlayerKeys("Duel.Kick", 1, Key::Keypad2);
+  app.SetPlayerKeys("Duel.Guard", 1, Key::Keypad3);
+  app.SetPlayerKeys("Duel.Jump", 1, Key::Up);
+  app.SetPlayerKeys("Duel.Crouch", 1, Key::Down);
+  app.SetPlayerKeys(PREVIOUS_FIGHTER_BINDING, 1, Key::Keypad4);
+  app.SetPlayerKeys(NEXT_FIGHTER_BINDING, 1, Key::Keypad6);
   // Presentation only, so carried into every match. See `StartFight`. The flags are for a run, and
   // win over what was saved without overwriting it.
   const auto &preferences = app.GetPreferences();
@@ -256,11 +267,12 @@ auto DuelSystem::AddSettings() -> void {
     fighters.push_back({character.name});
   menu.AddChoice(SettingsPage::Game, "Fighter", std::move(fighters), [this] { return wanted[LocalPlayer()]; }, [this](const size_t index) { wanted[LocalPlayer()] = index; });
   // Over a network this opens the connection again, which is the way back into a match that was
-  // lost, and the other player keeps their fighter. Alone it is another opponent.
+  // lost, and the other player keeps their fighter, as a second player here does. Alone it is
+  // another opponent.
   menu.AddAction(SettingsPage::Game, "New match", [this] {
     const auto *network = app.GetNetwork();
     const auto *netplay = network ? network->GetNetplay() : nullptr;
-    if (!netplay || !netplay->IsOnline())
+    if ((!netplay || !netplay->IsOnline()) && app.GetLocalPlayers() < 2)
       wanted[1] = DrawOpponent(wanted[0]);
     matchPending = true; });
   menu.AddToggle(SettingsPage::Game, "Fighters watch each other", [this] { return watching; }, [this](const bool value) {
@@ -429,9 +441,9 @@ auto DuelSystem::FindBone(const int player, const std::string &name) -> EntityID
   });
   return bone;
 }
-auto DuelSystem::ChangeFighter(const int step) -> void {
+auto DuelSystem::ChangeFighter(const int step, const int player) -> void {
   const auto count = static_cast<int>(ROSTER.size());
-  auto &pick = wanted[LocalPlayer()];
+  auto &pick = wanted[static_cast<size_t>(player)];
   pick = static_cast<size_t>(((static_cast<int>(pick) + step) % count + count) % count);
 }
 auto DuelSystem::ApplyWanted() -> void {
@@ -468,10 +480,10 @@ auto DuelSystem::Tick() -> void {
   // With a network system the rules have already been played by the time this runs, however many
   // times that took -- a tick, none while waiting for the other player, or several to put right a
   // guess -- and the scene only has to be made to agree with wherever they have got to. Without
-  // one, this plays the tick itself: the player is the first figure and the second is played by
-  // nobody, from the keyboard's buttons as they stood for this tick and nothing else.
+  // one, this plays the tick itself: the player is the first figure and the second is the second
+  // player's while one plays here and `Think`'s otherwise.
   if (!app.GetNetwork()) {
-    const std::array<ButtonMask, DuelSim::PLAYERS> buttons{app.GetButtons(), sim->Think(1)};
+    const std::array<ButtonMask, DuelSim::PLAYERS> buttons{app.GetButtons(), app.GetLocalPlayers() > 1 ? app.GetButtons(1) : sim->Think(1)};
     sim->Advance(sim->GetTick(), buttons, false);
   }
   SyncAnimators();
@@ -520,10 +532,17 @@ auto DuelSystem::CheckRootSpace() -> void {
   });
 }
 auto DuelSystem::Update(const float) -> void {
-  if (app.IsBindingPressed(PREVIOUS_FIGHTER_BINDING))
-    ChangeFighter(-1);
-  if (app.IsBindingPressed(NEXT_FIGHTER_BINDING))
-    ChangeFighter(1);
+  // The second player's own pick while they play here; over a network the other fighter is the
+  // other machine's.
+  const auto *network = app.GetNetwork();
+  const auto *netplay = network ? network->GetNetplay() : nullptr;
+  const auto players = netplay && netplay->IsOnline() ? 1 : static_cast<int>(app.GetLocalPlayers());
+  for (auto player = 0; player < players; ++player) {
+    if (app.IsBindingPressed(PREVIOUS_FIGHTER_BINDING, static_cast<size_t>(player)))
+      ChangeFighter(-1, player == 0 ? LocalPlayer() : player);
+    if (app.IsBindingPressed(NEXT_FIGHTER_BINDING, static_cast<size_t>(player)))
+      ChangeFighter(1, player == 0 ? LocalPlayer() : player);
+  }
   TakeInFighters();
   ApplyWanted();
   clock += app.DeltaTime();

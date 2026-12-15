@@ -252,6 +252,13 @@ numbered past every key, which every connected pad works and the engine reads on
 (`Application::PollGamepads`) into the same presses and releases as a key's. Mouse buttons are read
 directly (`IsMousePressed(MouseButton::Left)`) and cannot be rebound. Input takes no callbacks.
 
+Up to `InputManager::PLAYERS` may play on one machine where the game's description allows
+(`ApplicationDescription::localPlayers`): every game binding has each player's triggers and each
+player a mask (`GetButtons(player)`); the engine's settings and screenshot bindings are shared. A
+second player's keys are the game's (`SetPlayerKeys`), their pad's button the first's on their own
+pad. A pad is nobody's until pressed (`Application::ClaimPad`); Start on one nobody holds joins a
+player (`SetLocalPlayers`, the controls page, `--players`), and `NetworkSystem` gives them seat 1.
+
 An `Animator` is plain data, stepped by the tick through a shared `AnimatorController`'s states and
 changed with `Play(animator, controller, name)`; it reports what it fired (`Fired`) and its root
 travel (`rootDelta`). List `AnimationSystem` before a game's system for it to see a tick's events
@@ -266,7 +273,8 @@ closes the open menu. Its pages are the game's (`games/CLAUDE.md`), graphics (sa
 `EngineConfig`, but "Lowest latency", whose best answer differs between games, in `Preferences`,
 defaulting to `ApplicationDescription::lowestLatency`) and controls (every binding's primary key
 and alternate and its gamepad's button, each rebindable, saved in `Preferences` as `input.<name>`,
-`input.<name>.alternate` and `input.<name>.pad`; the menu is worked from a pad too, opened by Start). Quitting is the menu's. While it is open the game hears
+`input.<name>.alternate` and `input.<name>.pad`, and a second local player's after `input.<name>.p2`;
+the menu is worked from a pad too, opened by Start). Quitting is the menu's. While it is open the game hears
 no input and held input is released. `--settings <page>` opens it for a capture. The engine's other
 binding is the screenshot (`RenderingSystem::SCREENSHOT_BINDING`), on the game's
 `ApplicationDescription::screenshotKey`, and absent when it names none: the frame is read back

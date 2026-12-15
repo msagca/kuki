@@ -22,7 +22,9 @@ even where the mouse or a pad is another.
    frontier's `Key::W, Key::Up`); a binding holds `InputManager::SLOTS` triggers. A `GamepadButton`
    after the keys is its pad's default (`Key::D, GamepadButton::X`), in `InputManager::PAD_SLOT`:
    give one to whatever a pad player would do, the d-pad's directions for movement (the left stick
-   works them too) and Start never, which opens the settings. A key belongs to
+   works them too) and Start never, which opens the settings. In a game two may play on one
+   machine (`localPlayers`), name the second player's keys with `SetPlayerKeys(name, 1, ...)`, keys
+   the first player's do not use; their pad's button is the first player's. A key belongs to
    one slot of one binding, so a second binding on the same key takes it from the first. One
    key meaning two things in two modes (the frontier's turn keys turn a building in hand, the
    camera otherwise) is one binding read by two systems, not two bindings.
@@ -32,7 +34,9 @@ even where the mouse or a pad is another.
    Settings and Screenshot are registered by the engine, on the keys the game names in its
    `ApplicationDescription` (`settingsKey`, required; `screenshotKey`, optional).
 5. **Reading it.** `app.IsBindingPressed(name)` / `app.IsBindingHeld(name)` in `Update`; in `Tick`,
-   the button's bit in `app.GetButtons()`, or a `GestureRecognizer` over the masks. Never a key
+   the button's bit in `app.GetButtons()`, or a `GestureRecognizer` over the masks. A second local
+   player's are the same with their number after the name (`IsBindingPressed(name, 1)`,
+   `GetButtons(1)`). Never a key
    directly, and nothing that takes a callback.
 6. A mouse action needs a binding too: the mouse is a second way, never the only one.
 

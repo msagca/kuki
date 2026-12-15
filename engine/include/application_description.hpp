@@ -81,5 +81,12 @@ struct ApplicationDescription {
   /// show on the settings menu. A machine that cannot trace (`RendererCapabilities::probeVolume`)
   /// keeps the ground's bounce.
   bool probeField{};
+  /// @brief How many people may play on this machine at once, each with their own keys, their own
+  /// pad and their own `ButtonMask` (`Application::GetButtons`), up to `InputManager::PLAYERS`.
+  ///
+  /// One until a game says more. Above one, the second player joins by pressing Start on a pad of
+  /// their own, or on the controls page or with `--players`, and the controls page shows each
+  /// player's keys. A game's seats are given to its local players by `NetworkSystem`.
+  size_t localPlayers{1};
 };
 } // namespace kuki
