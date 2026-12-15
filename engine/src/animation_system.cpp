@@ -13,7 +13,9 @@
 #include <model_asset.hpp>
 #include <profiler.hpp>
 #include <rig.hpp>
+#include <settings_menu.hpp>
 #include <skeleton.hpp>
+#include <spring_bones.hpp>
 #include <string_view>
 #include <system.hpp>
 #include <transform.hpp>
@@ -460,15 +462,27 @@ void AnimationSystem::Update(const float deltaTime) {
     }
   });
 }
-auto AnimationSystem::LateUpdate(const float) -> void {
+auto AnimationSystem::LateUpdate(const float deltaTime) -> void {
   KUKI_PROFILE_SCOPE("Inverse Kinematics");
+  // The graphics page's "Secondary motion": the springs are only drawing, and turned off they are
+  // put back to the pose.
+  const auto swing = app.GetSettingsMenu().SecondaryMotion();
   Internal(app).ForEachEntity<Animator, Skeleton>([&](const EntityID id, Animator *animator, Skeleton *) {
     auto *rig = app.GetRig(id);
-    // Not only where there are goals: one removed since the last frame leaves bones to be put back.
-    if (!animator || !rig || (animator->ik.empty() && rig->held.empty()))
+    if (!animator || !rig)
       return;
-    if (const auto *model = app.GetAsset<ModelAsset>(animator->modelAssetId); model)
+    const auto *model = app.GetAsset<ModelAsset>(animator->modelAssetId);
+    if (!model)
+      return;
+    // Not only where there are goals: one removed since the last frame leaves bones to be put back.
+    if (!animator->ik.empty() || !rig->held.empty())
       ApplyInverseKinematics(app, id, *animator, *rig, *model);
+    // After the goals, so hair follows a head they turned.
+    if (swing && !animator->springs.empty()) {
+      KUKI_PROFILE_SCOPE("Spring Bones");
+      ApplySpringBones(app, id, *animator, *rig, *model, deltaTime);
+    } else if (!rig->springs.empty())
+      UndoSpringBones(app, *rig);
   });
 }
 void AnimationSystem::Shutdown() {}

@@ -169,7 +169,8 @@ CLIPS = {
 }
 
 
-def build_armature(name, shoulder):
+def build_armature(name, shoulder, chains=()):
+    """The skeleton, and the fighter's own spring chains (`Figure.hang`) hung from it."""
     data = bpy.data.armatures.new(name)
     armature = bpy.data.objects.new(name, data)
     bpy.context.scene.collection.objects.link(armature)
@@ -182,8 +183,27 @@ def build_armature(name, shoulder):
         bone.use_deform = bone_name in DEFORM
         if parent:
             bone.parent = data.edit_bones[parent]
+    for chain, parent, points in chains:
+        for bone_name, head, tail, deform in chain_bones(chain, points):
+            bone = data.edit_bones.new(bone_name)
+            bone.head, bone.tail = head, tail
+            bone.roll = 0
+            bone.use_deform = deform
+            bone.parent = data.edit_bones[parent]
+            parent = bone_name
     bpy.ops.object.mode_set(mode="OBJECT")
     return armature
+
+
+def chain_bones(chain, points):
+    """A spring chain's bones: `<chain>1` from the first point to the second, and so on, and then
+    `<chain>End`, which moves no skin and only marks where the last one ends -- a bone's tail is not
+    in the exported file, and the engine swings a bone towards its child."""
+    points = [Vector(p) for p in points]
+    result = [(f"{chain}{i + 1}", points[i], points[i + 1], True) for i in range(len(points) - 1)]
+    last = (points[-1] - points[-2]).normalized()
+    result.append((f"{chain}End", points[-1], points[-1] + last * 0.03, False))
+    return result
 
 
 # The parts of a costume the game knows by name: it recolours the jacket, the trousers, the band,
@@ -268,6 +288,9 @@ class Figure:
             bm.verts.layers.deform.verify()
         self.head = []
         self.mirroring = False
+        # The vertex groups, the skeleton's deforming bones and then the spring chains' (`hang`).
+        self.groups = list(DEFORM)
+        self.chains = []
 
     def both(self, make, *args, **kwargs):
         """Makes a part on the left, then again mirrored on the right: everything made meanwhile
@@ -279,6 +302,11 @@ class Figure:
         finally:
             self.mirroring = False
 
+    def _group(self, bone):
+        if bone not in self.groups:
+            self.groups.append(bone)
+        return self.groups.index(bone)
+
     def _point(self, p):
         return Vector((-p[0], p[1], p[2])) if self.mirroring else Vector(p)
 
@@ -287,7 +315,7 @@ class Figure:
         total = sum(weights.values())
         for bone, weight in weights.items():
             if weight > 0:
-                vert[layer][DEFORM.index(mirror_name(bone) if self.mirroring else bone)] = weight / total
+                vert[layer][self._group(mirror_name(bone) if self.mirroring else bone)] = weight / total
 
     def loft(self, rings, sides=12, side=(1, 0, 0), front=(0, -1, 0), tips=(None, None), body=True, steps=2, thickness=0.0, open_ends=(False, False), into=None, level=False):
         """Rings joined in order into a closed tube, with `steps` more eased in between each two
@@ -475,11 +503,46 @@ class Figure:
             t = min(1.0, max(0.0, (top - vert.co.z) / (top - full)))
             below = shin * min(1.0, max(0.0, (0.54 - vert.co.z) / 0.15))
             vert[layer].clear()
-            vert[layer][DEFORM.index(H)] = 1 - t
+            vert[layer][self._group(H)] = 1 - t
             if t > 0:
-                vert[layer][DEFORM.index(T if x > 0 else mirror_name(T))] = t * (1 - below)
+                vert[layer][self._group(T if x > 0 else mirror_name(T))] = t * (1 - below)
             if below > 0:
-                vert[layer][DEFORM.index(SH if x > 0 else mirror_name(SH))] = t * below
+                vert[layer][self._group(SH if x > 0 else mirror_name(SH))] = t * below
+
+    def hang(self, chain, parent, points, make):
+        """Makes what `make` makes swing on a spring chain of its own, named `chain`, from `parent`
+        along `points`: a ponytail, a sash's tails, a scarf's end. The engine swings it after the
+        body (`SpringChain`), and the game names the chain to have it swing.
+
+        Each vertex follows the bones along the chain by where it lies along it: between two
+        bones' middles it is shared between them, so the chain bends smoothly, and what lies before
+        the first point -- where the tail is tied on -- stays wholly the parent's."""
+        before = set(self.extra.verts)
+        make()
+        self.chains.append((chain, parent, points))
+        points = [Vector(p) for p in points]
+        bones = [name for name, *_, deform in chain_bones(chain, points) if deform]
+        layer = self.extra.verts.layers.deform.active
+        for vert in [v for v in self.extra.verts if v not in before]:
+            # How far along the chain the nearest point to it is, in bones: 0 at the first point,
+            # 1 at the second; below 0 before the first and above the last past the end.
+            best, along = None, 0.0
+            for i in range(len(points) - 1):
+                a, b = points[i], points[i + 1]
+                t = (vert.co - a).dot(b - a) / (b - a).length_squared
+                t = max(0.0 if i else -1.0, min(1.0 if i < len(points) - 2 else 2.0, t))
+                distance = (vert.co - a.lerp(b, t)).length
+                if best is None or distance < best:
+                    best, along = distance, i + t
+            # Shared between the bones whose middles it lies between; the parent's middle is taken
+            # as half a bone before the chain starts.
+            c = max(-1.0, min(len(bones) - 1.0, along - 0.5))
+            k = math.floor(c)
+            u = c - k
+            vert[layer].clear()
+            for index, share in ((k, 1 - u), (k + 1, u)):
+                if share > 1e-4 and index < len(bones):
+                    vert[layer][self._group(bones[index] if index >= 0 else parent)] = share
 
     def ball(self, bone, material, centre, radius):
         """A bead."""
@@ -523,7 +586,7 @@ class Figure:
         mesh = bpy.data.meshes.new(self.name + "Body")
         body = bpy.data.objects.new(self.name + "Body", mesh)
         bpy.context.scene.collection.objects.link(body)
-        for bone in DEFORM:
+        for bone in self.groups:
             body.vertex_groups.new(name=bone)
         for part in PARTS:
             material = bpy.data.materials.new(f"{self.name}_{part}")
@@ -882,8 +945,8 @@ def build_aoi():
         Ring((0, -0.137, 1.145), 0.03, 0.022, 0.022, {H: 1}, "Belt"),
         Ring((0, -0.15, 1.145), 0.022, 0.016, 0.016, {H: 1}, "Belt"),
     ], sides=10, front=(0, 0, 1), side=(1, 0, 0), body=False, steps=1)
-    ribbon(f, [(0.012, -0.14, 1.135), (0.03, -0.147, 1.07), (0.04, -0.142, 0.99)], 0.02, "Belt", {H: 1}, thick=0.006)
-    ribbon(f, [(-0.01, -0.14, 1.135), (-0.025, -0.15, 1.06), (-0.03, -0.146, 0.985)], 0.02, "Belt", {H: 1}, thick=0.006)
+    for chain, points in (("TailA", [(0.012, -0.14, 1.135), (0.03, -0.147, 1.07), (0.04, -0.142, 0.99)]), ("TailB", [(-0.01, -0.14, 1.135), (-0.025, -0.15, 1.06), (-0.03, -0.146, 0.985)])):
+        f.hang(chain, H, points, lambda: ribbon(f, points, 0.02, "Belt", {H: 1}, thick=0.006))
     # Hair swept up off the brow and back over the crown in locks, the ends kicking out behind.
     hair_cap(f, low=1.79)
     for x, rise in ((-0.075, 0.0), (-0.04, 0.03), (0.0, 0.045), (0.04, 0.03), (0.075, 0.0)):
@@ -894,8 +957,8 @@ def build_aoi():
     # A band round the brow, its ends flying behind.
     band = [r.grown(0.016, "Band") for r in f.head if 1.81 <= r.centre.z <= 1.87]
     f.loft(band, sides=HEAD_SIDES, body=False, level=True)
-    ribbon(f, [(0.03, 0.1, 1.845), (0.05, 0.2, 1.83), (0.08, 0.31, 1.86)], 0.019, "Band", {HEAD: 1}, side=(0, 0, 1))
-    ribbon(f, [(-0.025, 0.1, 1.84), (-0.04, 0.2, 1.81), (-0.06, 0.29, 1.79)], 0.019, "Band", {HEAD: 1}, side=(0, 0, 1))
+    for chain, points in (("BandL", [(0.03, 0.1, 1.845), (0.05, 0.2, 1.83), (0.08, 0.31, 1.86)]), ("BandR", [(-0.025, 0.1, 1.84), (-0.04, 0.2, 1.81), (-0.06, 0.29, 1.79)])):
+        f.hang(chain, HEAD, points, lambda: ribbon(f, points, 0.019, "Band", {HEAD: 1}, side=(0, 0, 1)))
     return f
 
 
@@ -939,8 +1002,8 @@ def build_kaede():
         Ring((0, 0.0, 1.2), 0.158, 0.098, 0.104, {H: 0.3, S: 0.7}, "Belt", 0.8),
         Ring((0, 0.0, 1.13), 0.167, 0.105, 0.115, {H: 1}, "Belt", 0.8),
     ], sides=24, body=False)
-    ribbon(f, [(0.15, -0.04, 1.15), (0.17, -0.05, 1.0), (0.165, -0.04, 0.8)], 0.032, "Belt", {H: 0.6, T: 0.4}, side=(0, 1, 0))
-    ribbon(f, [(0.165, 0.0, 1.15), (0.18, 0.005, 1.0), (0.18, 0.02, 0.86)], 0.03, "Belt", {H: 0.6, T: 0.4}, side=(0, 1, 0))
+    for chain, points, width in (("TailA", [(0.15, -0.04, 1.15), (0.17, -0.05, 1.0), (0.165, -0.04, 0.8)], 0.032), ("TailB", [(0.165, 0.0, 1.15), (0.18, 0.005, 1.0), (0.18, 0.02, 0.86)], 0.03)):
+        f.hang(chain, H, points, lambda: ribbon(f, points, width, "Belt", {H: 1}, side=(0, 1, 0)))
     # Hair: a cap with a fringe swept across the brow to one side, a lock down each cheek, and a
     # ponytail tied high falling down the back.
     hair_cap(f, low=1.76)
@@ -953,14 +1016,17 @@ def build_kaede():
         middle = Vector(start).lerp(Vector(end), 0.45) + Vector((0, -0.018, 0.012))
         lock(f, [start, middle, end], width)
     f.both(lock, f, [(0.08, -0.055, 1.88), (0.094, -0.068, 1.78), (0.088, -0.07, 1.68)], 0.026)
-    f.loft([
-        Ring((0, 0.1, 1.93), 0.05, 0.04, 0.045, {HEAD: 1}, "Hair"),
-        Ring((0, 0.17, 1.84), 0.054, 0.042, 0.047, {HEAD: 1}, "Hair"),
-        Ring((0, 0.21, 1.68), 0.046, 0.035, 0.04, {HEAD: 1}, "Hair"),
-        Ring((0, 0.215, 1.52), 0.034, 0.026, 0.03, {HEAD: 1}, "Hair"),
-    ], sides=12, tips=(None, (0, 0.205, 1.36)), body=False)
-    for x, y in ((-0.03, 0.2), (0.03, 0.2), (0.0, 0.235)):
-        lock(f, [(x, y - 0.06, 1.88), (x * 1.6, y + 0.02, 1.7), (x * 1.3, y + 0.0, 1.46)], 0.026)
+    def ponytail():
+        f.loft([
+            Ring((0, 0.1, 1.93), 0.05, 0.04, 0.045, {HEAD: 1}, "Hair"),
+            Ring((0, 0.17, 1.84), 0.054, 0.042, 0.047, {HEAD: 1}, "Hair"),
+            Ring((0, 0.21, 1.68), 0.046, 0.035, 0.04, {HEAD: 1}, "Hair"),
+            Ring((0, 0.215, 1.52), 0.034, 0.026, 0.03, {HEAD: 1}, "Hair"),
+        ], sides=12, tips=(None, (0, 0.205, 1.36)), body=False)
+        for x, y in ((-0.03, 0.2), (0.03, 0.2), (0.0, 0.235)):
+            lock(f, [(x, y - 0.06, 1.88), (x * 1.6, y + 0.02, 1.7), (x * 1.3, y + 0.0, 1.46)], 0.026)
+
+    f.hang("Ponytail", HEAD, [(0, 0.13, 1.88), (0, 0.2, 1.75), (0, 0.214, 1.58), (0, 0.205, 1.36)], ponytail)
     f.loft([
         Ring((0, 0.085, 1.935), 0.054, 0.042, 0.042, {HEAD: 1}, "Band"),
         Ring((0, 0.115, 1.895), 0.054, 0.042, 0.042, {HEAD: 1}, "Band"),
@@ -1070,7 +1136,8 @@ def build_rin():
     for ring in scarf[1:]:
         ring.front += 0.012
     f.loft(scarf, sides=HEAD_SIDES, body=False, thickness=0.005, open_ends=(False, True), level=True)
-    ribbon(f, [(0.04, 0.09, 1.64), (0.07, 0.2, 1.57), (0.09, 0.3, 1.47), (0.1, 0.36, 1.36)], 0.032, "Band", {N: 0.5, C: 0.5}, thick=0.006, side=(1, 0, 0), taper=0.6)
+    points = [(0.04, 0.09, 1.64), (0.07, 0.2, 1.57), (0.09, 0.3, 1.47), (0.1, 0.36, 1.36)]
+    f.hang("Scarf", N, points, lambda: ribbon(f, points, 0.032, "Band", {N: 1}, thick=0.006, side=(1, 0, 0), taper=0.6))
     hair_cap(f, grow=0.01, low=1.8, material="Gloves")
     f.loft([
         Ring((0, 0.0, 1.885), 0.335, 0.335, 0.335, {HEAD: 1}, "Hair"),
@@ -1122,11 +1189,11 @@ def build_sen():
     for ring in beard:
         ring.centre = ring.centre + Vector((0, -0.006, 0))
     beard[0] = Ring((0, -0.06, 1.645), 0.045, 0.03, 0.025, {HEAD: 1}, "Hair")
-    f.loft(list(reversed(beard)) + [
-        Ring((0, -0.085, 1.6), 0.048, 0.03, 0.026, {HEAD: 0.8, N: 0.2}, "Hair"),
-        Ring((0, -0.11, 1.53), 0.036, 0.024, 0.02, {HEAD: 0.6, N: 0.2, C: 0.2}, "Hair"),
-        Ring((0, -0.125, 1.46), 0.02, 0.015, 0.012, {HEAD: 0.4, N: 0.2, C: 0.4}, "Hair"),
-    ], sides=HEAD_SIDES, tips=(None, (0, -0.128, 1.41)), front=(0, -1, 0), body=False, level=True)
+    f.hang("Beard", HEAD, [(0, -0.075, 1.625), (0, -0.1, 1.55), (0, -0.12, 1.48), (0, -0.128, 1.41)], lambda: f.loft(list(reversed(beard)) + [
+        Ring((0, -0.085, 1.6), 0.048, 0.03, 0.026, {HEAD: 1}, "Hair"),
+        Ring((0, -0.11, 1.53), 0.036, 0.024, 0.02, {HEAD: 1}, "Hair"),
+        Ring((0, -0.125, 1.46), 0.02, 0.015, 0.012, {HEAD: 1}, "Hair"),
+    ], sides=HEAD_SIDES, tips=(None, (0, -0.128, 1.41)), front=(0, -1, 0), body=False, level=True))
     f.both(f.tube, [(0.006, -0.12, 1.73), (0.03, -0.12, 1.715), (0.045, -0.11, 1.68), (0.05, -0.1, 1.6)], 0.009, "Hair", {HEAD: 1}, end_radius=0.004, sides=8, steps=2)
     # A ring of wooden beads hanging from the neck, lower in front.
     for k in range(22):
@@ -1143,7 +1210,8 @@ def build_sen():
         Ring((0, 0.0, 1.22), 0.152, 0.098, 0.102, {H: 0.2, S: 0.8}, "Belt", 0.8),
         Ring((0, 0.0, 1.13), 0.165, 0.105, 0.115, {H: 1}, "Belt", 0.8),
     ], sides=24, body=False)
-    ribbon(f, [(-0.13, -0.07, 1.15), (-0.15, -0.08, 1.05), (-0.15, -0.075, 0.93)], 0.03, "Belt", {H: 0.7, T: 0.3}, side=(0, 1, 0))
+    points = [(-0.13, -0.07, 1.15), (-0.15, -0.08, 1.05), (-0.15, -0.075, 0.93)]
+    f.hang("TailA", H, points, lambda: ribbon(f, points, 0.03, "Belt", {H: 1}, side=(0, 1, 0)))
     return f
 
 
@@ -1198,12 +1266,12 @@ def build_jin():
         for k, (dx, width) in enumerate(((0.012, 0.034), (0.045, 0.032), (0.075, 0.028))):
             lock(f, [(x * dx, -0.09, 1.9), (x * (dx + 0.022), -0.11, 1.85), (x * (dx + 0.03), -0.106, 1.8 - 0.012 * k)], width)
     f.both(lock, f, [(0.085, -0.04, 1.88), (0.1, -0.02, 1.8), (0.096, -0.01, 1.71)], 0.03)
-    f.loft([
+    f.hang("Ponytail", HEAD, [(0, 0.1, 1.745), (0, 0.135, 1.64), (0, 0.146, 1.5), (0, 0.14, 1.3)], lambda: f.loft([
         Ring((0, 0.095, 1.76), 0.035, 0.03, 0.03, {HEAD: 1}, "Hair"),
-        Ring((0, 0.13, 1.68), 0.036, 0.028, 0.03, {HEAD: 0.4, N: 0.6}, "Hair"),
-        Ring((0, 0.145, 1.55), 0.03, 0.024, 0.026, {N: 0.3, C: 0.7}, "Hair"),
-        Ring((0, 0.145, 1.4), 0.022, 0.018, 0.02, {C: 1}, "Hair"),
-    ], sides=12, tips=(None, (0, 0.14, 1.3)), body=False)
+        Ring((0, 0.13, 1.68), 0.036, 0.028, 0.03, {HEAD: 1}, "Hair"),
+        Ring((0, 0.145, 1.55), 0.03, 0.024, 0.026, {HEAD: 1}, "Hair"),
+        Ring((0, 0.145, 1.4), 0.022, 0.018, 0.02, {HEAD: 1}, "Hair"),
+    ], sides=12, tips=(None, (0, 0.14, 1.3)), body=False))
     f.loft([
         Ring((0, 0.1, 1.748), 0.04, 0.034, 0.034, {HEAD: 1}, "Belt"),
         Ring((0, 0.11, 1.722), 0.04, 0.034, 0.034, {HEAD: 0.6, N: 0.4}, "Belt"),
@@ -1282,7 +1350,7 @@ def build_roster():
     first = None
     for x, build in enumerate(ROSTER):
         figure = build()
-        armature = build_armature(figure.name, figure.shoulder)
+        armature = build_armature(figure.name, figure.shoulder, figure.chains)
         body_object = figure.build(armature)
         if first is None:
             build_clips(armature)

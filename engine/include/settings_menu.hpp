@@ -104,6 +104,12 @@ public:
   auto IsOpen() const -> bool;
   auto Open() -> void;
   auto Close() -> void;
+  /// @brief The graphics page's "Secondary motion": whether spring chains swing. Read by
+  /// `AnimationSystem` every frame, so a change shows at once.
+  auto SecondaryMotion() const -> bool {
+    return graphics.secondaryMotion;
+  }
+
 private:
   friend class Application;
   enum class EntryKind : uint8_t {

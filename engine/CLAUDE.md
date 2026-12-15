@@ -27,6 +27,12 @@ the scene in a `SlotStore` (`Scene::GetRig`, swept each frame) -- and crossfaded
 `MAX_IK_GOALS`; `Reach`, `Aim`; `inverse_kinematics.hpp`) are solved in
 `AnimationSystem::LateUpdate`, top of the skeleton down, from the restored pose (`IKHeld`), and are
 never saved into it; a goal's `target` is saved as an entity index and resolved after load.
+Spring chains (`SpringChain`, up to `MAX_SPRING_CHAINS`, and `SpringCollider` spheres;
+`spring_bones.hpp`) are swung after the goals by `ApplySpringBones`, their joints kept in the rig
+(`SpringJoint`, found again only when the chains' names change) and restored to the pose as
+`IKHeld` is. They are drawing only, read from the frame's length, and the graphics page's
+"Secondary motion" (`EngineConfig::secondaryMotion`) turns them off (`UndoSpringBones`). The
+bone-space helpers both share are in `internal/bone_space.hpp`.
 
 ## Rendering
 

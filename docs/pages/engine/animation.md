@@ -14,7 +14,8 @@ flowchart TB
   subgraph frame [Every frame: only for the eye]
     sample["Sample the clip between two ticks"] --> fade["Fade from the pose that was showing"]
     fade --> ik["Inverse kinematics: reach and aim"]
-    ik --> skin["Skin the mesh on the graphics card"]
+    ik --> spring["Spring bones: hair and cloth swing after"]
+    spring --> skin["Skin the mesh on the graphics card"]
   end
   step --> sample
 ```
@@ -64,3 +65,36 @@ opponent stands. An [`IKGoal`](../api/animator.md#ikgoal) corrects for that ever
   someone, helped by the neck and the chest.
 
 An animator has up to six goals. They change only what is drawn, and no rule may read them.
+
+## Spring bones
+
+What hangs from a character -- a ponytail, a scarf's end, a sash's tails, a beard -- should trail
+behind it when it moves and settle once it stops, and no clip can say how. A
+[`SpringChain`](../api/spring_bones.md#springchain) on the animator names the top bone of such a part,
+and the bones below it, down to one with no child, swing on their own after the goals are solved.
+
+The end of each bone is a point with a little weight, moved by Verlet integration: it keeps going the
+way it was going, loses some of its speed (`drag`), is drawn back towards where the pose puts it
+(`stiffness`), and falls (`gravity`). It is then pushed out of the animator's
+[`SpringCollider`](../api/spring_bones.md#springcollider) spheres -- a head, a chest -- and put back at
+the bone's length from its joint, and the bone is turned to point at it. The chain is worked top
+down, so each bone swings from where the one above it left it.
+
+```mermaid
+flowchart LR
+  pose["The pose puts the bone's end here"] --> move["Keep going, lose drag, pull back by stiffness, fall"]
+  move --> out["Out of the colliders"]
+  out --> length["Back at the bone's length"]
+  length --> turn["Turn the bone to point there"]
+  turn --> next["The next bone down"]
+```
+
+It is stepped a sixtieth of a second at a time whatever the frame rate, so a chain swings alike at
+30 and at 144 frames a second. A figure that moves further in one frame than any blow carries it has
+been put somewhere, not carried there, and its chains start again from the pose. Like the goals, the
+springs change only what is drawn; the graphics settings' "Secondary motion" turns them off, and the
+bones are put back where the clips have them.
+
+## Reading
+
+- T. Jakobsen, "Advanced Character Physics", 2001: Verlet integration and constraints by projection.
