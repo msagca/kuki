@@ -1,8 +1,8 @@
 name: Build and test
 # Work is pushed on a branch, built and tested here, and reaches main only by a pull request, which
 # main's protection lets through once `cmake` has passed on the branch's head and the branch is up
-# to date with main. So what lands on main is what was tested, and main is not built or tested
-# again: it only fills the caches every branch starts from (`caches`).
+# to date with main. So what lands on main is what was tested, and main is not tested again: it
+# only builds and fills the caches every branch starts from (`caches`).
 #
 # A release is a tag `v*` on main, and its run is the only one that packages (`Package`). The tags
 # are named here as well as the branches: with `branches` alone, GitHub starts nothing for a pushed
@@ -16,17 +16,48 @@ env:
   # Blender may not open in an older one, so this moves when they are saved by a newer one.
   BLENDER_VERSION: "5.3.0"
 jobs:
-  # A run restores only its own branch's caches and the default branch's, and main ran nothing, so
-  # every new branch fetched Blender and the submodules again and kept a copy of its own. Filled
-  # here, on main, they are there for every branch from its first push.
+  # A run restores only its own branch's caches and the default branch's, so what main saves is what
+  # every branch starts from: the submodules and Blender (`.github/actions/tools`), and a `build/`
+  # (`.github/actions/build-cache`). The build is the `Test` preset's, which the branches build, and
+  # is not tested: what reaches main has passed on its branch. Each save replaces the last, so main
+  # keeps one `build/` and not one a push.
   caches:
     if: github.ref == 'refs/heads/main'
     runs-on: windows-latest
+    permissions:
+      actions: write
+      contents: read
     steps:
       - uses: actions/checkout@v7
+        with:
+          lfs: true
       - uses: ./.github/actions/tools
         with:
           blender-version: ${{ env.BLENDER_VERSION }}
+      - uses: ./.github/actions/build-cache
+        id: build-cache
+      - name: Configure
+        run: cmake --preset Test
+      - name: Build
+        run: cmake --build --preset Test
+      # What the next run dates the sources against: see `.github/actions/build-cache`.
+      - name: Record the commit built
+        shell: bash
+        run: git rev-parse HEAD > build/kuki.commit
+      - uses: actions/cache/save@v6
+        with:
+          path: build
+          key: ${{ steps.build-cache.outputs.key }}
+      - name: Delete main's older builds
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEPT: ${{ steps.build-cache.outputs.key }}
+        run: |
+          gh cache list --ref refs/heads/main --key "${{ runner.os }}-build-" --limit 100 --json key --jq '.[].key' |
+            while read -r key; do
+              if [ "$key" != "$KEPT" ]; then gh cache delete "$key"; fi
+            done
   # The job keeps its id: main's protection requires the check by the name GitHub makes from it and
   # the matrix, `cmake (windows-latest)`, and a renamed job would leave that check waiting forever.
   cmake:
@@ -64,11 +95,8 @@ jobs:
       # used, and winget failed two runs in a day doing it -- once exiting 1 after saying it had
       # installed, once on a download timeout (0x80072ee2). Nor for the installer: it is built with
       # Inno Setup, which the runner's image ships, where NSIS had to be fetched by winget first.
-      - uses: actions/cache@v6
-        with:
-          path: build
-          key: ${{ runner.os }}-cmake-${{ hashFiles('**/CMakeLists.txt','**/CMakePresets.json') }}
-          restore-keys: ${{ runner.os }}-cmake-
+      # The `build/` main saved last, with only what changed since compiled again. Not saved here.
+      - uses: ./.github/actions/build-cache
       # The `Test` workflow's steps, one to a step so a failure says which. `Test` is `Debug` with
       # the tests on; `Debug` alone builds none, and its workflow runs no test step.
       - name: Configure
