@@ -3,7 +3,7 @@
 A one-on-one fight over the network (`NetworkSystem`: `--host`, `--join`; `--lag`/`--jitter`/
 `--loss` stand one PC in for the internet), using the tick, gestures, the stepped animator and IK.
 
-It opens in a fight between two of the four fighters, drawn at random or from `--seed`, and loads
+It opens in a fight between two of the six fighters, drawn at random or from `--seed`, and loads
 only those two before its first frame: a worker reads the others (`TakeInFighters`), and a change to
 one waits until it is on the GPU. A fight is on the keys the hands rest on: H/L step, D punches, F
 kicks, S guards, K jumps and J crouches -- a crouch ducks a punch and a jump clears a kick, each
@@ -16,10 +16,18 @@ told by how they look. The settings' game page picks the fighter and the stage, 
 watching (`--no-ik`) and the screen flashes (`--no-flash`); a flag wins over what was saved, for
 that run.
 
-The four fighters come from `tools/make_fighter.py`: one rig, with clips shared by every armature so
+The six fighters come from `tools/make_fighter.py`: one rig, with clips shared by every armature so
 any two can fight, and an armature in a .blend's `Export` collection exported with its skin and
 clips. The script is run by hand and its .blend committed, and a test fails when the .blend is not
 what the script writes: rerun it and commit the result with the change to it.
+
+Unlike the house style, the fighters are smooth-shaded: they are what the player looks at the whole
+time, and a body of flat strips reads as blocked in. Each part is lofted through a few cross-sections
+with more eased in between (`through`), and only edges sharper than `SHARP_ANGLE` -- a sole, a hem,
+a strap -- are creased. Faces are laid on the measured skull (`on_head`), fists are curled fingers
+and a thumb, hair is in locks (`lock`) over a cap cut along a hairline, and cloth has a thickness
+and a hem. What hangs below the hips (`skirt`) is split down the middle so each half follows its
+own thigh through a kick.
 
 The four stages (alley, temple, rooftop, shrine) are made in code (`MakeStageParts`, in
 `stage_parts.cpp`), each the first time it is shown, so a launch makes only the one it opens on, and

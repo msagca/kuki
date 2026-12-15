@@ -1,12 +1,13 @@
-# Builds `src/model/fighter.blend`: the roster of fighters a player picks from, each a low-poly figure
-# on one shared rig, with the handful of clips the game plays. Run by hand, by Blender itself,
+# Builds `src/model/fighter.blend`: the roster of fighters a player picks from, each a smooth-shaded
+# figure on one shared rig, with the handful of clips the game plays. Run by hand, by Blender itself,
 # whenever a figure or a clip is to change:
 #
 #   blender --background --factory-startup --python make_fighter.py -- ../src/model/fighter.blend
 #
 # A script rather than a file somebody modelled, so a change to a figure is a readable diff: a
-# figure is a list of cross-sections down each part of the body, the way a sculptor blocks one in
-# before any detail, and a clip is a dozen lines below.
+# figure is a list of cross-sections down each part of the body, the way a sculptor blocks one in,
+# with more eased in between them so the outline runs in curves; a lock of hair or a finger is a
+# curve through a few points; and a clip is a dozen lines below.
 #
 # Every fighter has the same skeleton and the same clips -- the clips are made once and handed to
 # every rig -- and only the mesh over the bones differs. That is what lets any two of them fight:
@@ -199,7 +200,7 @@ class Ring:
     differ to put the swell of a calf behind and of a chest in front.
     """
 
-    def __init__(self, centre, width, front, back=None, weights=None, material="Skin", square=1.0):
+    def __init__(self, centre, width, front, back=None, weights=None, material="Skin", square=1.0, folds=(0, 0.0)):
         self.centre = Vector(centre)
         self.width = width
         self.front = front
@@ -207,14 +208,44 @@ class Ring:
         self.weights = weights or {}
         self.material = material
         self.square = square
+        self.folds = folds
 
-    def mirrored(self):
-        c = self.centre
-        return Ring((-c.x, c.y, c.z), self.width, self.front, self.back, {mirror_name(k): v for k, v in self.weights.items()}, self.material, self.square)
+    def copy(self, centre=None):
+        return Ring(self.centre if centre is None else centre, self.width, self.front, self.back, self.weights, self.material, self.square, self.folds)
 
     def grown(self, by, material=None, square=None):
         """The same section larger all round: cloth over a limb, a scarf over a face."""
-        return Ring(self.centre, self.width + by, self.front + by, self.back + by, self.weights, material or self.material, self.square if square is None else square)
+        return Ring(self.centre, self.width + by, self.front + by, self.back + by, self.weights, material or self.material, self.square if square is None else square, self.folds)
+
+
+def through(rings, steps):
+    """`steps` more rings between each two, on a smooth curve through their centres and with their
+    sizes eased from one to the next, so that a part given by a few sections -- where its outline
+    turns -- is drawn without a corner at each. A Catmull-Rom spline: it passes through every ring
+    given, so what was placed stays where it was. The weights go straight from one ring to the next,
+    as they would across a face, and the material is the earlier ring's."""
+    if steps <= 0 or len(rings) < 2:
+        return list(rings)
+
+    def spline(a, b, c, d, t):
+        return 0.5 * ((2 * b) + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t * t + (3 * b - a - 3 * c + d) * t * t * t)
+
+    result = []
+    n = len(rings)
+    for i in range(n - 1):
+        a, b, c, d = rings[max(i - 1, 0)], rings[i], rings[i + 1], rings[min(i + 2, n - 1)]
+        result.append(b)
+        for step in range(1, steps + 1):
+            t = step / (steps + 1)
+            centre = spline(a.centre, b.centre, c.centre, d.centre, t)
+            # Sizes along the same spline, which may overshoot a little where a part swells and
+            # narrows at once; never below a thread.
+            size = [max(0.002, spline(*(getattr(r, key) for r in (a, b, c, d)), t)) for key in ("width", "front", "back")]
+            weights = {bone: b.weights.get(bone, 0) * (1 - t) + c.weights.get(bone, 0) * t for bone in set(b.weights) | set(c.weights)}
+            folds = (b.folds[0], b.folds[1] * (1 - t) + c.folds[1] * t)
+            result.append(Ring(centre, *size, weights, b.material, b.square * (1 - t) + c.square * t, folds))
+    result.append(rings[-1])
+    return result
 
 
 class Figure:
@@ -258,20 +289,34 @@ class Figure:
             if weight > 0:
                 vert[layer][DEFORM.index(mirror_name(bone) if self.mirroring else bone)] = weight / total
 
-    def loft(self, rings, sides=8, side=(1, 0, 0), front=(0, -1, 0), tips=(None, None), body=True):
-        """Rings joined in order into a closed tube. `side` and `front` say which way a ring's
-        width and its reach point, and both are squared against the tube's own direction there.
-        An end is closed flat, or drawn to a point at its `tips` entry."""
-        bm = self.body if body else self.extra
+    def loft(self, rings, sides=12, side=(1, 0, 0), front=(0, -1, 0), tips=(None, None), body=True, steps=2, thickness=0.0, open_ends=(False, False), into=None, level=False):
+        """Rings joined in order into a closed tube, with `steps` more eased in between each two
+        (`through`). `side` and `front` say which way a ring's width and its reach point, and both
+        are squared against the tube's own direction there. An end is closed flat, or drawn to a
+        point at its `tips` entry.
+
+        Cloth is given a `thickness`: a second tube inside the first, the two joined at an end
+        left open (`open_ends`) in a hem, so a sleeve or a skirt is seen to be cloth and not a solid
+        from below. `into` builds into another mesh than the figure's, to measure it.
+
+        A `level` tube keeps every ring flat, as its numbers give it, however far forward or back
+        its centres move: a head is sections across it, and a chin that juts out from the line of
+        the skull would otherwise tilt the rings above it to follow, and draw the mouth back into
+        the face."""
+        bm = into if into is not None else self.body if body else self.extra
+        rings = through(rings, steps)
         if self.mirroring:
             # A ring is symmetric across its own width, so moving its centre mirrors it; its
             # weights are mirrored as they are given to the vertices.
-            rings = [Ring(self._point(r.centre), r.width, r.front, r.back, r.weights, r.material, r.square) for r in rings]
+            rings = [r.copy(self._point(r.centre)) for r in rings]
+            side, front = self._point(side), self._point(front)
         tips = tuple(None if t is None else self._point(t) for t in tips)
         loops = []
         previous = None
         for i, ring in enumerate(rings):
             axis = (rings[min(i + 1, len(rings) - 1)].centre - rings[max(i - 1, 0)].centre).normalized()
+            if level:
+                axis = Vector((0, 0, 1 if axis.z >= 0 else -1))
             if previous is None:
                 # The first ring's width lies along `side`, or along the upright if the tube itself
                 # runs that way, as an arm does where it leaves the chest.
@@ -289,35 +334,54 @@ class Figure:
             ahead = axis.cross(across)
             if ahead.dot(Vector(front)) < 0:
                 ahead = -ahead
-            loop = []
+            loop, inner = [], []
             for k in range(sides):
                 angle = 2 * math.pi * k / sides
                 c, s = math.cos(angle), math.sin(angle)
+                # Folds: the section's reach rippled round it, as cloth gathered at a belt hangs.
+                ripple = 1 + ring.folds[1] * math.cos(ring.folds[0] * angle)
                 c = math.copysign(abs(c) ** ring.square, c)
                 s = math.copysign(abs(s) ** ring.square, s)
-                vert = bm.verts.new(ring.centre + across * ring.width * c + ahead * (ring.front if s > 0 else ring.back) * s)
+                offset = (across * ring.width * c + ahead * (ring.front if s > 0 else ring.back) * s) * ripple
+                vert = bm.verts.new(ring.centre + offset)
                 self._weigh(bm, vert, ring.weights)
                 loop.append(vert)
-            loops.append(loop)
+                if thickness > 0:
+                    vert = bm.verts.new(ring.centre + offset * max(0.0, 1 - thickness / max(offset.length, 1e-6)))
+                    self._weigh(bm, vert, ring.weights)
+                    inner.append(vert)
+            loops.append((loop, inner))
         # Wound so the faces look out whichever way the tube runs.
         flip = (rings[-1].centre - rings[0].centre).dot(Vector(side).cross(Vector(front))) < 0
+
+        def face(verts, material, inward=False):
+            made = bm.faces.new(tuple(reversed(verts)) if flip != inward else tuple(verts))
+            made.material_index = PARTS.index(material)
+
         for i in range(len(loops) - 1):
             for k in range(sides):
-                quad = (loops[i][k], loops[i][(k + 1) % sides], loops[i + 1][(k + 1) % sides], loops[i + 1][k])
-                face = bm.faces.new(quad if not flip else tuple(reversed(quad)))
-                face.material_index = PARTS.index(rings[i].material)
-        for end, (tip, loop, ring) in enumerate(((tips[0], loops[0], rings[0]), (tips[1], loops[-1], rings[-2]))):
-            outward = (end == 1) != flip
+                j = (k + 1) % sides
+                face((loops[i][0][k], loops[i][0][j], loops[i + 1][0][j], loops[i + 1][0][k]), rings[i].material)
+                if thickness > 0:
+                    face((loops[i][1][k], loops[i][1][j], loops[i + 1][1][j], loops[i + 1][1][k]), rings[i].material, inward=True)
+        for end, (tip, (loop, inner), ring) in enumerate(((tips[0], loops[0], rings[0]), (tips[1], loops[-1], rings[-2]))):
+            last = end == 1
+            if thickness > 0 and open_ends[end]:
+                # The hem: the outside turned in to meet the inside.
+                for k in range(sides):
+                    j = (k + 1) % sides
+                    face((loop[k], loop[j], inner[j], inner[k]) if last else (inner[k], inner[j], loop[j], loop[k]), ring.material)
+                continue
             if tip is None:
-                face = bm.faces.new(loop if outward else list(reversed(loop)))
-                face.material_index = PARTS.index(ring.material)
+                face(loop if last else list(reversed(loop)), ring.material)
+                if thickness > 0:
+                    face(inner if last else list(reversed(inner)), ring.material, inward=True)
                 continue
             point = bm.verts.new(tip)
             self._weigh(bm, point, (rings[0] if end == 0 else rings[-1]).weights)
             for k in range(sides):
                 a, b = loop[k], loop[(k + 1) % sides]
-                face = bm.faces.new((a, b, point) if outward else (b, a, point))
-                face.material_index = PARTS.index(ring.material)
+                face((a, b, point) if last else (b, a, point), ring.material)
 
     def box(self, bone, material, centre, size, rotation=(0, 0, 0), body=False):
         bm = self.body if body else self.extra
@@ -339,6 +403,89 @@ class Figure:
         made = bmesh.ops.create_cone(bm, cap_ends=True, segments=sides, radius1=radius, radius2=end_radius, depth=along.length, matrix=Matrix.Translation((start + end) / 2) @ rotation)
         for vert in made["verts"]:
             self._weigh(bm, vert, {bone: 1})
+        for face in {f for v in made["verts"] for f in v.link_faces}:
+            face.material_index = PARTS.index(material)
+
+    def measure_head(self, rings, tips):
+        """Builds the skull aside to find its surface: the face is laid on it."""
+        scratch = bmesh.new()
+        scratch.verts.layers.deform.verify()
+        mirroring, self.mirroring = self.mirroring, False
+        self.loft(rings, sides=HEAD_SIDES, tips=tips, into=scratch, level=True)
+        self.mirroring = mirroring
+        bmesh.ops.triangulate(scratch, faces=scratch.faces)
+        self.head_tree = BVHTree.FromBMesh(scratch)
+        scratch.free()
+
+    def on_head(self, x, z):
+        """Where the face is at `x` across and `z` up, and which way it looks there."""
+        hit, normal, _, _ = self.head_tree.ray_cast(Vector((x, -0.5, z)), Vector((0, 1, 0)))
+        if hit is None:
+            raise SystemExit(f"{self.name}'s face has no point at x {x}, z {z}")
+        return hit, normal
+
+    def tube(self, points, radius, material, weights, end_radius=None, sides=8, flat=1.0, side=None, tip=True, body=False, steps=3):
+        """A round tube along a curve through `points`, tapering from `radius` to `end_radius`
+        and closed in a point at the end: a finger, a lock of hair, a brow, the line of a lid.
+        `flat` below one flattens it across `side`, for a lock lying on the skull or a ribbon."""
+        points = [Vector(p) for p in points]
+        end_radius = radius if end_radius is None else end_radius
+        if side is None:
+            along = (points[-1] - points[0]).normalized()
+            side = along.cross(Vector((0, 0, 1))) if abs(along.z) < 0.9 else Vector((1, 0, 0))
+        side = Vector(side).normalized()
+        n = len(points)
+        rings = []
+        for i, p in enumerate(points):
+            t = i / (n - 1)
+            r = radius * (1 - t) + end_radius * t
+            rings.append(Ring(p, r, r * flat, r * flat, weights, material))
+        # The end drawn out to a point beyond the last ring, as far again as the tube is thick there.
+        last = (points[-1] - points[-2]).normalized()
+        end = points[-1] + last * (end_radius * (1.6 if tip else 0.4))
+        upright = side.cross(points[1] - points[0])
+        self.loft(rings, sides=sides, side=tuple(side), front=tuple(upright), tips=(None, tuple(end)), body=body, steps=steps)
+
+    def cut(self, make, point, normal):
+        """Makes clothes with `make` and cuts away what of them lies on the side of a plane
+        `normal` points to: the neck of a robe left off one shoulder."""
+        before = set(self.extra.verts)
+        make()
+        made = [v for v in self.extra.verts if v not in before]
+        geom = made + list({e for v in made for e in v.link_edges}) + list({f for v in made for f in v.link_faces})
+        bmesh.ops.bisect_plane(self.extra, geom=geom, dist=1e-5, plane_co=Vector(point), plane_no=Vector(normal), clear_outer=True)
+
+    def skirt(self, rings, sides, thickness=0.007, full=0.9, top=1.12, shin=0.0):
+        """A skirt or a coat's tails: a tube of cloth round the hips, hemmed, split down the front
+        and the back so each half follows its own thigh -- from the hips' at `top` to wholly the
+        thigh's at `full` -- and lifts with a kick rather than the leg passing through it.
+
+        Below the knee a long coat follows the shin too, by as much as `shin`: wholly the thigh's,
+        it would stand out level from the knees in a crouch, where cloth hangs."""
+        before = set(self.extra.verts)
+        self.loft(rings, sides=sides, body=False, thickness=thickness, open_ends=(False, True))
+        made = [v for v in self.extra.verts if v not in before]
+        geom = made + list({e for v in made for e in v.link_edges}) + list({f for v in made for f in v.link_faces})
+        cut = bmesh.ops.bisect_plane(self.extra, geom=geom, dist=1e-5, plane_co=Vector((0, 0, 0)), plane_no=Vector((1, 0, 0)))
+        bmesh.ops.split_edges(self.extra, edges=[e for e in cut["geom_cut"] if isinstance(e, bmesh.types.BMEdge)])
+        layer = self.extra.verts.layers.deform.active
+        for vert in [v for v in self.extra.verts if v not in before]:
+            # Which half a vertex on the cut is in is the side its faces are on.
+            x = sum(f.calc_center_median().x for f in vert.link_faces)
+            t = min(1.0, max(0.0, (top - vert.co.z) / (top - full)))
+            below = shin * min(1.0, max(0.0, (0.54 - vert.co.z) / 0.15))
+            vert[layer].clear()
+            vert[layer][DEFORM.index(H)] = 1 - t
+            if t > 0:
+                vert[layer][DEFORM.index(T if x > 0 else mirror_name(T))] = t * (1 - below)
+            if below > 0:
+                vert[layer][DEFORM.index(SH if x > 0 else mirror_name(SH))] = t * below
+
+    def ball(self, bone, material, centre, radius):
+        """A bead."""
+        made = bmesh.ops.create_icosphere(self.extra, subdivisions=1, radius=radius, matrix=Matrix.Translation(self._point(centre)))
+        for vert in made["verts"]:
+            self._weigh(self.extra, vert, {bone: 1})
         for face in {f for v in made["verts"] for f in v.link_faces}:
             face.material_index = PARTS.index(material)
 
@@ -406,6 +553,14 @@ class Figure:
         bm.from_mesh(extra)
         bpy.data.meshes.remove(extra)
         bm.normal_update()
+        # Smooth, but where the surface turns sharply: the rim of a sole, a hem, the edge of a
+        # strap. The cel bands then follow the body's form rather than the sides of its tubes, and
+        # the outlines are where the figure's edges are.
+        for face in bm.faces:
+            face.smooth = True
+        for edge in bm.edges:
+            if len(edge.link_faces) == 2 and edge.calc_face_angle(0) > SHARP_ANGLE:
+                edge.smooth = False
         bm.to_mesh(mesh)
         bm.free()
         # The engine takes four bones a vertex, and the weights summing to one.
@@ -414,6 +569,10 @@ class Figure:
         body.parent = armature
         body.modifiers.new("Armature", "ARMATURE").object = armature
         return body
+
+
+# Edges whose faces meet at more than this are drawn as a crease, the rest smoothly.
+SHARP_ANGLE = math.radians(52)
 
 
 class Build:
@@ -431,6 +590,9 @@ U, F, HAND = "UpperArm.L", "ForeArm.L", "Hand.L"
 T, SH, FOOT = "Thigh.L", "Shin.L", "Foot.L"
 
 
+TORSO_SIDES = 20
+
+
 def torso(f, b, top="Jacket", bottom="Trousers"):
     """From the crotch to the base of the neck: the seat behind, the waist, the ribs, the chest
     forward and the shoulders squared off, then the slope of the trapezius to the neck."""
@@ -438,7 +600,7 @@ def torso(f, b, top="Jacket", bottom="Trousers"):
     # Across the shoulders the chest is as wide as the arms hang far apart, less the deltoid, so the
     # arms always meet it.
     x = f.shoulder
-    f.loft([
+    f.torso = [
         Ring((0, 0.0, 0.9), 0.1 * b.seat, 0.07, 0.08, {H: 1}, bottom, 0.8),
         Ring((0, 0.0, 0.97), 0.16 * b.seat, 0.095, 0.11 * b.seat, {H: 1}, bottom, 0.8),
         Ring((0, 0.0, 1.05), 0.175 * b.seat, 0.1, 0.125 * b.seat, {H: 1}, bottom, 0.8),
@@ -449,18 +611,19 @@ def torso(f, b, top="Jacket", bottom="Trousers"):
         Ring((0, 0.0, 1.5), x - 0.075, 0.118 * d, 0.112 * d, {C: 1}, top, 0.7),
         Ring((0, 0.005, 1.56), x - 0.1, 0.09 * d, 0.1 * d, {C: 1}, top, 0.8),
         Ring((0, 0.01, 1.61), 0.09 * b.neck, 0.065, 0.075, {C: 0.6, N: 0.4}, top),
-    ], sides=12)
+    ]
+    f.loft(f.torso, sides=TORSO_SIDES)
     f.loft([
         Ring((0, 0.012, 1.55), 0.065 * b.neck, 0.06 * b.neck, 0.065 * b.neck, {C: 1}),
         Ring((0, 0.015, 1.64), 0.055 * b.neck, 0.052 * b.neck, 0.058 * b.neck, {N: 1}),
         Ring((0, 0.012, 1.71), 0.05 * b.neck, 0.05 * b.neck, 0.05 * b.neck, {N: 0.5, HEAD: 0.5}),
-    ], sides=8)
+    ], sides=12)
 
 
 def arm_rings(f, b, sleeve=0, sleeve_material="Jacket"):
     """The left arm from inside the chest to the wrist: out of the chest sideways and over into the
     deltoid, then down past the biceps in front, the elbow, the swell of the forearm and the narrow
-    wrist. The first `sleeve` bands are cloth."""
+    wrist. The first `sleeve` bands are cloth. Lofted with `ARM_SIDES`."""
     x, g = f.shoulder, b.arms
     rings = [
         Ring((x - 0.12, 0.005, 1.515), 0.05 * g, 0.06 * g, 0.06 * g, {C: 1}),
@@ -478,18 +641,47 @@ def arm_rings(f, b, sleeve=0, sleeve_material="Jacket"):
     return rings
 
 
+# How many sides a limb is drawn with: enough that its outline is a curve at the distance of a fight.
+ARM_SIDES = 14
+LEG_SIDES = 16
+
+
+def arm(f, b, sleeve=0, sleeve_material="Jacket"):
+    f.loft(arm_rings(f, b, sleeve, sleeve_material), sides=ARM_SIDES)
+
+
 def fist(f, b, material):
     """A closed fist below the left wrist, held as a boxer's: the back of the hand outward, the
-    knuckles at the end -- what leads in a punch -- the fingers folded into the palm on the inside
-    and the thumb across them in front."""
+    palm to the body, and the knuckles at the end -- what leads in a punch. Each finger is a tube
+    that leaves the palm at its knuckle, turns in under the palm, and folds back up into it; the
+    thumb lies across the first two in front. The hand hangs down the bone, so down is towards the
+    knuckles and inward (-x) is the palm's side."""
     x, g = f.shoulder + 0.007, b.arms
     k = 0.92 + 0.08 * g
-    f.box(HAND, material, (x, 0, 0.935), (0.07 * k, 0.092 * k, 0.1 * k), body=True)
-    for i, y in enumerate((-0.033, -0.011, 0.011, 0.031)):
-        # The knuckles, a row of four at the end, and the folded fingers stepped along the palm.
-        f.box(HAND, material, (x + 0.004, y * k, 0.882 - 0.004 * abs(i - 1.5)), (0.062 * k, 0.02 * k, 0.03 * k), (0, 0, 0), body=True)
-        f.box(HAND, material, (x - 0.03 * k, y * k, 0.905), (0.03 * k, 0.019 * k, 0.05 * k), (0, 0, 0), body=True)
-    f.box(HAND, material, (x - 0.016 * k, -0.048 * k, 0.93), (0.032 * k, 0.026 * k, 0.07 * k), (0, 0, -25), body=True)
+    # The palm, from the wrist to the knuckles: broad across (y), thin from back to palm (x).
+    f.loft([
+        Ring((x, 0.0, 0.995), 0.028 * k, 0.017 * k, 0.017 * k, {F: 0.4, HAND: 0.6}, material),
+        Ring((x, -0.002, 0.965), 0.036 * k, 0.019 * k, 0.019 * k, {HAND: 1}, material, 0.8),
+        Ring((x, -0.002, 0.925), 0.043 * k, 0.02 * k, 0.022 * k, {HAND: 1}, material, 0.7),
+        Ring((x, 0.0, 0.89), 0.044 * k, 0.019 * k, 0.02 * k, {HAND: 1}, material, 0.7),
+        Ring((x, 0.0, 0.875), 0.04 * k, 0.015 * k, 0.016 * k, {HAND: 1}, material, 0.8),
+    ], sides=12, side=(0, 1, 0), front=(1, 0, 0), body=True)
+    for y, r, reach in ((-0.031, 0.0108, 1.0), (-0.0105, 0.0112, 1.04), (0.0105, 0.0106, 1.0), (0.03, 0.0094, 0.88)):
+        y, r, reach = y * k, r * k, reach * k
+        f.tube([
+            (x + 0.002, y, 0.895),
+            (x + 0.004, y, 0.872),
+            (x - 0.03 * reach, y, 0.866),
+            (x - 0.04 * reach, y, 0.889),
+            (x - 0.026 * reach, y, 0.904),
+        ], r, material, {HAND: 1}, end_radius=r * 0.85, sides=8, side=(0, 1, 0), tip=False, body=True, steps=2)
+    # The thumb from the heel of the palm, down and across the front of the folded fingers.
+    f.tube([
+        (x - 0.006, -0.026 * k, 0.958),
+        (x - 0.018, -0.044 * k, 0.928),
+        (x - 0.038 * k, -0.036 * k, 0.902),
+        (x - 0.046 * k, -0.012 * k, 0.896),
+    ], 0.0135 * k, material, {HAND: 1}, end_radius=0.011 * k, sides=8, tip=False, body=True, steps=2)
 
 
 def leg_rings(b, cloth="Trousers", baggy=0.0, ankle_cloth=None):
@@ -509,58 +701,141 @@ def leg_rings(b, cloth="Trousers", baggy=0.0, ankle_cloth=None):
     ]
 
 
+def leg(f, b, cloth="Trousers", baggy=0.0, ankle_cloth=None):
+    f.loft(leg_rings(b, cloth, baggy, ankle_cloth), sides=LEG_SIDES)
+
+
 def foot(f, b, material, boot=0.0):
     """The left foot from heel to toe, flat underneath. A boot stands a little off it all round."""
     g = 0.9 + 0.1 * b.legs
     f.loft([
-        Ring((0.11, 0.05, 0.05), (0.036 + boot) * g, 0.04 + boot, 0.05, {FOOT: 1}, material),
-        Ring((0.11, 0.0, 0.06 + boot / 2), (0.046 + boot) * g, 0.05 + boot, 0.06 + boot / 2, {FOOT: 1}, material, 0.85),
-        Ring((0.112, -0.08, 0.04), (0.052 + boot) * g, 0.035 + boot / 2, 0.04, {FOOT: 1}, material, 0.85),
-        Ring((0.115, -0.15, 0.027), (0.049 + boot) * g, 0.02 + boot / 2, 0.027, {FOOT: 1}, material, 0.9),
-    ], sides=8, front=(0, 0, 1), tips=(None, (0.115, -0.178 - boot, 0.02)))
+        Ring((0.11, 0.05, 0.05), (0.036 + boot) * g, 0.04 + boot, 0.05, {FOOT: 1}, material, 0.8),
+        Ring((0.11, 0.0, 0.06 + boot / 2), (0.046 + boot) * g, 0.05 + boot, 0.06 + boot / 2, {FOOT: 1}, material, 0.7),
+        Ring((0.112, -0.08, 0.04), (0.052 + boot) * g, 0.035 + boot / 2, 0.04, {FOOT: 1}, material, 0.65),
+        Ring((0.115, -0.15, 0.027), (0.049 + boot) * g, 0.02 + boot / 2, 0.027, {FOOT: 1}, material, 0.7),
+    ], sides=14, front=(0, 0, 1), tips=(None, (0.115, -0.178 - boot, 0.02)))
 
 
-def head(f, b, nose=1.0, brow=1.0, brows="Hair"):
+HEAD_SIDES = 20
+
+
+def head(f, b, nose=1.0, brow=1.0, brows="Hair", eyes=1.0, mouth=1.0, chin=1.0):
     """The skull from the chin up: a jaw narrower than the cheekbones, the face flattening at the
     eyes under a brow, the back of the skull rounder and deeper than the front. Kept on the figure
-    so hair, a hood or a scarf can be laid over it by growing its rings."""
+    so hair, a hood or a scarf can be laid over it by growing its rings, and measured, so that the
+    face is laid on its surface: the nose and the ears part of the skin, and over it the eyes under
+    their lids, the brows and the mouth.
+
+    The chin comes forward to about the lower lip, and the jaw runs back under it to the neck.
+    `eyes` scales the eyes, `brow` the brows and how far the brow ridge stands out, `chin` how far
+    forward and how broad the chin is."""
     j = b.jaw
     f.head = [
-        Ring((0, -0.045, 1.66), 0.036 * j, 0.03, 0.025, {HEAD: 1}),
-        Ring((0, -0.012, 1.69), 0.068 * j, 0.077, 0.055, {HEAD: 1}),
-        Ring((0, 0.0, 1.735), 0.088 * (1 + j) / 2, 0.1, 0.085, {HEAD: 1}),
-        Ring((0, 0.0, 1.78), 0.097, 0.1, 0.1, {HEAD: 1}),
-        Ring((0, 0.0, 1.818), 0.098, 0.103 + 0.006 * brow, 0.104, {HEAD: 1}),
+        Ring((0, -0.058 - 0.012 * (chin - 1), 1.66), 0.032 * j * chin ** 0.5, 0.03, 0.024, {HEAD: 1}),
+        Ring((0, -0.022, 1.682), 0.06 * j, 0.07, 0.05, {HEAD: 1}),
+        Ring((0, -0.004, 1.71), 0.078 * j, 0.09, 0.07, {HEAD: 1}),
+        Ring((0, 0.0, 1.742), 0.089 * (1 + j) / 2, 0.099, 0.088, {HEAD: 1}),
+        Ring((0, 0.0, 1.78), 0.096, 0.1, 0.1, {HEAD: 1}),
+        Ring((0, 0.0, 1.818), 0.098, 0.101 + 0.006 * brow, 0.104, {HEAD: 1}),
         Ring((0, 0.005, 1.86), 0.093, 0.094, 0.104, {HEAD: 1}),
         Ring((0, 0.01, 1.9), 0.075, 0.072, 0.092, {HEAD: 1}),
         Ring((0, 0.015, 1.93), 0.04, 0.038, 0.05, {HEAD: 1}),
+        Ring((0, 0.015, 1.94), 0.02, 0.019, 0.025, {HEAD: 1}),
     ]
-    f.loft(f.head, sides=10, tips=((0, -0.052, 1.652), (0, 0.015, 1.943)))
-    # The nose a wedge down the middle of the face, the ears flat against the sides.
-    f.cone(HEAD, "Skin", (0, -0.09, 1.8), (0, -0.115 - 0.01 * nose, 1.752), 0.022 * nose, 0.012 * nose, sides=3, body=True)
-    f.both(f.box, HEAD, "Skin", (0.095, 0.012, 1.775), (0.025, 0.04, 0.06), (0, 0, -15), body=True)
-    # The eyes set into the face under the brow, and the brows above them.
-    f.both(f.box, HEAD, "Eyes", (0.041, -0.088, 1.792), (0.032, 0.014, 0.017), (0, 0, -12))
-    f.both(f.box, HEAD, brows, (0.042, -0.1 - 0.005 * brow, 1.822), (0.045, 0.014, 0.012), (0, -8 * brow, -14))
+    tips = ((0, -0.06 - 0.012 * (chin - 1), 1.648), (0, 0.015, 1.946))
+    f.loft(f.head, sides=HEAD_SIDES, tips=tips, level=True)
+    f.measure_head(f.head, tips)
+    # The nose: down from between the eyes, out to the tip and back in under it.
+    bridge, n = f.on_head(0, 1.792)
+    tip, _ = f.on_head(0, 1.752)
+    under, _ = f.on_head(0, 1.737)
+    tip = tip + Vector((0, -0.014 * nose, 0))
+    f.loft([
+        Ring(bridge + Vector((0, 0.01, 0)), 0.006, 0.006, 0.006, {HEAD: 1}),
+        Ring(bridge.lerp(tip, 0.45) + Vector((0, -0.002, 0)), 0.0065 * nose, 0.006, 0.006, {HEAD: 1}),
+        Ring(tip, 0.0105 * nose, 0.008, 0.008, {HEAD: 1}),
+        Ring(under + Vector((0, 0.008, 0)), 0.012 * nose, 0.006, 0.006, {HEAD: 1}),
+    ], sides=8, side=(1, 0, 0), front=(0, -1, 0), steps=3)
+    # The ears, flat against the sides of the skull behind the cheekbones.
+    f.both(f.loft, [
+        Ring((0.08, 0.012, 1.772), 0.02, 0.03, 0.022, {HEAD: 1}),
+        Ring((0.096, 0.016, 1.775), 0.022, 0.034, 0.026, {HEAD: 1}),
+        Ring((0.104, 0.02, 1.778), 0.016, 0.028, 0.02, {HEAD: 1}),
+    ], sides=10, side=(0, 1, 0), front=(0, 0, 1), tips=(None, (0.106, 0.021, 1.778)), steps=1)
+    f.both(eye, f, eyes, brow, brows)
+    # The mouth: a short line, a little down at its corners.
+    line = []
+    for u in (-1, -0.5, 0, 0.5, 1):
+        p, n = f.on_head(0.021 * mouth * u, 1.707 - 0.002 * u * u)
+        line.append(p - n * 0.0005)
+    f.tube(line, 0.0022, "Eyes", {HEAD: 1}, sides=6, flat=0.7, side=(1, 0, 0), tip=False, steps=1)
 
 
-def hair_cap(f, grow=0.012, low=1.76, material="Hair"):
-    """Hair over the crown from the hairline up, and behind down to `low`: the skull's rings
-    grown by `grow`. The skull's rings lie flat, so a cap of them low enough behind would cover the
-    eyes in front; the back is a second shell, its rings pulled back so their fronts sit inside
-    the skull."""
-    crown = [r.grown(grow, material) for r in f.head if r.centre.z >= 1.85]
-    f.loft(crown, sides=10, tips=(None, (0, 0.015, 1.943 + grow)), body=False)
-    back = [r.grown(grow, material) for r in f.head if low <= r.centre.z <= 1.87]
-    for ring in back:
-        ring.centre = ring.centre + Vector((0, 0.05, 0))
-        ring.front = max(0.02, ring.front - 0.05)
-    f.loft(back, sides=10, body=False)
+def eye(f, size, brow, brows):
+    """The left eye: a dark almond set into the face under a lid drawn as a thick line that flicks
+    past the outer corner, and the brow over it."""
+    centre, n = f.on_head(0.04, 1.79)
+    # Tilted up at the outer corner, and turned with the face as it curves round to the side.
+    side = Vector((1, 0, 0.12))
+    side = (side - n * n.dot(side)).normalized()
+    up = n.cross(side).normalized()
+    if up.z < 0:
+        up = -up
+    width, high, low = 0.017 * size, 0.0105 * size, 0.0075 * size
+    f.loft([
+        Ring(centre - n * 0.004, width, high, low, {HEAD: 1}, "Eyes", 1.2),
+        Ring(centre + n * 0.0015, width, high, low, {HEAD: 1}, "Eyes", 1.2),
+    ], sides=12, side=tuple(side), front=tuple(up), steps=0)
+    lid = []
+    for u in (-1.05, -0.6, 0, 0.6, 1.1, 1.35):
+        lift = high * max(0.0, 1 - min(abs(u), 1) ** 2) ** 0.6
+        lid.append(centre + side * width * u + up * (lift + 0.0012 - (0.002 if u > 1.2 else 0)) + n * 0.0025)
+    f.tube(lid, 0.0024 * size, "Eyes", {HEAD: 1}, end_radius=0.0016 * size, sides=6, flat=0.8, side=tuple(n), steps=2)
+    arch = []
+    for u in (-0.9, -0.3, 0.4, 1.1):
+        p, m = f.on_head(0.042 + 0.028 * u, 1.818 + 0.004 * (1 - u * u) + 0.002 * brow)
+        arch.append(p + m * 0.003)
+    f.tube(arch, 0.0062 * brow ** 0.5, brows, {HEAD: 1}, end_radius=0.003, sides=6, flat=0.5, side=(0, 0, 1), steps=2)
+
+
+def hair_cap(f, grow=0.012, low=1.76, material="Hair", hairline=1.865):
+    """Hair over the skull: its rings grown by `grow`, and cut along a hairline that runs from the
+    brow at `hairline` over the temples, above the ears, down to the nape at `low`. Two shells, the
+    inner close over the skull, so the edge is seen to be hair and not a hollow."""
+    cap = [r.grown(grow, material) for r in f.head if r.centre.z >= 1.7]
+    top = (0, 0.015, 1.946 + grow)
+    f.cut(lambda: f.loft(cap, sides=HEAD_SIDES, tips=(None, top), body=False, thickness=grow * 0.8, level=True), (0, -0.1, hairline), (0, low - hairline, -0.2))
+
+
+# The middle of the skull, which a lock of hair curls away from.
+SKULL = Vector((0, 0.01, 1.8))
+
+
+def lock(f, points, width, material="Hair", thick=0.45, bone=HEAD):
+    """A lock of hair along a curve through `points`, flat against the skull and tapering to a
+    point: hair in locks, as a cel-shaded figure's is drawn, rather than in spikes."""
+    points = [Vector(p) for p in points]
+    along = (points[-1] - points[0]).normalized()
+    out = ((points[0] + points[-1]) / 2 - SKULL).normalized()
+    side = along.cross(out)
+    if side.length < 1e-3:
+        side = along.cross(Vector((1, 0, 0)))
+    f.tube(points, width, material, {bone: 1}, end_radius=width * 0.22, sides=8, flat=thick, side=tuple(side.normalized()), steps=3)
 
 
 def spikes(f, points, material="Hair"):
+    """Locks from `start` to `end`, each bowed out from the skull and thinning to its point."""
     for start, end, radius in points:
-        f.cone(HEAD, material, start, end, radius, sides=4)
+        start, end = Vector(start), Vector(end)
+        middle = (start + end) / 2
+        middle = middle + (middle - SKULL).normalized() * 0.25 * (end - start).length
+        lock(f, [start, middle, end], radius * 0.9, material)
+
+
+def ribbon(f, points, width, material, weights, thick=0.005, side=(1, 0, 0), taper=0.8):
+    """A strip of cloth along a curve: a lapel, a sash's tail, a headband's ends. `side` is the way
+    its width lies where it starts."""
+    f.tube(points, width, material, weights, end_radius=width * taper, sides=8, flat=thick / width, side=side, tip=False, steps=3)
 
 
 def build_aoi():
@@ -573,47 +848,54 @@ def build_aoi():
         "Gloves": (0.03, 0.03, 0.035), "Eyes": (0.01, 0.01, 0.015)}, shoulder=0.29)
     b = Build()
     torso(f, b)
-    # The lapels cross, left over right, and show skin in a V down to the breastbone: each a ridge
-    # from behind the neck down to where they meet.
+    # The lapels cross, left over right, and show skin in a V down to the breastbone: each a strip
+    # from behind the neck down over the chest to where they meet.
     f.paint("Skin", lambda p: p.y < -0.02 and p.z > 1.43 + 2.4 * abs(p.x) and p.z < 1.6, over=("Jacket",))
-    f.cone(C, "Jacket", (0.075, -0.075, 1.6), (-0.015, -0.135, 1.36), 0.022, 0.018, sides=4)
-    f.cone(C, "Jacket", (-0.075, -0.075, 1.6), (0.025, -0.128, 1.38), 0.02, 0.016, sides=4)
-    f.both(f.loft, arm_rings(f, b, sleeve=5))
-    # A sleeve stands off the arm at its open end.
-    f.both(f.loft, [Ring((f.shoulder + 0.007, 0.004, 1.36), 0.072, 0.076, 0.07, {U: 1}, "Jacket"), Ring((f.shoulder + 0.007, 0.006, 1.29), 0.068, 0.068, 0.072, {U: 0.6, F: 0.4}, "Jacket")], body=False)
+    ribbon(f, [(0.075, -0.035, 1.615), (0.06, -0.1, 1.55), (0.022, -0.13, 1.45), (-0.02, -0.132, 1.37)], 0.022, "Jacket", {C: 1}, thick=0.008)
+    ribbon(f, [(-0.075, -0.035, 1.615), (-0.058, -0.1, 1.55), (-0.018, -0.124, 1.46), (0.012, -0.124, 1.4)], 0.02, "Jacket", {C: 1}, thick=0.008)
+    f.both(arm, f, b, sleeve=5)
+    # A sleeve stands off the arm, open at the elbow.
+    x = f.shoulder + 0.007
+    f.both(f.loft, [
+        Ring((x, 0.004, 1.42), 0.082, 0.082, 0.078, {U: 1}, "Jacket"),
+        Ring((x, 0.004, 1.36), 0.076, 0.078, 0.074, {U: 1}, "Jacket"),
+        Ring((x, 0.006, 1.29), 0.074, 0.074, 0.076, {U: 0.6, F: 0.4}, "Jacket", 1.0, (5, 0.03)),
+    ], sides=ARM_SIDES, body=False, thickness=0.006, open_ends=(False, True))
     f.both(fist, f, b, "Gloves")
-    f.both(f.loft, leg_rings(b, baggy=0.022))
+    f.both(leg, f, b, baggy=0.022)
     f.both(foot, f, b, "Skin")
-    head(f, b)
-    # The skirt of the jacket over the hips, flaring, and the belt over it with its knot and ends.
+    head(f, b, brow=1.1)
+    # The skirt of the jacket over the hips, flaring, and hemmed.
     f.loft([
         Ring((0, 0.0, 1.2), 0.165, 0.11, 0.115, {H: 0.3, S: 0.7}, "Jacket", 0.8),
-        Ring((0, 0.0, 1.08), 0.192, 0.125, 0.14, {H: 1}, "Jacket", 0.8),
-        Ring((0, 0.0, 0.95), 0.215, 0.135, 0.15, {H: 0.7, T: 0.15, "Thigh.R": 0.15}, "Jacket", 0.8),
-    ], sides=12, body=False)
+        Ring((0, 0.0, 1.08), 0.192, 0.125, 0.14, {H: 1}, "Jacket", 0.8, (9, 0.015)),
+        Ring((0, 0.0, 0.94), 0.218, 0.137, 0.152, {H: 0.7, T: 0.15, "Thigh.R": 0.15}, "Jacket", 0.8, (9, 0.03)),
+    ], sides=36, body=False, thickness=0.007, open_ends=(False, True))
+    # The belt, wound twice, its knot in front and the two ends hanging from it.
     f.loft([
         Ring((0, 0.0, 1.17), 0.175, 0.118, 0.123, {H: 0.6, S: 0.4}, "Belt", 0.8),
+        Ring((0, 0.0, 1.145), 0.18, 0.121, 0.127, {H: 1}, "Belt", 0.8),
         Ring((0, 0.0, 1.12), 0.182, 0.122, 0.13, {H: 1}, "Belt", 0.8),
-    ], sides=12, body=False)
-    f.box(H, "Belt", (0.0, -0.13, 1.145), (0.06, 0.03, 0.05), (0, 0, 0))
-    f.box(H, "Belt", (0.04, -0.135, 1.07), (0.04, 0.02, 0.15), (0, 12, 0))
-    f.box(H, "Belt", (-0.035, -0.135, 1.065), (0.04, 0.02, 0.16), (0, -10, 0))
-    # Hair: a cap and spikes swept up and back; a band round the brow, its ends flying behind.
+    ], sides=24, body=False, steps=1)
+    f.loft([
+        Ring((0, -0.12, 1.145), 0.028, 0.02, 0.02, {H: 1}, "Belt"),
+        Ring((0, -0.137, 1.145), 0.03, 0.022, 0.022, {H: 1}, "Belt"),
+        Ring((0, -0.15, 1.145), 0.022, 0.016, 0.016, {H: 1}, "Belt"),
+    ], sides=10, front=(0, 0, 1), side=(1, 0, 0), body=False, steps=1)
+    ribbon(f, [(0.012, -0.14, 1.135), (0.03, -0.147, 1.07), (0.04, -0.142, 0.99)], 0.02, "Belt", {H: 1}, thick=0.006)
+    ribbon(f, [(-0.01, -0.14, 1.135), (-0.025, -0.15, 1.06), (-0.03, -0.146, 0.985)], 0.02, "Belt", {H: 1}, thick=0.006)
+    # Hair swept up off the brow and back over the crown in locks, the ends kicking out behind.
     hair_cap(f, low=1.79)
-    spikes(f, [
-        ((0.0, -0.06, 1.92), (0.02, 0.12, 2.05), 0.06),
-        ((0.06, -0.03, 1.91), (0.15, 0.13, 1.99), 0.05),
-        ((-0.06, -0.03, 1.91), (-0.15, 0.13, 1.99), 0.05),
-        ((0.0, 0.06, 1.9), (0.0, 0.24, 1.9), 0.06),
-        ((0.06, 0.06, 1.87), (0.13, 0.21, 1.8), 0.045),
-        ((-0.06, 0.06, 1.87), (-0.13, 0.21, 1.8), 0.045),
-        ((0.05, -0.09, 1.89), (0.1, -0.135, 1.94), 0.033),
-        ((-0.04, -0.095, 1.89), (-0.08, -0.145, 1.925), 0.033),
-    ])
+    for x, rise in ((-0.075, 0.0), (-0.04, 0.03), (0.0, 0.045), (0.04, 0.03), (0.075, 0.0)):
+        lock(f, [(x * 0.9, -0.085, 1.87), (x * 1.05, -0.08, 1.96 + rise), (x * 1.2, 0.02, 2.01 + rise), (x * 1.45, 0.17, 1.99 + rise / 2), (x * 1.6, 0.25, 2.03)], 0.05, thick=0.4)
+    f.both(lock, f, [(0.09, -0.05, 1.87), (0.112, 0.04, 1.94), (0.14, 0.17, 1.93), (0.16, 0.23, 1.97)], 0.042, thick=0.4)
+    f.both(lock, f, [(0.06, 0.07, 1.92), (0.09, 0.16, 1.88), (0.12, 0.24, 1.84)], 0.045, thick=0.4)
+    lock(f, [(0.0, 0.085, 1.93), (0.0, 0.18, 1.89), (0.0, 0.27, 1.85)], 0.048, thick=0.4)
+    # A band round the brow, its ends flying behind.
     band = [r.grown(0.016, "Band") for r in f.head if 1.81 <= r.centre.z <= 1.87]
-    f.loft(band, sides=10, body=False)
-    f.box(HEAD, "Band", (0.03, 0.17, 1.83), (0.035, 0.17, 0.022), (30, 0, 14))
-    f.box(HEAD, "Band", (-0.02, 0.17, 1.825), (0.035, 0.16, 0.022), (38, 0, -12))
+    f.loft(band, sides=HEAD_SIDES, body=False, level=True)
+    ribbon(f, [(0.03, 0.1, 1.845), (0.05, 0.2, 1.83), (0.08, 0.31, 1.86)], 0.019, "Band", {HEAD: 1}, side=(0, 0, 1))
+    ribbon(f, [(-0.025, 0.1, 1.84), (-0.04, 0.2, 1.81), (-0.06, 0.29, 1.79)], 0.019, "Band", {HEAD: 1}, side=(0, 0, 1))
     return f
 
 
@@ -624,52 +906,65 @@ def build_kaede():
         "Skin": (0.8, 0.55, 0.42), "Jacket": (0.6, 0.05, 0.05), "Trousers": (0.04, 0.035, 0.05),
         "Belt": (0.9, 0.6, 0.08), "Band": (0.9, 0.88, 0.84), "Hair": (0.12, 0.05, 0.03),
         "Gloves": (0.55, 0.4, 0.08), "Eyes": (0.02, 0.01, 0.015)}, shoulder=0.27)
-    b = Build(chest=0.9, depth=0.95, waist=0.86, seat=1.0, arms=0.82, legs=0.9, neck=0.88, jaw=0.88)
+    b = Build(chest=0.9, depth=0.95, waist=0.86, seat=1.0, arms=0.82, legs=0.9, neck=0.88, jaw=0.86)
     torso(f, b)
-    f.both(f.loft, arm_rings(f, b, sleeve=2))
-    # The wraps, wrist to elbow, in bands that stand off the arm.
+    f.both(arm, f, b, sleeve=2)
+    # The wraps, wrist to elbow, wound in bands that stand off the arm.
     x = f.shoulder + 0.007
     f.both(f.loft, [
         Ring((x, 0.003, 1.22), 0.053, 0.051, 0.05, {F: 1}, "Band"),
+        Ring((x, 0.0, 1.16), 0.05, 0.048, 0.047, {F: 1}, "Band"),
         Ring((x, 0.0, 1.1), 0.045, 0.043, 0.043, {F: 1}, "Band"),
+        Ring((x, 0.0, 1.05), 0.041, 0.038, 0.038, {F: 1}, "Band"),
         Ring((x, 0.0, 1.0), 0.037, 0.032, 0.032, {F: 0.7, HAND: 0.3}, "Band"),
-    ], body=False)
+    ], sides=ARM_SIDES, body=False)
     f.both(fist, f, b, "Gloves")
-    f.both(f.loft, leg_rings(b))
-    # Guards down the front of the shins, strapped on.
+    f.both(leg, f, b)
+    # Guards down the front of the shins, strapped on, curved round the shin.
     f.both(f.loft, [
-        Ring((0.11, -0.03, 0.5), 0.05, 0.04, 0.02, {T: 0.3, SH: 0.7}, "Gloves", 0.7),
-        Ring((0.11, -0.03, 0.42), 0.058, 0.04, 0.02, {SH: 1}, "Gloves", 0.7),
-        Ring((0.11, -0.025, 0.2), 0.05, 0.036, 0.02, {SH: 1}, "Gloves", 0.7),
-    ], body=False, tips=((0.11, -0.045, 0.56), None))
+        Ring((0.11, -0.035, 0.51), 0.05, 0.035, 0.015, {T: 0.3, SH: 0.7}, "Gloves", 0.6),
+        Ring((0.11, -0.04, 0.44), 0.06, 0.04, 0.02, {SH: 1}, "Gloves", 0.6),
+        Ring((0.11, -0.035, 0.3), 0.057, 0.036, 0.02, {SH: 1}, "Gloves", 0.6),
+        Ring((0.11, -0.025, 0.19), 0.05, 0.033, 0.02, {SH: 1}, "Gloves", 0.6),
+    ], sides=14, body=False, tips=((0.11, -0.05, 0.56), None))
     f.both(foot, f, b, "Trousers", boot=0.006)
-    head(f, b, nose=0.85, brow=0.6)
-    # The collar standing up round the neck.
-    f.loft([Ring((0, 0.012, 1.6), 0.07, 0.066, 0.07, {C: 0.5, N: 0.5}, "Jacket"), Ring((0, 0.014, 1.67), 0.064, 0.06, 0.064, {N: 1}, "Jacket")], sides=8, body=False)
-    # A sash, and its two ends hanging at the side to the knee.
+    head(f, b, nose=0.8, brow=0.7, eyes=1.1, chin=0.85)
+    # The collar standing up round the neck, open at the top.
+    f.loft([
+        Ring((0, 0.012, 1.6), 0.074, 0.07, 0.074, {C: 0.5, N: 0.5}, "Jacket"),
+        Ring((0, 0.014, 1.67), 0.066, 0.063, 0.066, {N: 1}, "Jacket"),
+    ], sides=16, body=False, thickness=0.006, open_ends=(False, True))
+    # A sash, and its two tails hanging at the side to the knee.
     f.loft([
         Ring((0, 0.0, 1.2), 0.158, 0.098, 0.104, {H: 0.3, S: 0.7}, "Belt", 0.8),
         Ring((0, 0.0, 1.13), 0.167, 0.105, 0.115, {H: 1}, "Belt", 0.8),
-    ], sides=12, body=False)
-    f.box(H, "Belt", (0.15, -0.05, 0.95), (0.03, 0.06, 0.36), (0, 6, 0))
-    f.box(H, "Belt", (0.17, -0.0, 0.98), (0.03, 0.06, 0.3), (0, -4, 0))
-    # Hair: a cap with a fringe swept across, and a ponytail tied high falling down the back.
+    ], sides=24, body=False)
+    ribbon(f, [(0.15, -0.04, 1.15), (0.17, -0.05, 1.0), (0.165, -0.04, 0.8)], 0.032, "Belt", {H: 0.6, T: 0.4}, side=(0, 1, 0))
+    ribbon(f, [(0.165, 0.0, 1.15), (0.18, 0.005, 1.0), (0.18, 0.02, 0.86)], 0.03, "Belt", {H: 0.6, T: 0.4}, side=(0, 1, 0))
+    # Hair: a cap with a fringe swept across the brow to one side, a lock down each cheek, and a
+    # ponytail tied high falling down the back.
     hair_cap(f, low=1.76)
-    # The fringe in locks swept across the brow to one side, and a lock down each cheek.
-    spikes(f, [
-        ((-0.06, -0.06, 1.92), (0.03, -0.112, 1.84), 0.04),
-        ((-0.01, -0.07, 1.925), (0.07, -0.11, 1.845), 0.04),
-        ((0.04, -0.07, 1.91), (0.095, -0.098, 1.85), 0.035),
-        ((-0.08, -0.05, 1.9), (-0.06, -0.105, 1.85), 0.03),
-    ])
-    f.both(spikes, f, [((0.082, -0.06, 1.87), (0.088, -0.072, 1.7), 0.03)])
+    for start, end, width in (
+        ((-0.07, -0.07, 1.915), (0.03, -0.112, 1.83), 0.036),
+        ((-0.03, -0.08, 1.925), (0.06, -0.11, 1.838), 0.034),
+        ((0.01, -0.08, 1.92), (0.085, -0.1, 1.845), 0.03),
+        ((-0.085, -0.05, 1.9), (-0.07, -0.105, 1.84), 0.028),
+    ):
+        middle = Vector(start).lerp(Vector(end), 0.45) + Vector((0, -0.018, 0.012))
+        lock(f, [start, middle, end], width)
+    f.both(lock, f, [(0.08, -0.055, 1.88), (0.094, -0.068, 1.78), (0.088, -0.07, 1.68)], 0.026)
     f.loft([
-        Ring((0, 0.1, 1.92), 0.05, 0.04, 0.045, {HEAD: 1}, "Hair"),
-        Ring((0, 0.17, 1.82), 0.052, 0.04, 0.045, {HEAD: 1}, "Hair"),
-        Ring((0, 0.21, 1.66), 0.045, 0.034, 0.04, {HEAD: 1}, "Hair"),
-        Ring((0, 0.215, 1.5), 0.034, 0.026, 0.03, {HEAD: 1}, "Hair"),
-    ], sides=6, tips=(None, (0, 0.2, 1.36)), body=False)
-    f.loft([Ring((0, 0.085, 1.93), 0.052, 0.04, 0.04, {HEAD: 1}, "Band"), Ring((0, 0.115, 1.89), 0.052, 0.04, 0.04, {HEAD: 1}, "Band")], sides=6, body=False)
+        Ring((0, 0.1, 1.93), 0.05, 0.04, 0.045, {HEAD: 1}, "Hair"),
+        Ring((0, 0.17, 1.84), 0.054, 0.042, 0.047, {HEAD: 1}, "Hair"),
+        Ring((0, 0.21, 1.68), 0.046, 0.035, 0.04, {HEAD: 1}, "Hair"),
+        Ring((0, 0.215, 1.52), 0.034, 0.026, 0.03, {HEAD: 1}, "Hair"),
+    ], sides=12, tips=(None, (0, 0.205, 1.36)), body=False)
+    for x, y in ((-0.03, 0.2), (0.03, 0.2), (0.0, 0.235)):
+        lock(f, [(x, y - 0.06, 1.88), (x * 1.6, y + 0.02, 1.7), (x * 1.3, y + 0.0, 1.46)], 0.026)
+    f.loft([
+        Ring((0, 0.085, 1.935), 0.054, 0.042, 0.042, {HEAD: 1}, "Band"),
+        Ring((0, 0.115, 1.895), 0.054, 0.042, 0.042, {HEAD: 1}, "Band"),
+    ], sides=12, body=False, steps=0)
     return f
 
 
@@ -680,102 +975,243 @@ def build_goro():
         "Skin": (0.5, 0.3, 0.2), "Jacket": (0.18, 0.25, 0.08), "Trousers": (0.12, 0.09, 0.06),
         "Belt": (0.08, 0.05, 0.03), "Band": (0.75, 0.55, 0.1), "Hair": (0.03, 0.025, 0.02),
         "Gloves": (0.35, 0.35, 0.38), "Eyes": (0.01, 0.01, 0.01)}, shoulder=0.335)
-    b = Build(chest=1.28, depth=1.3, waist=1.3, seat=1.12, arms=1.4, legs=1.25, neck=1.45, jaw=1.2)
+    b = Build(chest=1.28, depth=1.3, waist=1.3, seat=1.12, arms=1.4, legs=1.25, neck=1.45, jaw=1.22)
     torso(f, b)
     # The vest open down the front from the collarbones to the belt.
     f.paint("Skin", lambda p: p.y < -0.06 and abs(p.x) < 0.09 + 0.25 * max(0, p.z - 1.45) and p.z > 1.18, over=("Jacket",))
-    # Shoulders and arms bare, the vest's armholes edged.
-    f.both(f.loft, arm_rings(f, b, sleeve=0))
+    f.both(arm, f, b, sleeve=0)
     x = f.shoulder + 0.007
-    # Iron over the forearm, flared at the elbow end, and riveted plates over the fist.
+    # Iron over the forearm, flared and rolled at the elbow end.
     f.both(f.loft, [
-        Ring((x, 0.003, 1.2), 0.092, 0.09, 0.088, {F: 1}, "Gloves", 0.8),
-        Ring((x, 0.0, 1.13), 0.082, 0.08, 0.078, {F: 1}, "Gloves", 0.8),
-        Ring((x, 0.0, 1.0), 0.068, 0.062, 0.062, {F: 0.7, HAND: 0.3}, "Gloves", 0.8),
-    ], body=False)
+        Ring((x, 0.003, 1.215), 0.094, 0.092, 0.09, {F: 1}, "Gloves", 0.9),
+        Ring((x, 0.003, 1.2), 0.097, 0.095, 0.093, {F: 1}, "Gloves", 0.9),
+        Ring((x, 0.0, 1.17), 0.088, 0.086, 0.084, {F: 1}, "Gloves", 0.9),
+        Ring((x, 0.0, 1.08), 0.076, 0.074, 0.072, {F: 1}, "Gloves", 0.9),
+        Ring((x, 0.0, 1.0), 0.068, 0.062, 0.062, {F: 0.7, HAND: 0.3}, "Gloves", 0.9),
+    ], sides=16, body=False, steps=1)
     f.both(fist, f, b, "Gloves")
-    f.both(f.loft, leg_rings(b, baggy=0.015))
+    f.both(leg, f, b, baggy=0.015)
     # Cloth bound round the calves, and boots.
     f.both(f.loft, [
-        Ring((0.11, 0.008, 0.44), 0.094, 0.09, 0.112, {SH: 1}, "Band"),
-        Ring((0.11, 0.005, 0.3), 0.082, 0.08, 0.09, {SH: 1}, "Band"),
-        Ring((0.11, 0.0, 0.18), 0.074, 0.074, 0.076, {SH: 0.8, FOOT: 0.2}, "Band"),
-    ], body=False)
+        Ring((0.11, 0.008, 0.45), 0.096, 0.092, 0.114, {SH: 1}, "Band"),
+        Ring((0.11, 0.008, 0.4), 0.092, 0.09, 0.108, {SH: 1}, "Band"),
+        Ring((0.11, 0.005, 0.3), 0.084, 0.082, 0.092, {SH: 1}, "Band"),
+        Ring((0.11, 0.0, 0.18), 0.076, 0.076, 0.078, {SH: 0.8, FOOT: 0.2}, "Band"),
+    ], sides=LEG_SIDES, body=False)
     f.both(foot, f, b, "Belt", boot=0.012)
-    head(f, b, nose=1.35, brow=1.6)
+    head(f, b, nose=1.25, brow=1.6, eyes=0.9, mouth=1.1, chin=1.35)
     # A broad belt with a gold buckle.
     f.loft([
         Ring((0, 0.0, 1.24), 0.2, 0.135, 0.13, {H: 0.2, S: 0.8}, "Belt", 0.75),
+        Ring((0, 0.0, 1.175), 0.207, 0.139, 0.136, {H: 0.6, S: 0.4}, "Belt", 0.75),
         Ring((0, 0.0, 1.11), 0.21, 0.14, 0.14, {H: 1}, "Belt", 0.75),
-    ], sides=12, body=False)
+    ], sides=24, body=False, steps=1)
     f.box(H, "Band", (0, -0.15, 1.175), (0.11, 0.02, 0.09))
-    # Bald, with a beard square under the jaw, a moustache, and a knot of hair on the crown.
+    # Bald, with a beard square under the jaw, a moustache down to it, and a knot on the crown.
     beard = [r.grown(0.012, "Hair") for r in f.head[:3]]
-    f.loft(beard, sides=10, tips=((0, -0.07, 1.62), None), front=(0, -1, 0), body=False)
-    f.box(HEAD, "Hair", (0, -0.112, 1.74), (0.11, 0.025, 0.022), (0, 0, 0))
-    f.loft([Ring((0, 0.03, 1.925), 0.045, 0.04, 0.04, {HEAD: 1}, "Hair"), Ring((0, 0.035, 1.97), 0.035, 0.03, 0.03, {HEAD: 1}, "Hair")], sides=6, tips=(None, (0, 0.06, 2.02)), body=False)
-    f.loft([Ring((0, 0.032, 1.94), 0.04, 0.035, 0.035, {HEAD: 1}, "Band"), Ring((0, 0.033, 1.955), 0.04, 0.035, 0.035, {HEAD: 1}, "Band")], sides=6, body=False)
+    f.loft(beard, sides=HEAD_SIDES, tips=((0, -0.085, 1.625), None), front=(0, -1, 0), body=False, level=True)
+    f.both(f.tube, [(0.008, -0.118, 1.728), (0.035, -0.115, 1.72), (0.052, -0.1, 1.695), (0.056, -0.09, 1.672)], 0.01, "Hair", {HEAD: 1}, end_radius=0.006, sides=8, steps=2)
+    f.loft([
+        Ring((0, 0.03, 1.925), 0.045, 0.04, 0.04, {HEAD: 1}, "Hair"),
+        Ring((0, 0.035, 1.97), 0.035, 0.03, 0.03, {HEAD: 1}, "Hair"),
+        Ring((0, 0.045, 2.0), 0.024, 0.02, 0.02, {HEAD: 1}, "Hair"),
+    ], sides=12, tips=(None, (0, 0.06, 2.025)), body=False)
+    f.loft([
+        Ring((0, 0.032, 1.94), 0.041, 0.036, 0.036, {HEAD: 1}, "Band"),
+        Ring((0, 0.033, 1.955), 0.041, 0.036, 0.036, {HEAD: 1}, "Band"),
+    ], sides=12, body=False, steps=0)
     return f
 
 
 def build_rin():
-    """The quiet one: a wide straw hat, a scarf over the mouth, a robe crossed at the chest and
-    belted, its flaps hanging front and back from the thighs so they lift with a kick."""
+    """The quiet one: a wide straw hat, a scarf over the mouth, and a robe crossed at the chest and
+    belted, its skirt to the knee split so it lifts with a kick."""
     f = Figure("Rin", {
         "Skin": (0.75, 0.55, 0.45), "Jacket": (0.2, 0.06, 0.3), "Trousers": (0.03, 0.03, 0.04),
         "Belt": (0.5, 0.05, 0.06), "Band": (0.55, 0.04, 0.06), "Hair": (0.62, 0.5, 0.28),
         "Gloves": (0.02, 0.02, 0.02), "Eyes": (0.01, 0.01, 0.015)}, shoulder=0.28)
     b = Build(chest=0.96, depth=0.98, waist=0.95, arms=0.9, legs=0.95, neck=0.95)
     torso(f, b)
-    f.both(f.loft, arm_rings(f, b, sleeve=8))
+    f.both(arm, f, b, sleeve=8)
     # Wide sleeves that hang open below the elbow.
     x = f.shoulder + 0.007
     f.both(f.loft, [
-        Ring((x, 0.004, 1.3), 0.066, 0.064, 0.07, {U: 0.5, F: 0.5}, "Jacket"),
-        Ring((x, 0.01, 1.15), 0.08, 0.085, 0.09, {F: 1}, "Jacket"),
-    ], body=False)
+        Ring((x, 0.004, 1.32), 0.068, 0.066, 0.072, {U: 0.6, F: 0.4}, "Jacket"),
+        Ring((x, 0.008, 1.23), 0.076, 0.078, 0.084, {F: 1}, "Jacket", 1.0, (5, 0.03)),
+        Ring((x, 0.012, 1.14), 0.082, 0.086, 0.096, {F: 1}, "Jacket", 1.0, (5, 0.06)),
+    ], sides=ARM_SIDES + 1, body=False, thickness=0.006, open_ends=(False, True))
     # Dark wraps on the forearms and fists.
     f.both(f.loft, [
         Ring((x, 0.0, 1.13), 0.052, 0.05, 0.05, {F: 1}, "Gloves"),
         Ring((x, 0.0, 1.0), 0.039, 0.033, 0.033, {F: 0.7, HAND: 0.3}, "Gloves"),
-    ], body=False)
+    ], sides=ARM_SIDES, body=False)
     f.both(fist, f, b, "Gloves")
-    f.both(f.loft, leg_rings(b, baggy=0.01))
+    f.both(leg, f, b, baggy=0.01)
     f.both(foot, f, b, "Trousers", boot=0.005)
-    head(f, b, nose=0.6, brows="Gloves")
+    head(f, b, nose=0.6, brows="Gloves", eyes=0.95)
     # The robe crossed at the chest, a red band down its edge, and the sash.
-    f.box(C, "Belt", (0.03, -0.122, 1.45), (0.045, 0.02, 0.3), (0, -24, 0))
+    ribbon(f, [(0.07, -0.05, 1.6), (0.045, -0.115, 1.5), (0.0, -0.13, 1.4), (-0.035, -0.12, 1.31)], 0.022, "Belt", {C: 1}, thick=0.007)
     f.loft([
         Ring((0, 0.0, 1.21), 0.16, 0.103, 0.106, {H: 0.2, S: 0.8}, "Belt", 0.8),
         Ring((0, 0.0, 1.12), 0.172, 0.11, 0.12, {H: 1}, "Belt", 0.8),
-    ], sides=12, body=False)
-    # The robe's flaps, front and back of each thigh, falling to the knee.
-    for y in (-1, 1):
-        f.both(f.loft, [
-            Ring((0.11, y * 0.11, 1.0), 0.11, 0.012, 0.012, {H: 0.5, T: 0.5}, "Jacket", 0.6),
-            Ring((0.11, y * 0.115, 0.75), 0.115, 0.012, 0.012, {T: 1}, "Jacket", 0.6),
-            Ring((0.11, y * 0.11, 0.55), 0.115, 0.012, 0.012, {T: 1}, "Jacket", 0.6),
-        ], sides=4, body=False)
-    # The scarf over the nose and mouth, its end blowing out behind, and the hat over everything.
-    # Down over the chin to the neck, where it is tied, so it stretches as the head turns.
+    ], sides=24, body=False)
+    # The robe's skirt, under the sash to the knee, split front and back so it lifts with a kick.
+    f.skirt([
+        Ring((0, 0.0, 1.18), 0.168, 0.11, 0.116, {H: 1}, "Jacket", 0.8),
+        Ring((0, 0.0, 1.0), 0.215, 0.135, 0.15, {H: 1}, "Jacket", 0.8, (10, 0.02)),
+        Ring((0, 0.0, 0.75), 0.24, 0.15, 0.165, {H: 1}, "Jacket", 0.85, (10, 0.04)),
+        Ring((0, 0.0, 0.56), 0.25, 0.155, 0.17, {H: 1}, "Jacket", 0.85, (10, 0.05)),
+    ], sides=30)
+    # The scarf over the nose and mouth, down over the chin to the neck, where it is tied, so it
+    # stretches as the head turns; its end blowing out behind; and the hat over everything.
     scarf = [Ring((0, 0.012, 1.6), 0.078, 0.075, 0.08, {N: 0.7, C: 0.3}, "Band")]
     scarf += [r.grown(0.022, "Band") for r in f.head if 1.65 <= r.centre.z <= 1.79]
-    f.loft(scarf, sides=10, body=False)
-    f.loft([
-        Ring((0.04, 0.09, 1.64), 0.05, 0.015, 0.015, {N: 1}, "Band"),
-        Ring((0.08, 0.25, 1.55), 0.04, 0.012, 0.012, {C: 1}, "Band"),
-        Ring((0.11, 0.4, 1.47), 0.025, 0.01, 0.01, {C: 1}, "Band"),
-    ], sides=4, body=False)
+    # Held off the face by the nose in front.
+    for ring in scarf[1:]:
+        ring.front += 0.012
+    f.loft(scarf, sides=HEAD_SIDES, body=False, thickness=0.005, open_ends=(False, True), level=True)
+    ribbon(f, [(0.04, 0.09, 1.64), (0.07, 0.2, 1.57), (0.09, 0.3, 1.47), (0.1, 0.36, 1.36)], 0.032, "Band", {N: 0.5, C: 0.5}, thick=0.006, side=(1, 0, 0), taper=0.6)
     hair_cap(f, grow=0.01, low=1.8, material="Gloves")
     f.loft([
-        Ring((0, 0.0, 1.89), 0.33, 0.33, 0.33, {HEAD: 1}, "Hair"),
-        Ring((0, 0.0, 1.91), 0.3, 0.3, 0.3, {HEAD: 1}, "Hair"),
+        Ring((0, 0.0, 1.885), 0.335, 0.335, 0.335, {HEAD: 1}, "Hair"),
+        Ring((0, 0.0, 1.895), 0.33, 0.33, 0.33, {HEAD: 1}, "Hair"),
+        Ring((0, 0.0, 1.92), 0.27, 0.27, 0.27, {HEAD: 1}, "Hair"),
         Ring((0, 0.0, 1.98), 0.14, 0.14, 0.14, {HEAD: 1}, "Hair"),
-    ], sides=12, tips=(None, (0, 0, 2.07)), body=False)
+    ], sides=28, tips=(None, (0, 0, 2.07)), body=False, steps=1)
     return f
 
 
-ROSTER = (build_aoi, build_kaede, build_goro, build_rin)
+def build_sen():
+    """The old master: lean and bald, with a long white beard, brows that trail past his eyes and
+    a drooping moustache; a sleeveless robe tied over one shoulder and leaving the other bare,
+    beads round his neck, loose trousers and sandals."""
+    f = Figure("Sen", {
+        "Skin": (0.6, 0.38, 0.26), "Jacket": (0.78, 0.33, 0.05), "Trousers": (0.42, 0.16, 0.05),
+        "Belt": (0.2, 0.12, 0.06), "Band": (0.22, 0.1, 0.05), "Hair": (0.86, 0.86, 0.82),
+        "Gloves": (0.6, 0.38, 0.26), "Eyes": (0.01, 0.01, 0.01)}, shoulder=0.27)
+    b = Build(chest=0.92, depth=0.9, waist=0.86, seat=0.92, arms=0.8, legs=0.86, neck=0.85, jaw=0.9)
+    torso(f, b)
+    # Bare to the waist, and the robe over it: wrapped round the body from the hips and left off
+    # the right shoulder, its neck cut from the left shoulder down to under the right arm.
+    f.paint("Skin", lambda p: p.z > 1.15, over=("Jacket",))
+    robe = [r.grown(0.01, "Jacket") for r in f.torso if r.centre.z >= 1.1]
+    robe[-1] = robe[-1].grown(0.004)
+    f.cut(lambda: f.loft(robe, sides=TORSO_SIDES, body=False, thickness=0.006, open_ends=(True, True)), (0.12, 0, 1.6), (-0.42, 0, 0.6))
+    # The robe tied over the left shoulder.
+    f.loft([
+        Ring((0.12, -0.03, 1.6), 0.024, 0.02, 0.02, {C: 1}, "Jacket"),
+        Ring((0.14, 0.0, 1.625), 0.026, 0.022, 0.022, {C: 0.7, "UpperArm.L": 0.3}, "Jacket"),
+        Ring((0.12, 0.04, 1.6), 0.024, 0.02, 0.02, {C: 1}, "Jacket"),
+    ], sides=10, side=(1, 0, 0), front=(0, 0, 1), body=False)
+    f.both(arm, f, b, sleeve=0)
+    f.both(fist, f, b, "Skin")
+    f.both(leg, f, b, baggy=0.03)
+    # Sandals: a sole under the bare foot, and a strap over it.
+    f.both(foot, f, b, "Skin")
+    f.both(f.loft, [
+        Ring((0.11, 0.06, 0.008), 0.04, 0.008, 0.008, {FOOT: 1}, "Belt", 0.5),
+        Ring((0.112, -0.06, 0.008), 0.056, 0.008, 0.008, {FOOT: 1}, "Belt", 0.5),
+        Ring((0.115, -0.17, 0.008), 0.05, 0.008, 0.008, {FOOT: 1}, "Belt", 0.5),
+    ], sides=12, front=(0, 0, 1), body=False)
+    f.both(f.tube, [(0.06, -0.06, 0.02), (0.112, -0.072, 0.075), (0.165, -0.06, 0.02)], 0.009, "Belt", {FOOT: 1}, sides=6, flat=0.6, tip=False, steps=2)
+    head(f, b, nose=1.15, brow=1.3, brows="Hair", eyes=0.85, mouth=0.9, chin=0.9)
+    # Brows long enough to trail past the eyes and down.
+    f.both(lock, f, [(0.06, -0.098, 1.822), (0.09, -0.09, 1.81), (0.115, -0.075, 1.775)], 0.009, thick=0.6)
+    # The beard, from round the jaw down to a point on the chest, and the moustache falling into it.
+    beard = [r.grown(0.008, "Hair") for r in f.head[:3]]
+    for ring in beard:
+        ring.centre = ring.centre + Vector((0, -0.006, 0))
+    beard[0] = Ring((0, -0.06, 1.645), 0.045, 0.03, 0.025, {HEAD: 1}, "Hair")
+    f.loft(list(reversed(beard)) + [
+        Ring((0, -0.085, 1.6), 0.048, 0.03, 0.026, {HEAD: 0.8, N: 0.2}, "Hair"),
+        Ring((0, -0.11, 1.53), 0.036, 0.024, 0.02, {HEAD: 0.6, N: 0.2, C: 0.2}, "Hair"),
+        Ring((0, -0.125, 1.46), 0.02, 0.015, 0.012, {HEAD: 0.4, N: 0.2, C: 0.4}, "Hair"),
+    ], sides=HEAD_SIDES, tips=(None, (0, -0.128, 1.41)), front=(0, -1, 0), body=False, level=True)
+    f.both(f.tube, [(0.006, -0.12, 1.73), (0.03, -0.12, 1.715), (0.045, -0.11, 1.68), (0.05, -0.1, 1.6)], 0.009, "Hair", {HEAD: 1}, end_radius=0.004, sides=8, steps=2)
+    # A ring of wooden beads hanging from the neck, lower in front.
+    for k in range(22):
+        angle = 2 * math.pi * (k + 0.5) / 22
+        front = max(0.0, -math.cos(angle))
+        centre = (math.sin(angle) * (0.105 + 0.02 * front), -math.cos(angle) * (0.1 + 0.035 * front), 1.6 - 0.15 * front ** 1.5)
+        f.ball(C, "Band", centre, 0.013 if k != 11 else 0.02)
+    # Loose trousers gathered at the ankle by a band, and a sash.
+    f.both(f.loft, [
+        Ring((0.11, 0.004, 0.2), 0.066, 0.064, 0.07, {SH: 1}, "Belt"),
+        Ring((0.11, 0.0, 0.15), 0.064, 0.064, 0.066, {SH: 0.8, FOOT: 0.2}, "Belt"),
+    ], sides=LEG_SIDES, body=False, steps=0)
+    f.loft([
+        Ring((0, 0.0, 1.22), 0.152, 0.098, 0.102, {H: 0.2, S: 0.8}, "Belt", 0.8),
+        Ring((0, 0.0, 1.13), 0.165, 0.105, 0.115, {H: 1}, "Belt", 0.8),
+    ], sides=24, body=False)
+    ribbon(f, [(-0.13, -0.07, 1.15), (-0.15, -0.08, 1.05), (-0.15, -0.075, 0.93)], 0.03, "Belt", {H: 0.7, T: 0.3}, side=(0, 1, 0))
+    return f
+
+
+def build_jin():
+    """The ronin: a long coat open down the front and split behind, to the shins, over loose
+    hakama, a high collar,
+    sleeves to the wrist, a sash, tabi boots, and long black hair tied low down the back."""
+    f = Figure("Jin", {
+        "Skin": (0.68, 0.46, 0.34), "Jacket": (0.07, 0.09, 0.17), "Trousers": (0.2, 0.2, 0.22),
+        "Belt": (0.48, 0.09, 0.06), "Band": (0.78, 0.76, 0.7), "Hair": (0.02, 0.02, 0.025),
+        "Gloves": (0.1, 0.07, 0.05), "Eyes": (0.01, 0.01, 0.015)}, shoulder=0.295)
+    b = Build(chest=1.04, depth=1.0, waist=0.98, seat=1.0, arms=1.02, legs=1.0, neck=1.0, jaw=1.04)
+    torso(f, b)
+    f.paint("Skin", lambda p: p.y < -0.02 and p.z > 1.5 + 2.0 * abs(p.x) and p.z < 1.6, over=("Jacket",))
+    f.both(arm, f, b, sleeve=8)
+    x = f.shoulder + 0.007
+    # A cuff at the wrist, a little wider than the sleeve.
+    f.both(f.loft, [
+        Ring((x, 0.0, 1.1), 0.052, 0.05, 0.05, {F: 1}, "Jacket"),
+        Ring((x, 0.0, 1.02), 0.05, 0.048, 0.048, {F: 0.8, HAND: 0.2}, "Jacket"),
+    ], sides=ARM_SIDES, body=False, thickness=0.005, open_ends=(False, True), steps=0)
+    f.both(fist, f, b, "Gloves")
+    f.both(leg, f, b, baggy=0.035)
+    # Tabi boots: split-toed cloth to the calf, wrapped.
+    f.both(f.loft, [
+        Ring((0.11, 0.006, 0.36), 0.074, 0.07, 0.086, {SH: 1}, "Band"),
+        Ring((0.11, 0.004, 0.26), 0.068, 0.065, 0.074, {SH: 1}, "Band"),
+        Ring((0.11, 0.0, 0.15), 0.064, 0.064, 0.066, {SH: 0.8, FOOT: 0.2}, "Band"),
+    ], sides=LEG_SIDES, body=False)
+    f.both(foot, f, b, "Band", boot=0.006)
+    head(f, b, nose=1.0, brow=1.2, eyes=0.95, chin=1.05)
+    # The collar standing up, open in front.
+    f.loft([
+        Ring((0, 0.02, 1.6), 0.085, 0.075, 0.085, {C: 0.6, N: 0.4}, "Jacket"),
+        Ring((0, 0.03, 1.69), 0.08, 0.06, 0.085, {N: 1}, "Jacket"),
+    ], sides=18, body=False, thickness=0.007, open_ends=(False, True), steps=1)
+    # The sash, and the coat's skirt from the hips to the shins, open in front and split behind,
+    # each half following its thigh so a kick lifts it.
+    f.loft([
+        Ring((0, 0.0, 1.21), 0.165, 0.108, 0.112, {H: 0.2, S: 0.8}, "Belt", 0.8),
+        Ring((0, 0.0, 1.12), 0.18, 0.115, 0.125, {H: 1}, "Belt", 0.8),
+    ], sides=24, body=False)
+    f.skirt([
+        Ring((0, 0.0, 1.17), 0.178, 0.116, 0.124, {H: 1}, "Jacket", 0.8),
+        Ring((0, 0.0, 1.0), 0.245, 0.15, 0.165, {H: 1}, "Jacket", 0.8),
+        Ring((0, 0.0, 0.7), 0.275, 0.17, 0.185, {H: 1}, "Jacket", 0.85, (8, 0.02)),
+        Ring((0, 0.0, 0.34), 0.285, 0.175, 0.195, {H: 1}, "Jacket", 0.85, (8, 0.035)),
+    ], sides=32, thickness=0.008, shin=0.5)
+    # Hair: a cap, the fringe parted to the sides, and a tail tied at the nape down the back.
+    hair_cap(f, low=1.74)
+    for x in (-1, 1):
+        for k, (dx, width) in enumerate(((0.012, 0.034), (0.045, 0.032), (0.075, 0.028))):
+            lock(f, [(x * dx, -0.09, 1.9), (x * (dx + 0.022), -0.11, 1.85), (x * (dx + 0.03), -0.106, 1.8 - 0.012 * k)], width)
+    f.both(lock, f, [(0.085, -0.04, 1.88), (0.1, -0.02, 1.8), (0.096, -0.01, 1.71)], 0.03)
+    f.loft([
+        Ring((0, 0.095, 1.76), 0.035, 0.03, 0.03, {HEAD: 1}, "Hair"),
+        Ring((0, 0.13, 1.68), 0.036, 0.028, 0.03, {HEAD: 0.4, N: 0.6}, "Hair"),
+        Ring((0, 0.145, 1.55), 0.03, 0.024, 0.026, {N: 0.3, C: 0.7}, "Hair"),
+        Ring((0, 0.145, 1.4), 0.022, 0.018, 0.02, {C: 1}, "Hair"),
+    ], sides=12, tips=(None, (0, 0.14, 1.3)), body=False)
+    f.loft([
+        Ring((0, 0.1, 1.748), 0.04, 0.034, 0.034, {HEAD: 1}, "Belt"),
+        Ring((0, 0.11, 1.722), 0.04, 0.034, 0.034, {HEAD: 0.6, N: 0.4}, "Belt"),
+    ], sides=12, body=False, steps=0)
+    return f
+
+
+ROSTER = (build_aoi, build_kaede, build_goro, build_rin, build_sen, build_jin)
 
 
 def about(bone, axis, degrees):
