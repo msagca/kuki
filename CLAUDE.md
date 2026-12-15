@@ -9,7 +9,8 @@ it is used:
   `CLAUDE.md` of their own: the engine's internals, the shaders, what a game is and how one is made,
   each game, and the documentation site.
 - Recipes are skills in `.claude/skills/`: `capture`, `add-game`, `add-binding`,
-  `add-graphics-setting`, `add-engine-component`, `add-render-pass`, `add-compile-fail-check`.
+  `add-graphics-setting`, `add-engine-component`, `add-render-pass`, `add-compile-fail-check`,
+  `update-docs`.
 - Hooks (`.claude/settings.json`) clang-format only an edited C++ file's changed lines (some files
   have drifted from `.clang-format`), format CMake with gersemi, and block edits to `external/`.
 
@@ -369,6 +370,9 @@ beside the executable in the build tree, in `%LOCALAPPDATA%\Kuki` once installed
   when editing nearby.
 - Commit messages: a lowercase imperative summary, then prose with the reasoning and measurements.
 - Binary assets (`.png`, `.ttf`, `.fbx`, `.hdr`, `.exr`, ...) are Git LFS.
+- A change that adds, changes or removes an engine feature brings its documentation along in the
+  same change -- the header's comments, its page on the site, `INDEX.md`, the `CLAUDE.md` files and
+  the skills (the `update-docs` skill) -- and a removed one leaves no mention behind.
 - A `CLAUDE.md` says how things are and what the rules are. What is not done yet -- a shortfall, a
   known bug, planned work -- is a GitHub issue, closed by the pull request that fixes it, never a
   note in a `CLAUDE.md`. Look at the open issues before working in an area (`gh issue list`).
