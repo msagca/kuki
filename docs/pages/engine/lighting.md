@@ -83,6 +83,12 @@ What no light reaches is lit by the rest of the scene:
 - **The ground** throws the sun and the sky back up, in its own colour
   ([`groundAlbedo`](../api/indirect_lighting.md#indirectlighting)). It is taken as one endless plane, which costs next to
   nothing and never flickers.
+- **A probe field** takes the ground's place in a game that asks for one
+  ([`probeField`](../api/application_description.md#applicationdescription-probefield)). Probes are
+  placed through the scene, more of them near its surfaces, and each traces rays against the scene
+  a few frames at a time and keeps the light they bring back. A pixel is lit from the probes round
+  it, so a red wall throws red on the floor beside it. It costs a share of the frame that no other
+  game pays, and it takes hardware that can trace rays; without that, the ground's light is used.
 - **Ambient occlusion** darkens the creases, where little of either gets in.
 
 ## The sky

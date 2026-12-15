@@ -69,5 +69,17 @@ struct ApplicationDescription {
   /// GPU take turns, so a frame costs both together: a game whose CPU and GPU time add up to less
   /// than a refresh loses nothing by it, and one that does not drops frames.
   bool lowestLatency{};
+  /// @brief Whether the scene's bounce light comes from a probe field the GPU traces, rather than
+  /// from the ground.
+  ///
+  /// Off, the default: the scene pass works the bounce out per pixel from the sun, the sky and
+  /// `IndirectLighting::groundAlbedo`, at no cost worth timing, which a cel look's bands hide the
+  /// difference from. On, `RenderingSystem` puts `RenderPass::ProbeTrace` ahead of the scene pass,
+  /// which traces the scene's pools from probes placed through it and lights every pixel from them,
+  /// at a share of the GPU (`GPU_SHARES`) the default graph's total leaves out: a game that turns it
+  /// on gives as much up elsewhere. The field's values, the Lighting quality and the probe views then
+  /// show on the settings menu. A machine that cannot trace (`RendererCapabilities::probeVolume`)
+  /// keeps the ground's bounce.
+  bool probeField{};
 };
 } // namespace kuki

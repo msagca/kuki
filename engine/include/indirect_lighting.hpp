@@ -31,9 +31,9 @@ namespace kuki {
 ///   this group.
 ///
 /// `bounceIntensity`, `groundAlbedo`, `skyIntensity` and `ambient` are read by every
-/// scene. Everything from `probeSurfaceBias` down describes a probe field, which the
-/// graph `RenderingSystem` builds does not trace (it has no `RenderPass::ProbeTrace`), and is read
-/// only where a graph does. The settings menu hides what nothing reads rather than listing the row
+/// scene. Everything from `probeSurfaceBias` down describes a probe field, which the graph
+/// `RenderingSystem` builds traces only for a game that asks for one
+/// (`ApplicationDescription::probeField`), and is read only there. The settings menu hides what nothing reads rather than listing the row
 /// anyway; see `RendererCapabilities::probeVolume`.
 ///
 /// Not saved to `EngineConfig` either, for the reason the debug views are not: a session that comes
