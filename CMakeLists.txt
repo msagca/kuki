@@ -13,29 +13,26 @@ set(
   CACHE BOOL
   "Allow compiler-specific C++ extensions"
 )
-set(BUILD_SHARED_LIBS OFF CACHE BOOL "Build shared libraries")
-if(BUILD_SHARED_LIBS)
-  set(
-    CMAKE_POSITION_INDEPENDENT_CODE
-    ON
-    CACHE BOOL
-    "Enable position independent code"
-  )
-endif()
-# Vendored libraries that have no shared-build support of their own are built static whatever
-# BUILD_SHARED_LIBS says, so they end up inside whatever links them instead of becoming a DLL that
-# exports nothing. Windows hides every symbol by default, and these have no export annotations:
-# the kaitai runtimes and whereami have none at all. Adding them would mean patching a
-# submodule, which is not ours to patch -- so they are linked in rather than shipped beside us.
+# Static, everything: the engine and every vendored library are linked into each executable, so a
+# game is one file, its assets and nothing else, and a build cannot leave a game running against an
+# engine from before a change. A DLL bought nothing here: nothing loads a game's code into another
+# process, and every executable is rebuilt with the engine anyway.
 #
-# The ones left alone below -- assimp, glfw, glm, spdlog -- carry their own export macros and
-# become real DLLs under BUILD_SHARED_LIBS, which is what makes them separately updatable.
-macro(kuki_static_subdirectory path)
-  set(KUKI_SHARED_BEFORE ${BUILD_SHARED_LIBS})
-  set(BUILD_SHARED_LIBS OFF)
-  add_subdirectory("${path}")
-  set(BUILD_SHARED_LIBS ${KUKI_SHARED_BEFORE})
-endmacro()
+# Forced, in the cache and in this directory's scope. The cache entry is what the vendored projects'
+# own `option(BUILD_SHARED_LIBS ...)` find and leave alone -- assimp's and kaitai's would default to
+# shared -- and outranks one left ON by an older configure of the same build tree. The normal
+# variable outranks one a game's own CMakeLists.txt sets above `add_subdirectory(external/kuki)`.
+#
+# The engine's `KUKI_ENGINE_API` annotations stay (`engine/CMakeLists.txt`), so a shared build could
+# come back without a hunt for what to mark.
+set(
+  BUILD_SHARED_LIBS
+  OFF
+  CACHE BOOL
+  "Build shared libraries. Kuki builds only static ones."
+  FORCE
+)
+set(BUILD_SHARED_LIBS OFF)
 find_program(CLANG_TIDY_EXE NAMES clang-tidy)
 function(enable_clang_tidy target)
   set(
@@ -179,10 +176,7 @@ set(
 # want to add an `uninstall` target; assimp and glfw skip it when one already exists and glm does
 # not, so glm has to be the one that gets there first. The alternative is patching a submodule.
 set(GLM_BUILD_INSTALL ON CACHE BOOL "")
-# Static whatever the rest is. glm is all but header-only: as a DLL it exports nothing, and a DLL
-# that exports nothing gets no import library from the Microsoft linker, so the engine then fails
-# to link against a glm.lib that was never written.
-kuki_static_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/external/glm")
+add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/external/glm")
 ## assimp
 set(ASSIMP_BUILD_ALL_EXPORTERS_BY_DEFAULT OFF CACHE BOOL "")
 set(ASSIMP_BUILD_ALL_IMPORTERS_BY_DEFAULT OFF CACHE BOOL "")
@@ -200,7 +194,7 @@ if(WIN32)
   set(DXHEADERS_BUILD_TEST OFF CACHE BOOL "")
   set(DXHEADERS_BUILD_GOOGLE_TEST OFF CACHE BOOL "")
   set(DXHEADERS_INSTALL OFF CACHE BOOL "")
-  kuki_static_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/external/DirectX-Headers")
+  add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/external/DirectX-Headers")
   add_library(kuki_d3d12 INTERFACE)
   target_link_libraries(
     kuki_d3d12
@@ -257,9 +251,9 @@ set(BUILD_TESTS OFF CACHE BOOL "")
 if(WIN32)
   set(STRING_ENCODING_TYPE WIN32API CACHE STRING "")
 endif()
-kuki_static_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/external/kaitai-struct")
+add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/external/kaitai-struct")
 ## kaitai-image
-kuki_static_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/external/kaitai-image")
+add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/external/kaitai-image")
 ## spdlog
 set(SPDLOG_INSTALL ON CACHE BOOL "")
 add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/external/spdlog")
@@ -323,9 +317,7 @@ install(
 # repository of its own builds its tests against this one too -- and before the games, which link it.
 if(${PROJECT_NAME_UPPER}_BUILD_TESTS)
   set(INSTALL_GTEST OFF CACHE BOOL "")
-  # Static whatever the rest is. As a DLL gmock does not link here -- its mutex is not exported --
-  # and a test framework has no reason to be shared with anything.
-  kuki_static_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/external/googletest")
+  add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/external/googletest")
 endif()
 # The engine is all a game in a repository of its own takes from here. Such a game pins kuki as a
 # submodule and adds it with `add_subdirectory` (see `template/`), and everything below -- the

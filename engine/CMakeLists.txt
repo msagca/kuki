@@ -24,25 +24,25 @@ file(
   CONFIGURE_DEPENDS
   "${SHADER_SOURCE_DIR}/*.hlsli"
 )
-add_library(${PROJECT_NAME} ${C_SOURCES} ${CPP_SOURCES})
+add_library(${PROJECT_NAME} STATIC ${C_SOURCES} ${CPP_SOURCES})
 if(KUKI_ENABLE_LINTING AND CLANG_TIDY_EXE)
   enable_clang_tidy(${PROJECT_NAME})
 endif()
+# `KUKI_ENGINE_API` marks everything a game reaches, as a shared build would need it to; in this
+# static one `KUKI_ENGINE_STATIC_DEFINE` makes it nothing. Public, so a game compiles the headers
+# with the same answer: without it they would ask to import from a DLL that does not exist.
 include(GenerateExportHeader)
 generate_export_header(
   ${PROJECT_NAME}
   BASE_NAME kuki_engine
   EXPORT_MACRO_NAME KUKI_ENGINE_API
 )
-# Split by context because an installed target cannot point at the source tree it was built from.
-# Headers are included by bare filename throughout (`#include <asset_manager.hpp>`), so the install
-# tree puts them in their own directory and names that directory rather than a parent of it.
+target_compile_definitions(${PROJECT_NAME} PUBLIC KUKI_ENGINE_STATIC_DEFINE)
+# Headers are included by bare filename throughout (`#include <asset_manager.hpp>`), so the
+# directory named is the one they are in, and the install puts them in one of their own, `kuki/`.
 target_include_directories(
   ${PROJECT_NAME}
-  PUBLIC
-    "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
-    "$<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}>"
-    "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/kuki>"
+  PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_BINARY_DIR}"
 )
 # `internal/` is the engine's own and is never installed: the backend, the scene loader, the
 # shader constants, and `ApplicationInternal`, the half of the application a game is not given. The
@@ -59,12 +59,10 @@ target_include_directories(
   INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/internal"
 )
 target_link_libraries(KukiEngineInternal INTERFACE ${PROJECT_NAME})
-# PUBLIC is exactly what a consumer's own code needs, which is now a short list. Everything else
-# is an implementation detail this library happens to be built with, and saying so is what lets a
-# shared build resolve it internally: private link dependencies of a SHARED library do not
-# propagate to consumers at all, and so need not appear in an install(EXPORT) set either. (For a
-# STATIC library they still propagate as $<LINK_ONLY:...>, because the consumer's final link needs
-# them -- the distinction only pays off once this is a DLL.)
+# PUBLIC is exactly what a consumer's own code needs, which is a short list. Everything else is an
+# implementation detail this library happens to be built with: a static library still hands it on to
+# the executable's link, as $<LINK_ONLY:...>, but not to the executable's compile, so a game cannot
+# come to include a header of assimp's or glfw's by accident.
 #
 # glm is in the API: `Transform`, `Camera` and `Light` are written in its vector and quaternion
 # types. spdlog is here because every consumer so far logs with it and expects to keep doing so.
@@ -208,48 +206,10 @@ if(WIN32)
     PROPERTIES SKIP_LINTING TRUE
   )
 endif()
-# A find_package-able install is generated for a shared build only, and the reason is CMake's,
-# not a shortcut. install(EXPORT) requires every target the exported one links to be exported as
-# well; a SHARED library links its private dependencies internally and so declares none of them,
-# leaving glm, glfw and spdlog, which install themselves. A STATIC library declares all twelve as
-# $<LINK_ONLY:...>, because the consumer's own final link needs every one -- and half of those are
-# vendored subprojects with no install rules of their own and include paths pointing into this
-# source tree, so exporting them would mean carrying patches for six submodules.
-#
-# So: a static build installs the archive as it always did, and a shared build installs a package.
-# That is also the arrangement worth having -- see the note on target_link_libraries above.
-if(BUILD_SHARED_LIBS)
-  if(WIN32)
-    # The libraries the engine's own DLL loads -- assimp, glfw, spdlog -- under the engine's
-    # component. They have install rules of their own, but under components of their own naming
-    # that the installer is not told to include, so a package built from those rules alone holds an
-    # engine that cannot be loaded. Windows wants them beside it and has no other place to look.
-    install(
-      FILES $<TARGET_RUNTIME_DLLS:${PROJECT_NAME}>
-      DESTINATION "${CMAKE_INSTALL_BINDIR}"
-      COMPONENT ${PROJECT_NAME}
-    )
-  endif()
-  install(
-    TARGETS ${PROJECT_NAME}
-    EXPORT KukiEngineTargets
-    ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
-    LIBRARY DESTINATION "${CMAKE_INSTALL_BINDIR}"
-    RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}" COMPONENT ${PROJECT_NAME}
-    INCLUDES DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/kuki"
-  )
-else()
-  install(
-    TARGETS ${PROJECT_NAME}
-    ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
-    LIBRARY DESTINATION "${CMAKE_INSTALL_BINDIR}"
-    RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}" COMPONENT ${PROJECT_NAME}
-  )
-  message(
-    STATUS
-    "KukiEngine: static build, so no CMake package is generated. Configure with -DBUILD_SHARED_LIBS=ON for a find_package(KukiEngine) install."
-  )
-endif()
+# No library is installed, and no CMake package: a game builds the engine from source, with kuki as
+# a submodule added by `add_subdirectory` (`template/`, `kuki new`), and links it into its own
+# executable. A static engine installed on its own would be of no use without every vendored library
+# it links, most of which have no install rules of their own and include paths into this source tree.
 # What tells an installed executable it is installed, so it keeps its settings and caches in the
 # user's data folder rather than beside itself (`GetUserDataPath`). Installed and never staged: the
 # build tree has no such file, so a development build writes beside itself as it always has. Under
@@ -277,34 +237,3 @@ install(
   DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/kuki"
   COMPONENT ${PROJECT_NAME}
 )
-if(BUILD_SHARED_LIBS)
-  include(CMakePackageConfigHelpers)
-  set(KUKI_CMAKE_DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/KukiEngine")
-  install(
-    EXPORT KukiEngineTargets
-    FILE KukiEngineTargets.cmake
-    NAMESPACE Kuki::
-    DESTINATION "${KUKI_CMAKE_DESTINATION}"
-    COMPONENT ${PROJECT_NAME}
-  )
-  configure_package_config_file(
-    "${Kuki_SOURCE_DIR}/cmake/KukiEngineConfig.cmake.in"
-    "${CMAKE_CURRENT_BINARY_DIR}/KukiEngineConfig.cmake"
-    INSTALL_DESTINATION "${KUKI_CMAKE_DESTINATION}"
-  )
-  # SameMajorVersion: the API is C++23 with explicit object parameters and header templates that
-  # instantiate against engine internals, so a consumer has to be built by a compatible compiler
-  # against a compatible major version. Anything looser would promise more than this can keep.
-  write_basic_package_version_file(
-    "${CMAKE_CURRENT_BINARY_DIR}/KukiEngineConfigVersion.cmake"
-    VERSION ${Kuki_VERSION}
-    COMPATIBILITY SameMajorVersion
-  )
-  install(
-    FILES
-      "${CMAKE_CURRENT_BINARY_DIR}/KukiEngineConfig.cmake"
-      "${CMAKE_CURRENT_BINARY_DIR}/KukiEngineConfigVersion.cmake"
-    DESTINATION "${KUKI_CMAKE_DESTINATION}"
-    COMPONENT ${PROJECT_NAME}
-  )
-endif()

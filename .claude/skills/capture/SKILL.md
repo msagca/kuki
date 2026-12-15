@@ -9,7 +9,7 @@ description: Build a Kuki game and look at a frame it draws, through --capture, 
 sixty), saves the last one -- read back and written as a screenshot is, a few frames later -- and
 quits.
 
-## 1. Build the target and its runtime
+## 1. Build the target
 
 | What | Target | Executable |
 |---|---|---|
@@ -17,12 +17,10 @@ quits.
 | duel | `KukiDuel` | `build/games/duel/KukiDuel.exe` |
 | frontier | `KukiFrontier` | `build/games/frontier/KukiFrontier.exe` |
 
-Build the target **and** `<Target>Runtime`. The game alone leaves the DLLs from the last build
-beside it, and the game then runs against the engine from before -- the change you want to see is
-not in the picture.
+The engine is linked into the game, so building the game builds whatever of the engine changed.
 
 ```bash
-cmake --build --preset Debug --target KukiFrontier KukiFrontierRuntime
+cmake --build --preset Debug --target KukiFrontier
 ```
 
 If `build/` is not configured, `cmake --preset Debug` first. The build prints the executable's path

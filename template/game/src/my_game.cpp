@@ -3,7 +3,6 @@
 #include <bounding_box.hpp>
 #include <camera.hpp>
 #include <game_builder.hpp>
-#include <game_module.hpp>
 #include <id.hpp>
 #include <indirect_lighting.hpp>
 #include <key.hpp>
@@ -77,8 +76,9 @@ auto SetupMyGame(Application &app) -> void {
     .With<Spin>([](Spin &spin) { spin.speed = 1.2f; });
 }
 } // namespace my_game
-// Once, in one source file of the game, outside its namespace: what the launcher starts. The macros
-// define `extern "C"` functions at global scope, so they name the game's setup and application in
-// full.
-KUKI_GAME_MODULE("My Game", my_game::SetupMyGame)
-KUKI_GAME_MAIN(my_game::MyGame)
+// The executable's entry point: make the application and run it until it quits. Outside the
+// namespace, so it names the application in full.
+auto main() -> int {
+  my_game::MyGame game;
+  return game.Run();
+}

@@ -205,13 +205,18 @@ transforms, cost one draw.
 
 ### The entry point
 
-Once, at the end of one source file and outside the game's namespace, two macros name what the
-launcher starts:
+The game's `main` makes the application and runs it, at the end of one source file and outside the
+game's namespace:
 
 ```cpp
-KUKI_GAME_MODULE("My Game", my_game::SetupMyGame)
-KUKI_GAME_MAIN(my_game::MyGame)
+auto main() -> int {
+  my_game::MyGame game;
+  return game.Run();
+}
 ```
+
+The game is built as one executable, with the engine linked in. Nothing is put beside it but its
+assets.
 
 ## Seeing what a build does
 

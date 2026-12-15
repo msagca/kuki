@@ -35,7 +35,6 @@ target_include_directories(
   ${PROJECT_NAME}
   PRIVATE "${Kuki_SOURCE_DIR}/cli/include"
 )
-kuki_stage_runtime(${PROJECT_NAME})
 # Every installed header in one translation unit, compiled with what a game is given and nothing
 # more: `KukiEngine` alone, so `engine/internal/` is not on the include path and glfw's headers are
 # not either. It fails to build if a public header includes an internal one, or names something
@@ -109,9 +108,8 @@ if(Python3_Interpreter_FOUND)
 else()
   message(STATUS "No Python, so Docs.NamesExist is not registered")
 endif()
-# Discovered when the tests are run and not when the binary links. Discovery runs the binary, and
-# in a shared build it does not start until the engine has been staged beside it, which happens
-# after the link and not as part of it.
+# Discovered when the tests are run and not when the binary links, so a build runs no test program
+# to list its cases.
 #
 # Each case is a test of its own, in a program of its own, but for those of a generated town. A town
 # takes seconds to make in a debug build, and as separate programs the cases made the same few over
@@ -147,9 +145,3 @@ install(
   DESTINATION "${CMAKE_INSTALL_BINDIR}"
   COMPONENT ${PROJECT_NAME}
 )
-if(UNIX AND NOT APPLE)
-  set_target_properties(
-    ${PROJECT_NAME}
-    PROPERTIES INSTALL_RPATH "$ORIGIN" BUILD_WITH_INSTALL_RPATH TRUE
-  )
-endif()

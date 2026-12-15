@@ -1,6 +1,6 @@
 ---
 name: add-game
-description: Checklist for adding a new game to Kuki under games/ -- the CMake target, the world and its components, the application class, the setup function and module macros, the game's systems, its CLAUDE.md, its rules in the tests, and the first build and capture. Use whenever a new game directory is started.
+description: Checklist for adding a new game to Kuki under games/ -- the CMake target, the world and its components, the application class, the setup function and main, the game's systems, its CLAUDE.md, its rules in the tests, and the first build and capture. Use whenever a new game directory is started.
 ---
 
 # Add a game
@@ -17,11 +17,11 @@ building. The steps below are the same there, with `game/` in place of `games/<n
 
 1. `games/<name>/CMakeLists.txt` -- `project(Kuki<Name>)`, a glob of `src/*.cpp`, and
    `kuki_add_game(${PROJECT_NAME} SOURCES ${CPP_SOURCES} FONTS)` (`cmake/KukiGame.cmake`), which
-   makes the library and the launcher, takes `include/` as the game's headers, and stages the
-   engine's DLLs and the font beside the executable.
+   makes one executable with the engine linked in, takes `include/` as the game's headers, and
+   stages the font beside the executable.
    `FONTS` if anything is written on screen, the settings menu included; `ASSETS <dir>` for a
    directory of ready-made files loaded at run time, such as an imported model. Anything else about the game's code goes on
-   `${KUKI_GAME_CODE}`, not on the executable. It is found without registration
+   the target. It is found without registration
    (`games/CMakeLists.txt` globs for it). Link nothing but the engine.
 2. `games/<name>/include/<name>_world.hpp` -- the game's archetypes and `using <Name>World = kuki::World<...>`,
    all in `namespace <name>`. A game's component is a plain struct, declared with
@@ -31,10 +31,9 @@ building. The steps below are the same there, with `game/` in place of `games/<n
 3. `games/<name>/include/<name>.hpp` -- the application class,
    `SystemApplication<<Name>World, <Name>'s systems..., kuki::RenderingSystem>`, in the order they
    are to run (each system's `Tick`/`Update` in list order; `RenderingSystem` last), and
-   `Setup<Name>(kuki::Application &)`, which `Start` calls and `KUKI_GAME_MODULE` names. Every
-   header and source of the game is in `namespace <name>`, the application and systems as much as
-   the world and rules; only `KUKI_COMPONENT` and the module macros stand outside it, at global
-   scope. Forward declarations of the engine's (`namespace kuki { class Application; }`) go above
+   `Setup<Name>(kuki::Application &)`, which `Start` calls. Every header and source of the game is
+   in `namespace <name>`, the application and systems as much as the world and rules; only
+   `KUKI_COMPONENT` and `main` stand outside it, at global scope. Forward declarations of the engine's (`namespace kuki { class Application; }`) go above
    the game's namespace, not in it, or they declare a `<name>::kuki` nobody defines.
 4. `games/<name>/src/<name>.cpp` -- the constructor
    (`SystemApplication(ApplicationDescription{.name = "Kuki <Name>", .settingsKey = Key::Escape, .screenshotKey = Key::F12})`:
@@ -42,8 +41,8 @@ building. The steps below are the same there, with `game/` in place of `games/<n
    `Setup<Name>(*this)` and nothing else, and `Setup<Name>`: register the controls first (the
    `add-binding` skill), load or build the assets, then the scene with
    `<Name>World::Game(app, "<Name>")`, a `CameraObject` included or nothing is drawn.
-   At the end of this one file, once, after the game's namespace is closed:
-   `KUKI_GAME_MODULE("<Name>", <name>::Setup<Name>)` and `KUKI_GAME_MAIN(<name>::<Name>)`.
+   At the end of this one file, once, after the game's namespace is closed, `main`:
+   `auto main() -> int { <name>::<Name> game; return game.Run(); }`.
 5. The game's behaviour is its systems, one class each (`kuki::System`, constructed as
    `System(std::in_place_type<S>, app)`), beginning in `PostStart`. Rules go in `Tick`,
    presentation in `Update`. Command-line flags are a system's `static constexpr std::array FLAGS`.
@@ -60,6 +59,5 @@ building. The steps below are the same there, with `game/` in place of `games/<n
    engine's and the CLI's, and names no game.
 7. `games/<name>/CLAUDE.md` -- what the game is, what is in it and where, its systems' shares of
    the frame budget (the root `CLAUDE.md`), and the flags that set up what a `--capture` shows. How things are, not plans: those are issues.
-8. Build the game and its runtime together, or it runs against an old engine DLL:
-   `cmake --build --preset Debug --target Kuki<Name> Kuki<Name>Runtime`. Then look at it with the
+8. Build the game: `cmake --build --preset Debug --target Kuki<Name>`. Then look at it with the
    `capture` skill, and play it from the keyboard alone -- every action a binding.

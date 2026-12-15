@@ -39,8 +39,8 @@ write them (`kuki_add_blend_script_check`). A `tests/compile_fail/*.cpp` passes 
 prints its expected message on the first line.
 
 Executables land in `build/games/<name>/` (with the game's tests), `build/cli/` and `build/tests/`.
-Build a game with its `<Target>Runtime` target, which copies fresh DLLs, or it runs against the old
-engine. Assets are staged beside the binary and found with `ResolvePath` against the executable's
+Everything is static: a game is one executable with the engine linked in, and building it builds
+whatever of the engine changed. Assets are staged beside the binary and found with `ResolvePath` against the executable's
 directory, never the working directory.
 
 Flags for seeing what a build does:
@@ -361,9 +361,8 @@ beside the executable in the build tree, in `%LOCALAPPDATA%\Kuki` once installed
   `GLM_ENABLE_EXPERIMENTAL`, ...) is `target_compile_definitions` in `engine/CMakeLists.txt`; a
   single-header library's `..._IMPLEMENTATION` stays in its one source file.
 - Everything a game reaches is marked `KUKI_ENGINE_API` (generated into `kuki_engine_export.h`),
-  new public types and functions too, whether or not the build is shared: unmarked, it links
-  statically and fails only in a shared build. Do not remove one because the build in front of you
-  does not need it.
+  new public types and functions too, though the build is static and the mark expands to nothing:
+  it is what a shared build would export, so one can come back without a hunt for what to mark.
 - `.clang-format`: `ColumnLimit: 0` (no wrapping, one statement per line) and
   `MaxEmptyLinesToKeep: 0` (no blank lines in bodies). CMake: gersemi, 2-space indent.
 - Comments explain *why*, at length, often with what was tried before; match them, and keep them

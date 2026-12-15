@@ -3,8 +3,7 @@
 ; CPack's NSIS generator had this built in (CPACK_NSIS_MODIFY_PATH); its Inno Setup generator has
 ; nothing like it, so it is written here and included through CPACK_INNOSETUP_EXTRA_SCRIPTS. It is
 ; a task -- a checkbox on the wizard's own page -- shown only when the CLI is being installed, since
-; nothing else in `bin` is meant to be run from a terminal. The engine's and the games' DLLs come
-; onto the PATH with it; Windows looks there last for a DLL, after an application's own directory.
+; nothing else in `bin` is meant to be run from a terminal.
 ;
 ; The PATH is edited in code rather than by a [Registry] entry, because a [Registry] entry can only
 ; append `{olddata}` and delete the whole value: on a reinstall it would add the directory a second
