@@ -5,6 +5,7 @@ static const float EPSILON = 1.0e-6;
 static const float PI = 3.14159265359;
 static const uint MAX_POINT_LIGHTS = KUKI_MAX_POINT_LIGHTS;
 static const uint MAX_SPOT_LIGHTS = KUKI_MAX_SPOT_LIGHTS;
+static const uint MAX_SHADOW_CASCADES = KUKI_MAX_SHADOW_CASCADES;
 // Taps the shadow filter takes to each side of the centre, so two is a five by five kernel and
 // twenty-six shades between lit and shadowed. One tap gives two shades and a staircase for an edge;
 // the eye picks out the steps of a three by three as banding, and stops being able to at five.
@@ -27,9 +28,14 @@ static const int SHADOW_PENUMBRA_TAPS = 32;
 // this -- at the foot of what casts it, where the true penumbra is thinner than a texel, the map's
 // grid is still what has to be hidden. The ceiling is what the tap count above can cover without
 // the grain opening into dots, and what bounds the cost of the search: both loops read the same
-// number of texels whatever the radius, so wider is not slower, only sparser.
+// number of texels whatever the radius, so wider is not slower, only sparser. The ceiling is also how
+// far inside its quarter of the sun's map a point is shaded from a cascade, so it is the C++'s
+// (`SHADOW_FILTER_REACH`), which fits the cascades by it.
 static const float SHADOW_MIN_RADIUS = 2.5;
-static const float SHADOW_MAX_RADIUS = 32.0;
+static const float SHADOW_MAX_RADIUS = KUKI_SHADOW_FILTER_REACH;
+// How much of the last cascade's square, at its edge, the sun's shadow fades out over, so that where
+// the shadows end is not a line drawn across the ground.
+static const float SHADOW_CASCADE_FADE = 0.1;
 // What is left for the slope bias to not have to cover: depth quantisation in the map itself. It can
 // be this small only because the gradient carries the part that scales with the angle to the light.
 static const float SHADOW_DEPTH_BIAS = 0.0002;
@@ -134,7 +140,11 @@ cbuffer DrawConstants : register(b0) {
 };
 cbuffer FrameConstants : register(b1) {
   float4x4 u_viewProjection;
-  float4x4 u_lightViewProjection;
+  // The sun's map as each of its squares is read, the finest first: the world into the whole map's
+  // clip space, where the square lies (least u and v, then greatest), and how many there are in `x`.
+  float4x4 u_sunShadowViewProjection[MAX_SHADOW_CASCADES];
+  float4 u_sunShadowTiles[MAX_SHADOW_CASCADES];
+  uint4 u_sunShadowCascades;
   float4x4 u_spotLightViewProjection[MAX_SPOT_LIGHTS];
   float4 u_viewPosition;
   float4 u_directionalDirection;
@@ -720,13 +730,15 @@ float ShadowTexelWorldSize(float4x4 lightViewProjection, float3 worldPosition, f
 // falls in -- the surface shadowing itself. Stepping out along the normal first lifts the point
 // clear of that range. The step has to be longer the more depth a texel holds, which is the sine of
 // the angle between surface and light: nothing head on, most at a graze.
-float3 ShadowSamplePosition(float4x4 lightViewProjection, float3 worldPosition, float3 N, float3 L, float2 size) {
+float3 ShadowLift(float3 N, float3 L) {
   float NdotL = saturate(dot(N, L));
-  float sine = sqrt(saturate(1.0 - NdotL * NdotL));
-  return worldPosition + N * (SHADOW_NORMAL_OFFSET * sine * ShadowTexelWorldSize(lightViewProjection, worldPosition, size));
+  return N * sqrt(saturate(1.0 - NdotL * NdotL));
+}
+float3 ShadowSamplePosition(float4x4 lightViewProjection, float3 worldPosition, float3 N, float3 L, float2 size) {
+  return worldPosition + ShadowLift(N, L) * (SHADOW_NORMAL_OFFSET * ShadowTexelWorldSize(lightViewProjection, worldPosition, size));
 }
 // How the receiver's own depth changes per unit step across the shadow map, recovered from the
-// screen-space derivatives of its shadow-map coordinate.
+// screen-space derivatives of its shadow-map coordinate, `dx` and `dy`.
 //
 // A shadow map holds one depth per texel and the filter below reads twenty-five of them, but a
 // surface at any angle to the light sits at a different depth under every one. Comparing them all
@@ -738,9 +750,7 @@ float3 ShadowSamplePosition(float4x4 lightViewProjection, float3 worldPosition, 
 // leaving the floor's intact. Solving for the plane the receiver actually lies on instead lets each
 // tap be compared against the receiver's depth *at that tap*. It is exact for a flat surface at any
 // angle to the light, and there is nothing in it to tune -- where it holds at all.
-float2 ShadowDepthGradient(float3 projected, float2 texel) {
-  float3 dx = ddx(projected);
-  float3 dy = ddy(projected);
+float2 ShadowDepthGradient(float3 dx, float3 dy, float2 texel) {
   float area = dx.x * dy.y - dx.y * dy.x;
   // A relative floor rather than an absolute one. How large this area is in the first place is set
   // by how much of the map a pixel covers, which moves with the distance to the light and with the
@@ -760,12 +770,17 @@ float2 ShadowDepthGradient(float3 projected, float2 texel) {
     return 0.0;
   return gradient;
 }
+// The square of the sun's map the point being shaded is read from, as texture coordinates held a
+// half texel inside it: least u and v, then greatest. Set by `DirectionalShadowAmount`.
+static float4 s_sunTile;
 // One depth out of either map: the directional light's for a layer below nought, and that layer of
 // the spot lights' array otherwise. The two are different kinds of texture and cannot be handed to
-// one function as an argument, and everything below is the same arithmetic for both.
+// one function as an argument, and everything below is the same arithmetic for both. The sun's is
+// read only inside the square being shaded from: a tap beyond its edge would read a neighbouring
+// cascade's depths, of another place at another scale.
 float ShadowMapDepth(int layer, float2 uv) {
   if (layer < 0)
-    return g_shadowMap.SampleLevel(g_shadowSampler, uv, 0).r;
+    return g_shadowMap.SampleLevel(g_shadowSampler, clamp(uv, s_sunTile.xy, s_sunTile.zw), 0).r;
   return g_spotShadowMap.SampleLevel(g_shadowSampler, float3(uv, layer), 0).r;
 }
 // The shadow of a light with no size: the fixed kernel, the same width everywhere. What every
@@ -841,34 +856,69 @@ float PenumbraShadowAmount(int layer, float3 projected, float2 gradient, float2 
   }
   return shadow / SHADOW_PENUMBRA_TAPS;
 }
+// A screen step of the receiver, in the world, carried into a square of the sun's map: the matrix's
+// first three rows, as an orthographic one has no w to divide by, and halved and turned over into
+// texture coordinates as `ProjectToShadowMap` does.
+float3 SunShadowStep(float4x4 lightViewProjection, float3 step) {
+  float3 clip = float3(dot(lightViewProjection[0].xyz, step), dot(lightViewProjection[1].xyz, step), dot(lightViewProjection[2].xyz, step));
+  return float3(clip.x * 0.5, clip.y * -0.5, clip.z);
+}
+// The sun's shadow from the first of its squares the point lies inside: the finest that holds it.
+//
+// Every square but the last is asked for its inside less the filter's widest reach, so that the
+// filter around a point never leaves it; the cascades are fitted with that room to spare. The last
+// is asked for all of itself, as a map fitted to the whole scene has nothing finer to give way to,
+// and where there are several fades out towards its edge. Past it the sun is in nothing's way.
 float DirectionalShadowAmount(float3 worldPosition, float3 N, float3 L, float2 pixel) {
   if (u_counts.w == 0)
     return 0.0;
   float2 size;
   g_shadowMap.GetDimensions(size.x, size.y);
   float2 texel = 1.0 / size;
-  float3 sampled = ShadowSamplePosition(u_lightViewProjection, worldPosition, N, L, size);
-  float4 positionLight = mul(u_lightViewProjection, float4(sampled, 1.0));
-  float3 projected = ProjectToShadowMap(positionLight);
-  // taken before anything returns, since a derivative is only meaningful where the whole quad took
-  // the same path to it
-  float2 gradient = ShadowDepthGradient(projected, texel);
-  if (positionLight.w <= 0.0 || OutsideShadowMap(projected))
-    return 0.0;
-  // The tangent of half the angle the light subtends, which is how far a penumbra's edge moves
-  // sideways for each unit the shadow falls. Nought is a light with no size.
-  float slope = u_directionalIntensity.y;
-  if (slope <= 0.0)
-    return FixedShadowAmount(-1, projected, gradient, texel);
-  // Texels of penumbra radius for each unit of the map's depth between occluder and receiver. The
-  // matrix's third row is how much depth a world step along the light is worth, read off it for the
-  // reason `ShadowTexelWorldSize` reads the first two: so nothing has to be uploaded beside it.
-  float worldPerDepth = 1.0 / max(length(u_lightViewProjection[2].xyz), EPSILON);
-  float spread = slope * worldPerDepth / ShadowTexelWorldSize(u_lightViewProjection, sampled, size);
-  // Nothing can be casting on this point from further back than the map's near plane, which is
-  // where depth is nought, so the receiver's own depth is the largest gap there is to look across.
-  float search = clamp(spread * projected.z, SHADOW_MIN_RADIUS, SHADOW_MAX_RADIUS);
-  return PenumbraShadowAmount(-1, projected, gradient, texel, pixel, search, spread, 0.0, false);
+  // The receiver's steps across the screen, in the world, taken before anything branches, since a
+  // derivative is only meaningful where the whole quad took the same path to it. They are carried
+  // into whichever square the point falls in below, rather than taken of its place in that square:
+  // two pixels of a quad in different squares would difference places in two maps.
+  float3 lift = ShadowLift(N, L);
+  float3 dxWorld = ddx(worldPosition);
+  float3 dyWorld = ddy(worldPosition);
+  float3 dxLift = ddx(lift);
+  float3 dyLift = ddy(lift);
+  uint count = min(u_sunShadowCascades.x, MAX_SHADOW_CASCADES);
+  for (uint i = 0; i < count; ++i) {
+    float4x4 lightViewProjection = u_sunShadowViewProjection[i];
+    float offset = SHADOW_NORMAL_OFFSET * ShadowTexelWorldSize(lightViewProjection, worldPosition, size);
+    float3 sampled = worldPosition + lift * offset;
+    float4 positionLight = mul(lightViewProjection, float4(sampled, 1.0));
+    float3 projected = ProjectToShadowMap(positionLight);
+    float4 tile = u_sunShadowTiles[i];
+    bool last = i + 1 == count;
+    float2 inset = last ? 0.0 : SHADOW_MAX_RADIUS * texel;
+    if (positionLight.w <= 0.0 || projected.z < 0.0 || projected.z > 1.0 || any(projected.xy < tile.xy + inset) || any(projected.xy > tile.zw - inset))
+      continue;
+    s_sunTile = float4(tile.xy + 0.5 * texel, tile.zw - 0.5 * texel);
+    float2 gradient = ShadowDepthGradient(SunShadowStep(lightViewProjection, dxWorld + dxLift * offset), SunShadowStep(lightViewProjection, dyWorld + dyLift * offset), texel);
+    float fade = 1.0;
+    if (last && count > 1) {
+      float2 edge = min(projected.xy - tile.xy, tile.zw - projected.xy);
+      fade = saturate(min(edge.x, edge.y) / (SHADOW_CASCADE_FADE * (tile.z - tile.x)));
+    }
+    // The tangent of half the angle the light subtends, which is how far a penumbra's edge moves
+    // sideways for each unit the shadow falls. Nought is a light with no size.
+    float slope = u_directionalIntensity.y;
+    if (slope <= 0.0)
+      return fade * FixedShadowAmount(-1, projected, gradient, texel);
+    // Texels of penumbra radius for each unit of the map's depth between occluder and receiver. The
+    // matrix's third row is how much depth a world step along the light is worth, read off it for the
+    // reason `ShadowTexelWorldSize` reads the first two: so nothing has to be uploaded beside it.
+    float worldPerDepth = 1.0 / max(length(lightViewProjection[2].xyz), EPSILON);
+    float spread = slope * worldPerDepth / ShadowTexelWorldSize(lightViewProjection, sampled, size);
+    // Nothing can be casting on this point from further back than the map's near plane, which is
+    // where depth is nought, so the receiver's own depth is the largest gap there is to look across.
+    float search = clamp(spread * projected.z, SHADOW_MIN_RADIUS, SHADOW_MAX_RADIUS);
+    return fade * PenumbraShadowAmount(-1, projected, gradient, texel, pixel, search, spread, 0.0, false);
+  }
+  return 0.0;
 }
 float SpotShadowAmount(uint index, float3 worldPosition, float3 N, float3 L, float2 pixel) {
   if (index >= u_flags.y)
@@ -880,7 +930,7 @@ float SpotShadowAmount(uint index, float3 worldPosition, float3 N, float3 L, flo
   float3 sampled = ShadowSamplePosition(lightViewProjection, worldPosition, N, L, size.xy);
   float4 positionLight = mul(lightViewProjection, float4(sampled, 1.0));
   float3 projected = ProjectToShadowMap(positionLight);
-  float2 gradient = ShadowDepthGradient(projected, texel);
+  float2 gradient = ShadowDepthGradient(ddx(projected), ddy(projected), texel);
   if (positionLight.w <= 0.0 || OutsideShadowMap(projected))
     return 0.0;
   // The radius of the light itself, in scene units. Nought is a light with no size.

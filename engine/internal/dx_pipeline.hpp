@@ -51,7 +51,14 @@ struct DXSpotLight {
 /// the lookup resolution, and whether there is a volume to sample at all.
 struct DXFrameConstants {
   float viewProjection[16]{};
-  float lightViewProjection[16]{};
+  /// @brief The sun's map as each of its squares is read: the world into the whole map's clip space,
+  /// where the square is a quarter or the whole (`ShadowCascade::sampling`), the finest first.
+  float sunShadowViewProjection[MAX_SHADOW_CASCADES][16]{};
+  /// @brief Each square in the map's texture coordinates, least u and v then greatest.
+  float sunShadowTiles[MAX_SHADOW_CASCADES][4]{};
+  /// @brief How many squares there are in `x`: one for a map fitted whole, which is shaded to its
+  /// edges, or several, the last of which fades out towards its own.
+  uint32_t sunShadowCascades[4]{};
   float spotLightViewProjection[MAX_SPOT_LIGHTS][16]{};
   float viewPosition[4]{};
   float directionalDirection[4]{};

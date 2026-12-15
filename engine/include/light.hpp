@@ -45,6 +45,15 @@ struct Light {
   /// Nought is a point, with the fixed-width shadow. Read only by a spot light; a point light casts
   /// no shadow at all.
   float sourceRadius{.05f};
+  /// @brief How far from the camera a directional light's shadows reach, in scene units, where the
+  /// scene is too large for its map to cover whole.
+  ///
+  /// A board or an arena fits the map whole, and this is not read. A wider world is shadowed only out
+  /// to here, in cascades: the map's finest quarter covers what is near, and each next quarter a
+  /// longer stretch more coarsely. Further is shadowed by nothing, and fades out before it. Nearer
+  /// makes every cascade finer and draws less into each; a stretch past the haze is a cost nobody sees.
+  /// Held to the camera's far plane. Read only by a directional light.
+  float shadowDistance{200.f};
   /// @brief A quick swing in the light, as a factor on its `color`, that the picture shows and a
   /// probe field does not follow: a flame's flicker, a beacon's blink, a bolt of lightning.
   ///

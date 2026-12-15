@@ -2,6 +2,7 @@ static const float PI = 3.14159265359;
 static const float EPSILON = 1.0e-6;
 static const uint MAX_POINT_LIGHTS = KUKI_MAX_POINT_LIGHTS;
 static const uint MAX_SPOT_LIGHTS = KUKI_MAX_SPOT_LIGHTS;
+static const uint MAX_SHADOW_CASCADES = KUKI_MAX_SHADOW_CASCADES;
 static const uint INVALID_INDEX = 0xFFFFFFFF;
 static const uint RAYS_PER_PROBE = 64;
 // Texels across one axis of a probe's visibility map, which the octahedron unfolds into a square of.
@@ -113,7 +114,11 @@ cbuffer TraceConstants : register(b0) {
 };
 cbuffer FrameConstants : register(b1) {
   float4x4 u_viewProjection;
-  float4x4 u_lightViewProjection;
+  // The sun's map as each of its squares is read, the finest first: the world into the whole map's
+  // clip space, where the square lies (least u and v, then greatest), and how many there are in `x`.
+  float4x4 u_sunShadowViewProjection[MAX_SHADOW_CASCADES];
+  float4 u_sunShadowTiles[MAX_SHADOW_CASCADES];
+  uint4 u_sunShadowCascades;
   float4x4 u_spotLightViewProjection[MAX_SPOT_LIGHTS];
   float4 u_viewPosition;
   float4 u_directionalDirection;

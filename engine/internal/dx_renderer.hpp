@@ -27,6 +27,7 @@
 #include <particle_emitter.hpp>
 #include <pool.hpp>
 #include <renderer.hpp>
+#include <shadow_cascades.hpp>
 #include <sky.hpp>
 #include <span>
 #include <string>
@@ -623,6 +624,13 @@ private:
   std::vector<DXRetiredRange> retiredRanges;
   /// @brief Counts frames, only so retired buffers can be aged out.
   uint64_t uploadEpoch{};
+  /// @brief The squares the sun's map was drawn in this frame, by `CreateShadowMap`; none until it has
+  /// drawn them, and none on a frame the pass stood down, so the scene pass shadows nothing by a map
+  /// that was cleared.
+  ShadowCascades sunShadow{};
+  /// @brief Which of the sun's cascades each pool reaches this frame, a bit each, in the order of
+  /// `poolDraws`. Kept between frames so it is not allocated again.
+  std::vector<uint8_t> sunCasts;
   uint32_t spotShadowCount{};
   std::array<glm::mat4, MAX_SPOT_LIGHTS> spotShadowViewProjection{};
   /// @brief Where `ReadTarget` copies a target to, kept between calls so that reading every frame
@@ -876,8 +884,10 @@ private:
   auto PreparePools() -> std::span<const DXPoolDraw>;
   /// @brief Draws the pools that cast shadows into whatever depth target is bound, under the
   /// constants already set. `culled` skips pools the camera cannot see, which only the depth
-  /// prepass -- drawn from the camera -- may do.
-  auto DrawPoolDepth(const bool culled) -> void;
+  /// prepass -- drawn from the camera -- may do. Given `casts`, a mask a pool in the order of
+  /// `poolDraws`, it draws only the pools whose bit `cascade` is set: those that can cast into that
+  /// square of the sun's map (`CastsInto`).
+  auto DrawPoolDepth(const bool culled, std::span<const uint8_t> casts = {}, uint32_t cascade = 0) -> void;
   /// @brief Gathers the scene's skinned meshes, resolving each one's bone palette.
   ///
   /// A mesh's bones name nodes of a skeleton that lives on some ancestor entity rather than on the
@@ -1039,17 +1049,16 @@ private:
   /// background and the light can only ever come from the same sky. The sky's flat colour until the
   /// table first holds it.
   auto DrawSkybox(const Camera &, const DXRenderTarget &) -> void;
-  /// @brief Builds the light-space view-projection the shadow pass renders with.
+  /// @brief Where the sun's map, `resolution` texels on a side, is drawn this frame
+  /// (`FitShadowCascades`), from the scene's directional light, its camera and the bounds of what it
+  /// draws: every bounded pool but a skinned one, whose bounds are not where its figures are, and
+  /// every model's root and nodes.
   ///
-  /// Fits the frustum to the scene's world bounds, so the map's texels are spent on geometry that
-  /// exists rather than on a fixed extent that is either wasteful or clips the scene. Falls back to the light's own orthographic size when the
-  /// scene has no bounded geometry.
+  /// The matrices are zero-to-one orthographic projections, because Direct3D clips depth to [0,1]
+  /// where OpenGL uses [-1,1]. A GL-style matrix here would clip half the depth range.
   ///
-  /// Uses a zero-to-one orthographic projection, because Direct3D clips depth to [0,1] where
-  /// OpenGL uses [-1,1]. A GL-style matrix here would clip half the depth range.
-  ///
-  /// @return False when the scene has no directional light to cast from.
-  auto BuildShadowMatrix(Scene &, float *) const -> bool;
+  /// @return Nothing, with no cascades, when the scene has no directional light to cast from.
+  auto FitSunShadow(Scene &, int resolution) const -> ShadowCascades;
   /// @brief The material a pool key names, resolved and its textures uploaded. Null for none.
   auto ResolvePoolMaterial(const PoolKey &) -> const DXMaterial *;
 };
