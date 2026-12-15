@@ -36,35 +36,6 @@ function(kuki_hide_console target)
     PRIVATE "$<$<NOT:$<CONFIG:Debug>>:LINKER:/ENTRY:mainCRTStartup>"
   )
 endfunction()
-# Copies the shared libraries an executable loads to the directory it is in.
-#
-# Windows looks for a DLL beside the executable and has no rpath to be told otherwise, so a shared
-# build that leaves the engine in `build/engine` produces executables that do not start. Nothing to
-# do in a static build, where the list is empty, and the generator expression is why this needs no
-# condition of its own.
-#
-# A target of its own that runs on every build, and not a step after the executable links. That is
-# what this was first, and it was wrong in a way that is hard to see: a change to the engine alone
-# rebuilds the engine's DLL and relinks nothing that loads it, so the step never ran and the
-# executable went on loading the engine from before the change -- built against the new headers,
-# run against the old code. `copy_if_different` makes running it every time cost nothing when
-# nothing has changed.
-function(kuki_stage_runtime target)
-  if(NOT WIN32)
-    return()
-  endif()
-  add_custom_target(
-    ${target}Runtime
-    ALL
-    COMMAND
-      "${CMAKE_COMMAND}" -E
-      "$<IF:$<BOOL:$<TARGET_RUNTIME_DLLS:${target}>>,copy_if_different,true>"
-      "$<TARGET_RUNTIME_DLLS:${target}>" "$<TARGET_FILE_DIR:${target}>"
-    COMMAND_EXPAND_LISTS
-    VERBATIM
-  )
-  add_dependencies(${target}Runtime ${target})
-endfunction()
 # Prints where a built executable ended up, so whoever ran the build does not have to go looking.
 #
 # Called from `kuki_add_game` for a game; anything else calls it itself, in the directory that made
@@ -83,9 +54,10 @@ endfunction()
 #
 # Assets resolve against the executable's directory rather than the working directory (see
 # `ResolvePath`), so whatever a game opens at run time has to be staged beside it. A target of its
-# own rather than a step after linking, for the reason `kuki_stage_runtime` gives: an asset edited
-# on its own would otherwise never reach a binary that had not changed. A directory is copied whole;
-# a file goes in as itself. Listed on the target too, so the files show up in an IDE.
+# own that runs on every build, rather than a step after linking: a step after linking runs only
+# when the executable relinks, so an asset edited on its own would never reach a binary that had not
+# changed. `copy_if_different` makes running it every time cost nothing when nothing has changed. A
+# directory is copied whole; a file goes in as itself. Listed on the target too, so the files show up in an IDE.
 function(kuki_stage_assets target destination)
   set(files "")
   set(directories "")
@@ -208,10 +180,10 @@ set(
   CACHE INTERNAL
   "The fonts games write their text in"
 )
-# Declares a game: a library holding everything the game is, and an executable that starts it.
+# Declares a game: one executable, with the engine linked in.
 #
 #   kuki_add_game(<target>
-#     SOURCES <file>...         the game's sources
+#     SOURCES <file>...         the game's sources, its `main` among them
 #     [INCLUDE <dir>...]        its own headers, private to it; `include/` beside the call if absent
 #     [ASSETS <dir>...]         directories of ready-made files (an imported model) staged
 #                               beside the executable under their own names
@@ -219,20 +191,14 @@ set(
 #                               relative; Kuki's if absent
 #     [FONTS])                  stages `KUKI_FONTS` in `fonts/`
 #
-# Everything a game needs to start comes with it: the launcher, the engine's DLLs beside it, an
-# icon (`kuki_add_icon`), the console hidden in a release build, its install under a component
-# named after it, and the line saying where it landed. No HLSL compiler: the engine's shaders are compiled when it is built. A game's own CMakeLists.txt is then this call and
-# whatever is particular to it -- `kuki_add_blender_models`, say.
+# Everything a game needs to start comes with it: an icon (`kuki_add_icon`), the console hidden in a
+# release build, its install under a component named after it, and the line saying where it landed.
+# Nothing else is put beside the executable but its assets: the engine and every library it uses
+# are linked in, and the shaders were compiled when the engine was built. A game's own
+# CMakeLists.txt is then this call and whatever is particular to it -- `kuki_add_blender_models`,
+# say.
 #
-# The library is the game. Under BUILD_SHARED_LIBS it is a shared one named `<target>Game`, which
-# the game's own executable links -- see `game_module.hpp`. The executable is `game_main.cpp` beside
-# this file and nothing else, the same file for every game. A static build has no such library:
-# the sources are compiled straight into the executable. Straight in rather than through a static
-# library, because the module entry points are found by name and a linker drops an archive member
-# nothing refers to.
-#
-# `KUKI_GAME_CODE` is set for the caller to the target the game's sources are compiled in, which is
-# where anything else about its code belongs.
+# The game writes its own `main`, which makes its application and runs it.
 function(kuki_add_game target)
   cmake_parse_arguments(
     PARSE_ARGV 1
@@ -256,36 +222,17 @@ function(kuki_add_game target)
   if(NOT GAME_INCLUDE AND IS_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/include")
     set(GAME_INCLUDE "${CMAKE_CURRENT_SOURCE_DIR}/include")
   endif()
-  set(entry "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/game_main.cpp")
-  if(BUILD_SHARED_LIBS)
-    set(code ${target}Game)
-    add_library(${code} SHARED ${GAME_SOURCES})
-    target_link_libraries(${code} PUBLIC KukiEngine)
-    add_executable(${target} "${entry}")
-    target_link_libraries(${target} PRIVATE ${code})
-    install(
-      TARGETS ${code}
-      RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}" COMPONENT ${target}
-      LIBRARY DESTINATION "${CMAKE_INSTALL_BINDIR}" COMPONENT ${target}
-    )
-  else()
-    set(code ${target})
-    add_executable(${target} ${GAME_SOURCES} "${entry}")
-    target_link_libraries(${target} PRIVATE KukiEngine)
-  endif()
+  add_executable(${target} ${GAME_SOURCES})
+  target_link_libraries(${target} PRIVATE KukiEngine)
   if(GAME_INCLUDE)
-    target_include_directories(${code} PRIVATE ${GAME_INCLUDE})
+    target_include_directories(${target} PRIVATE ${GAME_INCLUDE})
   endif()
   if(KUKI_ENABLE_LINTING AND CLANG_TIDY_EXE)
-    enable_clang_tidy(${code})
+    enable_clang_tidy(${target})
   endif()
   if(UNIX AND NOT APPLE)
     find_package(X11 REQUIRED)
     target_link_libraries(${target} PRIVATE X11::X11)
-    set_target_properties(
-      ${target}
-      PROPERTIES INSTALL_RPATH "$ORIGIN" BUILD_WITH_INSTALL_RPATH TRUE
-    )
   endif()
   install(
     TARGETS ${target}
@@ -300,12 +247,10 @@ function(kuki_add_game target)
     kuki_stage_assets(${target} ${name} "${directory}")
   endforeach()
   kuki_add_icon(${target} "${GAME_ICON}")
-  kuki_stage_runtime(${target})
   kuki_hide_console(${target})
   kuki_report_binary(${target})
   # What `games/CMakeLists.txt` lists a game by, for the installer to offer it.
   set_property(TARGET ${target} PROPERTY KUKI_GAME TRUE)
-  set(KUKI_GAME_CODE ${code} PARENT_SCOPE)
 endfunction()
 # Declares a game's tests: gtest cases, compiled with the parts of the game they test.
 #
@@ -317,10 +262,9 @@ endfunction()
 # Nothing when KUKI_BUILD_TESTS is off, so a game calls this unconditionally.
 #
 # What is tested is a game's rules, which know nothing of a window or a scene -- the duel's
-# `duel_sim.cpp`, the frontier's `terrain.cpp` -- so the sources are compiled in as they are, and the
-# game's own library is not linked: it holds the systems and the module entry point too, and in a
-# static build it is the game's executable. Only `KukiEngine`, as the game itself is given, so a
-# test can reach nothing the game could not.
+# `duel_sim.cpp`, the frontier's `terrain.cpp` -- so those sources are compiled in as they are, and
+# not the game's others, which hold its systems and its `main`. Only `KukiEngine` is linked, as the
+# game itself is given, so a test can reach nothing the game could not.
 #
 # The same call in a repository of its own, whose top-level CMakeLists.txt sets KUKI_BUILD_TESTS
 # (kuki then builds googletest, and none of its own tests) and calls `enable_testing()`, without
@@ -346,10 +290,8 @@ function(kuki_add_game_tests target)
   if(KUKI_ENABLE_LINTING AND CLANG_TIDY_EXE)
     enable_clang_tidy(${test})
   endif()
-  kuki_stage_runtime(${test})
-  # Discovered when the tests are run and not when the binary links. Discovery runs the binary, and
-  # in a shared build it does not start until the engine has been staged beside it, which happens
-  # after the link and not as part of it.
+  # Discovered when the tests are run and not when the binary links, so a build runs no test
+  # program to list its cases.
   gtest_discover_tests(${test} DISCOVERY_MODE PRE_TEST)
 endfunction()
 # Blender, for the games whose models are kept as .blend files and exported at build time.

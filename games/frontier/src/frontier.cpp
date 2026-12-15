@@ -5,7 +5,6 @@
 #include <frontier.hpp>
 #include <frontier_world.hpp>
 #include <game_builder.hpp>
-#include <game_module.hpp>
 #include <glm/geometric.hpp>
 #include <indirect_lighting.hpp>
 #include <launch_path.hpp>
@@ -147,5 +146,7 @@ auto SetupFrontier(Application &app) -> void {
     .With<Wind>([](Wind &) {});
 }
 } // namespace frontier
-KUKI_GAME_MODULE("Frontier", frontier::SetupFrontier)
-KUKI_GAME_MAIN(frontier::Frontier)
+auto main() -> int {
+  frontier::Frontier game;
+  return game.Run();
+}

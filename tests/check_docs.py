@@ -178,7 +178,7 @@ def main() -> int:
                 span = span[2:]
             elif span.startswith("-") and not span.startswith("--"):
                 continue
-            # A placeholder is a slot, not a name: `<Target>Runtime` names `Runtime` only.
+            # A placeholder is a slot, not a name: `<Target>Test` names `Test` only.
             for word in IDENTIFIER.findall(re.sub(r"<[a-z][^>]*>", "", span)):
                 if len(word) >= 3 and word not in words:
                     stale.append(f"{document}:{number}: `{span}` names `{word}`, which no source file has")

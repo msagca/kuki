@@ -1,8 +1,8 @@
 # `kuki`, the command a game's repository is started and looked after with. See `src/main.cpp`.
 #
-# Plain C++ and the standard library: it links nothing of the engine, so it carries none of its
-# DLLs and runs before any engine is built. The C runtime is linked in statically for the same
-# reason -- installed on the PATH, it should start on a machine with no Visual C++ redistributable.
+# Plain C++ and the standard library: it links nothing of the engine, and runs before any engine is
+# built. The C runtime is linked in statically -- installed on the PATH, it should start on a
+# machine with no Visual C++ redistributable.
 project(KukiCli)
 add_executable(${PROJECT_NAME} src/main.cpp src/game_name.cpp src/process.cpp)
 set_target_properties(

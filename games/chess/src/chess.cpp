@@ -4,7 +4,6 @@
 #include <chess_world.hpp>
 #include <game_builder.hpp>
 #include <game_manager.hpp>
-#include <game_module.hpp>
 #include <glm/ext/vector_float3.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <indirect_lighting.hpp>
@@ -164,5 +163,7 @@ auto SetupChess(Application &app) -> void {
     });
 }
 } // namespace chess
-KUKI_GAME_MODULE("Chess", chess::SetupChess)
-KUKI_GAME_MAIN(chess::Chess)
+auto main() -> int {
+  chess::Chess game;
+  return game.Run();
+}

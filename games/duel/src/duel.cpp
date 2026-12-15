@@ -2,7 +2,6 @@
 #include <duel.hpp>
 #include <duel_world.hpp>
 #include <game_builder.hpp>
-#include <game_module.hpp>
 #include <glm/ext/vector_float3.hpp>
 #include <glm/geometric.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -67,5 +66,7 @@ auto SetupDuel(Application &app) -> void {
     .With<VolumetricClouds>([](VolumetricClouds &) {});
 }
 } // namespace duel
-KUKI_GAME_MODULE("Duel", duel::SetupDuel)
-KUKI_GAME_MAIN(duel::Duel)
+auto main() -> int {
+  duel::Duel game;
+  return game.Run();
+}

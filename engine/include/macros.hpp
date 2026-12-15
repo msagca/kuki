@@ -19,27 +19,6 @@
 ///   exactly one source file and is the only reason that file exists (`stb_image.cpp` and the like).
 /// - What a shader is compiled with, which is `SHADER_DEFINITIONS` (`shader_definitions.hpp`).
 /// - `KUKI_ENGINE_API`, which CMake generates into `kuki_engine_export.h`.
-// --- Game modules (`game_module.hpp`)
-#if defined(_WIN32)
-#define KUKI_MODULE_EXPORT __declspec(dllexport)
-#else
-#define KUKI_MODULE_EXPORT __attribute__((visibility("default")))
-#endif
-/// @brief Declares a library to be a game. Once, in one source file of the game.
-#define KUKI_GAME_MODULE(Name, Setup) \
-  extern "C" KUKI_MODULE_EXPORT auto KukiGameModule() -> const ::kuki::GameModule * { \
-    static const ::kuki::GameModule module{Name, Setup}; \
-    return &module; \
-  }
-/// @brief Gives a game's own executable something to call, so its `main` needs no header of the game's.
-///
-/// `App` is the game's application class. It stays inside the library, where nothing has to be
-/// exported for it; the executable sees one C function.
-#define KUKI_GAME_MAIN(App) \
-  extern "C" KUKI_MODULE_EXPORT auto KukiGameRun() -> int { \
-    App app; \
-    return app.Run(); \
-  }
 // --- Components (`component_traits.hpp`)
 /// @brief Declares one of a game's types to be a component, with its place among the game's.
 ///

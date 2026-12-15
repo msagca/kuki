@@ -1,5 +1,5 @@
-# The game. `kuki_add_game` (the engine's `cmake/KukiGame.cmake`) makes the library and the launcher,
-# stages the engine's DLLs, the HLSL compiler and the font beside the executable, and installs it.
+# The game. `kuki_add_game` (the engine's `cmake/KukiGame.cmake`) makes one executable with the
+# engine linked in, stages the font beside it, and installs it.
 file(
   GLOB_RECURSE CPP_SOURCES
   CONFIGURE_DEPENDS
