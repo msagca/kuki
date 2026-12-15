@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <key.hpp>
 #include <optional>
+#include <render_pass.hpp>
 #include <string>
 #include <type_traits>
 namespace kuki {
@@ -69,18 +70,20 @@ struct ApplicationDescription {
   /// GPU take turns, so a frame costs both together: a game whose CPU and GPU time add up to less
   /// than a refresh loses nothing by it, and one that does not drops frames.
   bool lowestLatency{};
-  /// @brief Whether the scene's bounce light comes from a probe field the GPU traces, rather than
-  /// from the ground.
+  /// @brief Which passes the game's graph holds (`PassSet`): every pass is the engine's, and a game
+  /// picks among them.
   ///
-  /// Off, the default: the scene pass works the bounce out per pixel from the sun, the sky and
+  /// `DEFAULT_PASSES` unless the game says otherwise. A game leaves out what it never shows, as
+  /// `DEFAULT_PASSES.Without<RenderPass::PlanarReflection>()` for one with no water, and asks for
+  /// what the default graph leaves out. That is `RenderPass::ProbeTrace`: without it, the scene
+  /// pass works the bounce light out per pixel from the sun, the sky and
   /// `IndirectLighting::groundAlbedo`, at no cost worth timing, which a cel look's bands hide the
-  /// difference from. On, `RenderingSystem` puts `RenderPass::ProbeTrace` ahead of the scene pass,
-  /// which traces the scene's pools from probes placed through it and lights every pixel from them,
-  /// at a share of the GPU (`GPU_SHARES`) the default graph's total leaves out: a game that turns it
-  /// on gives as much up elsewhere. The field's values, the Lighting quality and the probe views then
-  /// show on the settings menu. A machine that cannot trace (`RendererCapabilities::probeVolume`)
-  /// keeps the ground's bounce.
-  bool probeField{};
+  /// difference from. With it, the trace runs ahead of the scene pass, which lights every pixel from
+  /// a field of probes traced against the scene's pools, at a share of the GPU (`GPU_SHARES`) the
+  /// default graph's total leaves out: a game that asks for it gives as much up elsewhere. The
+  /// field's values, the Lighting quality and the probe views then show on the settings menu. A
+  /// machine that cannot trace (`RendererCapabilities::probeVolume`) keeps the ground's bounce.
+  PassSet passes{DEFAULT_PASSES};
   /// @brief How many people may play on this machine at once, each with their own keys, their own
   /// pad and their own `ButtonMask` (`Application::GetButtons`), up to `InputManager::PLAYERS`.
   ///

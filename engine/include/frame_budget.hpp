@@ -42,7 +42,7 @@ struct SystemShare {
 /// headroom: passes timed one at a time lose the overlap the GPU finds between them, and a frame
 /// that keeps to the shares that way keeps to them with room when they overlap.
 ///
-/// `ProbeTrace` runs only in a game that asks for a probe field (`ApplicationDescription::probeField`),
+/// `ProbeTrace` runs only in a game that asks for a probe field (`RenderPass::ProbeTrace` in `ApplicationDescription::passes`),
 /// so its share is left out of `GPU_SHARE_TOTAL`, which the default graph's passes must hold: a game
 /// that traces the field gives as much up in passes it leaves out or turns down.
 inline constexpr std::array<float, RENDER_PASS_COUNT> GPU_SHARES = [] {

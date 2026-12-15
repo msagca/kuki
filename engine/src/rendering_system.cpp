@@ -99,6 +99,12 @@ auto RenderingSystem::Start() -> void {
     activeRenderer->LoadAssets(AssetType::Mesh);
   const auto bloomWidth = std::max(1, screenWidth / 2);
   const auto bloomHeight = std::max(1, screenHeight / 2);
+  // Every pass is the engine's, and the game says which its graph holds
+  // (`ApplicationDescription::passes`). One left out is absent rather than stood down: whoever read
+  // its picture reads the one before it, and whoever read a target of its own finds none, which
+  // every reader takes as the pass not having run this frame.
+  const auto passes = Internal(app).GetDescription().passes;
+  const auto Has = [&](const RenderPass pass) { return passes.Has(pass); };
   graphBuilder
     .BeginGraph()
     // The sky, where it has changed: a table of it and its harmonics, which the
@@ -106,37 +112,40 @@ auto RenderingSystem::Start() -> void {
     // draws or is lit by the sky, so it runs ahead of all of them.
     .BeginPass(RenderPass::Sky)
     .AddResource("Sky")
-    .EndPass()
-    .BeginPass(RenderPass::ShadowMap)
-    .AddOutput("ShadowMap", {.format = TargetFormat::DEPTH, .width = SHADOW_MAP_RESOLUTION, .height = SHADOW_MAP_RESOLUTION}, TargetSizing::Fixed)
-    .EndPass()
-    .BeginPass(RenderPass::SpotShadowMap)
-    .AddOutput("SpotShadowMap", {.format = TargetFormat::DEPTH, .type = TargetType::Texture2DArray, .width = SPOT_SHADOW_MAP_RESOLUTION, .height = SPOT_SHADOW_MAP_RESOLUTION, .layers = static_cast<int>(MAX_SPOT_SHADOW_LIGHTS)}, TargetSizing::Fixed)
-    .EndPass()
-    // Depth alone, before anything is shaded: what the occlusion below is found in,
-    // and what every fullscreen pass after the scene reads distance from. It is not
-    // the early-z the name suggests: the scene pass renders against the depth buffer
-    // its own multisampled target carries, not this one.
-    .BeginPass(RenderPass::DepthPrepass)
-    .AddOutput("SceneDepth", {.format = TargetFormat::DEPTH, .width = screenWidth, .height = screenHeight})
-    .EndPass()
-    // The shade in the creases, from the prepass, ahead of the scene pass that scales
-    // its indirect light by it. One channel at the full size, so a crease's shade
-    // lines up with the crease pixel for pixel; the second target is the blur's
-    // half-way point, across before down.
-    .BeginPass(RenderPass::AmbientOcclusion)
-    .AddInput("SceneDepth")
-    .AddOutput("AmbientOcclusion", {.format = TargetFormat::R8, .width = screenWidth, .height = screenHeight, .samples = 1})
-    .AddOutput("AmbientOcclusionBlur", {.format = TargetFormat::R8, .width = screenWidth, .height = screenHeight, .samples = 1})
     .EndPass();
+  if (Has(RenderPass::ShadowMap))
+    graphBuilder.BeginPass(RenderPass::ShadowMap)
+      .AddOutput("ShadowMap", {.format = TargetFormat::DEPTH, .width = SHADOW_MAP_RESOLUTION, .height = SHADOW_MAP_RESOLUTION}, TargetSizing::Fixed)
+      .EndPass();
+  if (Has(RenderPass::SpotShadowMap))
+    graphBuilder.BeginPass(RenderPass::SpotShadowMap)
+      .AddOutput("SpotShadowMap", {.format = TargetFormat::DEPTH, .type = TargetType::Texture2DArray, .width = SPOT_SHADOW_MAP_RESOLUTION, .height = SPOT_SHADOW_MAP_RESOLUTION, .layers = static_cast<int>(MAX_SPOT_SHADOW_LIGHTS)}, TargetSizing::Fixed)
+      .EndPass();
+  // Depth alone, before anything is shaded: what the occlusion below is found in,
+  // and what every fullscreen pass after the scene reads distance from. It is not
+  // the early-z the name suggests: the scene pass renders against the depth buffer
+  // its own multisampled target carries, not this one.
+  graphBuilder.BeginPass(RenderPass::DepthPrepass)
+    .AddOutput("SceneDepth", {.format = TargetFormat::DEPTH, .width = screenWidth, .height = screenHeight})
+    .EndPass();
+  // The shade in the creases, from the prepass, ahead of the scene pass that scales
+  // its indirect light by it. One channel at the full size, so a crease's shade
+  // lines up with the crease pixel for pixel; the second target is the blur's
+  // half-way point, across before down.
+  if (Has(RenderPass::AmbientOcclusion))
+    graphBuilder.BeginPass(RenderPass::AmbientOcclusion)
+      .AddInput("SceneDepth")
+      .AddOutput("AmbientOcclusion", {.format = TargetFormat::R8, .width = screenWidth, .height = screenHeight, .samples = 1})
+      .AddOutput("AmbientOcclusionBlur", {.format = TargetFormat::R8, .width = screenWidth, .height = screenHeight, .samples = 1})
+      .EndPass();
   // Without `ProbeTrace` the scene pass's bounce is the ground's (`GroundBounce` in scene.hlsl),
   // worked out per pixel from the sun and the sky at no cost worth timing. A game asks for the
-  // field instead (`ApplicationDescription::probeField`): rays from every probe, shaded and
-  // averaged into the field the scene pass reads its bounce out of, which has to be finished before
-  // shading starts, so the scene pass names it among its inputs. `AddResource` rather than
-  // `AddOutput` because the field is a structured buffer the backend owns across frames, not a
-  // viewport-sized target the graph allocates.
-  const auto probeField = Internal(app).GetDescription().probeField;
+  // field instead (`PassSet::With`): rays from every probe, shaded and averaged into the field the
+  // scene pass reads its bounce out of, which has to be finished before shading starts, so the
+  // scene pass names it among its inputs. `AddResource` rather than `AddOutput` because the field
+  // is a structured buffer the backend owns across frames, not a viewport-sized target the graph
+  // allocates.
+  const auto probeField = Has(RenderPass::ProbeTrace);
   if (probeField)
     graphBuilder.BeginPass(RenderPass::ProbeTrace).AddResource("ProbeField").EndPass();
   graphBuilder.BeginPass(RenderPass::Scene)
@@ -146,110 +155,127 @@ auto RenderingSystem::Start() -> void {
     .AddInput("Sky");
   if (probeField)
     graphBuilder.AddInput("ProbeField");
+  graphBuilder.AddOutput("SceneMulti", {.type = TargetType::Texture2DMulti, .width = screenWidth, .height = screenHeight, .samples = 4, .ownDepth = true})
+    .EndPass();
+  // Half the viewport on each axis, which is the one place a resolution is chosen
+  // here rather than inherited. A cloud has no edges of its own -- it is a smooth
+  // thing seen across the whole sky -- so a quarter of the samples is a quarter of
+  // the cost and very nearly the same picture, and the pass that reads this scales
+  // it back up against the depth buffer so it does not bleed across a silhouette.
+  if (Has(RenderPass::VolumetricClouds))
+    graphBuilder.BeginPass(RenderPass::VolumetricClouds)
+      .AddInput("SceneDepth")
+      .AddInput("Sky")
+      .AddOutput("Clouds", {.width = bloomWidth, .height = bloomHeight, .samples = 1}, TargetSizing::ViewportHalf)
+      .EndPass();
+  // The scene resolved, and the lines of a cel, found in the prepass's depth -- which
+  // since the figures were added to it is the depth of everything solid -- drawn over
+  // it in the same pass. Here rather than at the end, so that rain in front of a
+  // figure is not crossed by the figure's outline and the fog hazes a far line as it
+  // hazes the wall behind it.
+  graphBuilder.BeginPass(RenderPass::Ink)
+    .AddInput("SceneMulti")
+    .AddInput("SceneDepth")
+    .AddOutput("SceneInked", {.width = screenWidth, .height = screenHeight, .samples = 1})
+    .EndPass();
+  // The name the picture goes by from here, moved on by each pass in the chain the graph holds.
+  std::string picture = "SceneInked";
+  // A wet street or a polished floor, mirrored by walking rays through the same
+  // depth the ink was found in.
+  if (Has(RenderPass::PlanarReflection)) {
+    graphBuilder.BeginPass(RenderPass::PlanarReflection)
+      .AddInput(picture)
+      .AddInput("SceneDepth")
+      .AddOutput("SceneReflected", {.width = screenWidth, .height = screenHeight, .samples = 1})
+      .EndPass();
+    picture = "SceneReflected";
+  }
+  // The resolved picture and the depth it is tested against, in that order: the pass
+  // blends its quads onto the picture where it lies, so a scene with no emitter in
+  // it costs nothing at all.
+  //
+  // Ahead of the fog rather than after it, so that a spark is dimmed by the air in
+  // front of it and reaches the bright pass along with everything else that glows.
+  // The fog knows the depth of the surface behind a particle and not of the
+  // particle, so it hazes a spark as though it were on the wall behind it -- too
+  // much, by the distance between the two, and never enough to see at the scale of
+  // a room.
+  //
+  // The depth is the prepass's, which is the one single-sampled depth buffer there
+  // is: the scene pass tests against the buffer its own multisampled target
+  // carries, and a view of that cannot be bound beside a single-sampled colour
+  // target. The prepass draws what casts a shadow, so a particle is hidden by
+  // exactly that -- a skinned mesh does not occlude one yet.
+  if (Has(RenderPass::Particles)) {
+    graphBuilder.BeginPass(RenderPass::Particles)
+      .AddInPlace(picture, "SceneParticles")
+      .AddInput("SceneDepth")
+      .EndPass();
+    picture = "SceneParticles";
+  }
+  // The scene's own air, marched at half the viewport for the clouds' reason: a haze
+  // has no edges of its own, and the march is most of what the fog costs. The depth
+  // says how far each ray runs, and both shadow maps what the lights reach. Low fog
+  // quality marches a quarter of this target and leaves the rest unread.
+  //
+  // The scene's picture is not read, but is named so that this runs after the scene
+  // pass: the lights are read out of that pass's frame constants, which it leaves
+  // behind, and the depth alone would let this run ahead of it.
+  if (Has(RenderPass::VolumetricScatter))
+    graphBuilder.BeginPass(RenderPass::VolumetricScatter)
+      .AddInput("SceneMulti")
+      .AddInput("SceneDepth")
+      .AddInput("ShadowMap")
+      .AddInput("SpotShadowMap")
+      .AddInput("Sky")
+      .AddOutput("Fog", {.width = bloomWidth, .height = bloomHeight, .samples = 1}, TargetSizing::ViewportHalf)
+      .EndPass();
+  // Everything the air needs laid over the picture at once, in this order: the
+  // picture to put haze in front of, the depth that says how far away each pixel is
+  // and which of the two half-sized buffers' texels belong to it, the clouds behind
+  // it, and the scatter in front. The clouds and the scatter are named whether the graph
+  // holds their passes or not, as the pass tells them apart by where they are in this list.
+  //
+  // Before the bright pass rather than after it, which is what makes a shaft bloom.
+  // A god ray is a bright thing in a dark frame and is exactly what the bloom chain
+  // is for; running this afterwards would leave every beam with a hard edge.
+  if (Has(RenderPass::VolumetricFog)) {
+    graphBuilder.BeginPass(RenderPass::VolumetricFog)
+      .AddInput(picture)
+      .AddInput("SceneDepth")
+      .AddInput("Clouds")
+      .AddInput("Fog")
+      .AddInput("Sky")
+      .AddOutput("SceneVolumetric", {.width = screenWidth, .height = screenHeight, .samples = 1})
+      .EndPass();
+    picture = "SceneVolumetric";
+  }
+  // The shallow focus, on the picture with its air in it, so the haze over a far
+  // hill softens with the hill; and ahead of the bloom, so a light out of focus
+  // spreads before it glows rather than glowing sharp over a soft picture.
+  if (Has(RenderPass::DepthOfField)) {
+    graphBuilder.BeginPass(RenderPass::DepthOfField)
+      .AddInput(picture)
+      .AddInput("SceneDepth")
+      .AddOutput("SceneFocused", {.width = screenWidth, .height = screenHeight, .samples = 1})
+      .EndPass();
+    picture = "SceneFocused";
+  }
+  // `PassSet::Without` leaves out the bloom's two passes together or not at all.
+  if (Has(RenderPass::BrightPassFilter))
+    graphBuilder.BeginPass(RenderPass::BrightPassFilter)
+      .AddInput(picture)
+      .AddOutput("SceneBright", {.width = bloomWidth, .height = bloomHeight, .samples = 1}, TargetSizing::ViewportHalf)
+      .EndPass()
+      .BeginPass(RenderPass::BlurEffect)
+      .AddInput("SceneBright")
+      .AddOutput("SceneBlurred", {.width = bloomWidth, .height = bloomHeight, .samples = 1}, TargetSizing::ViewportHalf)
+      .AddOutput("SceneBlurredPing", {.width = bloomWidth, .height = bloomHeight, .samples = 1}, TargetSizing::ViewportHalf)
+      .AddOutput("SceneBlurredPong", {.width = bloomWidth, .height = bloomHeight, .samples = 1}, TargetSizing::ViewportHalf)
+      .EndPass();
   renderGraph = graphBuilder
-                  .AddOutput("SceneMulti", {.type = TargetType::Texture2DMulti, .width = screenWidth, .height = screenHeight, .samples = 4, .ownDepth = true})
-                  .EndPass()
-                  // Half the viewport on each axis, which is the one place a resolution is chosen
-                  // here rather than inherited. A cloud has no edges of its own -- it is a smooth
-                  // thing seen across the whole sky -- so a quarter of the samples is a quarter of
-                  // the cost and very nearly the same picture, and the pass that reads this scales
-                  // it back up against the depth buffer so it does not bleed across a silhouette.
-                  .BeginPass(RenderPass::VolumetricClouds)
-                  .AddInput("SceneDepth")
-                  .AddInput("Sky")
-                  .AddOutput("Clouds", {.width = bloomWidth, .height = bloomHeight, .samples = 1}, TargetSizing::ViewportHalf)
-                  .EndPass()
-                  // The resolved picture and the depth it is tested against, in that order: the pass
-                  // blends its quads onto the picture where it lies, so a scene with no emitter in
-                  // it costs nothing at all.
-                  //
-                  // Ahead of the fog rather than after it, so that a spark is dimmed by the air in
-                  // front of it and reaches the bright pass along with everything else that glows.
-                  // The fog knows the depth of the surface behind a particle and not of the
-                  // particle, so it hazes a spark as though it were on the wall behind it -- too
-                  // much, by the distance between the two, and never enough to see at the scale of
-                  // a room.
-                  //
-                  // The depth is the prepass's, which is the one single-sampled depth buffer there
-                  // is: the scene pass tests against the buffer its own multisampled target
-                  // carries, and a view of that cannot be bound beside a single-sampled colour
-                  // target. The prepass draws what casts a shadow, so a particle is hidden by
-                  // exactly that -- a skinned mesh does not occlude one yet.
-                  // The scene resolved, and the lines of a cel, found in the prepass's depth -- which
-                  // since the figures were added to it is the depth of everything solid -- drawn over
-                  // it in the same pass. Here rather than at the end, so that rain in front of a
-                  // figure is not crossed by the figure's outline and the fog hazes a far line as it
-                  // hazes the wall behind it.
-                  .BeginPass(RenderPass::Ink)
-                  .AddInput("SceneMulti")
-                  .AddInput("SceneDepth")
-                  .AddOutput("SceneInked", {.width = screenWidth, .height = screenHeight, .samples = 1})
-                  .EndPass()
-                  // A wet street or a polished floor, mirrored by walking rays through the same
-                  // depth the ink was found in.
-                  .BeginPass(RenderPass::PlanarReflection)
-                  .AddInput("SceneInked")
-                  .AddInput("SceneDepth")
-                  .AddOutput("SceneReflected", {.width = screenWidth, .height = screenHeight, .samples = 1})
-                  .EndPass()
-                  .BeginPass(RenderPass::Particles)
-                  .AddInPlace("SceneReflected", "SceneParticles")
-                  .AddInput("SceneDepth")
-                  .EndPass()
-                  // The scene's own air, marched at half the viewport for the clouds' reason: a haze
-                  // has no edges of its own, and the march is most of what the fog costs. The depth
-                  // says how far each ray runs, and both shadow maps what the lights reach. Low fog
-                  // quality marches a quarter of this target and leaves the rest unread.
-                  //
-                  // The scene's picture is not read, but is named so that this runs after the scene
-                  // pass: the lights are read out of that pass's frame constants, which it leaves
-                  // behind, and the depth alone would let this run ahead of it.
-                  .BeginPass(RenderPass::VolumetricScatter)
-                  .AddInput("SceneMulti")
-                  .AddInput("SceneDepth")
-                  .AddInput("ShadowMap")
-                  .AddInput("SpotShadowMap")
-                  .AddInput("Sky")
-                  .AddOutput("Fog", {.width = bloomWidth, .height = bloomHeight, .samples = 1}, TargetSizing::ViewportHalf)
-                  .EndPass()
-                  // Everything the air needs laid over the picture at once, in this order: the
-                  // picture to put haze in front of, the depth that says how far away each pixel is
-                  // and which of the two half-sized buffers' texels belong to it, the clouds behind
-                  // it, and the scatter in front.
-                  //
-                  // Before the bright pass rather than after it, which is what makes a shaft bloom.
-                  // A god ray is a bright thing in a dark frame and is exactly what the bloom chain
-                  // is for; running this afterwards would leave every beam with a hard edge.
-                  .BeginPass(RenderPass::VolumetricFog)
-                  .AddInput("SceneParticles")
-                  .AddInput("SceneDepth")
-                  .AddInput("Clouds")
-                  .AddInput("Fog")
-                  .AddInput("Sky")
-                  .AddOutput("SceneVolumetric", {.width = screenWidth, .height = screenHeight, .samples = 1})
-                  .EndPass()
-                  // The shallow focus, on the picture with its air in it, so the haze over a far
-                  // hill softens with the hill; and ahead of the bloom, so a light out of focus
-                  // spreads before it glows rather than glowing sharp over a soft picture.
-                  .BeginPass(RenderPass::DepthOfField)
-                  .AddInput("SceneVolumetric")
-                  .AddInput("SceneDepth")
-                  .AddOutput("SceneFocused", {.width = screenWidth, .height = screenHeight, .samples = 1})
-                  .EndPass()
-                  .BeginPass(RenderPass::BrightPassFilter)
-                  .AddInput("SceneFocused")
-                  .AddOutput("SceneBright", {.width = bloomWidth, .height = bloomHeight, .samples = 1}, TargetSizing::ViewportHalf)
-                  .EndPass()
-                  .BeginPass(RenderPass::BlurEffect)
-                  .AddInput("SceneBright")
-                  .AddOutput("SceneBlurred", {.width = bloomWidth, .height = bloomHeight, .samples = 1}, TargetSizing::ViewportHalf)
-                  .AddOutput("SceneBlurredPing", {.width = bloomWidth, .height = bloomHeight, .samples = 1}, TargetSizing::ViewportHalf)
-                  .AddOutput("SceneBlurredPong", {.width = bloomWidth, .height = bloomHeight, .samples = 1}, TargetSizing::ViewportHalf)
-                  .EndPass()
-                  // The bloom, the curve, the grade and the game's screen effects, in one pass:
-                  // each reads only its own pixel of the one before. See `RenderPass::Composite`.
                   .BeginPass(RenderPass::Composite)
-                  .AddInput("SceneFocused")
+                  .AddInput(picture)
                   .AddInput("SceneBlurred")
                   .AddOutput("SceneComposite", {.width = screenWidth, .height = screenHeight, .samples = 1})
                   .EndPass()
@@ -264,6 +290,12 @@ auto RenderingSystem::Start() -> void {
                   .EndGraph();
   if (renderGraph)
     renderGraph->Compile();
+  // Off for good where the graph holds no such pass, which is what the passes that read a target of
+  // one ask before they open it.
+  if (activeRenderer)
+    for (size_t pass = 0; pass < RENDER_PASS_COUNT; ++pass)
+      if (!passes.Has(static_cast<RenderPass>(pass)))
+        activeRenderer->SetPassEnabled(static_cast<RenderPass>(pass), false);
 }
 auto RenderingSystem::Update(float deltaTime) -> void {
   static std::queue<float> times;
@@ -571,11 +603,14 @@ auto RenderingSystem::SetLightingDebugView(const LightingDebugView view) -> void
 auto RenderingSystem::IsPassEnabled(const RenderPass pass) const -> bool {
   // True with no renderer, because the question is what the pipeline is meant to do rather than
   // what it managed to do, and every pass is meant to run until somebody says otherwise.
-  return activeRenderer ? activeRenderer->IsPassEnabled(pass) : true;
+  return HasPass(pass) && (activeRenderer ? activeRenderer->IsPassEnabled(pass) : true);
 }
 auto RenderingSystem::SetPassEnabled(const RenderPass pass, const bool enabled) -> void {
-  if (activeRenderer)
+  if (activeRenderer && HasPass(pass))
     activeRenderer->SetPassEnabled(pass, enabled);
+}
+auto RenderingSystem::HasPass(const RenderPass pass) const -> bool {
+  return Internal(app).GetDescription().passes.Has(pass);
 }
 auto RenderingSystem::GetPoolUsage() const -> PoolUsage {
   return activeRenderer ? activeRenderer->GetPoolUsage() : PoolUsage{};
@@ -599,13 +634,13 @@ auto RenderingSystem::SetIndirectLighting(const IndirectLighting &settings) -> v
 }
 auto RenderingSystem::GetCapabilities() const -> RendererCapabilities {
   auto capabilities = activeRenderer ? activeRenderer->GetCapabilities() : RendererCapabilities{};
-  // A backend that could trace a probe field offers its knobs only where the graph traces one, which
-  // it does only for a game that asks (`ApplicationDescription::probeField`): elsewhere they would
-  // move nothing on the screen.
-  auto traced = false;
-  if (renderGraph)
-    renderGraph->ForEachPass([&](const auto, const RenderPass pass) { traced = traced || pass == RenderPass::ProbeTrace; });
-  capabilities.probeVolume = capabilities.probeVolume && traced;
+  // What the backend could do is offered only where the game's graph holds the passes that do it
+  // (`ApplicationDescription::passes`): elsewhere its knobs would move nothing on the screen. The
+  // probe field's are offered only to a game that asks for the trace.
+  capabilities.probeVolume = capabilities.probeVolume && HasPass(RenderPass::ProbeTrace);
+  capabilities.volumetrics = capabilities.volumetrics && (HasPass(RenderPass::VolumetricFog) || HasPass(RenderPass::VolumetricClouds) || HasPass(RenderPass::VolumetricScatter));
+  capabilities.ambientOcclusion = capabilities.ambientOcclusion && HasPass(RenderPass::AmbientOcclusion);
+  capabilities.depthOfField = capabilities.depthOfField && HasPass(RenderPass::DepthOfField);
   return capabilities;
 }
 auto RenderingSystem::GetGpuTimings() const -> const GpuTimings * {
