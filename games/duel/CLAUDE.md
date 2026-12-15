@@ -32,6 +32,14 @@ scarf, Sen's beard -- is made with `hang`, which gives it a spring chain of bone
 weighted along it; the duel names every fighter's chains and the head and chest colliders on every
 figure (`SPRING_CHAINS`, `SPRING_COLLIDERS`), and a model without a chain skips it.
 
+The clips start from a fighting stance (`GUARD`): side-on, the left foot ahead, the knees bent.
+The upper body is keyed and eased, each bone a few frames ahead of or behind the keys (a blow
+starts in the hips and ends in the fist), and the legs are solved every frame from where each foot
+is (`solve_leg`), so a foot set down stays put while the body moves over it. A walk forwards and
+one back are clips of their own (`Walk`, `WalkBack`). What the rules take from the clips -- the
+frame a blow lands on, how long each is, how far each travels, how high a crouched head and a
+jump's feet are -- is kept as `duel_sim.cpp` has it, and measured again when a clip changes.
+
 The four stages (alley, temple, rooftop, shrine) are made in code (`MakeStageParts`, in
 `stage_parts.cpp`), each the first time it is shown, so a launch makes only the one it opens on, and
 are dressed in `stage.cpp`. Changing to one makes it on a worker and uploads it first

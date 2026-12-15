@@ -74,7 +74,7 @@ auto DuelStates() -> std::vector<AnimationState> {
   return {
     {.name = "idle", .clip = "Idle", .loop = true},
     {.name = "walk", .clip = "Walk", .loop = true},
-    {.name = "back", .clip = "Walk", .loop = true, .speed = .7f},
+    {.name = "back", .clip = "WalkBack", .loop = true},
     {.name = "lunge", .clip = "Walk", .speed = 2.2f, .fade = 3, .next = "idle"},
     {.name = "punch", .clip = "Punch", .fade = 3, .next = "idle", .events = {{PUNCH_TICK, "hit"}}},
     {.name = "kick", .clip = "Kick", .fade = 3, .next = "idle", .events = {{KICK_TICK, "hit"}}},
@@ -234,9 +234,8 @@ auto DuelSim::Step(const int player) -> void {
   auto &fighter = fighters[player];
   fighter.previous = fighter.position;
   const auto &animator = animators[player];
-  // The walk is the only clip there is for stepping, and it only goes forwards. Stepping back is
-  // the same stride with the travel turned round.
-  fighter.position += fighter.facing * animator.rootDelta.z * (animator.state == Back ? -1.f : 1.f);
+  // Each walk carries its own travel, forwards or back, as a blow and a stagger do.
+  fighter.position += fighter.facing * animator.rootDelta.z;
   if (!Fired(animator, controller, "hit"))
     return;
   if (animator.state == Kicking)

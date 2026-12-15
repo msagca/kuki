@@ -20,7 +20,8 @@ auto Clip(std::string name, const float seconds) -> AnimationClip {
   return clip;
 }
 /// @brief A fighter with the clips the game asks for, a walk that carries the root two units along
-/// Z in a second, which is a thirtieth of a unit a tick, and a block that pushes it back.
+/// Z in a second, which is a thirtieth of a unit a tick, a walk back at seven tenths of that, and a
+/// block that pushes it back.
 auto MakeModel() -> ModelAsset {
   ModelAsset model{AssetID{}};
   model.nodes.resize(2);
@@ -31,9 +32,11 @@ auto MakeModel() -> ModelAsset {
   model.nodes[1].transform = glm::mat4(1.f);
   auto walk = Clip("Walk", 1.f);
   walk.channels.push_back({.nodeIndex = 1, .nodeName = "Root", .positions = {{.0f, {.0f, .0f, .0f}}, {30.f, {.0f, .0f, 2.f}}}});
+  auto back = Clip("WalkBack", 1.f);
+  back.channels.push_back({.nodeIndex = 1, .nodeName = "Root", .positions = {{.0f, {.0f, .0f, .0f}}, {30.f, {.0f, .0f, -1.4f}}}});
   auto block = Clip("Block", 6.f / 30.f);
   block.channels.push_back({.nodeIndex = 1, .nodeName = "Root", .positions = {{.0f, {.0f, .0f, .0f}}, {6.f, {.0f, .0f, -.14f}}}});
-  model.animations = {Clip("Idle", 1.f), walk, Clip("Punch", 1.f), Clip("Kick", 1.f), Clip("Hit", .5f), Clip("Guard", 2.f), block, Clip("Jump", 28.f / 30.f), Clip("Crouch", 2.f)};
+  model.animations = {Clip("Idle", 1.f), walk, back, Clip("Punch", 1.f), Clip("Kick", 1.f), Clip("Hit", .5f), Clip("Guard", 2.f), block, Clip("Jump", 28.f / 30.f), Clip("Crouch", 2.f)};
   return model;
 }
 /// @brief `MakeModel` with the blows and the stagger as long as `tools/make_fighter.py` makes them,

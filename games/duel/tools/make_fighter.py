@@ -7,7 +7,9 @@
 # A script rather than a file somebody modelled, so a change to a figure is a readable diff: a
 # figure is a list of cross-sections down each part of the body, the way a sculptor blocks one in,
 # with more eased in between them so the outline runs in curves; a lock of hair or a finger is a
-# curve through a few points; and a clip is a dozen lines below.
+# curve through a few points; and a clip is a list of keys below: the upper body's pose on each,
+# eased between them with each bone on frames of its own, and where the feet are on the floor, from
+# which the legs are worked out every frame so a planted foot stays planted.
 #
 # Every fighter has the same skeleton and the same clips -- the clips are made once and handed to
 # every rig -- and only the mesh over the bones differs. That is what lets any two of them fight:
@@ -66,107 +68,212 @@ def bones(shoulder):
     return result
 
 
-# The stance everything starts from and comes back to: fists up, knees soft. Degrees a bone swings
-# forward about the figure's side-to-side axis.
-GUARD = {"UpperArm.L": 35, "ForeArm.L": 100, "UpperArm.R": 35, "ForeArm.R": 100, "Thigh.L": 8, "Shin.L": -12, "Thigh.R": 8, "Shin.R": -12}
+# The fighting stance everything starts from and comes back to: side-on, the left foot ahead and the
+# right behind, knees bent and the weight low, the hips turned a quarter away so the left shoulder
+# leads, and the chest, neck and head turned back to face the other fighter. The lead fist is held
+# out before the face and the rear one by the chin.
+#
+# A bone's value is how many degrees it swings forward about the figure's side-to-side axis, or
+# `(forward, twist, out)`: also about the upright and out to the side. Twist and out are mirrored
+# for a right-side bone, so the same numbers mean the same on either side: out is away from the
+# middle, and a twist turns a limb's front outwards. For the hips and the spine, a twist brings the
+# right side forward.
+#
+# The legs are not in it: they are worked out every frame from where the feet are (`FEET`).
+GUARD = {
+    "Hips": (0, -20, 0), "Spine": (5, 6, 0), "Chest": (3, 4, 0), "Neck": (-3, 5, 0), "Head": (-5, 5, 0),
+    "UpperArm.L": (38, 0, -6), "ForeArm.L": 92, "UpperArm.R": (26, 0, -8), "ForeArm.R": 116,
+}
+LEGS = ("Thigh.L", "Shin.L", "Foot.L", "Thigh.R", "Shin.R", "Foot.R")
 
 
 def pose(**changes):
     result = dict(GUARD)
     result.update({name.replace("_", "."): value for name, value in changes.items()})
-    # A foot stays level with the floor unless the clip says where it points: it is turned back by
-    # whatever the thigh and the shin above it have turned it forward.
+    # A leg given by its angles, as the jump and the crouch give them, keeps its foot level with the
+    # floor unless the clip says where it points: turned back by what the thigh and the shin turned it.
     for side in ("L", "R"):
-        result.setdefault(f"Foot.{side}", -(result.get(f"Thigh.{side}", 0) + result.get(f"Shin.{side}", 0)))
+        if f"Thigh.{side}" in result:
+            result.setdefault(f"Foot.{side}", -(forward(result[f"Thigh.{side}"]) + forward(result.get(f"Shin.{side}", 0))))
     return result
 
 
-# Behind the guard: the fists brought up from the chest to the chin, the chin
-# tucked, and the knees bent lower than the stance's.
+def forward(value):
+    return value if isinstance(value, (int, float)) else value[0]
+
+
+# Behind the guard: the fists brought up from the chest to the chin, the chin tucked, and the
+# weight lower than the stance's.
 def covered(**changes):
-    return pose(**{"UpperArm_L": 50, "ForeArm_L": 100, "UpperArm_R": 50, "ForeArm_R": 100, "Spine": 10, "Head": 4, "Thigh_L": 16, "Shin_L": -28, "Thigh_R": 16, "Shin_R": -28, **changes})
+    return pose(**{"UpperArm_L": (42, 0, -10), "ForeArm_L": 100, "UpperArm_R": (36, 0, -10), "ForeArm_R": 106, "Spine": (12, 6, 0), "Head": (2, 5, 0), **changes})
 
 
-# Each clip: whether it loops, then (frame, forward swing by bone, twist of the spine about the
-# upright, how far forward the root has travelled, how far the hips have dropped).
+# Where the legs are. A thigh and a shin are each `LEG` long, and the ankle is `ANKLE` above the
+# sole. In the stance the left foot is `STANCE` ahead of where the figure stands and the right
+# behind it, each `FOOT_SIDE` out from the middle, and the hips are `STANCE_DROP` lower than
+# standing straight.
+LEG = 0.44
+ANKLE = 0.1
+HIP = Vector((0.11, 0, 0.98))
+HIPS_REST = Vector((0, 0, 1.0))
+FOOT_SIDE = 0.13
+STANCE = {"L": 0.12, "R": -0.22}
+STANCE_DROP = 0.07
+
+
+def feet(travel=0.0, **moved):
+    """Where each foot is on the floor: forward of where the figure stood at the start of the clip,
+    how far it is lifted, and how far it points down from level. The stance's, carried along by
+    `travel`, unless `moved` gives a side `(forward, lift[, pitch])`."""
+    result = {side: (STANCE[side] + travel, 0.0, 0.0) for side in ("L", "R")}
+    for side, place in moved.items():
+        result[side] = (*place, 0.0)[:3]
+    return result
+
+
+class Key:
+    """One key of a clip: its frame, the upper body's pose, the spine's twist, how far the figure
+    has travelled forward, how far the hips have dropped and moved to the figure's left (`shift`),
+    and where the feet are -- or `None`, to take the legs' angles from the pose."""
+
+    def __init__(self, frame, upper=None, twist=0, travel=0.0, drop=STANCE_DROP, shift=0.0, on=None):
+        self.frame = frame
+        self.upper = upper if upper is not None else pose()
+        self.twist = twist
+        self.travel = travel
+        self.drop = drop
+        self.shift = shift
+        self.feet = feet(travel) if on is None else on
+
+
+def leaping(frame, upper, travel=0.0, drop=0.0):
+    """A key whose legs are given by their angles, in `upper`: a jump's, a crouch's."""
+    key = Key(frame, upper, travel=travel, drop=drop)
+    key.feet = None
+    return key
+
+
+# Each clip: its keys, and how many frames each bone moves before the keys say (`lead`; after them,
+# if negative). A blow begins in the hips and the chest and ends in the fist, so the hips lead it,
+# and what is carried along -- a fist turning over, the arm left out for balance -- trails. The
+# first and last keys of a clip stay where they are, so a loop still meets itself.
+#
+# The rules are timed from these: a punch lands on frame 9 and a kick on 12 (`PUNCH_TICK`,
+# `KICK_TICK`, twice those, in `duel_sim.cpp`), every clip is as long as the rules' tests take it
+# to be, and the travel of each (the root's, forward) is what the rules move a figure by. The walk's
+# travel is even, or the feet would slide.
 CLIPS = {
-    "Idle": [
-        (0, pose(), 0, 0, 0),
-        (30, pose(UpperArm_L=39, UpperArm_R=39, Thigh_L=12, Shin_L=-20, Thigh_R=12, Shin_R=-20, Neck=3), 0, 0, 0.012),
-        (60, pose(), 0, 0, 0),
-    ],
-    "Walk": [
-        (0, pose(Thigh_L=32, Shin_L=-14, Thigh_R=-22, Shin_R=-30), 0, 0.0, 0.02),
-        (8, pose(Thigh_L=6, Shin_L=-6, Thigh_R=10, Shin_R=-62), 0, 0.25, 0),
-        (15, pose(Thigh_L=-22, Shin_L=-30, Thigh_R=32, Shin_R=-14), 0, 0.5, 0.02),
-        (23, pose(Thigh_L=10, Shin_L=-62, Thigh_R=6, Shin_R=-6), 0, 0.75, 0),
-        (30, pose(Thigh_L=32, Shin_L=-14, Thigh_R=-22, Shin_R=-30), 0, 1.0, 0.02),
-    ],
-    # The fist turns over as the arm straightens, knuckles leading, and the chest leans into it.
-    "Punch": [
-        (0, pose(), 0, 0, 0),
-        (4, pose(UpperArm_R=10, ForeArm_R=120, Hand_R=10), -18, 0, 0.02),
-        (9, pose(UpperArm_R=92, ForeArm_R=4, Hand_R=-6, Chest=6, Thigh_L=20, Shin_L=-24), 28, 0.16, 0.03),
-        (13, pose(UpperArm_R=90, ForeArm_R=6, Hand_R=-6, Chest=6, Thigh_L=20, Shin_L=-24), 26, 0.16, 0.03),
-        (24, pose(), 0, 0.16, 0),
-    ],
-    # The toes pointed, so the kick lands on the instep.
-    "Kick": [
-        (0, pose(), 0, 0, 0),
-        (6, pose(Thigh_R=70, Shin_R=-95, Foot_R=-20, Spine=-6), -10, 0, 0),
-        (12, pose(Thigh_R=96, Shin_R=-4, Foot_R=-50, Spine=-16), -14, 0.08, 0),
-        (16, pose(Thigh_R=94, Shin_R=-6, Foot_R=-50, Spine=-16), -14, 0.08, 0),
-        (30, pose(), 0, 0.08, 0),
-    ],
-    "Hit": [
-        (0, pose(), 0, 0, 0),
-        (4, pose(Spine=-26, Head=-18, Neck=-8, UpperArm_L=10, UpperArm_R=10, Thigh_L=-6, Thigh_R=-6), 8, -0.18, 0.02),
-        (10, pose(Spine=-14, Head=-8, Neck=-4), 4, -0.3, 0.03),
-        (20, pose(), 0, -0.34, 0),
-    ],
-    "Guard": [
-        (0, covered(), 0, 0, 0.05),
-        (30, covered(Spine=12), 0, 0, 0.06),
-        (60, covered(), 0, 0, 0.05),
-    ],
+    # The stance, with a light bounce twice a second, the arms a little behind the legs.
+    "Idle": ([
+        Key(0),
+        Key(15, pose(UpperArm_L=(35, 0, -6), UpperArm_R=(23, 0, -8), Spine=(7, 6, 0), Neck=(-2, 5, 0)), drop=0.1),
+        Key(30),
+        Key(45, pose(UpperArm_L=(35, 0, -6), UpperArm_R=(23, 0, -8), Spine=(7, 6, 0), Neck=(-2, 5, 0)), drop=0.1),
+        Key(60),
+    ], {"UpperArm.L": -3, "UpperArm.R": -3, "ForeArm.L": -4, "ForeArm.R": -4}),
+    # A shuffle forward, twice a stride: the lead foot steps half a stride, the rear one follows it,
+    # and the stance comes out where it went in, a stride on.
+    "Walk": ([
+        Key(0, drop=0.1),
+        Key(4, travel=4 / 30, drop=0.11, on=feet(L=(0.37, 0.05), R=(-0.22, 0))),
+        Key(8, travel=8 / 30, drop=0.1, on=feet(L=(0.62, 0), R=(0.0, 0.03))),
+        Key(12, travel=12 / 30, drop=0.095, on=feet(L=(0.62, 0), R=(0.28, 0))),
+        Key(15, travel=0.5, drop=0.1, on=feet(0.5)),
+        Key(19, travel=19 / 30, drop=0.11, on=feet(L=(0.87, 0.05), R=(0.28, 0))),
+        Key(23, travel=23 / 30, drop=0.1, on=feet(L=(1.12, 0), R=(0.5, 0.03))),
+        Key(27, travel=27 / 30, drop=0.095, on=feet(L=(1.12, 0), R=(0.78, 0))),
+        Key(30, travel=1.0, drop=0.1, on=feet(1.0)),
+    ], {}),
+    # Back the other way, the rear foot first, and slower, as stepping away is.
+    "WalkBack": ([
+        Key(0, drop=0.1),
+        Key(4, travel=-0.7 * 4 / 30, drop=0.105, on=feet(R=(-0.395, 0.05), L=(0.12, 0))),
+        Key(8, travel=-0.7 * 8 / 30, drop=0.115, on=feet(R=(-0.57, 0), L=(0.0, 0.03))),
+        Key(12, travel=-0.7 * 12 / 30, drop=0.095, on=feet(R=(-0.57, 0), L=(-0.23, 0))),
+        Key(15, travel=-0.35, drop=0.1, on=feet(-0.35)),
+        Key(19, travel=-0.7 * 19 / 30, drop=0.105, on=feet(R=(-0.745, 0.05), L=(-0.23, 0))),
+        Key(23, travel=-0.7 * 23 / 30, drop=0.115, on=feet(R=(-0.92, 0), L=(-0.35, 0.03))),
+        Key(27, travel=-0.7 * 27 / 30, drop=0.095, on=feet(R=(-0.92, 0), L=(-0.58, 0))),
+        Key(30, travel=-0.7, drop=0.1, on=feet(-0.7)),
+    ], {}),
+    # The rear hand straight down the middle: the hips wind away, then drive round with the lead foot
+    # stepping in, the chest after them and the fist last, turning over as the arm straightens. It
+    # carries on a little past the blow and is drawn back, and the rear foot steps up behind.
+    "Punch": ([
+        Key(0),
+        Key(4, pose(Hips=(0, -32, 0), UpperArm_R=(28, 0, -8), ForeArm_R=126, Hand_R=10), -14, drop=0.09, on=feet(L=(0.16, 0.025))),
+        Key(9, pose(Hips=(0, 2, 0), Chest=(7, 4, 0), UpperArm_R=(92, 0, -2), ForeArm_R=4, Hand_R=-6, UpperArm_L=(34, 0, -8), ForeArm_L=118), 26, 0.16, 0.1, on=feet(0.16, R=(-0.22, 0))),
+        Key(13, pose(Hips=(0, 4, 0), Chest=(9, 4, 0), UpperArm_R=(94, 0, -2), ForeArm_R=6, Hand_R=-6, UpperArm_L=(34, 0, -8), ForeArm_L=118), 29, 0.16, 0.1, on=feet(0.16, R=(-0.22, 0))),
+        Key(18, pose(Hips=(0, -18, 0), UpperArm_R=(50, 0, -6), ForeArm_R=92), 8, 0.16, 0.085, on=feet(0.16, R=(-0.12, 0.03))),
+        Key(24, travel=0.16, on=feet(0.16)),
+    ], {"Hips": 2, "Spine": 2, "Chest": 1, "Hand.R": -1, "UpperArm.L": -1}),
+    # A front kick off the rear leg: the weight goes over the lead foot, the knee comes up, and the
+    # leg snaps out with the hips turning in behind it, the toes pointed to land on the instep, and
+    # the lead arm thrown out for balance. Then the knee comes back and the foot is set down a step on.
+    "Kick": ([
+        Key(0),
+        Key(6, pose(Hips=(0, -12, 0), Spine=(-4, 6, 0), UpperArm_L=(40, 0, 6)), -10, drop=0.1, shift=0.05, on=feet(R=(0.12, 0.5, 30))),
+        Key(12, pose(Hips=(0, 4, 0), Spine=(-14, 6, 0), Chest=(-2, 4, 0), UpperArm_L=(30, 0, 16), ForeArm_L=60), -14, 0.08, 0.05, 0.06, on=feet(L=(0.12, 0), R=(0.94, 0.9, 50))),
+        Key(16, pose(Hips=(0, 4, 0), Spine=(-14, 6, 0), Chest=(-2, 4, 0), UpperArm_L=(30, 0, 16), ForeArm_L=60), -14, 0.08, 0.05, 0.06, on=feet(L=(0.12, 0), R=(0.93, 0.88, 50))),
+        Key(22, pose(Hips=(0, -10, 0), Spine=(-2, 6, 0)), -6, 0.08, 0.1, 0.04, on=feet(L=(0.12, 0), R=(0.2, 0.42, 20))),
+        Key(27, travel=0.08, drop=0.09, shift=0.01, on=feet(L=(0.12, 0), R=(-0.14, 0))),
+        Key(30, travel=0.08, on=feet(0.08, L=(0.12, 0))),
+    ], {"Hips": 2, "Spine": 1, "UpperArm.L": -2, "ForeArm.L": -2}),
+    # Struck: the head snaps back first and the body after it, the lead foot steps back and the rear
+    # one catches the weight, and the figure settles back into the stance.
+    "Hit": ([
+        Key(0),
+        Key(4, pose(Spine=(-26, 6, 0), Head=(-18, 5, 0), Neck=(-8, 5, 0), UpperArm_L=(20, 0, -6), UpperArm_R=(14, 0, -8)), 8, -0.18, 0.06, on=feet(L=(0.02, 0.05), R=(-0.22, 0))),
+        Key(10, pose(Spine=(-14, 6, 0), Head=(-8, 5, 0), Neck=(-4, 5, 0)), 4, -0.3, 0.1, on=feet(L=(-0.12, 0), R=(-0.5, 0.02))),
+        Key(15, pose(Spine=(8, 6, 0)), 0, -0.33, 0.11, on=feet(L=(-0.2, 0), R=(-0.56, 0))),
+        Key(20, travel=-0.34, on=feet(-0.34)),
+    ], {"Head": 1, "Neck": 1, "UpperArm.L": -1, "UpperArm.R": -1}),
+    "Guard": ([
+        Key(0, covered(), drop=0.12),
+        Key(30, covered(Spine=(14, 6, 0)), drop=0.13),
+        Key(60, covered(), drop=0.12),
+    ], {}),
     # A blow stopped by the guard: the arms driven back into the face and the figure pushed a step
-    # along the floor. Six frames, twelve ticks, which is what decides what a blow is worth on guard:
-    # a punch thrown back the moment the block ends lands thirty-one ticks after the blow it blocked.
-    # A puncher is free twenty-nine ticks after its punch lands, in time to put up a guard of its
-    # own; a kicker is free thirty-five after, too late. So a punch is safe to throw at a guard and a
-    # kick is not. `AKickOnGuardCanBePunishedAndAPunchCannot` holds the game to it.
-    "Block": [
-        (0, covered(), 0, 0, 0.05),
-        (2, covered(UpperArm_L=42, ForeArm_L=114, UpperArm_R=42, ForeArm_R=114, Spine=-6, Head=-8), 0, -0.1, 0.06),
-        (6, covered(), 0, -0.14, 0.05),
-    ],
+    # along the floor, the feet sliding. Six frames, twelve ticks, which is what decides what a blow
+    # is worth on guard: a punch thrown back the moment the block ends lands thirty-one ticks after
+    # the blow it blocked. A puncher is free twenty-nine ticks after its punch lands, in time to put
+    # up a guard of its own; a kicker is free thirty-five after, too late. So a punch is safe to
+    # throw at a guard and a kick is not. `AKickOnGuardCanBePunishedAndAPunchCannot` holds the game
+    # to it.
+    "Block": ([
+        Key(0, covered(), drop=0.12),
+        Key(2, covered(UpperArm_L=(34, 0, -10), ForeArm_L=114, UpperArm_R=(28, 0, -10), ForeArm_R=118, Spine=(-4, 6, 0), Head=(-6, 5, 0)), travel=-0.1, drop=0.13),
+        Key(6, covered(), travel=-0.14, drop=0.12),
+    ], {}),
     # Straight up and down where the figure stands: a gather, a spring off long legs, the knees
-    # tucked to the chest at the top, held, and the same back down into a landing crouch. A thigh
-    # and a shin are 0.44 long, so tucked at the top, with the hips lifted 0.8, the feet are 1.35 off
-    # the floor, and they pass 1.15 -- clear of a kick, still in reach of a punch -- at about frame
-    # 8.7 going up and 16.3 coming down. `JUMP_CLEAR_FROM` and `JUMP_CLEAR_UNTIL` in `duel_sim.cpp`
-    # are those, in ticks.
-    "Jump": [
-        (0, pose(), 0, 0, 0),
-        (3, pose(Thigh_L=40, Shin_L=-75, Thigh_R=40, Shin_R=-75, Spine=8), 0, 0, 0.18),
-        (6, pose(Thigh_L=10, Shin_L=-10, Thigh_R=10, Shin_R=-10, UpperArm_L=55, UpperArm_R=55), 0, 0, -0.3),
-        (9, pose(Thigh_L=75, Shin_L=-120, Thigh_R=75, Shin_R=-120, Spine=10), 0, 0, -0.8),
-        (16, pose(Thigh_L=75, Shin_L=-120, Thigh_R=75, Shin_R=-120, Spine=10), 0, 0, -0.8),
-        (19, pose(Thigh_L=10, Shin_L=-10, Thigh_R=10, Shin_R=-10, UpperArm_L=55, UpperArm_R=55), 0, 0, -0.3),
-        (22, pose(Thigh_L=40, Shin_L=-75, Thigh_R=40, Shin_R=-75, Spine=8), 0, 0, 0.18),
-        (28, pose(), 0, 0, 0),
-    ],
+    # tucked to the chest at the top, held, and the same back down into a landing crouch that the
+    # weight sinks into and comes back up from. A thigh and a shin are 0.44 long, so tucked at the
+    # top, with the hips lifted 0.8, the feet are 1.35 off the floor. On which ticks they are above
+    # 1.15 -- clear of a kick, still in reach of a punch -- is `JUMP_CLEAR_FROM` and
+    # `JUMP_CLEAR_UNTIL` in `duel_sim.cpp`, measured on this clip.
+    "Jump": ([
+        leaping(0, pose(Thigh_L=18, Shin_L=-30, Thigh_R=-4, Shin_R=-24), drop=STANCE_DROP),
+        leaping(3, pose(Thigh_L=40, Shin_L=-75, Thigh_R=40, Shin_R=-75, Spine=(14, 6, 0)), drop=0.18),
+        leaping(6, pose(Thigh_L=10, Shin_L=-10, Thigh_R=10, Shin_R=-10, UpperArm_L=55, UpperArm_R=55), drop=-0.3),
+        leaping(9, pose(Thigh_L=75, Shin_L=-120, Thigh_R=75, Shin_R=-120, Spine=(14, 6, 0)), drop=-0.8),
+        leaping(16, pose(Thigh_L=75, Shin_L=-120, Thigh_R=75, Shin_R=-120, Spine=(14, 6, 0)), drop=-0.8),
+        leaping(19, pose(Thigh_L=10, Shin_L=-10, Thigh_R=10, Shin_R=-10, UpperArm_L=55, UpperArm_R=55), drop=-0.3),
+        leaping(22, pose(Thigh_L=40, Shin_L=-75, Thigh_R=40, Shin_R=-75, Spine=(16, 6, 0)), drop=0.18),
+        leaping(25, pose(Thigh_L=30, Shin_L=-55, Thigh_R=14, Shin_R=-50, Spine=(9, 6, 0)), drop=0.12),
+        leaping(28, pose(Thigh_L=18, Shin_L=-30, Thigh_R=-4, Shin_R=-24), drop=STANCE_DROP),
+    ], {"UpperArm.L": -1, "UpperArm.R": -1}),
     # Down on the heels with the fists still up: thighs forward 80 and shins back 132 bring the hips
     # down 0.53 with the feet flat under them, and the chest leans over the knees with the head
-    # raised to keep looking ahead. The chin is then at 1.1 and the top of the skull at 1.33, under
-    # a punch, which lands at 1.45, and a kick, at 1.05, still finds the shoulders: `CROUCH_TOP` in
-    # `duel_sim.cpp`.
-    "Crouch": [
-        (0, pose(Thigh_L=80, Shin_L=-132, Thigh_R=80, Shin_R=-132, Spine=30, Neck=-12, Head=-14), 0, 0, 0.53),
-        (30, pose(Thigh_L=82, Shin_L=-135, Thigh_R=82, Shin_R=-135, Spine=32, Neck=-12, Head=-14), 0, 0, 0.55),
-        (60, pose(Thigh_L=80, Shin_L=-132, Thigh_R=80, Shin_R=-132, Spine=30, Neck=-12, Head=-14), 0, 0, 0.53),
-    ],
+    # raised to keep looking ahead. The top of the skull is then under `CROUCH_TOP` in
+    # `duel_sim.cpp`, below a punch, and a kick still finds the shoulders.
+    "Crouch": ([
+        leaping(0, pose(Thigh_L=80, Shin_L=-132, Thigh_R=80, Shin_R=-132, UpperArm_L=(18, 0, -8), ForeArm_L=104, UpperArm_R=(10, 0, -8), ForeArm_R=118, Spine=(30, 6, 0), Neck=(-12, 5, 0), Head=(-14, 5, 0)), drop=0.53),
+        leaping(30, pose(Thigh_L=82, Shin_L=-135, Thigh_R=82, Shin_R=-135, UpperArm_L=(18, 0, -8), ForeArm_L=104, UpperArm_R=(10, 0, -8), ForeArm_R=118, Spine=(32, 6, 0), Neck=(-12, 5, 0), Head=(-14, 5, 0)), drop=0.55),
+        leaping(60, pose(Thigh_L=80, Shin_L=-132, Thigh_R=80, Shin_R=-132, UpperArm_L=(18, 0, -8), ForeArm_L=104, UpperArm_R=(10, 0, -8), ForeArm_R=118, Spine=(30, 6, 0), Neck=(-12, 5, 0), Head=(-14, 5, 0)), drop=0.53),
+    ], {}),
 }
+# The blows: their first movement is under way on the frame after the press, and not eased in.
+BLOWS = ("Punch", "Kick")
 
 
 def build_armature(name, shoulder, chains=()):
@@ -1290,33 +1397,178 @@ def about(bone, axis, degrees):
     return (rest.inverted() @ Matrix.Rotation(math.radians(degrees), 3, axis) @ rest).to_quaternion()
 
 
+def side_sign(name):
+    return -1 if name.endswith(".R") else 1
+
+
+def figure_turn(name, value):
+    """A pose's value for a bone as a turn in the figure's own axes: forward, then out, then twist."""
+    ahead, twist, out = (value, 0, 0) if isinstance(value, (int, float)) else value
+    m = side_sign(name)
+    return Matrix.Rotation(math.radians(twist * m), 3, "Z") @ Matrix.Rotation(math.radians(-out * m), 3, "Y") @ Matrix.Rotation(math.radians(-ahead), 3, "X")
+
+
+def turn(bone, value):
+    rest = bone.bone.matrix_local.to_3x3()
+    return (rest.inverted() @ figure_turn(bone.name, value) @ rest).to_quaternion()
+
+
+def solve_leg(side, hips, hips_head, foot):
+    """The thigh's, the shin's and the foot's values that put an ankle on `foot` = (forward, lift,
+    pitch): the knee bent forwards in the plane the hips face, the thigh turned out as far as the
+    foot is wide of it, and the foot level with the floor, or pointed down by `pitch`."""
+    m = side_sign(side)
+    hip = hips_head + hips @ Vector((HIP.x * m, 0, HIP.z - HIPS_REST.z))
+    ahead, lift, pitch = foot
+    target = Vector((FOOT_SIDE * m, -ahead, ANKLE + lift))
+    rel = hips.transposed() @ (target - hip)
+    outward = math.atan2(-rel.x, -rel.z)
+    down = math.hypot(rel.x, rel.z)
+    reach = min(math.hypot(down, -rel.y), 2 * LEG - 1e-4)
+    thigh = math.atan2(-rel.y, down) + math.acos(reach / (2 * LEG))
+    shin = -(math.pi - math.acos(1 - reach * reach / (2 * LEG * LEG)))
+    thigh, shin = math.degrees(thigh), math.degrees(shin)
+    return {f"Thigh.{side}": (thigh, 0, -math.degrees(outward) * m), f"Shin.{side}": shin, f"Foot.{side}": -(thigh + shin) - pitch}, math.hypot(down, -rel.y) / (2 * LEG)
+
+
+def hermite(frames, values, frame):
+    """The value at `frame` of a curve through the keys, eased: still at a key that is a peak or a
+    trough and through one it passes on its way, and never past a key, as Blender's auto-clamped
+    handles are."""
+    n = len(frames)
+    if frame <= frames[0]:
+        return values[0]
+    if frame >= frames[-1]:
+        return values[-1]
+    i = max(k for k in range(n - 1) if frames[k] <= frame)
+
+    def slope(k):
+        if k == 0 or k == n - 1:
+            return 0.0
+        before, after = values[k] - values[k - 1], values[k + 1] - values[k]
+        if before * after <= 0:
+            return 0.0
+        steepest = 3 * min(abs(before) / (frames[k] - frames[k - 1]), abs(after) / (frames[k + 1] - frames[k]))
+        chord = (values[k + 1] - values[k - 1]) / (frames[k + 1] - frames[k - 1])
+        return math.copysign(min(abs(chord), steepest), chord)
+
+    span = frames[i + 1] - frames[i]
+    t = (frame - frames[i]) / span
+    h00, h10, h01, h11 = 2 * t**3 - 3 * t**2 + 1, t**3 - 2 * t**2 + t, -2 * t**3 + 3 * t**2, t**3 - t**2
+    return h00 * values[i] + h10 * span * slope(i) + h01 * values[i + 1] + h11 * span * slope(i + 1)
+
+
+def eased(frames, values, frame):
+    """`hermite` over a number or over each part of a tuple."""
+    if isinstance(values[0], (int, float)):
+        return hermite(frames, values, frame)
+    return tuple(hermite(frames, [v[c] for v in values], frame) for c in range(len(values[0])))
+
+
+def as_turn(value):
+    return (value, 0, 0) if isinstance(value, (int, float)) else tuple(value)
+
+
+def led(frames, lead):
+    """A bone's own key frames: each but the first and the last moved `lead` frames earlier, kept
+    in order and inside the clip."""
+    result = [frames[0]]
+    for i, frame in enumerate(frames[1:-1], 1):
+        result.append(min(max(frame - lead, result[-1] + 1), frames[-1] - (len(frames) - 1 - i)))
+    return result + [frames[-1]] if len(frames) > 1 else result
+
+
+# The bones the clips move every frame, from where the feet are: everything below the waist.
+BODY = ("Root", "Hips") + LEGS
+
+
+def legs_at(keys, frame, hips_frames):
+    """The legs' values on a frame: solved from where the feet are, or, in a clip that gives some
+    keys' legs by their angles, those angles eased between keys, the others' solved at their keys."""
+    frames = [k.frame for k in keys]
+    if all(k.feet is not None for k in keys):
+        hips = figure_turn("Hips", eased(hips_frames, [as_turn(k.upper["Hips"]) for k in keys], frame))
+        head = hips_head_at(keys, frame)
+        result = {}
+        for side in ("L", "R"):
+            foot = eased(frames, [k.feet[side] for k in keys], frame)
+            legs, stretch = solve_leg(side, hips, head, foot)
+            if stretch > 1.0005:
+                print(f"  frame {frame}: the {side} leg cannot reach its foot ({stretch:.3f} of its length)")
+            result.update(legs)
+        return result
+    angles = []
+    for k in keys:
+        if k.feet is None:
+            angles.append({name: as_turn(k.upper.get(name, 0)) for name in LEGS})
+        else:
+            hips = figure_turn("Hips", k.upper["Hips"])
+            head = Vector((k.shift, -k.travel, HIPS_REST.z - k.drop))
+            solved = {}
+            for side in ("L", "R"):
+                solved.update(solve_leg(side, hips, head, k.feet[side])[0])
+            angles.append({name: as_turn(solved[name]) for name in LEGS})
+    return {name: eased(frames, [a[name] for a in angles], frame) for name in LEGS}
+
+
+def travel_at(keys, frame):
+    """How far the figure has gone: straight between keys, so a walk's travel is even."""
+    for a, b in zip(keys, keys[1:]):
+        if a.frame <= frame <= b.frame:
+            return a.travel + (b.travel - a.travel) * (frame - a.frame) / (b.frame - a.frame)
+    return keys[-1].travel
+
+
+def hips_head_at(keys, frame):
+    frames = [k.frame for k in keys]
+    return Vector((eased(frames, [k.shift for k in keys], frame), -travel_at(keys, frame), HIPS_REST.z - eased(frames, [k.drop for k in keys], frame)))
+
+
 def build_clips(armature):
     animation = armature.animation_data_create()
     for bone in armature.pose.bones:
         bone.rotation_mode = "QUATERNION"
-    root, hips, spine = (armature.pose.bones[name] for name in ("Root", "Hips", "Spine"))
-    for name, keys in CLIPS.items():
+    root, hips = (armature.pose.bones[name] for name in ("Root", "Hips"))
+    upper = [bone for bone in armature.pose.bones if bone.name not in BODY]
+    for name, (keys, lead) in CLIPS.items():
+        print(name)
         action = bpy.data.actions.new(name)
         animation.action = action
-        for frame, swings, twist, travel, drop in keys:
-            for bone in armature.pose.bones:
-                # Forward is -Y, and a positive turn about X carries a hanging limb towards +Y.
-                bone.rotation_quaternion = about(bone, "X", -swings.get(bone.name, 0))
-            spine.rotation_quaternion = about(spine, "Z", twist) @ spine.rotation_quaternion
-            root.location = root.bone.matrix_local.to_3x3().inverted() @ Vector((0, -travel, 0))
-            hips.location = hips.bone.matrix_local.to_3x3().inverted() @ Vector((0, 0, -drop))
-            for bone in armature.pose.bones:
-                bone.keyframe_insert("rotation_quaternion", frame=frame)
+        frames = [k.frame for k in keys]
+        # Below the waist, every frame, from where the feet are, so a planted foot stays where it was
+        # put however the body moves over it.
+        hips_frames = led(frames, lead.get("Hips", 0))
+        for frame in range(frames[0], frames[-1] + 1):
+            head = hips_head_at(keys, frame)
+            root.location = root.bone.matrix_local.to_3x3().inverted() @ Vector((0, head.y, 0))
+            hips.location = hips.bone.matrix_local.to_3x3().inverted() @ Vector((head.x, 0, head.z - HIPS_REST.z))
+            hips.rotation_quaternion = turn(hips, eased(hips_frames, [as_turn(k.upper["Hips"]) for k in keys], frame))
+            for bone_name, value in legs_at(keys, frame, hips_frames).items():
+                armature.pose.bones[bone_name].rotation_quaternion = turn(armature.pose.bones[bone_name], value)
             root.keyframe_insert("location", frame=frame)
             hips.keyframe_insert("location", frame=frame)
-        # Straight lines between keys. The walk's travel has to be even or the feet slide, and the
-        # rest are short enough that the keys are the shape.
+            for bone_name in BODY[1:]:
+                armature.pose.bones[bone_name].keyframe_insert("rotation_quaternion", frame=frame)
+        # Above it, on the keys, each bone on its own frames.
+        for bone in upper:
+            for frame, k in zip(led(frames, lead.get(bone.name, 0)), keys):
+                value = as_turn(k.upper.get(bone.name, 0))
+                if bone.name == "Spine":
+                    value = (value[0], value[1] + k.twist, value[2])
+                bone.rotation_quaternion = turn(bone, value)
+                bone.keyframe_insert("rotation_quaternion", frame=frame)
+        # Eased between keys above the waist; below it every frame is a key, joined straight.
         for layer in action.layers:
             for strip in layer.strips:
                 for bag in strip.channelbags:
                     for curve in bag.fcurves:
+                        moved = curve.data_path.split('"')[1] if '"' in curve.data_path else ""
                         for point in curve.keyframe_points:
-                            point.interpolation = "LINEAR"
+                            point.interpolation = "LINEAR" if moved in BODY else "BEZIER"
+                            point.handle_left_type = point.handle_right_type = "AUTO_CLAMPED"
+                        if name in BLOWS and moved not in BODY:
+                            curve.keyframe_points[0].handle_right_type = "VECTOR"
+                        curve.update()
         # Stashed on a track of its own, which is how the glTF exporter comes to see every action
         # and not only the one left assigned.
         slot = animation.action_slot
