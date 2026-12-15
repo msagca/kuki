@@ -20,7 +20,12 @@ description: Checklist for adding a render pass to Kuki's render graph -- the en
    implements it as `BypassCopy(inputs, outputs)`, which is the honest one-liner.
 6. `RenderingSystem::Start` (`engine/src/rendering_system.cpp`) -- a `BeginPass`/`AddInput`/
    `AddOutput` block, placed in the chain where it belongs (`engine/CLAUDE.md` lists the chain
-   after the scene pass).
+   after the scene pass), behind `Has(RenderPass::X)` so a game can leave it out. A pass in the
+   chain reads `picture` and moves it on to its output; one with a target of its own is found by its
+   readers by kind or by place, and a reader takes a missing target as the pass not having run.
+   Every pass may be left out but those `IsRequiredPass` lists. Only a pass most games would
+   not want, as `RenderPass::ProbeTrace`, stays out of `DEFAULT_PASSES` for a game to ask for with
+   `PassSet::With`.
 7. If only one backend implements it, a flag in `RendererCapabilities`, set by that backend's
    `GetCapabilities()`, so the settings menu hides entries that would reach nothing.
 

@@ -482,8 +482,13 @@ auto SettingsMenu::AddGraphicsEntries() -> void {
       graphics.lighting = static_cast<LightingQuality>(std::min<size_t>(index, 2));
       ApplyGraphics();
       SaveGraphics(); });
-  Flag("Shadows", &EngineConfig::shadows);
-  Flag("Bloom", &EngineConfig::bloom);
+  // Each listed only where the game's graph holds its passes (`ApplicationDescription::passes`), as
+  // a row over passes that are not there would change nothing.
+  const auto Holds = [rendering](const RenderPass pass) { return !rendering || rendering->HasPass(pass); };
+  if (Holds(RenderPass::ShadowMap) || Holds(RenderPass::SpotShadowMap))
+    Flag("Shadows", &EngineConfig::shadows);
+  if (Holds(RenderPass::BrightPassFilter))
+    Flag("Bloom", &EngineConfig::bloom);
   if (capabilities.volumetrics) {
     Flag("Fog and clouds", &EngineConfig::volumetrics);
     AddChoice(SettingsPage::Graphics, "Fog quality", {{"Low"}, {"Medium"}, {"High"}}, [this] { return static_cast<size_t>(graphics.fog); }, [this](const size_t index) {
@@ -492,7 +497,8 @@ auto SettingsMenu::AddGraphicsEntries() -> void {
       SaveGraphics(); });
     Flag("Lamps in the fog", &EngineConfig::fogLamps);
   }
-  Flag("Reflections", &EngineConfig::reflections);
+  if (Holds(RenderPass::PlanarReflection))
+    Flag("Reflections", &EngineConfig::reflections);
   if (capabilities.ambientOcclusion)
     Flag("Ambient occlusion", &EngineConfig::ambientOcclusion);
   if (capabilities.depthOfField)

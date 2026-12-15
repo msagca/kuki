@@ -36,7 +36,7 @@ struct PoolSettings {
   size_t capacity{};
   /// @brief Whether what the pool draws moves all the time -- birds, a clock's digits -- and so is
   /// kept out of a probe field, where a graph traces one (`RenderPass::ProbeTrace`, for a game that
-  /// asks for one with `ApplicationDescription::probeField`): lit by it, but not in the scene its rays are traced against, so its moves
+  /// asks for one with `RenderPass::ProbeTrace` in `ApplicationDescription::passes`): lit by it, but not in the scene its rays are traced against, so its moves
   /// never wind the field back. It gives up the light it would bounce and the bounce it
   /// would block, which for a small thing in motion is not seen; its shadows are the shadow maps'
   /// and its creases the ambient occlusion's, as anything's are. A pool that moves now and then (a

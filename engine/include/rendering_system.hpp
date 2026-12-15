@@ -86,8 +86,14 @@ public:
   /// bloom and the shadows are each easier to judge by their absence than by a description of them.
   /// See `Renderer::IsPassEnabled` for what "stood down" leaves behind, which is deliberately not
   /// the same as the pass being gone.
+  ///
+  /// A pass the game's graph does not hold (`ApplicationDescription::passes`) is never enabled, and
+  /// enabling it does nothing.
   auto IsPassEnabled(const RenderPass) const -> bool;
   auto SetPassEnabled(const RenderPass, const bool) -> void;
+  /// @brief Whether the game's graph holds a pass at all (`ApplicationDescription::passes`), enabled
+  /// or not. The settings menu lists only what it holds.
+  auto HasPass(const RenderPass) const -> bool;
   /// @brief What the active backend's resource pools are holding. Empty where it has none.
   auto GetPoolUsage() const -> PoolUsage;
   /// @brief A sample count that replaces whatever the scene's `AntiAliasing` asks for, or none to

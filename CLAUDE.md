@@ -342,8 +342,9 @@ frame for flashes, impact frames, speed lines and smears, never saved), `Indirec
 sky's share, and the ground's albedo the sun and sky bounce off), and a light's `pulse`: a flicker
 or a flash a probe field does not follow, where a graph traces one. The graph `RenderingSystem`
 builds bounces the ground's light, and traces a field (`RenderPass::ProbeTrace`) instead only for a
-game that asks (`ApplicationDescription::probeField`), at a GPU share the default graph's total
-leaves out. A light's own colour and
+game that asks, at a GPU share the default graph's total leaves out. Every pass is the engine's, and
+a game picks which its graph holds (`ApplicationDescription::passes`, a `PassSet`): it adds the
+trace, or leaves out what it never shows, which then costs nothing and is not on the menu. A light's own colour and
 intensity are what a field holds, and any change to them winds back every probe, so a light that
 swings keeps its mean there and the swing in `pulse`.
 

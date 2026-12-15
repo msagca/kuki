@@ -58,9 +58,17 @@ Most passes after the first read the depth prepass too, which the diagram leaves
 | Ink to overlay | What is done to the finished picture. See [Effects](effects.md). |
 
 A game that asks for a probe field
-([`probeField`](../api/application_description.md#applicationdescription-probefield)) has one
+([`passes`](../api/application_description.md#applicationdescription-passes)) has one
 more pass, the probe trace, after the ambient occlusion and before the scene, which lights its
 surfaces from what the probes gathered. See [Indirect light](lighting.md#indirect-light).
+
+Every pass is the engine's, and a game picks which its graph holds
+([`passes`](../api/application_description.md#applicationdescription-passes), a
+[`PassSet`](../api/render_pass.md#passset)). A game with no water leaves out the reflections, and one
+that is always indoors the clouds. A pass left out is not there at all: it costs nothing, makes no
+pipelines at launch and is not on the settings menu, and the pass after it reads the picture from the
+pass before. The sky, the depth prepass, the scene, the ink, the composite and the overlay cannot be
+left out, which the compiler checks.
 
 A pass the player has turned off is not taken out. It runs a cheap stand-in, so the passes after it
 always have something to read.

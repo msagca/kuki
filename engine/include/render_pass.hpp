@@ -112,4 +112,72 @@ enum class RenderPass : uint8_t {
 /// Derived from the last enumerator rather than added to the enum as a sentinel, so that a `Count`
 /// can never be mistaken for a pass, switched on, or run.
 inline constexpr size_t RENDER_PASS_COUNT = static_cast<size_t>(RenderPass::VolumetricScatter) + 1;
+/// @brief Whether a graph cannot do without a pass: the sky, the depth prepass, the scene pass, the
+/// ink (which resolves the scene's samples), the composite and the overlay. Every other pass may be
+/// left out of a game's graph (`PassSet::Without`).
+constexpr auto IsRequiredPass(const RenderPass pass) -> bool {
+  switch (pass) {
+  case RenderPass::Sky:
+  case RenderPass::DepthPrepass:
+  case RenderPass::Scene:
+  case RenderPass::Ink:
+  case RenderPass::Composite:
+  case RenderPass::Overlay:
+    return true;
+  default:
+    return false;
+  }
 }
+/// @brief Which passes a game's graph holds (`ApplicationDescription::passes`). Every pass is the
+/// engine's; a game picks among them.
+///
+/// `DEFAULT_PASSES` is every pass but `RenderPass::ProbeTrace`, which a game asks for with
+/// `With<RenderPass::ProbeTrace>()`. A game leaves out what it never shows with `Without`, as one
+/// with no water drops `RenderPass::PlanarReflection`: a pass that is not in the graph is not stood
+/// down but absent, so it costs nothing at all -- not the copy a pass that is turned off still
+/// makes of the picture, not its targets' memory, and not its pipelines at launch -- and the
+/// settings menu does not list it.
+///
+/// The passes are template arguments so that a mistake is refused at compile time: leaving out a
+/// pass the graph cannot do without (`IsRequiredPass`), or one of the bloom's two passes without the
+/// other.
+class PassSet {
+public:
+  constexpr PassSet() = default;
+  /// @brief This set with these passes too.
+  template <RenderPass... Passes>
+  constexpr auto With() const -> PassSet {
+    auto set = *this;
+    ((set.mask |= Bit(Passes)), ...);
+    return set;
+  }
+  /// @brief This set without these passes.
+  template <RenderPass... Passes>
+  constexpr auto Without() const -> PassSet {
+    static_assert((!IsRequiredPass(Passes) && ...), "a graph cannot do without this pass -- only the passes IsRequiredPass is false for may be left out");
+    static_assert(((Passes == RenderPass::BrightPassFilter) || ...) == ((Passes == RenderPass::BlurEffect) || ...), "the bloom is two passes -- leave out RenderPass::BrightPassFilter and RenderPass::BlurEffect together, or neither");
+    auto set = *this;
+    ((set.mask &= ~Bit(Passes)), ...);
+    return set;
+  }
+  /// @brief Whether the set holds a pass.
+  constexpr auto Has(const RenderPass pass) const -> bool {
+    return (mask & Bit(pass)) != 0;
+  }
+  /// @brief Every pass.
+  static constexpr auto All() -> PassSet {
+    PassSet set;
+    set.mask = (uint64_t{1} << RENDER_PASS_COUNT) - 1;
+    return set;
+  }
+  constexpr auto operator==(const PassSet &) const -> bool = default;
+private:
+  static constexpr auto Bit(const RenderPass pass) -> uint64_t {
+    return uint64_t{1} << static_cast<size_t>(pass);
+  }
+  uint64_t mask{};
+};
+static_assert(RENDER_PASS_COUNT <= 64, "PassSet keeps a pass a bit of one 64-bit mask");
+/// @brief The passes a game's graph holds unless it says otherwise: all but the probe trace.
+inline constexpr PassSet DEFAULT_PASSES = PassSet::All().Without<RenderPass::ProbeTrace>();
+} // namespace kuki

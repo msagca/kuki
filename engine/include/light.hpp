@@ -58,7 +58,7 @@ struct Light {
   /// probe field does not follow: a flame's flicker, a beacon's blink, a bolt of lightning.
   ///
   /// Matters only where a graph traces a probe field (`RenderPass::ProbeTrace`), which it does only
-  /// for a game that asks for one (`ApplicationDescription::probeField`); without one, a swing here and one in the colour look the same. A field gathers the light at `intensity` and `color` alone. Any change to those
+  /// for a game that asks for one (`RenderPass::ProbeTrace` in `ApplicationDescription::passes`); without one, a swing here and one in the colour look the same. A field gathers the light at `intensity` and `color` alone. Any change to those
   /// winds back every probe in the volume, since a light reaches all of them, and a probe wound back
   /// is traced again until it settles. The duel's lamps changed them every frame and its lightning
   /// every few seconds, so its field never settled: 150 wind-backs in 1,080 traced frames on the

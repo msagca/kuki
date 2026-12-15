@@ -1759,33 +1759,24 @@ auto DXRenderer::ApplyVolumetricFog(std::span<std::string> inputs, std::span<std
     return;
   }
   auto &destination = destinationIt->second;
-  // Sorted out of the inputs by what each one is rather than by name, which is how every pass here
-  // reads its inputs. The three colour inputs are told apart by the order the graph declares them,
-  // the same convention `BypassCopy` already relies on: the picture first, the clouds after it,
-  // the scatter last.
-  DXRenderTarget *colorSource{};
-  DXRenderTarget *cloudSource{};
-  DXRenderTarget *fogSource{};
-  DXRenderTarget *depthSource{};
-  for (const auto &name : inputs) {
-    auto it = nameToTarget.find(name);
-    if (it == nameToTarget.end() || !it->second.resource)
-      continue;
-    auto &target = it->second;
-    if (IsDepthFormat(target.desc.format)) {
-      if (!depthSource && target.desc.type != TargetType::Texture2DArray)
-        depthSource = &target;
-      continue;
-    }
-    if (target.desc.samples > 1)
-      continue;
-    if (!colorSource)
-      colorSource = &target;
-    else if (!cloudSource)
-      cloudSource = &target;
-    else if (!fogSource)
-      fogSource = &target;
-  }
+  // Taken by where each stands in the graph's list rather than by name: the picture, the depth, the
+  // clouds and the scatter. The clouds and the scatter are named there even where the game's graph
+  // holds neither of their passes, so that with one left out the other is still taken for what it
+  // is; a name with no target behind it is a pass that is not there.
+  const auto Input = [&](const size_t index) -> DXRenderTarget * {
+    if (index >= inputs.size())
+      return nullptr;
+    auto it = nameToTarget.find(inputs[index]);
+    return it == nameToTarget.end() || !it->second.resource ? nullptr : &it->second;
+  };
+  auto *colorSource = Input(0);
+  auto *depthSource = Input(1);
+  auto *cloudSource = Input(2);
+  auto *fogSource = Input(3);
+  if (colorSource && (IsDepthFormat(colorSource->desc.format) || colorSource->desc.samples > 1))
+    colorSource = nullptr;
+  if (depthSource && !IsDepthFormat(depthSource->desc.format))
+    depthSource = nullptr;
   if (!colorSource || !depthSource) {
     BypassCopy(inputs, outputs);
     return;

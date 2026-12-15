@@ -83,3 +83,23 @@ TEST(RenderGraph, RunsAReaderOfWhatIsDrawnOverBeforeTheDrawing) {
   EXPECT_LT(IndexOf(order, RenderPass::Particles), IndexOf(order, RenderPass::BrightPassFilter));
   EXPECT_EQ(Names(graph.GetInputs(IdOf(graph, RenderPass::BrightPassFilter))), std::vector<std::string>{"Picture"});
 }
+// The default graph is every pass but the probe trace, which a game asks for.
+TEST(PassSet, HoldsEveryPassButTheProbeTraceByDefault) {
+  for (size_t index = 0; index < kuki::RENDER_PASS_COUNT; ++index) {
+    const auto pass = static_cast<RenderPass>(index);
+    EXPECT_EQ(kuki::DEFAULT_PASSES.Has(pass), pass != RenderPass::ProbeTrace);
+  }
+  EXPECT_TRUE(kuki::DEFAULT_PASSES.With<RenderPass::ProbeTrace>().Has(RenderPass::ProbeTrace));
+}
+// Leaving passes out keeps the rest, and what a graph cannot do without is never among them.
+TEST(PassSet, LeavesOutOnlyWhatItIsTold) {
+  constexpr auto passes = kuki::DEFAULT_PASSES.Without<RenderPass::PlanarReflection, RenderPass::BrightPassFilter, RenderPass::BlurEffect>();
+  EXPECT_FALSE(passes.Has(RenderPass::PlanarReflection));
+  EXPECT_FALSE(passes.Has(RenderPass::BrightPassFilter));
+  EXPECT_FALSE(passes.Has(RenderPass::BlurEffect));
+  EXPECT_TRUE(passes.Has(RenderPass::DepthOfField));
+  for (size_t index = 0; index < kuki::RENDER_PASS_COUNT; ++index)
+    if (kuki::IsRequiredPass(static_cast<RenderPass>(index)))
+      EXPECT_TRUE(passes.Has(static_cast<RenderPass>(index)));
+  EXPECT_EQ(passes.With<RenderPass::PlanarReflection>().Without<RenderPass::PlanarReflection>(), passes);
+}
