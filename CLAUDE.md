@@ -379,10 +379,12 @@ beside the executable in the build tree, in `%LOCALAPPDATA%\Kuki` once installed
   (`tests/check_docs.py`, the `Docs.NamesExist` test); a rename brings the text along.
 - CI (`build-and-test.yml`) builds the `Test` preset and runs `ctest` (Windows/cl) on a push to any
   branch but `main` or of a release tag `v*`, which alone also packages the installer, with Blender
-  at a pinned `BLENDER_VERSION` and it and the submodules cached. A
-  test run by Blender (labelled `blender`) runs only when the push changed what it reads
-  (`blender_test_inputs.txt`). `main` is protected, kept in step with the remote and never worked
-  on: work reaches it by pull request once `cmake (windows-latest)` passes on the head. A fix gets
-  a GitHub issue and a branch whose pull request closes it; other work needs no issue. `docs.yml`
-  builds the documentation site on every push, failing on a dangling link, and publishes it to
+  at a pinned `BLENDER_VERSION` and it and the submodules cached. A push to `main` only builds, and
+  saves `build/` for every branch to start from, with the sources dated so that only what changed
+  since is compiled again (`.github/actions/build-cache`). A test run by Blender (labelled
+  `blender`) runs only when the push changed what it reads (`blender_test_inputs.txt`). `main` is
+  protected, kept in step with the remote and never worked on: work reaches it by pull request once
+  `cmake (windows-latest)` passes on the head. A fix gets a GitHub issue and a branch whose pull
+  request closes it; other work needs no issue. `docs.yml` builds the documentation site on every
+  push, failing on a dangling link, and publishes it to
   GitHub Pages from `main`.

@@ -1,0 +1,72 @@
+name: Build cache
+description: >
+  Restores `build/` from the last build main saved, and dates the sources so that only what changed
+  since that build is compiled again.
+# Used by both jobs of `build-and-test.yml`: `cmake`, on a branch, restores what `caches` saved on
+# main, and `caches` restores its own last one before it builds and saves the next. A run can
+# restore its own branch's caches and the default branch's and no other, so main's is the one every
+# branch can reach, and a branch saves none of its own: one `build/` of some 240 MB serves them all,
+# where each branch kept a copy before.
+#
+# A `build/` restored as it is saves nothing. `actions/checkout` dates every file at the moment of
+# the checkout, so every source is newer than the object the cache holds for it, and MSBuild, which
+# goes by times, compiled all of them again and exported every .blend again: a restored run built
+# for 268 s where a cold one took 298-422 s, and only the configure gained. So every file the build
+# reads is dated far back, older than anything in the cache, and then the files that differ from
+# the commit the cache was built from (`build/kuki.commit`) are dated now. MSBuild compiles exactly
+# those and what includes them; a change in a header still reaches everything that includes it,
+# which MSBuild finds in its own logs.
+#
+# Restoring times from history instead, each file to its last commit, would need the whole history
+# fetched and would still be wrong for a file changed on main after the cache was saved. A compiler
+# cache keyed on content (sccache, buildcache) would mean building with Ninja in CI and with Visual
+# Studio everywhere else, and would not cover the .blend exports.
+#
+# Keyed on the runner's image as well: a new image can bring a new Visual Studio, whose generator a
+# cached configure refuses, or a new compiler, whose objects should not be mixed with the old.
+outputs:
+  key:
+    description: The key a `build/` made from this checkout is saved under.
+    value: ${{ steps.key.outputs.key }}
+runs:
+  using: composite
+  steps:
+    - name: Name the cache
+      id: key
+      shell: bash
+      run: |
+        echo "prefix=${{ runner.os }}-build-${ImageOS}-${ImageVersion}-" >> "$GITHUB_OUTPUT"
+        echo "key=${{ runner.os }}-build-${ImageOS}-${ImageVersion}-${{ github.sha }}" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache/restore@v6
+      id: restore
+      with:
+        path: build
+        key: ${{ steps.key.outputs.key }}
+        restore-keys: ${{ steps.key.outputs.prefix }}
+    # Anything not known for sure leaves the checkout's times alone, which builds everything: slow,
+    # and never stale.
+    - name: Date the sources by the cached build
+      if: steps.restore.outputs.cache-matched-key != ''
+      shell: bash
+      run: |
+        built=$(cat build/kuki.commit 2>/dev/null || true)
+        if [ -z "$built" ]; then
+          echo "The cached build does not say what it was built from, so everything is built."
+          exit 0
+        fi
+        if ! git cat-file -e "$built^{commit}" 2>/dev/null && ! git fetch --quiet --depth=1 origin "$built"; then
+          echo "$built, which the cached build was made from, cannot be fetched, so everything is built."
+          exit 0
+        fi
+        git ls-files -z --recurse-submodules | xargs -0 touch -m -d "2000-01-01 00:00:00"
+        # A submodule whose pin moved is listed by its path, and everything in it is dated now.
+        count=0
+        while IFS= read -r -d '' path; do
+          if [ -d "$path" ]; then
+            (cd "$path" && git ls-files -z --recurse-submodules | xargs -0 -r touch -m)
+          elif [ -f "$path" ]; then
+            touch -m "$path"
+          fi
+          count=$((count + 1))
+        done < <(git diff --name-only -z "$built" HEAD)
+        echo "Built from $built; $count paths have changed since and are built again."
