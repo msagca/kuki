@@ -40,8 +40,11 @@ struct SystemShare {
 /// every stage of the duel and some thirty maps of the frontier, with room above. `Sky` has what it
 /// costs in a frame the sky changed, and is nought in the rest. What the table leaves of the budget is
 /// headroom: passes timed one at a time lose the overlap the GPU finds between them, and a frame
-/// that keeps to the shares that way keeps to them with room when they overlap. A pass the graph
-/// does not run (`ProbeTrace`) has no share.
+/// that keeps to the shares that way keeps to them with room when they overlap.
+///
+/// `ProbeTrace` runs only in a game that asks for a probe field (`ApplicationDescription::probeField`),
+/// so its share is left out of `GPU_SHARE_TOTAL`, which the default graph's passes must hold: a game
+/// that traces the field gives as much up in passes it leaves out or turns down.
 inline constexpr std::array<float, RENDER_PASS_COUNT> GPU_SHARES = [] {
   std::array<float, RENDER_PASS_COUNT> shares{};
   const auto Set = [&](const RenderPass pass, const float millis) { shares[static_cast<size_t>(pass)] = millis; };
@@ -54,6 +57,7 @@ inline constexpr std::array<float, RENDER_PASS_COUNT> GPU_SHARES = [] {
   Set(RenderPass::Ink, .3f);
   Set(RenderPass::Overlay, .1f);
   Set(RenderPass::Particles, .5f);
+  Set(RenderPass::ProbeTrace, 1.2f);
   Set(RenderPass::PlanarReflection, 2.6f);
   Set(RenderPass::Scene, 4.f);
   Set(RenderPass::ShadowMap, .3f);
@@ -64,11 +68,13 @@ inline constexpr std::array<float, RENDER_PASS_COUNT> GPU_SHARES = [] {
   Set(RenderPass::VolumetricScatter, .9f);
   return shares;
 }();
-/// @brief The GPU shares added up, which the budget has to hold.
+/// @brief The GPU shares of the default graph's passes added up, which the budget has to hold:
+/// every pass's but `ProbeTrace`'s, which runs only in a game that asks for it.
 inline constexpr float GPU_SHARE_TOTAL = [] {
   auto total = .0f;
-  for (const auto share : GPU_SHARES)
-    total += share;
+  for (size_t pass = 0; pass < RENDER_PASS_COUNT; ++pass)
+    if (static_cast<RenderPass>(pass) != RenderPass::ProbeTrace)
+      total += GPU_SHARES[pass];
   return total;
 }();
 static_assert(GPU_SHARE_TOTAL <= FRAME_BUDGET_MS, "the render passes' GPU_SHARES add up to more than FRAME_BUDGET_MS -- take the time from another pass's share, or make the pass cheaper");

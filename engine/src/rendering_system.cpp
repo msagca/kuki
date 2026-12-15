@@ -99,46 +99,54 @@ auto RenderingSystem::Start() -> void {
     activeRenderer->LoadAssets(AssetType::Mesh);
   const auto bloomWidth = std::max(1, screenWidth / 2);
   const auto bloomHeight = std::max(1, screenHeight / 2);
+  graphBuilder
+    .BeginGraph()
+    // The sky, where it has changed: a table of it and its harmonics, which the
+    // backend keeps rather than the graph allocates. Read, by name, by every pass that
+    // draws or is lit by the sky, so it runs ahead of all of them.
+    .BeginPass(RenderPass::Sky)
+    .AddResource("Sky")
+    .EndPass()
+    .BeginPass(RenderPass::ShadowMap)
+    .AddOutput("ShadowMap", {.format = TargetFormat::DEPTH, .width = SHADOW_MAP_RESOLUTION, .height = SHADOW_MAP_RESOLUTION}, TargetSizing::Fixed)
+    .EndPass()
+    .BeginPass(RenderPass::SpotShadowMap)
+    .AddOutput("SpotShadowMap", {.format = TargetFormat::DEPTH, .type = TargetType::Texture2DArray, .width = SPOT_SHADOW_MAP_RESOLUTION, .height = SPOT_SHADOW_MAP_RESOLUTION, .layers = static_cast<int>(MAX_SPOT_SHADOW_LIGHTS)}, TargetSizing::Fixed)
+    .EndPass()
+    // Depth alone, before anything is shaded: what the occlusion below is found in,
+    // and what every fullscreen pass after the scene reads distance from. It is not
+    // the early-z the name suggests: the scene pass renders against the depth buffer
+    // its own multisampled target carries, not this one.
+    .BeginPass(RenderPass::DepthPrepass)
+    .AddOutput("SceneDepth", {.format = TargetFormat::DEPTH, .width = screenWidth, .height = screenHeight})
+    .EndPass()
+    // The shade in the creases, from the prepass, ahead of the scene pass that scales
+    // its indirect light by it. One channel at the full size, so a crease's shade
+    // lines up with the crease pixel for pixel; the second target is the blur's
+    // half-way point, across before down.
+    .BeginPass(RenderPass::AmbientOcclusion)
+    .AddInput("SceneDepth")
+    .AddOutput("AmbientOcclusion", {.format = TargetFormat::R8, .width = screenWidth, .height = screenHeight, .samples = 1})
+    .AddOutput("AmbientOcclusionBlur", {.format = TargetFormat::R8, .width = screenWidth, .height = screenHeight, .samples = 1})
+    .EndPass();
+  // Without `ProbeTrace` the scene pass's bounce is the ground's (`GroundBounce` in scene.hlsl),
+  // worked out per pixel from the sun and the sky at no cost worth timing. A game asks for the
+  // field instead (`ApplicationDescription::probeField`): rays from every probe, shaded and
+  // averaged into the field the scene pass reads its bounce out of, which has to be finished before
+  // shading starts, so the scene pass names it among its inputs. `AddResource` rather than
+  // `AddOutput` because the field is a structured buffer the backend owns across frames, not a
+  // viewport-sized target the graph allocates.
+  const auto probeField = Internal(app).GetDescription().probeField;
+  if (probeField)
+    graphBuilder.BeginPass(RenderPass::ProbeTrace).AddResource("ProbeField").EndPass();
+  graphBuilder.BeginPass(RenderPass::Scene)
+    .AddInput("ShadowMap")
+    .AddInput("SpotShadowMap")
+    .AddInput("AmbientOcclusion")
+    .AddInput("Sky");
+  if (probeField)
+    graphBuilder.AddInput("ProbeField");
   renderGraph = graphBuilder
-                  .BeginGraph()
-                  // The sky, where it has changed: a table of it and its harmonics, which the
-                  // backend keeps rather than the graph allocates. Read, by name, by every pass that
-                  // draws or is lit by the sky, so it runs ahead of all of them.
-                  .BeginPass(RenderPass::Sky)
-                  .AddResource("Sky")
-                  .EndPass()
-                  .BeginPass(RenderPass::ShadowMap)
-                  .AddOutput("ShadowMap", {.format = TargetFormat::DEPTH, .width = SHADOW_MAP_RESOLUTION, .height = SHADOW_MAP_RESOLUTION}, TargetSizing::Fixed)
-                  .EndPass()
-                  .BeginPass(RenderPass::SpotShadowMap)
-                  .AddOutput("SpotShadowMap", {.format = TargetFormat::DEPTH, .type = TargetType::Texture2DArray, .width = SPOT_SHADOW_MAP_RESOLUTION, .height = SPOT_SHADOW_MAP_RESOLUTION, .layers = static_cast<int>(MAX_SPOT_SHADOW_LIGHTS)}, TargetSizing::Fixed)
-                  .EndPass()
-                  // Depth alone, before anything is shaded: what the occlusion below is found in,
-                  // and what every fullscreen pass after the scene reads distance from. It is not
-                  // the early-z the name suggests: the scene pass renders against the depth buffer
-                  // its own multisampled target carries, not this one.
-                  .BeginPass(RenderPass::DepthPrepass)
-                  .AddOutput("SceneDepth", {.format = TargetFormat::DEPTH, .width = screenWidth, .height = screenHeight})
-                  .EndPass()
-                  // The shade in the creases, from the prepass, ahead of the scene pass that scales
-                  // its indirect light by it. One channel at the full size, so a crease's shade
-                  // lines up with the crease pixel for pixel; the second target is the blur's
-                  // half-way point, across before down.
-                  .BeginPass(RenderPass::AmbientOcclusion)
-                  .AddInput("SceneDepth")
-                  .AddOutput("AmbientOcclusion", {.format = TargetFormat::R8, .width = screenWidth, .height = screenHeight, .samples = 1})
-                  .AddOutput("AmbientOcclusionBlur", {.format = TargetFormat::R8, .width = screenWidth, .height = screenHeight, .samples = 1})
-                  .EndPass()
-                  // No `ProbeTrace`: the scene pass's bounce is the ground's (`GroundBounce` in
-                  // scene.hlsl), worked out per pixel from the sun and the sky at no cost worth
-                  // timing. The probe field it replaced is kept for a game that inserts its trace
-                  // (`DXProbeVolume`), and ran a 1.2 ms share of the GPU budget for light a cel
-                  // look mostly bands away.
-                  .BeginPass(RenderPass::Scene)
-                  .AddInput("ShadowMap")
-                  .AddInput("SpotShadowMap")
-                  .AddInput("AmbientOcclusion")
-                  .AddInput("Sky")
                   .AddOutput("SceneMulti", {.type = TargetType::Texture2DMulti, .width = screenWidth, .height = screenHeight, .samples = 4, .ownDepth = true})
                   .EndPass()
                   // Half the viewport on each axis, which is the one place a resolution is chosen
@@ -591,8 +599,9 @@ auto RenderingSystem::SetIndirectLighting(const IndirectLighting &settings) -> v
 }
 auto RenderingSystem::GetCapabilities() const -> RendererCapabilities {
   auto capabilities = activeRenderer ? activeRenderer->GetCapabilities() : RendererCapabilities{};
-  // A backend that could trace a probe field offers its knobs only where the graph traces one,
-  // which the default graph does not: they would move nothing on the screen.
+  // A backend that could trace a probe field offers its knobs only where the graph traces one, which
+  // it does only for a game that asks (`ApplicationDescription::probeField`): elsewhere they would
+  // move nothing on the screen.
   auto traced = false;
   if (renderGraph)
     renderGraph->ForEachPass([&](const auto, const RenderPass pass) { traced = traced || pass == RenderPass::ProbeTrace; });

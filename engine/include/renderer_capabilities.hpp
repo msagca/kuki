@@ -27,7 +27,8 @@ struct RendererCapabilities {
   /// neither, which is the same thing the context already warns about at startup. A probe volume
   /// whose passes are being skipped should not be offering knobs either, so
   /// `RenderingSystem::GetCapabilities` also says false where the graph has no
-  /// `RenderPass::ProbeTrace` -- which the graph it builds does not.
+  /// `RenderPass::ProbeTrace` -- which it has only for a game that asks for one
+  /// (`ApplicationDescription::probeField`).
   bool probeVolume{};
   /// @brief Whether the scene shader can write a step of its shading out in place of the pixel.
   ///

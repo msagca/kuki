@@ -57,6 +57,11 @@ Most passes after the first read the depth prepass too, which the diagram leaves
 | Scene | Every surface, lit. See [Lighting and materials](lighting.md). |
 | Ink to overlay | What is done to the finished picture. See [Effects](effects.md). |
 
+A game that asks for a probe field
+([`probeField`](../api/application_description.md#applicationdescription-probefield)) has one
+more pass, the probe trace, after the ambient occlusion and before the scene, which lights its
+surfaces from what the probes gathered. See [Indirect light](lighting.md#indirect-light).
+
 A pass the player has turned off is not taken out. It runs a cheap stand-in, so the passes after it
 always have something to read.
 
