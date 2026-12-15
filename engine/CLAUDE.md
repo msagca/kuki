@@ -113,6 +113,13 @@ pass `SHADOW_FILTER_REACH` texels inside every square but the last, so its filte
 neighbour. The squares lead the frame constants, which `scene.hlsl`, `volumetric.hlsl` and
 `probe_trace.hlsl` each declare alike.
 
+With no `kuki.config.json`, the settings menu chooses the graphics while the game is played
+(`SettingsMenu::BeginTuning`): once the scene is in and the work queue empty, each change is given
+frames to take and then measured on the GPU's timestamps, and `NextTuningStep`
+(`internal/graphics_tuning.hpp`, tested windowless) turns down the next setting on a fixed ladder
+until the frame fits `TUNING_TARGET_MS`. A `--capture`, `--record`, `--stress` or `--budget-check`
+run does not, so what it draws is the defaults.
+
 A new pass follows the `add-render-pass` skill, and a new graphics setting the
 `add-graphics-setting` skill. There is no backend choice: `GraphicsContext::Create` and
 `RenderingSystem::SetRenderer` make the Direct3D 12 ones.

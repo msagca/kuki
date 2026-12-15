@@ -49,3 +49,12 @@ A scene is never saved: the game builds it every time. What persists is the play
 
 - `EngineConfig`, the graphics settings, shared by every game.
 - `Preferences`, each game's own, with its rebound keys.
+
+There is no `kuki.config.json` until something is saved, and so the first start of any game on a
+machine chooses its graphics for it, while the game is played. Once the scene is in, the GPU's frame
+is measured with the passes' timestamps. Over 80% of the budget, the cheapest setting to lose of
+those that cost something in this scene is turned down, and it is measured again. A frame under half
+the budget raises what defaults below its highest. When the frame fits, the settings are saved. A
+setting the player changes meanwhile stops it. "Choose for this machine" on the graphics page does it
+again from the defaults, for a new graphics card or display. See
+[`EngineConfig`](../api/engine_config.md#engineconfig).
