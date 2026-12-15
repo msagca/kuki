@@ -119,6 +119,41 @@ enum class Key : int16_t {
   RightSuper,
   Menu,
 };
+/// @brief A gamepad's button, a direction or a trigger pulled, on the standard layout every pad is
+/// read as (an Xbox pad's names): a binding's trigger beside its keys, as `Key` is.
+///
+/// Numbered from 512 on, past every key GLFW has, so that a pad's input is one more number a
+/// trigger can hold and a binding is saved and loaded as it always was (`FormatTrigger`). The
+/// buttons are GLFW's gamepad buttons in their order, which `input_manager.cpp` checks; what comes
+/// after them is read from the axes, held past halfway.
+///
+/// The directions are the d-pad's and the left stick's both, as a pad player takes them to be one
+/// thing: a game asks for "left" and either works it, which is how a pad has one column on the
+/// controls page and not two. The right stick's are its own, for a second thing to point with.
+/// Every pad connected works the same bindings.
+enum class GamepadButton : int16_t {
+  A = 512,
+  B,
+  X,
+  Y,
+  LeftBumper,
+  RightBumper,
+  Back,
+  Start,
+  Guide,
+  LeftThumb,
+  RightThumb,
+  Up,
+  Right,
+  Down,
+  Left,
+  RightStickUp,
+  RightStickRight,
+  RightStickDown,
+  RightStickLeft,
+  LeftTrigger,
+  RightTrigger,
+};
 /// @brief A mouse button, read directly: unlike a key it cannot be rebound, and nothing a game
 /// does may need one, because every game plays from the keyboard alone and the mouse is a second
 /// way. Numbered as GLFW numbers them, as `Key` is.

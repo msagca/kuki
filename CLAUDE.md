@@ -247,7 +247,9 @@ A tick reads the player as a `ButtonMask` (`GetButtons()`). A button is a rebind
 `GestureRecognizer` (`gesture.hpp`) turns masks into presses, chords, holds, releases and sequences
 (`"left right punch"`, `"guard*30 -guard"`); it keeps only the masks, so fed a peer's it reproduces
 the peer's gestures. A game names a `Key` (`key.hpp`, GLFW's numbers under the engine's names, glfw
-being private) only as a binding's default, and reads no key directly. Mouse buttons are read
+being private) only as a binding's default, and reads no key directly; so too a `GamepadButton`,
+numbered past every key, which every connected pad works and the engine reads once a frame
+(`Application::PollGamepads`) into the same presses and releases as a key's. Mouse buttons are read
 directly (`IsMousePressed(MouseButton::Left)`) and cannot be rebound. Input takes no callbacks.
 
 An `Animator` is plain data, stepped by the tick through a shared `AnimatorController`'s states and
@@ -263,8 +265,8 @@ its `ApplicationDescription` (`SettingsKey`, refused at compile time if left out
 closes the open menu. Its pages are the game's (`games/CLAUDE.md`), graphics (saved in
 `EngineConfig`, but "Lowest latency", whose best answer differs between games, in `Preferences`,
 defaulting to `ApplicationDescription::lowestLatency`) and controls (every binding's primary key
-and alternate, each rebindable, saved in `Preferences` as `input.<name>` and
-`input.<name>.alternate`). Quitting is the menu's. While it is open the game hears
+and alternate and its gamepad's button, each rebindable, saved in `Preferences` as `input.<name>`,
+`input.<name>.alternate` and `input.<name>.pad`; the menu is worked from a pad too, opened by Start). Quitting is the menu's. While it is open the game hears
 no input and held input is released. `--settings <page>` opens it for a capture. The engine's other
 binding is the screenshot (`RenderingSystem::SCREENSHOT_BINDING`), on the game's
 `ApplicationDescription::screenshotKey`, and absent when it names none: the frame is read back

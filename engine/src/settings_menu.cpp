@@ -31,7 +31,7 @@ namespace {
   ///
   /// A row's id is its place on the page times four plus which part of it was hit, so one number says
   /// both: the row as a whole, or the arrow either side of its value -- on a binding's row, its
-  /// primary or its alternate key.
+  /// primary key, its alternate or its pad's button.
   /// @brief Where `SettingsMenu::LowestLatency` keeps the player's choice in the game's preferences.
   constexpr std::string_view LOWEST_LATENCY_PREFERENCE = "graphics.lowestLatency";
   constexpr int MENU_ID = 1 << 24;
@@ -45,15 +45,60 @@ namespace {
   constexpr int PART_NEXT = 2;
   constexpr int PART_PRIMARY = 1;
   constexpr int PART_ALTERNATE = 2;
-  /// @brief How wide a binding's row keeps the column of each of its two keys, so the keys of every
+  constexpr int PART_PAD = 3;
+  /// @brief The slot of a binding a part of its row stands for, or `otherwise` for the row as a whole.
+  constexpr auto SlotOf(const int part, const size_t otherwise) -> size_t {
+    return part == PART_PRIMARY ? 0 : part == PART_ALTERNATE ? 1
+                                    : part == PART_PAD       ? InputManager::PAD_SLOT
+                                                             : otherwise;
+  }
+  constexpr auto PartOf(const size_t slot) -> int {
+    return slot == 0 ? PART_PRIMARY : slot == InputManager::PAD_SLOT ? PART_PAD
+                                                                     : PART_ALTERNATE;
+  }
+  /// @brief How wide a binding's row keeps the column of each of its triggers, so the keys of every
   /// row line up.
-  constexpr float KEY_COLUMN = 190.f;
+  constexpr float KEY_COLUMN = 180.f;
   constexpr int RowId(const int row, const int part) {
     return ROW_ID + row * 4 + part;
   }
+  /// @brief What a pad's button does on the menu, as the key that does the same, so that the menu is
+  /// worked from a pad by the one set of rules: the directions move, A is Enter, B is Escape, the
+  /// bumpers turn the page as Tab does, X clears a binding as Delete does and Y restores it as
+  /// Backspace does. Start opens and closes it, as the settings binding's pad button.
+  struct MenuKey {
+    int key{};
+    int mods{};
+  };
+  auto ToMenuKey(const int pad) -> MenuKey {
+    switch (static_cast<GamepadButton>(pad)) {
+    case GamepadButton::Up:
+      return {GLFW_KEY_UP};
+    case GamepadButton::Down:
+      return {GLFW_KEY_DOWN};
+    case GamepadButton::Left:
+      return {GLFW_KEY_LEFT};
+    case GamepadButton::Right:
+      return {GLFW_KEY_RIGHT};
+    case GamepadButton::A:
+      return {GLFW_KEY_ENTER};
+    case GamepadButton::B:
+      return {GLFW_KEY_ESCAPE};
+    case GamepadButton::LeftBumper:
+      return {GLFW_KEY_TAB, GLFW_MOD_SHIFT};
+    case GamepadButton::RightBumper:
+      return {GLFW_KEY_TAB};
+    case GamepadButton::X:
+      return {GLFW_KEY_DELETE};
+    case GamepadButton::Y:
+      return {GLFW_KEY_BACKSPACE};
+    default:
+      return {};
+    }
+  }
   /// @brief The menu's measures, in pixels of a picture a thousand and eighty high, as the games' own
   /// text is, so it keeps its proportions on any window.
-  constexpr float PANEL_WIDTH = 860.f;
+  constexpr float PANEL_WIDTH = 960.f;
   constexpr float TITLE_SIZE = 42.f;
   constexpr float TAB_SIZE = 25.f;
   constexpr float ROW_SIZE = 25.f;
@@ -528,7 +573,7 @@ auto SettingsMenu::Assign(const std::string &name, const InputManager::Trigger &
     const auto description = input.GetBindingDescription(binding);
     return description.empty() ? binding : description;
   };
-  if (trigger.key != 0 && name != BINDING && (trigger == input.GetBinding(BINDING, 0) || trigger == input.GetBinding(BINDING, 1))) {
+  if (trigger.key != 0 && name != BINDING && OpensSettings(trigger.key, trigger.mods)) {
     ShowNotice(std::format("{} opens these settings", input.GetTriggerName(trigger)));
     return;
   }
@@ -586,8 +631,8 @@ auto SettingsMenu::Activate(const int id, const std::vector<Row> &rows) -> void 
     return;
   const auto &row = rows[static_cast<size_t>(index)];
   focus = index;
-  if (row.kind == Row::Kind::Binding && (part == PART_PRIMARY || part == PART_ALTERNATE))
-    bindingSlot = part == PART_ALTERNATE ? 1 : 0;
+  if (row.kind == Row::Kind::Binding && part != PART_WHOLE)
+    bindingSlot = SlotOf(part, bindingSlot);
   else if (part == PART_PREVIOUS || part == PART_NEXT) {
     Step(row, part == PART_NEXT ? 1 : -1);
     return;
@@ -631,19 +676,27 @@ auto SettingsMenu::Handle(const Event &event, const std::vector<Row> &rows) -> v
   };
   // A key pressed says the keyboard is in use; a click or the wheel says the pointer is. A key let go
   // says nothing, since it was pressed first.
-  if (event.kind == Event::Kind::Key)
+  const auto pad = InputManager::IsGamepadInput(event.key);
+  if (event.kind == Event::Kind::Key) {
     pointerLast = false;
-  else if (event.kind != Event::Kind::KeyUp)
+    padLast = pad;
+  } else if (event.kind != Event::Kind::KeyUp)
     pointerLast = true;
   switch (event.kind) {
   case Event::Kind::Key: {
     if (!capturing.empty()) {
-      // Escape lets go of the binding as it was; a modifier waits
-      // to see whether it is being held for another key or is the key wanted.
-      if (event.key == GLFW_KEY_ESCAPE) {
+      // Escape lets go of the binding as it was, and so does Start, the pad's way out; B too, while
+      // a key's slot waits, since B could not be put there. A modifier waits to see whether it is
+      // being held for another key or is the key wanted. A key's slot takes only a key and the pad's
+      // only a pad's button, so the columns say what they hold.
+      const auto padSlot = capturingSlot == InputManager::PAD_SLOT;
+      const auto start = event.key == std::to_underlying(GamepadButton::Start);
+      if (event.key == GLFW_KEY_ESCAPE || start || (!padSlot && event.key == std::to_underlying(GamepadButton::B))) {
         capturing.clear();
         pendingModifier = 0;
-      } else if (IsModifier(event.key))
+      } else if (pad != padSlot)
+        return;
+      else if (IsModifier(event.key))
         pendingModifier = event.key;
       else
         Capture({event.key, event.mods});
@@ -653,7 +706,8 @@ auto SettingsMenu::Handle(const Event &event, const std::vector<Row> &rows) -> v
       Close();
       return;
     }
-    switch (event.key) {
+    const auto [key, mods] = pad ? ToMenuKey(event.key) : MenuKey{event.key, event.mods};
+    switch (key) {
     case GLFW_KEY_UP:
       // Up from the footer to the last row, and from the first row onto the pages.
       focus = focus > rowCount ? rowCount - 1 : std::max(TAB_ROW, focus - 1);
@@ -666,13 +720,16 @@ auto SettingsMenu::Handle(const Event &event, const std::vector<Row> &rows) -> v
     case GLFW_KEY_LEFT:
     case GLFW_KEY_RIGHT:
       if (focus == TAB_ROW)
-        CyclePage(event.key == GLFW_KEY_RIGHT ? 1 : -1);
+        CyclePage(key == GLFW_KEY_RIGHT ? 1 : -1);
       else if (focus < rowCount && rows[static_cast<size_t>(focus)].kind == Row::Kind::Binding)
-        bindingSlot = event.key == GLFW_KEY_RIGHT ? 1 : 0;
+        bindingSlot = key == GLFW_KEY_RIGHT ? std::min(bindingSlot + 1, ShownSlots() - 1) : bindingSlot - (bindingSlot > 0 ? 1 : 0);
       else if (focus < rowCount)
-        Step(rows[static_cast<size_t>(focus)], event.key == GLFW_KEY_RIGHT ? 1 : -1, (event.mods & GLFW_MOD_SHIFT) != 0);
+        Step(rows[static_cast<size_t>(focus)], key == GLFW_KEY_RIGHT ? 1 : -1, (mods & GLFW_MOD_SHIFT) != 0);
       else
-        focus = event.key == GLFW_KEY_RIGHT ? rowCount + 1 : rowCount;
+        focus = key == GLFW_KEY_RIGHT ? rowCount + 1 : rowCount;
+      return;
+    case GLFW_KEY_ESCAPE:
+      Close();
       return;
     case GLFW_KEY_ENTER:
     case GLFW_KEY_KP_ENTER:
@@ -680,7 +737,7 @@ auto SettingsMenu::Handle(const Event &event, const std::vector<Row> &rows) -> v
       Activate(FocusId(), rows);
       return;
     case GLFW_KEY_TAB:
-      CyclePage((event.mods & GLFW_MOD_SHIFT) ? -1 : 1);
+      CyclePage((mods & GLFW_MOD_SHIFT) ? -1 : 1);
       return;
     // The keyboard's way to what the right click does, and to the one thing nothing else does: one
     // key back to its default without resetting the rest. Either acts on the slot the keyboard is
@@ -693,7 +750,7 @@ auto SettingsMenu::Handle(const Event &event, const std::vector<Row> &rows) -> v
       const auto &row = rows[static_cast<size_t>(focus)];
       if (row.kind != Row::Kind::Binding)
         return;
-      if (event.key == GLFW_KEY_BACKSPACE)
+      if (key == GLFW_KEY_BACKSPACE)
         Assign(row.binding, app.inputManager.GetDefaultBinding(row.binding, bindingSlot), bindingSlot);
       else if (row.binding != BINDING || bindingSlot != 0)
         Assign(row.binding, {}, bindingSlot);
@@ -714,8 +771,7 @@ auto SettingsMenu::Handle(const Event &event, const std::vector<Row> &rows) -> v
     if (!capturing.empty()) {
       const auto index = (id - ROW_ID) / 4;
       const auto part = (id - ROW_ID) % 4;
-      const auto slot = part == PART_ALTERNATE ? size_t{1} : part == PART_PRIMARY ? size_t{0}
-                                                                                  : capturingSlot;
+      const auto slot = SlotOf(part, capturingSlot);
       const auto same = id >= ROW_ID && index < rowCount && rows[static_cast<size_t>(index)].binding == capturing && slot == capturingSlot;
       capturing.clear();
       pendingModifier = 0;
@@ -727,15 +783,14 @@ auto SettingsMenu::Handle(const Event &event, const std::vector<Row> &rows) -> v
   }
   case Event::Kind::RightClick: {
     // On a key, clears it; the settings binding's primary is kept, since without it the menu is
-    // unreachable. On the row but off both keys, the one the keyboard is on.
+    // unreachable. On the row but off its keys, the one the keyboard is on.
     const auto id = app.PickOverlay(app.GetMousePosition());
     const auto index = (id - ROW_ID) / 4;
     if (id < ROW_ID || index >= rowCount)
       return;
     const auto &row = rows[static_cast<size_t>(index)];
     const auto part = (id - ROW_ID) % 4;
-    const auto slot = part == PART_ALTERNATE ? size_t{1} : part == PART_PRIMARY ? size_t{0}
-                                                                                : bindingSlot;
+    const auto slot = SlotOf(part, bindingSlot);
     if (row.kind != Row::Kind::Binding || (row.binding == BINDING && slot == 0))
       return;
     capturing.clear();
@@ -765,10 +820,17 @@ auto SettingsMenu::ValueText(const Row &row) const -> std::string {
     return "";
   }
 }
+auto SettingsMenu::ShownSlots() const -> size_t {
+  // The pad's column while a pad is there to press, or while any binding has a pad's button, as it
+  // does whenever the game named one; otherwise it would be a column of dashes for a pad nobody has.
+  const auto &input = app.inputManager;
+  const auto any = input.IsGamepadConnected() || std::ranges::any_of(input.GetBindingNames(), [&](const std::string &name) { return name != BINDING && (input.GetBinding(name, InputManager::PAD_SLOT).key != 0 || input.GetDefaultBinding(name, InputManager::PAD_SLOT).key != 0); });
+  return any ? InputManager::SLOTS : InputManager::PAD_SLOT;
+}
 auto SettingsMenu::KeyText(const Row &row, const size_t slot) const -> std::string {
   const auto &input = app.inputManager;
   if (capturing == row.binding && capturingSlot == slot)
-    return "Press a key";
+    return slot == InputManager::PAD_SLOT ? "Press a button" : "Press a key";
   const auto trigger = input.GetBinding(row.binding, slot);
   // A dash for an alternate left empty, which most are: a column of "Unbound" down the right would
   // say the same thing on every row as loudly as the keys that are there.
@@ -811,8 +873,8 @@ auto SettingsMenu::Update(const float deltaTime) -> void {
     const auto id = app.PickOverlay(mouse);
     if (id >= ROW_ID && (id - ROW_ID) / 4 < rowCount) {
       focus = (id - ROW_ID) / 4;
-      if (const auto part = (id - ROW_ID) % 4; rows[static_cast<size_t>(focus)].kind == Row::Kind::Binding && (part == PART_PRIMARY || part == PART_ALTERNATE))
-        bindingSlot = part == PART_ALTERNATE ? 1 : 0;
+      if (const auto part = (id - ROW_ID) % 4; rows[static_cast<size_t>(focus)].kind == Row::Kind::Binding && part != PART_WHOLE)
+        bindingSlot = SlotOf(part, bindingSlot);
     } else if (id >= TAB_ID && id < TAB_ID + 3)
       focus = TAB_ROW;
     else if (id == RESUME_ID)
@@ -821,6 +883,8 @@ auto SettingsMenu::Update(const float deltaTime) -> void {
       focus = rowCount + 1;
   }
   focus = std::clamp(focus, TAB_ROW, rowCount + 1);
+  // Off the pad's column if it went while the keyboard was on it.
+  bindingSlot = std::min(bindingSlot, ShownSlots() - 1);
   // The pages are above the rows, so reaching them shows the rows from the top.
   if (revealFocus && focus == TAB_ROW)
     scroll = 0;
@@ -846,6 +910,7 @@ auto SettingsMenu::Draw(const std::vector<Row> &rows) -> void {
   const auto height = static_cast<float>(surfaceHeight);
   const auto unit = height / 1080.f;
   const auto rowCount = static_cast<int>(rows.size());
+  const auto slots = ShownSlots();
   // Text is placed by its baseline rather than by its ink, so that a line with a descender in it
   // sits level with one without; and measured by its ink, which is what the eye lines up.
   enum class Align : uint8_t { Left,
@@ -910,7 +975,10 @@ auto SettingsMenu::Draw(const std::vector<Row> &rows) -> void {
     const auto w = Ink(name, TAB_SIZE * unit);
     const auto id = TAB_ID + static_cast<int>(each);
     const auto shown = each == page;
-    Text(name, x, tabBaseline, TAB_SIZE * unit, shown && focus == TAB_ROW ? ACCENT : shown ? TEXT : hovered == id ? glm::vec4(1.f, 1.f, 1.f, .8f) : DIM, Align::Left, id);
+    Text(name, x, tabBaseline, TAB_SIZE * unit, shown && focus == TAB_ROW ? ACCENT : shown         ? TEXT
+                                                                                   : hovered == id ? glm::vec4(1.f, 1.f, 1.f, .8f)
+                                                                                                   : DIM,
+      Align::Left, id);
     if (each == page)
       Rect(x, tabBaseline + 10.f * unit, w, 3.f * unit, TEXT);
     x += w + gap;
@@ -951,21 +1019,21 @@ auto SettingsMenu::Draw(const std::vector<Row> &rows) -> void {
     Text(label, left + SIDE * unit, baseline, size, focused ? TEXT : isAction ? glm::vec4(1.f, 1.f, 1.f, .75f)
                                                                               : glm::vec4(1.f, 1.f, 1.f, .82f),
       Align::Left);
-    // A binding's two keys, each in a column of its own and each answering a click; the one the
-    // keyboard is on is lit while the row has the focus.
+    // A binding's keys and its pad's button, each in a column of its own and each answering a click;
+    // the one the keyboard is on is lit while the row has the focus.
     if (row.kind == Row::Kind::Binding) {
-      for (size_t slot = 0; slot < InputManager::SLOTS; ++slot) {
+      for (size_t slot = 0; slot < slots; ++slot) {
         const auto text = KeyText(row, slot);
         const auto waiting = capturing == row.binding && capturingSlot == slot;
         const auto unbound = !waiting && app.inputManager.GetBinding(row.binding, slot).key == 0;
-        const auto edge = right - SIDE * unit - static_cast<float>(InputManager::SLOTS - 1 - slot) * KEY_COLUMN * unit;
+        const auto edge = right - SIDE * unit - static_cast<float>(slots - 1 - slot) * KEY_COLUMN * unit;
         const auto lit = focused && slot == bindingSlot;
         const auto colour = waiting ? ACCENT : unbound ? FAINT
                                              : lit     ? TEXT
                                                        : DIM;
         // The column as a whole answers the click, not only the ink of a short key name.
-        Rect(edge - KEY_COLUMN * unit + 12.f * unit, y, KEY_COLUMN * unit - 12.f * unit, (ROW_HEIGHT - 4.f) * unit, lit && !waiting ? FOCUS : glm::vec4(.0f), RowId(index, slot == 0 ? PART_PRIMARY : PART_ALTERNATE));
-        Text(text, edge, baseline, size, colour, Align::Right, RowId(index, slot == 0 ? PART_PRIMARY : PART_ALTERNATE));
+        Rect(edge - KEY_COLUMN * unit + 12.f * unit, y, KEY_COLUMN * unit - 12.f * unit, (ROW_HEIGHT - 4.f) * unit, lit && !waiting ? FOCUS : glm::vec4(.0f), RowId(index, PartOf(slot)));
+        Text(text, edge, baseline, size, colour, Align::Right, RowId(index, PartOf(slot)));
       }
       continue;
     }
@@ -1015,8 +1083,10 @@ auto SettingsMenu::Draw(const std::vector<Row> &rows) -> void {
   if (noticeLeft > .0f)
     Text(notice, centre, hintBaseline, NOTICE_SIZE * unit, {ACCENT.r, ACCENT.g, ACCENT.b, std::min(1.f, noticeLeft * 2.f)}, Align::Centre);
   else if (page == SettingsPage::Controls)
-    Text(!capturing.empty() ? "Press the new key, or Escape to keep the old one" : pointerLast ? "Click a key to change it, right click to clear it"
-                                                                                               : "Enter changes a key, Left and Right pick which, Delete clears it, Backspace restores it",
+    Text(!capturing.empty() ? capturingSlot == InputManager::PAD_SLOT ? "Press the new button, or Start to keep the old one" : "Press the new key, or Escape to keep the old one"
+         : pointerLast      ? "Click a key to change it, right click to clear it"
+         : padLast          ? "A changes a button, Left and Right pick which, X clears it, Y restores it"
+                            : "Enter changes a key, Left and Right pick which, Delete clears it, Backspace restores it",
       centre,
       hintBaseline,
       NOTICE_SIZE * unit,

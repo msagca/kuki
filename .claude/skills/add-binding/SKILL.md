@@ -6,7 +6,8 @@ description: Checklist for adding a game action to Kuki's input -- a named, rebi
 # Add a binding
 
 Every action is a binding: rebindable in the settings menu's controls, saved in the preferences as
-`input.<name>`, and the keyboard's way of doing it even where the mouse is another.
+`input.<name>` (`.alternate` and `.pad` for its other slots), and the keyboard's way of doing it
+even where the mouse or a pad is another.
 
 1. **Binding or button.** Read in `Update` (a camera, a menu, a toggle): `RegisterBinding`. Read
    by the rules in `Tick`, or sent to a peer: `RegisterButton`, which is a binding with a bit in
@@ -18,7 +19,10 @@ Every action is a binding: rebindable in the settings menu's controls, saved in 
    building under the cursor").
 3. **The default key.** A `Key` alone (`key.hpp`), never a chord: a game's action is one key. A
    movement may name an alternate after it, which works it too and is rebound on its own (the
-   frontier's `Key::W, Key::Up`); a binding holds `InputManager::SLOTS` triggers. A key belongs to
+   frontier's `Key::W, Key::Up`); a binding holds `InputManager::SLOTS` triggers. A `GamepadButton`
+   after the keys is its pad's default (`Key::D, GamepadButton::X`), in `InputManager::PAD_SLOT`:
+   give one to whatever a pad player would do, the d-pad's directions for movement (the left stick
+   works them too) and Start never, which opens the settings. A key belongs to
    one slot of one binding, so a second binding on the same key takes it from the first. One
    key meaning two things in two modes (the frontier's turn keys turn a building in hand, the
    camera otherwise) is one binding read by two systems, not two bindings.

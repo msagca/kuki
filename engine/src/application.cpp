@@ -127,7 +127,9 @@ auto Application::PreStart() -> void {
     // The bindings the engine acts on, on the keys the game named for them. Before any of the
     // game's, so the settings key is claimed before a game binding could take it. The controls page
     // lists the settings binding first by its name, not because it came first here.
-    RegisterBinding(SettingsMenu::BINDING, desc.settingsKey.key, "Open or close the settings");
+    // On a pad it is Start, on every pad and in every game alike, which is what Start is for; a
+    // keyboard's key differs between games, so that one is the game's to name.
+    RegisterBinding(SettingsMenu::BINDING, desc.settingsKey.key, GamepadButton::Start, "Open or close the settings");
     if (desc.screenshotKey)
       RegisterBinding(RenderingSystem::SCREENSHOT_BINDING, *desc.screenshotKey, "Take a screenshot");
   }
@@ -173,6 +175,7 @@ auto Application::PreUpdate() -> void {
   {
     KUKI_PROFILE_SCOPE("Input");
     glfwPollEvents();
+    PollGamepads();
   }
   if (graphicsContext) {
     KUKI_PROFILE_SCOPE("BeginFrame");
@@ -253,6 +256,8 @@ auto Application::PreShutdown() -> void {
   if (graphicsContext)
     graphicsContext->Shutdown();
   glfwDestroyWindow(window);
+  if (gamepadStart.joinable())
+    gamepadStart.join();
   glfwTerminate();
 };
 auto Application::GetPlayState() const -> PlayState {
@@ -314,6 +319,20 @@ auto Application::CreateWindow() -> bool {
   glfwSetWindowCloseCallback(window, WindowCloseCallback);
   if (desc.maximized && !desc.fullscreen)
     glfwMaximizeWindow(window);
+  // GLFW finds the pads on its first call about them: it makes DirectInput's interface and
+  // enumerates every game controller and raw input device, which was measured at 44 ms, and at
+  // 107 ms the first time after a while -- several frames, on whichever one asked first. So that call is made here, on a thread of its own, while the window is shown and the
+  // scene built, and `PollGamepads` reads none until it is done.
+  //
+  // GLFW asks for its joystick calls on the main thread, and this is the one exception: its first
+  // call does nothing but set the joystick state up, which nothing else touches until it says it
+  // has (`joysticksInitialized`, last) -- the window's device-change handler included, which skips
+  // the pads until then -- and the main thread reads none until the flag below. A pad plugged in
+  // during those few frames is found on the next device change rather than at once.
+  gamepadStart = std::jthread([this] {
+    glfwJoystickPresent(GLFW_JOYSTICK_1);
+    gamepadsReady.store(true, std::memory_order_release);
+  });
   return true;
 }
 auto Application::InitializeGraphics() -> bool {
@@ -436,10 +455,25 @@ auto Application::GetButtons() const -> uint32_t {
   return inputManager.GetButtons();
 }
 auto Application::RegisterButton(const std::string &name, const Key key, std::string description) -> int {
-  return inputManager.RegisterButton(name, {InputManager::Trigger{std::to_underlying(key), 0}}, std::move(description), SavedBinding(name));
+  return inputManager.RegisterButton(name, DefaultTriggers(key, {}, {}), std::move(description), SavedBinding(name));
 }
 auto Application::RegisterButton(const std::string &name, const Key key, const Key alternate, std::string description) -> int {
-  return inputManager.RegisterButton(name, {InputManager::Trigger{std::to_underlying(key), 0}, InputManager::Trigger{std::to_underlying(alternate), 0}}, std::move(description), SavedBinding(name));
+  return inputManager.RegisterButton(name, DefaultTriggers(key, alternate, {}), std::move(description), SavedBinding(name));
+}
+auto Application::RegisterButton(const std::string &name, const Key key, const GamepadButton pad, std::string description) -> int {
+  return inputManager.RegisterButton(name, DefaultTriggers(key, {}, pad), std::move(description), SavedBinding(name));
+}
+auto Application::RegisterButton(const std::string &name, const Key key, const Key alternate, const GamepadButton pad, std::string description) -> int {
+  return inputManager.RegisterButton(name, DefaultTriggers(key, alternate, pad), std::move(description), SavedBinding(name));
+}
+auto Application::DefaultTriggers(const Key key, const std::optional<Key> alternate, const std::optional<GamepadButton> pad) -> InputManager::Triggers {
+  InputManager::Triggers triggers{};
+  triggers[0] = {std::to_underlying(key), 0};
+  if (alternate)
+    triggers[1] = {std::to_underlying(*alternate), 0};
+  if (pad)
+    triggers[InputManager::PAD_SLOT] = {std::to_underlying(*pad), 0};
+  return triggers;
 }
 auto Application::SavedBinding(const std::string &name) const -> InputManager::SavedTriggers {
   InputManager::SavedTriggers saved;
@@ -522,10 +556,16 @@ auto Application::IsBindingPressed(const std::string &name) const -> bool {
   return inputManager.IsBindingPressed(name);
 }
 auto Application::RegisterBinding(const std::string &name, const Key key, std::string description) -> void {
-  inputManager.RegisterBinding(name, {InputManager::Trigger{std::to_underlying(key), 0}}, std::move(description), SavedBinding(name));
+  inputManager.RegisterBinding(name, DefaultTriggers(key, {}, {}), std::move(description), SavedBinding(name));
 }
 auto Application::RegisterBinding(const std::string &name, const Key key, const Key alternate, std::string description) -> void {
-  inputManager.RegisterBinding(name, {InputManager::Trigger{std::to_underlying(key), 0}, InputManager::Trigger{std::to_underlying(alternate), 0}}, std::move(description), SavedBinding(name));
+  inputManager.RegisterBinding(name, DefaultTriggers(key, alternate, {}), std::move(description), SavedBinding(name));
+}
+auto Application::RegisterBinding(const std::string &name, const Key key, const GamepadButton pad, std::string description) -> void {
+  inputManager.RegisterBinding(name, DefaultTriggers(key, {}, pad), std::move(description), SavedBinding(name));
+}
+auto Application::RegisterBinding(const std::string &name, const Key key, const Key alternate, const GamepadButton pad, std::string description) -> void {
+  inputManager.RegisterBinding(name, DefaultTriggers(key, alternate, pad), std::move(description), SavedBinding(name));
 }
 auto Application::RequestPick(const glm::vec2 &position) -> uint32_t {
   auto *renderingSystem = GetRenderingSystem();
@@ -695,10 +735,36 @@ auto Application::FramebufferSizeCallback(GLFWwindow *window, int width, int hei
   // side effect and keeps one path rather than two disagreeing about who owns the resolution.
 }
 auto Application::KeyCallback(GLFWwindow *window, int key, int scancode, int action, int mods) -> void {
+  if (auto instance = static_cast<Application *>(glfwGetWindowUserPointer(window)); instance)
+    instance->OnKey(key, action, mods);
+}
+auto Application::OnKey(const int key, const int action, const int mods) -> void {
   // The settings menu first: it opens on its own binding, and while it is open it keeps every key from
   // the game.
-  if (auto instance = static_cast<Application *>(glfwGetWindowUserPointer(window)); instance && !instance->settingsMenu.OnKey(key, action, mods))
-    instance->inputManager.KeyCallback(window, key, scancode, action, mods);
+  if (!settingsMenu.OnKey(key, action, mods))
+    inputManager.KeyCallback(window, key, 0, action, mods);
+}
+auto Application::PollGamepads() -> void {
+  if (!gamepadsReady.load(std::memory_order_acquire))
+    return;
+  // Every slot GLFW has, as a pad keeps the one it was given when it was connected: the first may
+  // be empty while the second is held. A slot with nothing in it, or with a joystick GLFW has no
+  // gamepad mapping for, answers false at once.
+  uint32_t held = 0;
+  auto connected = false;
+  for (auto joystick = GLFW_JOYSTICK_1; joystick <= GLFW_JOYSTICK_LAST; ++joystick) {
+    GLFWgamepadstate state;
+    if (glfwGetGamepadState(joystick, &state) == GLFW_TRUE) {
+      connected = true;
+      held |= InputManager::GamepadHeld(state, gamepadHeld);
+    }
+  }
+  inputManager.SetGamepadConnected(connected);
+  // A pad pulled out holds nothing from then on, so what it held is let go here like anything else.
+  const auto changed = std::exchange(gamepadHeld, held) ^ held;
+  for (auto bit = 0; changed >> bit != 0; ++bit)
+    if (changed & uint32_t{1} << bit)
+      OnKey(std::to_underlying(GamepadButton::A) + bit, held & uint32_t{1} << bit ? GLFW_PRESS : GLFW_RELEASE, 0);
 }
 auto Application::MouseButtonCallback(GLFWwindow *window, int button, int action, int mods) -> void {
   if (auto instance = static_cast<Application *>(glfwGetWindowUserPointer(window)); instance && !instance->settingsMenu.OnMouseButton(button, action))

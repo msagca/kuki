@@ -43,7 +43,9 @@ bone-space helpers both share are in `internal/bone_space.hpp`.
 - The device is created on a worker (`GraphicsContext::Prepare`) while the window is made and every
   `Start` and `PostStart` runs; `Application::InitializeGraphics` waits for it after them and makes
   the swap chain. So nothing in a `Start` or `PostStart` may use the device. The window is made
-  hidden and shown once it has a picture (`Renderer::HasPicture`).
+  hidden and shown once it has a picture (`Renderer::HasPicture`). GLFW finds the gamepads on a
+  thread of its own started with the window, as its first joystick call enumerates every device for
+  tens of milliseconds; `Application::PollGamepads` reads none until it is done.
 - **What can wait is queued.** Anything made on the main thread that need not be in this frame --
   render targets, mesh and texture uploads, a pass's own resources, an asset arriving, a map's
   entities -- is a job of `Application::GetWorkQueue` (`WorkQueue`), run after the drawing and before

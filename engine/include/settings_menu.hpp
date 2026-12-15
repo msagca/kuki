@@ -68,10 +68,12 @@ struct SettingsOption {
 class KUKI_ENGINE_API SettingsMenu {
 public:
   /// @brief The binding that opens and closes the menu, on the key the game names
-  /// (`ApplicationDescription::settingsKey`) unless rebound, and first on the controls page. It
-  /// cannot be given away: a key it holds is refused to every other binding, or the menu could not
-  /// be reached again. Escape closes the open menu whatever key it is on, as the arrows move in it:
-  /// those are how the menu is used, not bindings.
+  /// (`ApplicationDescription::settingsKey`) and a pad's Start unless rebound, and first on the
+  /// controls page. It cannot be given away: a key it holds is refused to every other binding, or
+  /// the menu could not be reached again. Escape closes the open menu whatever key it is on, as the
+  /// arrows move in it: those are how the menu is used, not bindings. On a pad the d-pad or the left
+  /// stick moves, A chooses, B goes back, the bumpers turn the page, X clears a binding's slot and
+  /// Y restores it.
   static constexpr const char *BINDING = "Settings";
   explicit SettingsMenu(Application &);
   /// @brief A value picked from a list. `get` answers which is in force, `set` is told which was
@@ -109,7 +111,6 @@ public:
   auto SecondaryMotion() const -> bool {
     return graphics.secondaryMotion;
   }
-
 private:
   friend class Application;
   enum class EntryKind : uint8_t {
@@ -183,9 +184,9 @@ private:
   /// in.
   std::string capturing;
   size_t capturingSlot{};
-  /// @brief Which slot of a binding's row the keyboard is on: the primary key or the alternate.
-  /// Moved by Left and Right, which a binding's row has no other use for, and kept from row to row
-  /// so going down a column of keys stays in it.
+  /// @brief Which slot of a binding's row the keyboard is on: the primary key, the alternate or the
+  /// pad's button. Moved by Left and Right, which a binding's row has no other use for, and kept
+  /// from row to row so going down a column of keys stays in it.
   size_t bindingSlot{};
   /// @brief A modifier pressed while waiting for a key, which becomes the key itself if it comes back
   /// up with nothing pressed meanwhile -- the only way to bind Shift on its own.
@@ -197,6 +198,8 @@ private:
   /// @brief Whether the pointer was used last rather than the keyboard, which decides how the controls
   /// page's hint is worded: the keys and the clicks that do the same things are not the same words.
   bool pointerLast{};
+  /// @brief Whether a pad's button was the last key pressed, which words the hint for a pad.
+  bool padLast{};
   /// @brief How many rows the last frame had room for, and whether the keyboard has moved the focus
   /// since, so the page should scroll to keep it in view. The wheel scrolls without moving it.
   int visibleRows{1};
@@ -229,7 +232,7 @@ private:
   /// one did and refusing the settings binding's keys to anything else. What a captured key, a clear
   /// and a restore all come down to.
   auto Assign(const std::string &, const InputManager::Trigger &, const size_t slot) -> void;
-  /// @brief Whether a key and its modifiers are either of the settings binding's triggers.
+  /// @brief Whether a key and its modifiers are any of the settings binding's triggers.
   auto OpensSettings(const int key, const int mods) const -> bool;
   auto ShowNotice(std::string) -> void;
   auto SwitchPage(const SettingsPage) -> void;
@@ -237,6 +240,9 @@ private:
   auto CyclePage(const int) -> void;
   auto Draw(const std::vector<Row> &) -> void;
   auto ValueText(const Row &) const -> std::string;
+  /// @brief How many of a binding's slots its row shows: the two keys, and the pad's button too
+  /// unless nothing has one and no pad is connected.
+  auto ShownSlots() const -> size_t;
   /// @brief What a binding's row shows for one of its slots: the key, "Press a key" while waiting
   /// for one, or that there is none.
   auto KeyText(const Row &, const size_t slot) const -> std::string;

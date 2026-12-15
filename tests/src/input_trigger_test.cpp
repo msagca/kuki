@@ -1,8 +1,11 @@
 #include <GLFW/glfw3.h>
 #include <application.hpp>
+#include <cstdint>
 #include <gtest/gtest.h>
 #include <input_manager.hpp>
+#include <key.hpp>
 #include <optional>
+#include <utility>
 using kuki::FormatTrigger;
 using kuki::InputManager;
 using kuki::ParseTrigger;
@@ -102,4 +105,87 @@ TEST(InputBinding, TakesAKeyFromWhicheverSlotHeldIt) {
   input.SetBinding("Forward", W, 1);
   EXPECT_EQ(input.GetBinding("Forward", 0).key, 0);
   EXPECT_EQ(input.GetBinding("Forward", 1), W);
+}
+namespace {
+constexpr InputManager::Trigger PAD_A{std::to_underlying(kuki::GamepadButton::A), 0};
+constexpr InputManager::Trigger PAD_LEFT{std::to_underlying(kuki::GamepadButton::Left), 0};
+auto Bit(const kuki::GamepadButton button) -> uint32_t {
+  return uint32_t{1} << (std::to_underlying(button) - std::to_underlying(kuki::GamepadButton::A));
+}
+// A pad at rest: no button down, the sticks centred and the triggers let go, which is -1.
+auto Resting() -> GLFWgamepadstate {
+  GLFWgamepadstate state{};
+  state.axes[GLFW_GAMEPAD_AXIS_LEFT_TRIGGER] = -1.f;
+  state.axes[GLFW_GAMEPAD_AXIS_RIGHT_TRIGGER] = -1.f;
+  return state;
+}
+} // namespace
+// A pad's button is saved as a key is, by its number, and comes back the same.
+TEST(InputTrigger, SavesAPadButtonAsAKey) {
+  const auto parsed = ParseTrigger(FormatTrigger(PAD_A));
+  ASSERT_TRUE(parsed);
+  EXPECT_EQ(*parsed, PAD_A);
+  EXPECT_TRUE(InputManager::IsGamepadInput(PAD_A.key));
+  EXPECT_FALSE(InputManager::IsGamepadInput(GLFW_KEY_A));
+  EXPECT_FALSE(InputManager::IsGamepadInput(GLFW_KEY_LAST));
+}
+TEST(InputTrigger, NamesAPadButtonAsAnXboxPadPrintsIt) {
+  kuki::Application app(kuki::ApplicationDescription{.settingsKey = kuki::Key::Escape});
+  const InputManager input(app);
+  EXPECT_EQ(input.GetTriggerName(PAD_A), "A");
+  EXPECT_EQ(input.GetTriggerName({std::to_underlying(kuki::GamepadButton::Start), 0}), "Start");
+  EXPECT_EQ(input.GetTriggerName(PAD_LEFT), "D-pad Left");
+  EXPECT_EQ(input.GetTriggerName({std::to_underlying(kuki::GamepadButton::RightTrigger), 0}), "RT");
+}
+TEST(InputBinding, SavesThePadButtonApart) {
+  EXPECT_EQ(kuki::BindingPreference("Duel.Punch", InputManager::PAD_SLOT), "input.Duel.Punch.pad");
+}
+TEST(InputGamepad, ReadsButtons) {
+  auto state = Resting();
+  EXPECT_EQ(InputManager::GamepadHeld(state, 0), 0u);
+  state.buttons[GLFW_GAMEPAD_BUTTON_A] = GLFW_PRESS;
+  state.buttons[GLFW_GAMEPAD_BUTTON_DPAD_LEFT] = GLFW_PRESS;
+  EXPECT_EQ(InputManager::GamepadHeld(state, 0), Bit(kuki::GamepadButton::A) | Bit(kuki::GamepadButton::Left));
+}
+// The left stick works the d-pad's directions, up being its negative half; the right stick has
+// its own, and a trigger is held once pulled past halfway from its rest at -1.
+TEST(InputGamepad, ReadsTheSticksAndTriggersAsButtons) {
+  auto state = Resting();
+  state.axes[GLFW_GAMEPAD_AXIS_LEFT_X] = -.9f;
+  state.axes[GLFW_GAMEPAD_AXIS_LEFT_Y] = -.8f;
+  state.axes[GLFW_GAMEPAD_AXIS_RIGHT_X] = .7f;
+  state.axes[GLFW_GAMEPAD_AXIS_RIGHT_TRIGGER] = .2f;
+  EXPECT_EQ(InputManager::GamepadHeld(state, 0), Bit(kuki::GamepadButton::Left) | Bit(kuki::GamepadButton::Up) | Bit(kuki::GamepadButton::RightStickRight) | Bit(kuki::GamepadButton::RightTrigger));
+  state = Resting();
+  state.axes[GLFW_GAMEPAD_AXIS_LEFT_TRIGGER] = -.1f;
+  EXPECT_EQ(InputManager::GamepadHeld(state, 0), 0u);
+}
+// Pushed past halfway it is held, and it stays held until it is back under two fifths, so a stick
+// resting near halfway does not press and let go every frame.
+TEST(InputGamepad, HoldsAStickUntilItIsWellBack) {
+  auto state = Resting();
+  state.axes[GLFW_GAMEPAD_AXIS_LEFT_X] = .45f;
+  EXPECT_EQ(InputManager::GamepadHeld(state, 0), 0u);
+  const auto right = Bit(kuki::GamepadButton::Right);
+  EXPECT_EQ(InputManager::GamepadHeld(state, right), right);
+  state.axes[GLFW_GAMEPAD_AXIS_LEFT_X] = .35f;
+  EXPECT_EQ(InputManager::GamepadHeld(state, right), 0u);
+}
+// A binding answers to its pad's button as to its keys, latched for a tick the same way.
+TEST(InputBinding, HoldsThroughThePadButton) {
+  kuki::Application app(kuki::ApplicationDescription{.settingsKey = kuki::Key::Escape});
+  InputManager input(app);
+  const auto bit = input.RegisterButton("Punch", {J, {}, PAD_A});
+  ASSERT_EQ(bit, 0);
+  Press(input, PAD_A.key);
+  Release(input, PAD_A.key);
+  input.LatchTick();
+  EXPECT_EQ(input.GetButtons(), 1u);
+  Press(input, PAD_A.key);
+  input.LatchTick();
+  EXPECT_EQ(input.GetButtons(), 1u);
+  EXPECT_TRUE(input.IsBindingHeld("Punch"));
+  Release(input, PAD_A.key);
+  input.LatchTick();
+  EXPECT_EQ(input.GetButtons(), 0u);
 }

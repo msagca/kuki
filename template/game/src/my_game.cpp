@@ -38,7 +38,7 @@ auto MyGame::Start() -> void {
 auto SetupMyGame(Application &app) -> void {
   // The controls first, so the settings menu lists them in this order. Every action is a binding,
   // rebindable there; a key is only ever its default.
-  app.RegisterBinding(REVERSE, Key::R, "Spin the other way");
+  app.RegisterBinding(REVERSE, Key::R, GamepadButton::A, "Spin the other way");
   // The settings menu (Escape) is written in the overlay's font, so without one it opens unseen.
   // Staged beside the executable by `kuki_add_game(... FONTS)`.
   if (!app.SetOverlayFont(ResolvePath("fonts/Inter-Regular.ttf")))

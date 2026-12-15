@@ -88,16 +88,16 @@ auto DuelSystem::PostStart() -> void {
   //
   // On the keys the hands rest on: the right hand's H and L step as they move in vim, and the left's
   // D, F and S punch, kick and guard. J and K, between H and L, go down and up as they do in vim.
-  app.RegisterButton("Duel.Left", Key::H, "Step left");
-  app.RegisterButton("Duel.Right", Key::L, "Step right");
-  app.RegisterButton("Duel.Punch", Key::D, "Punch");
-  app.RegisterButton("Duel.Kick", Key::F, "Kick");
-  app.RegisterButton("Duel.Guard", Key::S, "Hold up the guard");
-  app.RegisterButton("Duel.Jump", Key::K, "Jump");
-  app.RegisterButton("Duel.Crouch", Key::J, "Crouch");
+  app.RegisterButton("Duel.Left", Key::H, GamepadButton::Left, "Step left");
+  app.RegisterButton("Duel.Right", Key::L, GamepadButton::Right, "Step right");
+  app.RegisterButton("Duel.Punch", Key::D, GamepadButton::X, "Punch");
+  app.RegisterButton("Duel.Kick", Key::F, GamepadButton::A, "Kick");
+  app.RegisterButton("Duel.Guard", Key::S, GamepadButton::RightTrigger, "Hold up the guard");
+  app.RegisterButton("Duel.Jump", Key::K, GamepadButton::Up, "Jump");
+  app.RegisterButton("Duel.Crouch", Key::J, GamepadButton::Down, "Crouch");
   // On the arrows, away from the fight's keys, as the stage is. See `ChangeFighter`.
-  app.RegisterBinding(PREVIOUS_FIGHTER_BINDING, Key::Left, "Previous fighter");
-  app.RegisterBinding(NEXT_FIGHTER_BINDING, Key::Right, "Next fighter");
+  app.RegisterBinding(PREVIOUS_FIGHTER_BINDING, Key::Left, GamepadButton::LeftBumper, "Previous fighter");
+  app.RegisterBinding(NEXT_FIGHTER_BINDING, Key::Right, GamepadButton::RightBumper, "Next fighter");
   // Presentation only, so carried into every match. See `StartFight`. The flags are for a run, and
   // win over what was saved without overwriting it.
   const auto &preferences = app.GetPreferences();
