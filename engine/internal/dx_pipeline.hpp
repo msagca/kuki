@@ -469,6 +469,14 @@ struct DXCullConstants {
   uint32_t planeCount{};
   uint32_t rowOffset{};
   uint32_t argOffset{};
+  /// @brief What a level is chosen by (`LevelView`): the camera's eye in `xyz`, and in `w` the share
+  /// of the picture a unit covers at a unit's distance, negative for an orthographic camera.
+  float eye[4]{};
+  /// @brief Each coarser level's `below`, finest first; the pool's levels, counting the mesh itself;
+  /// and whether the view fades between them (the camera) or takes the nearer one (a shadow).
+  float below[4]{};
+  uint32_t levelCount{};
+  uint32_t fade{};
 };
 /// @brief The words of one pool's indirect draw for one view: an indexed draw's five, of which a draw
 /// that is not indexed reads the first four. The instance count is the second either way, which is
@@ -772,7 +780,10 @@ public:
   /// @brief The depth passes' pipeline, for skinned meshes or not; with `pick`, the same vertex
   /// stage writing each pixel's draw number and instance (`PSPick`) into an `R32G32_UINT` texel,
   /// with no depth bias.
-  auto GetShadowPipeline(ID3D12Device *, const bool skinned = false, const bool pick = false) -> const DXPipeline *;
+  /// @brief A depth pass's pipeline: the shadows' and the prepass's, a pick's with its one target,
+  /// or with `dither` the prepass's for a pool drawn with levels, whose pixel stage leaves out what
+  /// the other level of an entity in a band draws (`PSDither`).
+  auto GetShadowPipeline(ID3D12Device *, const bool skinned = false, const bool pick = false, const bool dither = false) -> const DXPipeline *;
   /// @brief Returns the compute pipeline that traces rays against the scene, building it once.
   ///
   /// The one pipeline here built above Shader Model 6.0: `RayQuery` entered the language at 6.5, so

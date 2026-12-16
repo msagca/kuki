@@ -36,11 +36,15 @@ Where a loop can shade the point lights apart (few lights, or the fog's), it doe
 no cone and no shadow, and branching on them in one loop cost the duel's alley 0.1 ms each in the
 scene pass and the fog.
 
-`cull.hlsl` culls a pool's entities against a view's planes into a list of rows, a wave reserving
-its place with one atomic, and counts them into an indirect draw's instances. `scene.hlsl` and
-`shadow.hlsl` read each instance's row from `g_rows` before its matrix and tint, a pool drawn whole
-binding every row in order; the pick writes the row, not the instance. Its test is
-`SphereInView`'s, word for word: change both.
+`cull.hlsl` culls a pool's entities against a view's planes, and chooses each a level of its mesh,
+into a list of rows a level, a wave reserving its place with one atomic a level, and counts them into
+that level's indirect draw. A row's low three bytes are the row and its top byte how it is dithered
+between two levels in a band. `scene.hlsl` and `shadow.hlsl` read each instance's row from `g_rows`
+before its matrix and tint, a pool drawn whole binding every row in order, and leave out the other
+level's pixels with `KeptByDither` (in the scene pass, `PSDither` in the prepass, and the pick); the
+pick writes the row, not the instance. Its tests are `SphereInView`, `ScreenShare`, `ChooseLevel`
+and `DitherThreshold`, word for word, and `KeptByDither` is kept alike in both shaders: change them
+together.
 
 `SkyViewUV` (where a direction falls in the sky-view table) is kept word for word in
 `atmosphere.hlsl` and `skybox.hlsl`: change both, or the background is drawn from the wrong

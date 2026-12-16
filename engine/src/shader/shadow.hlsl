@@ -31,7 +31,22 @@ struct VSInput {
 struct DepthOutput {
   float4 position : SV_POSITION;
   nointerpolation uint2 pick : TEXCOORD0;
+  // How the entity is dithered between two levels of its mesh, read by `PSDither`; nought for not at all.
+  nointerpolation uint dither : TEXCOORD1;
 };
+// Whether a pixel of an entity two levels share in a band is this level's: the finer keeps the pixels
+// whose 4x4 ordered dither is under its weight, the coarser the rest, so each pixel is drawn once
+// (`DitherThreshold`; the codes are `CSCull`'s). Nought is drawn whole.
+bool KeptByDither(float2 pixel, uint code) {
+  if (code == 0)
+    return true;
+  static const uint BAYER[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
+  uint2 p = uint2(pixel) & 3u;
+  float threshold = (BAYER[p.y * 4 + p.x] + 0.5) / 16.0;
+  float weight = (code & 0x7Fu) / 128.0;
+  return (code & 0x80u) != 0 ? threshold < weight : threshold >= weight;
+}
+
 float4 PlacedPosition(VSInput input, uint instance) {
   float4x4 model = g_instances[instance];
   float4 worldPosition = mul(model, float4(input.position, 1.0));
@@ -39,8 +54,11 @@ float4 PlacedPosition(VSInput input, uint instance) {
   return mul(u_lightViewProjection, worldPosition);
 }
 DepthOutput VSMain(VSInput input, uint instance : SV_InstanceID) {
-  uint row = g_rows[instance];
+  // The row in the low three bytes, and how it is dithered between two levels in the top one.
+  uint packed = g_rows[instance];
+  uint row = packed & 0xFFFFFFu;
   DepthOutput output;
+  output.dither = packed >> 24;
   output.position = PlacedPosition(input, row);
   // The row and not the instance, which a culled draw numbers in the order the cull kept them.
   output.pick = uint2(asuint(u_draw.z), row);
@@ -66,10 +84,20 @@ DepthOutput VSSkinned(VSSkinnedInput input, uint instance : SV_InstanceID) {
   DepthOutput output;
   output.position = mul(u_lightViewProjection, mul(world, float4(input.position, 1.0)));
   output.pick = uint2(asuint(u_draw.z), instance);
+  output.dither = 0;
   return output;
 }
 // The draw's number (from one; nought is nothing drawn) and the instance within it, for the one
 // texel a pick reads back. See `DXRenderer::DrawPick`.
 uint2 PSPick(DepthOutput input) : SV_TARGET {
+  if (!KeptByDither(input.position.xy, input.dither))
+    discard;
   return input.pick;
+}
+// The depth prepass's pixel stage for a pool drawn with levels, which leaves out the pixels of an
+// entity that the other level draws, as the scene pass does, so that the ink reads the surface the
+// picture shows. Every other depth draw has no pixel stage.
+void PSDither(DepthOutput input) {
+  if (!KeptByDither(input.position.xy, input.dither))
+    discard;
 }

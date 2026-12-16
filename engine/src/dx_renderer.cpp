@@ -2973,10 +2973,37 @@ auto DXRenderer::ResolvePools(Scene &scene) -> void {
     // A see-through pool is drawn in its own order, which a cull, keeping rows in whatever order the
     // GPU reached them, would shuffle from frame to frame.
     const auto triangles = static_cast<uint64_t>(draw.mesh->indexCount > 0 ? draw.mesh->indexCount : draw.mesh->vertexCount) / 3 * draw.count;
-    draw.cullsInstances = !draw.skinned && table.bounds && draw.count >= CULL_MIN_INSTANCES && triangles >= CULL_MIN_TRIANGLES && !(draw.material && draw.material->fallback.alphaMode == AlphaMode::Blend);
+    // A row and its dither share a word (`cull.hlsl`), which leaves a pool sixteen million rows.
+    draw.cullsInstances = !draw.skinned && table.bounds && draw.count >= CULL_MIN_INSTANCES && draw.count < (1u << 24) && triangles >= CULL_MIN_TRIANGLES && !(draw.material && draw.material->fallback.alphaMode == AlphaMode::Blend);
     draw.sphere = BoundingSphere(table.bounds);
+    draw.levels[0] = draw.mesh;
+    // Its levels, which the cull chooses between: all of them once all are uploaded, and the mesh
+    // alone until then, so that no entity is drawn with a level that is not there.
+    if (const auto *asset = draw.cullsInstances && pool.meshIndex == PoolKey::NONE ? app.GetAsset<MeshAsset>(pool.mesh) : nullptr) {
+      auto count = 1u;
+      auto ready = true;
+      for (const auto &level : asset->levels) {
+        // Each coarser than the one before, or the bands would cross; the rest are left out.
+        if (count > MAX_MESH_LEVELS || level.below <= .0f || (count > 1 && level.below >= draw.below[count - 2]))
+          break;
+        const auto *mesh = EnsureMesh(level.mesh, table.dynamic);
+        ready &= mesh && *mesh && mesh->made && !mesh->skinned;
+        if (!ready)
+          break;
+        draw.levels[count] = mesh;
+        draw.below[count - 1] = level.below;
+        ++count;
+      }
+      draw.levelCount = ready ? count : 1;
+    }
     poolDraws.push_back(draw);
   });
+  if (camera) {
+    const auto &projection = camera->transform.projection;
+    levelView.eye = glm::vec3(glm::inverse(camera->transform.view)[3]);
+    levelView.scale = projection[1][1];
+    levelView.perspective = projection[3][3] == .0f;
+  }
   // Room for every culled pool in every view a frame can cull it for -- the camera, each of the
   // sun's squares and each spot light's layer -- so the buffers never grow part way through a frame.
   constexpr uint64_t CULL_VIEWS = 1 + MAX_SHADOW_CASCADES + MAX_SPOT_SHADOW_LIGHTS;
@@ -2988,8 +3015,8 @@ auto DXRenderer::ResolvePools(Scene &scene) -> void {
       continue;
     longest = std::max(longest, draw.count);
     if (draw.cullsInstances) {
-      culledRows += draw.count;
-      ++culledPools;
+      culledRows += static_cast<uint64_t>(draw.count) * draw.levelCount;
+      culledPools += draw.levelCount;
     }
   }
   cullRowCursor = 0;
@@ -3064,29 +3091,34 @@ auto DXRenderer::CullPools(const std::span<const CullPlanes> views, const std::s
       // A pool wholly inside the view has nothing to leave out: a strategy camera over a whole map,
       // or a sun's map fitted round the whole scene, sees every entity of every pool. Culled anyway,
       // the frontier's 49 pools cost 0.11 ms more of the processor's frame and 0.04 of the GPU's.
-      if (BoxInsideView(views[view], draw.bounds))
+      // One with levels is culled still, for the cull is what chooses them.
+      if (draw.levelCount == 1 && BoxInsideView(views[view], draw.bounds))
         continue;
       // Past what the frame reserved -- which it never should be -- the pool is drawn whole.
-      if (cullSlotCursor >= cullSlotCapacity || cullRowCursor + draw.count > cullRowCapacity)
+      const auto rows = static_cast<uint64_t>(draw.count) * draw.levelCount;
+      if (cullSlotCursor + draw.levelCount > cullSlotCapacity || cullRowCursor + rows > cullRowCapacity)
         continue;
-      const DXCullSlot slot{.args = static_cast<uint32_t>(cullSlotCursor++), .firstRow = static_cast<uint32_t>(cullRowCursor)};
-      cullRowCursor += draw.count;
+      const DXCullSlot slot{.args = static_cast<uint32_t>(cullSlotCursor), .firstRow = static_cast<uint32_t>(cullRowCursor)};
+      cullSlotCursor += draw.levelCount;
+      cullRowCursor += rows;
       cullSlots[view * pools.size() + pool] = slot;
       cullJobs.push_back({&draw, view, slot});
     }
   if (cullJobs.empty())
     return cullSlots;
-  // Each draw's arguments with no instances yet, copied over the slots before the cull counts into
-  // them. The jobs' slots follow on from each other, so one copy covers them all.
+  // Each draw's arguments with no instances yet, a draw a level, copied over the slots before the
+  // cull counts into them. The jobs' slots follow on from each other, so one copy covers them all.
   constexpr auto ARG_BYTES = CULL_ARG_WORDS * sizeof(uint32_t);
-  const auto [templates, source] = ReserveUpload(cullJobs.size() * ARG_BYTES, sizeof(uint32_t));
+  const auto argCount = cullSlotCursor - cullJobs.front().slot.args;
+  const auto [templates, source] = ReserveUpload(argCount * ARG_BYTES, sizeof(uint32_t));
   if (!templates)
     return cullSlots;
-  for (size_t job = 0; job < cullJobs.size(); ++job) {
-    const auto &mesh = *cullJobs[job].draw->mesh;
-    const uint32_t words[CULL_ARG_WORDS]{mesh.indexCount > 0 ? mesh.indexCount : mesh.vertexCount, 0, 0, 0, 0};
-    memcpy(templates + job * ARG_BYTES, words, ARG_BYTES);
-  }
+  for (const auto &job : cullJobs)
+    for (uint32_t level = 0; level < job.draw->levelCount; ++level) {
+      const auto &mesh = *job.draw->levels[level];
+      const uint32_t words[CULL_ARG_WORDS]{mesh.indexCount > 0 ? mesh.indexCount : mesh.vertexCount, 0, 0, 0, 0};
+      memcpy(templates + (job.slot.args + level - cullJobs.front().slot.args) * ARG_BYTES, words, ARG_BYTES);
+    }
   std::array<D3D12_RESOURCE_BARRIER, 2> barriers{};
   auto count = 0u;
   if (cullArgState != D3D12_RESOURCE_STATE_COPY_DEST)
@@ -3094,7 +3126,7 @@ auto DXRenderer::CullPools(const std::span<const CullPlanes> views, const std::s
   cullArgState = D3D12_RESOURCE_STATE_COPY_DEST;
   if (count)
     commandList->ResourceBarrier(count, barriers.data());
-  commandList->CopyBufferRegion(cullArgs.Get(), cullJobs.front().slot.args * ARG_BYTES, instanceBuffer.Get(), source - instanceBuffer->GetGPUVirtualAddress(), cullJobs.size() * ARG_BYTES);
+  commandList->CopyBufferRegion(cullArgs.Get(), cullJobs.front().slot.args * ARG_BYTES, instanceBuffer.Get(), source - instanceBuffer->GetGPUVirtualAddress(), argCount * ARG_BYTES);
   count = 0;
   barriers[count++] = CD3DX12_RESOURCE_BARRIER::Transition(cullArgs.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
   cullArgState = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
@@ -3116,6 +3148,11 @@ auto DXRenderer::CullPools(const std::span<const CullPlanes> views, const std::s
     constants.planeCount = planes.count;
     constants.rowOffset = job.slot.firstRow;
     constants.argOffset = job.slot.args * CULL_ARG_WORDS;
+    memcpy(constants.eye, glm::value_ptr(levelView.eye), sizeof(glm::vec3));
+    constants.eye[3] = levelView.perspective ? levelView.scale : -levelView.scale;
+    memcpy(constants.below, job.draw->below.data(), sizeof(float) * MAX_MESH_LEVELS);
+    constants.levelCount = job.draw->levelCount;
+    constants.fade = visibleOnly ? 1u : 0u;
     commandList->SetComputeRoot32BitConstants(0, sizeof(DXCullConstants) / sizeof(uint32_t), &constants, 0);
     commandList->SetComputeRootShaderResourceView(1, job.draw->matrices);
     commandList->Dispatch((job.draw->count + 63) / 64, 1, 1);
@@ -3147,9 +3184,23 @@ auto DXRenderer::DrawPoolInstances(ID3D12GraphicsCommandList *commandList, const
     commandList->IASetIndexBuffer(&mesh.indexBufferView);
   if (slot.args != DXCullSlot::NONE && cullRows && cullArgs) {
     auto context = GetContext();
-    if (auto *signature = context ? pipelines.GetDrawSignature(context->GetDevice(), indexed) : nullptr) {
-      commandList->SetGraphicsRootShaderResourceView(rowsParameter, cullRows->GetGPUVirtualAddress() + static_cast<uint64_t>(slot.firstRow) * sizeof(uint32_t));
-      commandList->ExecuteIndirect(signature, 1, cullArgs.Get(), static_cast<uint64_t>(slot.args) * CULL_ARG_WORDS * sizeof(uint32_t), nullptr, 0);
+    auto *device = context ? context->GetDevice() : nullptr;
+    auto *plain = pipelines.GetDrawSignature(device, false);
+    auto *indexedSignature = pipelines.GetDrawSignature(device, true);
+    if (plain && indexedSignature) {
+      // A draw a level, each from its own list; one with no entity this frame costs the GPU nearly
+      // nothing, as its count is read and found nought.
+      for (uint32_t level = 0; level < draw.levelCount; ++level) {
+        const auto &each = *draw.levels[level];
+        const auto eachIndexed = each.indexCount > 0;
+        if (level > 0) {
+          commandList->IASetVertexBuffers(0, 1, &each.vertexBufferView);
+          if (eachIndexed)
+            commandList->IASetIndexBuffer(&each.indexBufferView);
+        }
+        commandList->SetGraphicsRootShaderResourceView(rowsParameter, cullRows->GetGPUVirtualAddress() + (static_cast<uint64_t>(slot.firstRow) + static_cast<uint64_t>(level) * draw.count) * sizeof(uint32_t));
+        commandList->ExecuteIndirect(eachIndexed ? indexedSignature : plain, 1, cullArgs.Get(), static_cast<uint64_t>(slot.args + level) * CULL_ARG_WORDS * sizeof(uint32_t), nullptr, 0);
+      }
       return;
     }
   }
@@ -3272,6 +3323,12 @@ auto DXRenderer::DrawPoolDepth(const bool culled, std::span<const uint8_t> casts
   if (!commandList)
     return;
   const auto pools = PreparePools();
+  // The prepass draws a pool with levels through a pixel stage that leaves out what the entity's
+  // other level draws, as the scene pass does: without it the depth the ink reads would be both
+  // levels at once. Every other pool, and every shadow, keeps the stage-less pipeline.
+  const auto *plain = culled ? pipelines.GetShadowPipeline(context->GetDevice()) : nullptr;
+  const auto *dithered = culled ? pipelines.GetShadowPipeline(context->GetDevice(), false, false, true) : nullptr;
+  const auto canDither = plain && *plain && dithered && *dithered;
   for (size_t index = 0; index < pools.size(); ++index) {
     const auto &draw = pools[index];
     if (draw.skinned || !draw.matrices || (culled && !draw.visible) || (index < casts.size() && !(casts[index] >> cascade & 1u)))
@@ -3285,9 +3342,14 @@ auto DXRenderer::DrawPoolDepth(const bool culled, std::span<const uint8_t> casts
     commandList->SetGraphicsRoot32BitConstants(0, 4, constants, DXShadowConstants::DRAW_OFFSET);
     commandList->SetGraphicsRootShaderResourceView(1, draw.matrices);
     // The camera's cull for the prepass, a view's own for a shadow, or the whole pool.
-    DrawPoolInstances(commandList, draw, index < slots.size() ? slots[index] : culled ? draw.camera
-                                                                                      : DXCullSlot{},
-      3);
+    const auto &slot = index < slots.size() ? slots[index] : culled ? draw.camera
+                                                                    : DXCullSlot{};
+    const auto dither = canDither && draw.levelCount > 1 && slot.args != DXCullSlot::NONE;
+    if (dither)
+      commandList->SetPipelineState(dithered->pipelineState.Get());
+    DrawPoolInstances(commandList, draw, slot, 3);
+    if (dither)
+      commandList->SetPipelineState(plain->pipelineState.Get());
   }
   // The figures after, which read no sway: left at zero so the constants say what is drawn.
   constexpr float still[4]{};

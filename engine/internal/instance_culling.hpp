@@ -5,6 +5,7 @@
 #include <glm/ext/matrix_float4x4.hpp>
 #include <glm/ext/vector_float3.hpp>
 #include <glm/ext/vector_float4.hpp>
+#include <span>
 namespace kuki {
 /// @brief Pools with fewer entities than this are drawn whole, as they lie, and not culled entity by
 /// entity on the GPU: a cull is a dispatch and an indirect draw for each view, which costs more
@@ -40,4 +41,30 @@ auto SphereInView(const CullPlanes &, const glm::vec4 &sphere, const glm::mat4 &
 /// @brief Whether a box in the world lies wholly inside every plane: a pool whose bounds do has
 /// nothing a cull could leave out, and is drawn whole without one. An empty box is not inside.
 auto BoxInsideView(const CullPlanes &, const BoundingBox &) -> bool;
+/// @brief What the levels are chosen from: where the camera is and how much of the picture's height
+/// a unit at a unit's distance covers, its projection's `[1][1]`, or for an orthographic camera how
+/// much a unit covers wherever it is.
+struct LevelView {
+  glm::vec3 eye{};
+  float scale{};
+  bool perspective{true};
+};
+/// @brief How much of the picture's height an instance's sphere covers, its radius carried by the
+/// matrix as `SphereInView` carries it.
+auto ScreenShare(const LevelView &, const glm::vec4 &sphere, const glm::mat4 &model) -> float;
+/// @brief The level an instance is drawn with, and in a level's band (`MESH_LEVEL_BAND`) the finer
+/// one it fades from too: `level` is the coarser, `weight` how much of it is the finer (`level - 1`).
+struct LevelChoice {
+  uint32_t level{};
+  bool fading{};
+  float weight{};
+};
+/// @brief Chooses as `cull.hlsl` does from a share of the picture (`ScreenShare`) and the levels'
+/// `below`, finest first. Without `fade`, which a shadow is drawn without, the band goes to whichever
+/// level it is more of.
+auto ChooseLevel(float share, std::span<const float> below, bool fade) -> LevelChoice;
+/// @brief The screen-door pattern two levels in a band are drawn with: a level keeps a pixel where
+/// it, a 4x4 ordered dither from nought to one, is under its weight, the other level the rest, so
+/// that the two cover the pixels between them once each. As `scene.hlsl` and `shadow.hlsl` have it.
+auto DitherThreshold(uint32_t x, uint32_t y) -> float;
 } // namespace kuki

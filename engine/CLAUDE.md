@@ -112,7 +112,14 @@ is `SphereInView`, `internal/instance_culling.hpp`, tested windowless) into a li
 indirect draw's arguments (`ExecuteIndirect`): the camera once a frame (`CullCamera`), for the
 prepass, the scene pass and the pick alike, and each sun square and spot layer by its sides. Every
 pool draw goes through `DrawPoolInstances`, and the vertex stage reads its row from `g_rows`: the
-cull's list, or every row in order for a pool drawn whole. A skinned pool is one draw too (`PrepareSkinned`): every figure's
+cull's list, or every row in order for a pool drawn whole. A culled pool whose mesh has
+`MeshAsset::levels` (all uploaded; up to `MAX_MESH_LEVELS`) is culled in every view even when wholly
+inside it, for the cull also chooses each entity's level from the camera (`ScreenShare`,
+`ChooseLevel`, `DXRenderer::levelView`): a slot of arguments and a list of `count` rows per level,
+and one `ExecuteIndirect` each. In a level's band (`MESH_LEVEL_BAND`) the camera's cull puts the
+entity in both lists, the row's top byte saying which half of a dither each draws (`DitherThreshold`);
+the prepass draws those pools with `PSDither` to match the scene pass, and a shadow's cull takes the
+level the entity is more of. The engine's `Sphere` and `Cylinder` have levels (`LoadPrimitive`). A skinned pool is one draw too (`PrepareSkinned`): every figure's
 bones in one buffer after their count (`skin.hlsli`), each figure culled by bounds from its bones
 (`PosedBounds`, from the reach `MeasureBoneReach` took when the mesh was uploaded), the seen ones
 first so a pass drawn from the camera draws a prefix and a shadow all of them. The tint is multiplied into the vertex
