@@ -75,6 +75,11 @@ namespace {
   /// @brief Where a lamp's reach into the fog's air ends, as a share of its brightness at the lamp
   /// (or at a unit's distance, for a falloff with no constant term): each `FogQuality` marches the
   /// faint edge of fewer lamps' glow.
+  /// @brief How far a point or spot light reaches, at a colour times its intensity: its `Light::range`,
+  /// or as far as it gives anything that shows (`LightReach`).
+  auto ReachOf(const Light &light, const glm::vec3 &color) -> float {
+    return light.range > .0f ? light.range : LightReach(light.constant, light.linear, light.quadratic, std::max({color.r, color.g, color.b}));
+  }
   auto FogLampCutoff(const FogQuality quality) -> float {
     return quality == FogQuality::Low ? 1.f / 8.f : quality == FogQuality::Medium ? 1.f / 16.f
                                                                                   : 1.f / 64.f;
@@ -468,8 +473,10 @@ auto DXRenderer::BypassPass(const RenderPass pass, std::span<std::string> inputs
   // The count is read by the scene pass to decide how many spot shadow matrices to send, and the
   // pass that sets it is the one being stood down, so it would otherwise keep last frame's figure
   // and have the shading sample a map that was cleared out from under it.
-  if (pass == RenderPass::SpotShadowMap)
+  if (pass == RenderPass::SpotShadowMap) {
     spotShadowCount = 0;
+    spotShadowLayers.Clear();
+  }
   // The sun's squares for the same reason.
   if (pass == RenderPass::ShadowMap)
     sunShadow = {};
@@ -3213,7 +3220,7 @@ auto DXRenderer::GatherLights(Scene &scene, const bool pictured) -> void {
     target.attenuation[1] = light->linear;
     target.attenuation[2] = light->quadratic;
     // As far as its range says, or as it gives anything that shows: all the grid needs to know of it.
-    target.reach = light->range > .0f ? light->range : LightReach(light->constant, light->linear, light->quadratic, std::max({color.r, color.g, color.b}));
+    target.reach = ReachOf(*light, color);
     // Only the picture's fog reads it, and kept apart from what the trace hashes: a change of the
     // fog's quality must not wind back a probe field.
     if (pictured) {
@@ -3221,17 +3228,22 @@ auto DXRenderer::GatherLights(Scene &scene, const bool pictured) -> void {
       lightAirReach.push_back(std::min(target.reach, FalloffReach(light->constant, light->linear, light->quadratic, reference / airCutoff)));
     }
     auto layer = NO_SHADOW_LAYER;
+    auto strength = .0f;
     if (light->type == LightType::Spot) {
       const auto forward = WorldForward(world->matrix);
       memcpy(target.direction, glm::value_ptr(forward), sizeof(target.direction));
       // Full inside the inner cutoff and nothing outside the outer, as a line in the cosine between.
       target.coneScale = 1.f / std::max(light->innerCutoff - light->outerCutoff, 1e-4f);
       target.coneOffset = -light->outerCutoff * target.coneScale;
-      for (uint32_t each = 0; each < spotShadowCount; ++each)
-        if (spotShadowLights[each] == id)
+      // Only the picture reads the maps; the trace casts its own rays, and hashes what it gathers, so a
+      // shadow fading in must not wind its probes back.
+      for (uint32_t each = 0; pictured && each < spotShadowCount; ++each)
+        if (const auto &held = spotShadowLayers.GetLayers()[each]; held.light == id && held.strength > .0f) {
           layer = each;
+          strength = held.strength;
+        }
     }
-    target.shadow = layer | glm::packHalf1x16(std::max(.0f, light->sourceRadius)) << 16;
+    target.shadow = layer | static_cast<uint32_t>(std::lround(strength * 255.f)) << 8 | glm::packHalf1x16(std::max(.0f, light->sourceRadius)) << 16;
     gatheredLights.push_back(target);
     lightSpheres.push_back({.centre = position, .reach = target.reach});
   });
@@ -4409,16 +4421,29 @@ auto DXRenderer::CreateSpotShadowMap(std::span<std::string>, std::span<std::stri
   auto scene = Internal(app).GetScene();
   if (!scene)
     return;
-  // The first spot lights in the scene's order, each kept by its entity so the light buffer can give
-  // it its layer (`GatherLights`).
-  std::vector<std::pair<const Light *, glm::mat4>> spotLights;
+  // Every spot light, scored by how much of the picture its reach takes in: nought where the camera
+  // sees none of it, and otherwise its reach over its distance from the camera, squared, which is
+  // about the share of the screen it covers. The layers go to the highest (`SpotShadowLayers`),
+  // which the light buffer gives each its layer by (`GatherLights`).
+  const auto *camera = scene->GetActiveCamera();
+  shadowCandidates.clear();
+  shadowSpots.clear();
   scene->Entities().ForEach<Light, WorldMatrix>([&](const EntityID id, const Light *light, const WorldMatrix *world) {
-    if (light->type != LightType::Spot || spotLights.size() >= MAX_SPOT_SHADOW_LIGHTS)
+    if (light->type != LightType::Spot)
       return;
-    spotShadowLights[spotLights.size()] = id;
-    spotLights.emplace_back(light, world->matrix);
+    const auto position = WorldPosition(world->matrix);
+    const auto reach = ReachOf(*light, light->color * light->intensity);
+    auto score = .0f;
+    if (camera && camera->transform.frustum.InFrustum({position - reach, position + reach})) {
+      const auto distance = glm::distance(position, camera->transform.position);
+      score = std::isfinite(reach) ? reach * reach / std::max(distance * distance, reach * reach * 1e-2f) : 1.f / std::max(distance, 1e-3f);
+    }
+    shadowCandidates.push_back({.light = id, .score = score});
+    shadowSpots.emplace_back(light, world->matrix);
   });
-  if (spotLights.empty())
+  spotShadowLayers.Choose(shadowCandidates, app.DeltaTime());
+  spotShadowCount = spotShadowLayers.GetCount();
+  if (spotShadowCount == 0)
     return;
   const auto pipeline = pipelines.GetShadowPipeline(context->GetDevice());
   if (!pipeline || !*pipeline)
@@ -4431,11 +4456,17 @@ auto DXRenderer::CreateSpotShadowMap(std::span<std::string>, std::span<std::stri
   commandList->SetGraphicsRootSignature(pipeline->rootSignature.Get());
   commandList->SetPipelineState(pipeline->pipelineState.Get());
   commandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-  const auto layers = std::min(spotLights.size(), target.layerDsvIndices.size());
+  const auto layers = std::min<size_t>(spotShadowCount, target.layerDsvIndices.size());
   for (size_t layer = 0; layer < layers; ++layer) {
+    // A layer given up this frame, or whose light is gone, is not drawn: no light names it.
+    const auto owner = spotShadowLayers.GetLayers()[layer].light;
+    const auto found = std::ranges::find_if(shadowCandidates, [&](const ShadowCandidate &each) { return each.light == owner; });
+    if (!owner || found == shadowCandidates.end())
+      continue;
+    const auto &[light, world] = shadowSpots[static_cast<size_t>(found - shadowCandidates.begin())];
     glm::mat4 view{1.f};
     glm::mat4 projection{1.f};
-    FitSpotShadowFrustum(*spotLights[layer].first, spotLights[layer].second, view, projection);
+    FitSpotShadowFrustum(*light, world, view, projection);
     spotShadowViewProjection[layer] = projection * view;
     DXShadowConstants constants{};
     memcpy(constants.lightViewProjection, glm::value_ptr(spotShadowViewProjection[layer]), sizeof(constants.lightViewProjection));
@@ -4540,6 +4571,7 @@ auto DXRenderer::Clear() -> void {
       context->GetSRVHeap().FreeRange(retired.first, retired.count);
   retiredRanges.clear();
   spotShadowCount = 0;
+  spotShadowLayers.Clear();
   assetToMesh.clear();
   assetToTexture.clear();
   modelToMeshes.clear();

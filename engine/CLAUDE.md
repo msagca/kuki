@@ -126,8 +126,11 @@ lights a `LIGHT_TILE_SIZE` tile of the screen, uploaded beside them; or, with no
 the first `MAX_AIR_LAMPS` of that order that reach into its air, copied into the frame constants
 (`DXFrameConstants::airLamps`) with that reach. The probe trace reads every light, in the scene's
 order, and hashes them into what winds its probes back. A light reaches as far as its
-`Light::range`, or `LightReach`. The first `MAX_SPOT_SHADOW_LIGHTS` spot lights are given a shadow
-layer, and a light's record says which.
+`Light::range`, or `LightReach`. The `MAX_SPOT_SHADOW_LIGHTS` spot lights that show most in the
+picture have a shadow layer (`SpotShadowLayers`, `internal/shadow_selection.hpp`, tested
+windowless), fading in and out as they gain and give one up; a light's record says which layer and
+how far its shadow has faded in. The probe trace's records name no layer, so a fade winds nothing
+back.
 
 With no `kuki.config.json`, the settings menu chooses the graphics while the game is played
 (`SettingsMenu::BeginTuning`): once the scene is in and the work queue empty, each change is given

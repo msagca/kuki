@@ -30,6 +30,7 @@
 #include <pool.hpp>
 #include <renderer.hpp>
 #include <shadow_cascades.hpp>
+#include <shadow_selection.hpp>
 #include <sky.hpp>
 #include <span>
 #include <string>
@@ -658,9 +659,14 @@ private:
   std::vector<uint8_t> sunCasts;
   uint32_t spotShadowCount{};
   std::array<glm::mat4, MAX_SPOT_SHADOW_LIGHTS> spotShadowViewProjection{};
-  /// @brief The spot light each layer of their shadow map was drawn for this frame, which the light
-  /// buffer finds its layers by.
-  std::array<EntityID, MAX_SPOT_SHADOW_LIGHTS> spotShadowLights{};
+  /// @brief Which spot light each layer of their shadow map is drawn for, and how far its shadow has
+  /// faded in, chosen each frame by how much each shows in the picture; the light buffer finds its
+  /// layers here.
+  SpotShadowLayers spotShadowLayers;
+  /// @brief The frame's spot lights, as the shadow pass scores and then draws them. Kept between
+  /// frames so they are not allocated again.
+  std::vector<ShadowCandidate> shadowCandidates;
+  std::vector<std::pair<const Light *, glm::mat4>> shadowSpots;
   /// @brief The frame's point and spot lights in the scene's order, as the shaders read them, and
   /// the sphere each reaches; gathered again by each pass that shades by them, into the same room.
   std::vector<DXLight> gatheredLights;

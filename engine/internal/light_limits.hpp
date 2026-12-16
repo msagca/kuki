@@ -44,7 +44,8 @@ inline constexpr uint32_t LIGHT_DEPTH_BINS = 64;
 /// A 256th of what a white light of intensity one gives a surface at the lamp: about one step of
 /// an eight-bit picture at the exposure of a lit scene.
 inline constexpr float LIGHT_REACH_THRESHOLD = 1.f / 256.f;
-/// @brief How many spot lights get a shadow map layer of their own.
+/// @brief How many spot lights get a shadow map layer of their own: those that show most in the
+/// picture (`SpotShadowLayers`).
 ///
 /// Few, because a shadow costs a depth pass and a rendered layer where being shaded costs a few
 /// instructions. It has a second job. The render graph sizes the `SpotShadowMap` texture array from it, and

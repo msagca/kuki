@@ -98,6 +98,14 @@ flowchart LR
   draw --> shade["Each point shaded from the finest square that holds it"]
 ```
 
+A spot light's shadow is a depth pass of its own, so only eight have one, chosen each frame by how much
+of the picture they light: a light the camera sees none of has none, and the rest are ranked by their
+reach against their distance from the camera, about the share of the screen they cover. A light that
+gains a shadow fades it in over a quarter of a second, and one that loses its place fades it out
+before another takes the layer, so lamps do not snap as the camera turns. A light must show a quarter
+more than one that holds a shadow to take its place, or two lamps of about the same size would trade
+it back and forth.
+
 Reading: Zhang et al., *Parallel-Split Shadow Maps for Large-scale Virtual Environments* (2006), for the
 split of the view; Valient, *Stable Rendering of Cascaded Shadow Maps* (ShaderX6, 2008), for the
 squares that do not crawl.
