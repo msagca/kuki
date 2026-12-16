@@ -62,6 +62,9 @@ public:
   static constexpr const char *PREF_WATCH = "duel.watch";
   static constexpr const char *PREF_FLASH = "duel.flash";
   static constexpr const char *PREF_OPPONENT = "duel.opponent";
+  /// @brief The names a replay keeps the fighters the match opened on under
+  /// (`NetworkSystem::SetReplayValue`).
+  static constexpr std::array<const char *, 2> REPLAY_FIGHTERS{"duel.fighter.1", "duel.fighter.2"};
   /// @brief How many ticks late the unattended player sees a blow, for each of the game page's
   /// "Opponent" choices: too late to see a punch in time, in time for a guard or a duck, and soon
   /// enough to step back. A punch lands 18 ticks after it starts.

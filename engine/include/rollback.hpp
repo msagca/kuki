@@ -8,6 +8,7 @@
 #include <span>
 #include <transport.hpp>
 #include <type_traits>
+#include <utility>
 #include <vector>
 namespace kuki {
 /// @brief Appends values to a snapshot of a game's state, byte for byte.
@@ -28,6 +29,9 @@ public:
 private:
   std::vector<std::byte> &out;
 };
+/// @brief A short sum of a game's saved state, which two copies of the game compare to learn whether
+/// they still agree: a rollback's two machines, or a replay and the game playing it.
+KUKI_ENGINE_API auto HashState(const std::span<const std::byte>) -> uint32_t;
 /// @brief Reads back, in the same order, what a `StateWriter` wrote.
 ///
 /// Running out of bytes does not stop anything -- the values read after it are zero -- and `Ok`
@@ -200,6 +204,12 @@ public:
   auto IsDesynced() const -> bool;
   auto GetDesyncTick() const -> int64_t;
   auto IsDisconnected() const -> bool;
+  /// @brief Both players' buttons on a tick, which are what each pressed for any tick up to
+  /// `GetConfirmedTick` and no further back than `INPUT_RING` ticks before the latest.
+  auto GetButtons(const int64_t) const -> std::array<ButtonMask, 2>;
+  /// @brief The latest settled tick the state before which was summed, and the sum (`HashState`),
+  /// or -1 and nought before the first.
+  auto GetNewestChecksum() const -> std::pair<int64_t, uint32_t>;
   auto GetStats() const -> const RollbackStats &;
   auto GetConfig() const -> const RollbackConfig &;
 private:

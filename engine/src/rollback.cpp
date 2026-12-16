@@ -55,13 +55,6 @@ auto Decode(const std::span<const std::byte> in, Datagram &out) -> bool {
     out.masks[index] = Get(in, at, 4);
   return true;
 }
-/// FNV-1a. Not for security, only for noticing: two snapshots that differ by one bit hash apart.
-auto Hash(const std::span<const std::byte> bytes) -> uint32_t {
-  uint32_t hash = 2166136261u;
-  for (const auto byte : bytes)
-    hash = (hash ^ static_cast<uint32_t>(byte)) * 16777619u;
-  return hash;
-}
 auto Slot(const int64_t tick) -> size_t {
   return static_cast<size_t>(tick) & (RollbackSession::INPUT_RING - 1);
 }
@@ -109,6 +102,19 @@ auto RollbackSession::Step(const ButtonMask local) -> RollbackStep {
 }
 auto RollbackSession::GetTick() const -> int64_t {
   return current;
+}
+auto kuki::HashState(const std::span<const std::byte> bytes) -> uint32_t {
+  // FNV-1a. Not for security, only for noticing: two snapshots that differ by one bit hash apart.
+  uint32_t hash = 2166136261u;
+  for (const auto byte : bytes)
+    hash = (hash ^ static_cast<uint32_t>(byte)) * 16777619u;
+  return hash;
+}
+auto RollbackSession::GetButtons(const int64_t tick) const -> std::array<ButtonMask, 2> {
+  return {InputFor(0, tick), InputFor(1, tick)};
+}
+auto RollbackSession::GetNewestChecksum() const -> std::pair<int64_t, uint32_t> {
+  return {newest.tick, newest.hash};
 }
 auto RollbackSession::GetConfirmedTick() const -> int64_t {
   return std::min(received, current - 1);
@@ -232,7 +238,7 @@ auto RollbackSession::UpdateChecksums() -> void {
     const auto slot = static_cast<size_t>(nextChecksum) % snapshots.size();
     if (snapshotTicks[slot] != nextChecksum)
       continue;
-    newest = {nextChecksum, Hash(snapshots[slot])};
+    newest = {nextChecksum, HashState(snapshots[slot])};
     mine[static_cast<size_t>(nextChecksum / config.checksumInterval) % CHECKSUM_SLOTS] = newest;
     Compare(nextChecksum);
   }

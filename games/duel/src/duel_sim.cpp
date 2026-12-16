@@ -583,8 +583,26 @@ auto DuelSim::Save(std::vector<std::byte> &out) const -> void {
     const auto memory = gestures[player].GetMemory();
     writer.Write(memory.history);
     writer.Write(memory.count);
-    writer.Write(brains[player]);
+    const auto &brain = brains[player];
+    // Field by field, so no padding the compiler may leave between them reaches a checksum.
+    for (const auto &sight : brain.seen) {
+      writer.Write(sight.state);
+      writer.Write(sight.stateTicks);
+      writer.Write(sight.position);
+    }
+    writer.Write(brain.habits);
+    writer.Write(brain.weights);
+    writer.Write(brain.lastHabit);
+    writer.Write(brain.option);
+    writer.Write(brain.situation);
+    writer.Write(brain.since);
+    writer.Write(brain.until);
+    writer.Write(brain.credited);
+    writer.Write(brain.creditedIn);
+    writer.Write(brain.creditedAt);
   }
+  // A part of the rules, which a replay has to start from as it starts from the rest.
+  writer.Write(static_cast<int32_t>(reaction));
 }
 auto DuelSim::Load(const std::span<const std::byte> in) -> void {
   StateReader reader(in);
@@ -600,8 +618,24 @@ auto DuelSim::Load(const std::span<const std::byte> in) -> void {
     memory.history = reader.Read<std::array<ButtonMask, GestureRecognizer::HISTORY>>();
     memory.count = reader.Read<int64_t>();
     gestures[player].SetMemory(memory);
-    brains[player] = reader.Read<Brain>();
+    auto &brain = brains[player];
+    for (auto &sight : brain.seen) {
+      sight.state = reader.Read<int32_t>();
+      sight.stateTicks = reader.Read<int32_t>();
+      sight.position = reader.Read<float>();
+    }
+    brain.habits = reader.Read<decltype(brain.habits)>();
+    brain.weights = reader.Read<decltype(brain.weights)>();
+    brain.lastHabit = reader.Read<Habit>();
+    brain.option = reader.Read<Option>();
+    brain.situation = reader.Read<Situation>();
+    brain.since = reader.Read<int64_t>();
+    brain.until = reader.Read<int64_t>();
+    brain.credited = reader.Read<Option>();
+    brain.creditedIn = reader.Read<Situation>();
+    brain.creditedAt = reader.Read<int64_t>();
   }
+  reaction = reader.Read<int32_t>();
   if (!reader.Ok())
     spdlog::error("[Duel] A snapshot ran out before the state did");
 }

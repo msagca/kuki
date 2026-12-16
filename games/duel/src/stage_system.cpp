@@ -7,6 +7,7 @@
 #include <duel_system.hpp>
 #include <duel_world.hpp>
 #include <light.hpp>
+#include <network_system.hpp>
 #include <particle_emitter.hpp>
 #include <screen_effects.hpp>
 #include <settings_menu.hpp>
@@ -53,15 +54,22 @@ constexpr auto MeanScale(const StageLight::Kind kind) -> float {
 } // namespace
 StageSystem::StageSystem(Application &app)
   : System(std::in_place_type<StageSystem>, app) {}
-auto StageSystem::PostStart() -> void {
-  auto chosen = StageId::Alley;
+auto StageSystem::Start() -> void {
   if (const auto name = GetFlagValue(GetCommandLineArguments(), STAGE_FLAG); name) {
     if (const auto found = FindStage(*name); found)
-      chosen = *found;
+      opening = *found;
     else
       spdlog::warn("[Duel] There is no stage called {}, so the fight is in the alley", *name);
   }
-  Build(chosen);
+  if (auto *network = app.GetNetwork()) {
+    if (const auto replayed = network->GetReplayValue(REPLAY_STAGE); replayed && *replayed >= 0 && *replayed < static_cast<int64_t>(STAGE_NAMES.size()))
+      opening = static_cast<StageId>(*replayed);
+    network->SetReplayValue(REPLAY_STAGE, [this] { return static_cast<int64_t>(built ? stage.id : opening); });
+  }
+}
+auto StageSystem::PostStart() -> void {
+  Build(opening);
+  built = true;
   for (const auto &stageKey : STAGE_KEYS)
     app.RegisterBinding(stageKey.binding, stageKey.key, stageKey.description);
   std::vector<SettingsOption> stages;

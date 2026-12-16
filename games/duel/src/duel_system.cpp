@@ -196,6 +196,14 @@ auto DuelSystem::PostStart() -> void {
   random = Random(seed);
   picks[0] = random.Below(static_cast<uint32_t>(ROSTER.size()));
   picks[1] = DrawOpponent(picks[0]);
+  // A replay opens on the fighters its match opened on, and a match saved names them for one.
+  if (auto *network = app.GetNetwork()) {
+    for (auto player = 0; player < DuelSim::PLAYERS; ++player) {
+      if (const auto replayed = network->GetReplayValue(REPLAY_FIGHTERS[player]); replayed && *replayed >= 0 && *replayed < static_cast<int64_t>(ROSTER.size()))
+        picks[player] = static_cast<size_t>(*replayed);
+      network->SetReplayValue(REPLAY_FIGHTERS[player], [this, player] { return static_cast<int64_t>(picks[player]); });
+    }
+  }
   wanted = picks;
   // The two the match opens with are waited for, about 8 ms each on the reference machine, and the
   // rest are not: a worker reads them while the first frames are drawn. See `TakeInFighters`.
@@ -277,14 +285,14 @@ auto DuelSystem::AddSettings() -> void {
       wanted[1] = DrawOpponent(wanted[0]);
     matchPending = true; });
   // How quick the unattended player is to see a blow coming, which is most of how hard it is to beat.
+  // From the next match: it is part of the rules' state, which a match does not change outside its
+  // ticks, or a replay of it would no longer agree with it.
   std::vector<SettingsOption> opponents;
   for (const auto *name : OPPONENTS)
     opponents.push_back({name});
   menu.AddChoice(SettingsPage::Game, "Opponent", std::move(opponents), [this] { return opponent; }, [this](const size_t index) {
     opponent = std::min(index, REACTIONS.size() - 1);
-    app.GetPreferences().Set(PREF_OPPONENT, static_cast<int>(opponent));
-    if (sim)
-      sim->SetReaction(REACTIONS[opponent]); });
+    app.GetPreferences().Set(PREF_OPPONENT, static_cast<int>(opponent)); });
   menu.AddToggle(SettingsPage::Game, "Fighters watch each other", [this] { return watching; }, [this](const bool value) {
     watching = value;
     app.GetPreferences().Set(PREF_WATCH, value);
