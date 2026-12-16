@@ -2,6 +2,7 @@
 #include <application.hpp>
 #include <application_internal.hpp>
 #include <command_line.hpp>
+#include <format>
 #include <network_system.hpp>
 #include <spdlog/spdlog.h>
 using namespace kuki;
@@ -23,6 +24,23 @@ void NetworkSystem::Start() {
   if (!error.empty())
     spdlog::error("[Network] {}", error);
   botAlone = HasFlag(arguments, BOT_FLAG);
+  recordingVideo = HasFlag(arguments, RECORD_FLAG);
+  if (const auto path = GetFlagValue(arguments, SAVE_REPLAY_FLAG))
+    savePath = *path;
+  // Read whole now, before any game's `Start`, which asks it what the game chose (`GetReplayValue`).
+  if (const auto path = GetFlagValue(arguments, REPLAY_FLAG)) {
+    std::string problem;
+    if (options)
+      problem = "A replay is played alone, so --replay is not given with --host or --join";
+    else if (auto replay = Replay::Load(*path, problem))
+      playback = std::make_shared<const Replay>(std::move(*replay));
+    if (playback)
+      spdlog::info("[Replay] Playing {} ticks from {}", playback->GetLength(), *path);
+    else {
+      spdlog::error("[Replay] {}", problem);
+      Internal(app).SetExitCode(1);
+    }
+  }
 }
 void NetworkSystem::Shutdown() {
   End();
@@ -44,9 +62,43 @@ auto NetworkSystem::SetOptions(std::optional<NetworkOptions> value) -> void {
 auto NetworkSystem::ShowStatus(const bool value) -> void {
   showStatus = value;
 }
+auto NetworkSystem::SetReplayValue(std::string name, std::function<int64_t()> get) -> void {
+  for (auto &[key, value] : replayValues)
+    if (key == name) {
+      value = std::move(get);
+      return;
+    }
+  replayValues.emplace_back(std::move(name), std::move(get));
+}
+auto NetworkSystem::GetReplayValue(const std::string_view name) const -> std::optional<int64_t> {
+  return playback ? playback->GetValue(name) : std::nullopt;
+}
+auto NetworkSystem::IsReplaying() const -> bool {
+  return playback != nullptr;
+}
 auto NetworkSystem::Begin(std::shared_ptr<RollbackGame> rules) -> void {
   End();
   NetplayConfig config;
+  config.playback = playback;
+  replayEnded = false;
+  ++matches;
+  // Each match to a file of its own, the first to the name given, so a run of several keeps them all.
+  if (!savePath.empty() && rules) {
+    auto path = savePath;
+    if (matches > 1)
+      path.replace_filename(std::format("{}-{}{}", savePath.stem().string(), matches, savePath.extension().string()));
+    ReplayHeader header{.protocol = protocol, .tickRate = app.TickRate()};
+    for (const auto &[name, get] : replayValues)
+      header.values.emplace_back(name, get ? get() : 0);
+    rules->Save(header.start);
+    auto recorder = std::make_shared<ReplayWriter>();
+    if (recorder->Open(path, header)) {
+      spdlog::info("[Replay] Saving the match to {}", path.string());
+      config.recorder = std::move(recorder);
+      recording = path;
+    } else
+      spdlog::error("[Replay] Could not write {}, so the match is not saved", path.string());
+  }
   config.options = options;
   config.rules = std::move(rules);
   config.tickRate = app.TickRate();
@@ -69,7 +121,11 @@ auto NetworkSystem::Begin(std::shared_ptr<RollbackGame> rules) -> void {
 auto NetworkSystem::End() -> void {
   if (!netplay)
     return;
+  // The recorder is the match's, and closes with it, writing what it holds.
   netplay.reset();
+  if (!recording.empty())
+    spdlog::info("[Replay] Saved the match to {}", recording.string());
+  recording.clear();
   // Back to the clock's own pace, which a match that ended while this machine was slowing would
   // otherwise leave it at.
   Internal(app).SetTickScale(1.);
@@ -86,6 +142,21 @@ auto NetworkSystem::Tick() -> void {
   netplay->Step(app.GetButtons(), app.TickTime());
   if (netplay->IsOnline())
     Internal(app).SetTickScale(netplay->GetTickScale());
+  // A replay played to its end leaves the match where it ended, for whoever is watching, but ends a
+  // run that records it: the video is the replay. One the game no longer agrees with is a failure
+  // for whatever was waiting on it.
+  if (!playback || replayEnded)
+    return;
+  const auto parted = netplay->GetPhase() == Netplay::Phase::Failed;
+  if (!parted && !netplay->IsReplayOver())
+    return;
+  replayEnded = true;
+  if (parted)
+    Internal(app).SetExitCode(1);
+  else
+    spdlog::info("[Replay] Played to the end, {} ticks", netplay->GetTick());
+  if (recordingVideo)
+    Internal(app).Quit();
 }
 void NetworkSystem::Update(const float) {
   if (!netplay || !showStatus)

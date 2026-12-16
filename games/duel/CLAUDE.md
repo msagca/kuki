@@ -52,12 +52,17 @@ lights and lightning, each as a light's `pulse` about its mean, so a probe field
 
 The figure nobody plays is played by `Think`, from a `Brain` each figure keeps of the other in the
 rules' state, so a rollback replays its decisions too. It sees the other a reaction late
-(`SetReaction`, the game page's Opponent: 20, 14 or 9 ticks, against a punch that lands 18 ticks
-in), escapes a blow the way that beats it where that is in time, punishes an opening only with a
-blow that lands before the other is free, and otherwise keeps its distance. It learns within a
-match: a fading count of what the other does next at each distance, which lets it guard before it
-sees a blow, and a weight for each option in each situation, nudged by what came of it. It chooses
-by weight through `Random` seeded by the tick, so a match plays the same every time.
+(`SetReaction`, the game page's Opponent: 20, 14 or 9 ticks, against a punch that lands 18 ticks in,
+part of the rules' state and so taken at the next match), escapes a blow the way that beats it where
+that is in time, punishes an opening only with a blow that lands before the other is free, and
+otherwise keeps its distance. It learns within a match: a fading count of what the other does next
+at each distance, which lets it guard before it sees a blow, and a weight for each option in each
+situation, nudged by what came of it. It chooses by weight through `Random` seeded by the tick, so a
+match plays the same every time.
+
+A saved match (`--save-replay`) names the fighters and the stage it opened on (`REPLAY_FIGHTERS`,
+`REPLAY_STAGE`), which a replay opens on in place of `--seed` and `--stage`. A fighter or stage
+changed during the match is not replayed: it changes only the picture.
 
 The rules (`duel_sim.cpp`) are windowless and compiled into the game's tests,
 `tests/duel_sim_test.cpp`. `tests/check_fighter.py` holds `fighter.blend` to the roster, bones,

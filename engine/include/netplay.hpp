@@ -8,6 +8,7 @@
 #include <memory>
 #include <network_options.hpp>
 #include <optional>
+#include <replay.hpp>
 #include <rollback.hpp>
 #include <rollback_handshake.hpp>
 #include <string>
@@ -29,6 +30,14 @@ struct NetplayConfig {
   std::array<std::function<ButtonMask(const int64_t)>, 2> seats;
   /// What `--bot` plays from, given the seat and the tick.
   std::function<ButtonMask(const int, const int64_t)> bot;
+  /// Where every tick the match settles goes, with both seats' buttons and a checksum now and then:
+  /// each tick alone, each tick both machines' buttons are known for online. Opened by whoever
+  /// made the config, with the rules' state before the first tick in its header.
+  std::shared_ptr<ReplayWriter> recorder;
+  /// A match to play again in place of the seats, alone: the rules are put back to its start, and
+  /// each tick given its buttons and checked against its checksums. A replay of another game or
+  /// tick rate, or one that the rules no longer agree with, stops the match (`Phase::Failed`).
+  std::shared_ptr<const Replay> playback;
 };
 /// @brief A match from start to finish, played alone or over a network.
 ///
@@ -64,6 +73,8 @@ public:
   auto GetLocalPlayer() const -> int;
   /// @brief The number of the tick the next step will run.
   auto GetTick() const -> int64_t;
+  /// @brief Whether a replay being played has run out, after which a step does nothing.
+  auto IsReplayOver() const -> bool;
   auto GetSession() const -> const RollbackSession *;
   auto GetRules() const -> const std::shared_ptr<RollbackGame> &;
   /// @brief What to tell whoever is playing about how it is going, a line at a time. Nothing when
@@ -81,6 +92,13 @@ private:
   int localPlayer{};
   int64_t aloneTick{};
   int64_t logged{};
+  /// The latest tick handed to the recorder online, and the latest checksum.
+  int64_t recorded{-1};
+  int64_t recordedChecksum{-1};
+  /// The rules' state, saved to be summed, kept so that its room is made once.
+  std::vector<std::byte> scratch;
+  auto Checksum() -> uint32_t;
+  auto Record() -> void;
   auto Fail(std::string) -> void;
   auto Seat(const int, const ButtonMask, const int64_t) const -> ButtonMask;
 };
