@@ -38,6 +38,19 @@ generate_export_header(
   EXPORT_MACRO_NAME KUKI_ENGINE_API
 )
 target_compile_definitions(${PROJECT_NAME} PUBLIC KUKI_ENGINE_STATIC_DEFINE)
+# Everything that links the engine is linked whole, never incrementally, which MSVC does in Debug by
+# default. Linked incrementally against an engine library rebuilt with some of its objects changed,
+# `link.exe` stops at random with LNK1235, "corrupt or invalid COFF symbol table", naming the engine
+# library -- one executable on one try, another on the next, while every member of the library is
+# the object it was made from and every symbol table in them is sound. The `.ilk` files are the
+# cause: with them deleted the same change links every time. CI restores them with the rest of
+# `build/` and failed on every try. A change to one of the duel's sources builds in 20.8 s where it
+# built in 19.7 s incrementally, as the engine library is most of what the link reads either way.
+# Interface, so a game in a repository of its own is linked the same way.
+target_link_options(
+  ${PROJECT_NAME}
+  INTERFACE $<$<CXX_COMPILER_ID:MSVC>:/INCREMENTAL:NO>
+)
 # Headers are included by bare filename throughout (`#include <asset_manager.hpp>`), so the
 # directory named is the one they are in, and the install puts them in one of their own, `kuki/`.
 target_include_directories(
