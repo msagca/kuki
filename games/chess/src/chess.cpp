@@ -71,7 +71,7 @@ auto SetupChess(Application &app) -> void {
   // The whole scene skeleton in one expression. `Entity` asks for scene scope, so each call
   // discards the entity frame the previous one left open -- which is what lets these run on after
   // one another without a closing call between them. See `kuki::Game`.
-  ChessWorld::Game(app, "Chess")
+  ChessWorld::Game(app, "Kuki Chess")
     .Entity<CameraObject>()
     .At(CAMERA_PLACE)
     .Facing(-CAMERA_PLACE)
