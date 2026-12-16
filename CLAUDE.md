@@ -49,10 +49,6 @@ Flags for seeing what a build does:
   with the overlay unless `--capture-ui` says `none` (the picture alone) or `pointer`.
 - `--record <file.mp4>` pipes `--record-frames <n>` (600) frames, one tick each, to an `ffmpeg` on
   the `PATH` and quits; without one the run exits 1. Never linked or shipped.
-- `--save-replay <file.kreplay>` saves each match a `NetworkSystem` plays as its ticks' buttons
-  (`replay.hpp`), and `--replay <file.kreplay>` plays one again in place of the players, stopping
-  where the rules no longer agree with it (exit 1). With `--record` it is recorded whole, and the
-  run ends with it.
 - `--stress <load>` (`draws`, `rigs`, `lights`, `particles`, `all`; `--stress-scale`,
   `--stress-budget`, `--stress-report <file.json>`) ramps a load up in front of the camera with
   vsync off, logs each step's frame times, costliest scopes and GPU pass times, and exits 1 if the

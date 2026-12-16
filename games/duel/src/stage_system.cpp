@@ -7,7 +7,6 @@
 #include <duel_system.hpp>
 #include <duel_world.hpp>
 #include <light.hpp>
-#include <network_system.hpp>
 #include <particle_emitter.hpp>
 #include <screen_effects.hpp>
 #include <settings_menu.hpp>
@@ -61,11 +60,14 @@ auto StageSystem::Start() -> void {
     else
       spdlog::warn("[Duel] There is no stage called {}, so the fight is in the alley", *name);
   }
-  if (auto *network = app.GetNetwork()) {
-    if (const auto replayed = network->GetReplayValue(REPLAY_STAGE); replayed && *replayed >= 0 && *replayed < static_cast<int64_t>(STAGE_NAMES.size()))
-      opening = static_cast<StageId>(*replayed);
-    network->SetReplayValue(REPLAY_STAGE, [this] { return static_cast<int64_t>(built ? stage.id : opening); });
-  }
+  // A match played again opens where it was fought. `DuelSystem` read it in its own `Start`, which
+  // runs before this.
+  if (const auto *duel = dynamic_cast<Duel *>(&app))
+    if (const auto *played = duel->GetSystem<DuelSystem>()->GetPlayback(); played && played->stage < STAGE_NAMES.size())
+      opening = static_cast<StageId>(played->stage);
+}
+auto StageSystem::GetStage() const -> StageId {
+  return built ? stage.id : opening;
 }
 auto StageSystem::PostStart() -> void {
   Build(opening);

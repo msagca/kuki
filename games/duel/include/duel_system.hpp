@@ -5,11 +5,14 @@
 #include <cstdint>
 #include <duel_sim.hpp>
 #include <duel_world.hpp>
+#include <filesystem>
 #include <gesture.hpp>
 #include <glm/ext/vector_float3.hpp>
 #include <id.hpp>
 #include <input_manager.hpp>
+#include <match_record.hpp>
 #include <memory>
+#include <optional>
 #include <random.hpp>
 #include <roster.hpp>
 #include <string>
@@ -52,7 +55,13 @@ public:
   static constexpr kuki::Flag NO_FLASH_FLAG{"--no-flash", kuki::FlagKind::Switch, "", "show blows without the impact frames and flashes, for anyone the flashing troubles"};
   /// @brief Opens on the same two fighters every time, for captures that are to be compared.
   static constexpr kuki::Flag SEED_FLAG{"--seed", kuki::FlagKind::Value, "<number>", "the seed the fighters are drawn from; the same seed draws the same two"};
-  static constexpr std::array FLAGS{NO_IK_FLAG, NO_FLASH_FLAG, SEED_FLAG};
+  /// @brief Saves each match as its `MatchRecord`, the second and later with -2, -3 ... before the
+  /// extension, as it ends: at a new match or when the game closes.
+  static constexpr kuki::Flag SAVE_REPLAY_FLAG{"--save-replay", kuki::FlagKind::Value, "<file>", "save each match as its fighters, its stage and the buttons each side pressed, as it ends"};
+  /// @brief Plays a saved match again in place of both players, on its fighters and stage, after
+  /// which both stand still. With `--record` and `--record-frames` its length, a video of it.
+  static constexpr kuki::Flag REPLAY_FLAG{"--replay", kuki::FlagKind::Value, "<file>", "play a match saved with --save-replay again, in place of both players"};
+  static constexpr std::array FLAGS{NO_IK_FLAG, NO_FLASH_FLAG, SEED_FLAG, SAVE_REPLAY_FLAG, REPLAY_FLAG};
   /// @brief The bindings that change the player's fighter for the one before or after them in the
   /// roster, Q and E unless rebound, and for a second player on the keyboard 4 and 6 on the keypad.
   /// See `ChangeFighter`.
@@ -62,9 +71,6 @@ public:
   static constexpr const char *PREF_WATCH = "duel.watch";
   static constexpr const char *PREF_FLASH = "duel.flash";
   static constexpr const char *PREF_OPPONENT = "duel.opponent";
-  /// @brief The names a replay keeps the fighters the match opened on under
-  /// (`NetworkSystem::SetReplayValue`).
-  static constexpr std::array<const char *, 2> REPLAY_FIGHTERS{"duel.fighter.1", "duel.fighter.2"};
   /// @brief How many ticks late the unattended player sees a blow, for each of the game page's
   /// "Opponent" choices: too late to see a punch in time, in time for a guard or a duck, and soon
   /// enough to step back. A punch lands 18 ticks after it starts.
@@ -75,9 +81,13 @@ public:
   auto IsFlashing() const -> bool {
     return flashing;
   }
+  /// @brief Reads the match `--replay` names, before `StageSystem` settles the stage it opens on.
+  auto Start() -> void override;
   /// @brief Registers the buttons and the keys, makes the effects, lists its settings, draws the two
   /// fighters and starts their match.
   auto PostStart() -> void override;
+  /// @brief The match being played again, or null.
+  auto GetPlayback() const -> const MatchRecord *;
   auto Tick() -> void override;
   auto Update(const float) -> void override;
   auto Shutdown() -> void override;
@@ -126,6 +136,15 @@ private:
   /// touch anything the rules draw on. Seeded in `PostStart`.
   kuki::Random random;
   int frames{};
+  /// The match under way as it is played, where `--save-replay` asks for it, and where it goes.
+  std::shared_ptr<MatchRecord> record;
+  std::filesystem::path savePath;
+  int matches{};
+  /// The match `--replay` plays again, and whether its end has been reached and said.
+  std::optional<MatchRecord> playback;
+  bool playbackOver{};
+  /// @brief Writes the match under way, if it is being saved and has a tick in it.
+  auto SaveMatch() -> void;
   /// @brief Makes a fighter that has loaded ready for the scene: drawn as a cel, and with the copy
   /// the second player is dressed in when both play the same one.
   auto DressFighter(const size_t) -> void;

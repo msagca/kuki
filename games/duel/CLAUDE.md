@@ -60,9 +60,14 @@ at each distance, which lets it guard before it sees a blow, and a weight for ea
 situation, nudged by what came of it. It chooses by weight through `Random` seeded by the tick, so a
 match plays the same every time.
 
-A saved match (`--save-replay`) names the fighters and the stage it opened on (`REPLAY_FIGHTERS`,
-`REPLAY_STAGE`), which a replay opens on in place of `--seed` and `--stage`. A fighter or stage
-changed during the match is not replayed: it changes only the picture.
+A match is kept as the duel's own `MatchRecord` (`match_record.hpp`): the fighters and stage it
+opened on, and each seat's buttons from the tick they changed, as text. `--save-replay <file>` writes
+each match as it ends; the rules `NetworkSystem` is handed are then a `RecordedRules`, which notes
+each tick on its way to them, a tick a rollback runs again replacing what was noted from there on,
+and over a network only the ticks both machines have settled are saved. `--replay <file>` plays
+one again alone, both seats read from it (`SetSeat`), on its fighters and stage in place of `--seed`
+and `--stage`, after which both stand still. A fighter or stage changed during the match is
+not kept: it changes only the picture. Nothing checks that the rules still play it the same.
 
 The rules (`duel_sim.cpp`) are windowless and compiled into the game's tests,
 `tests/duel_sim_test.cpp`. `tests/check_fighter.py` holds `fighter.blend` to the roster, bones,

@@ -601,7 +601,7 @@ auto DuelSim::Save(std::vector<std::byte> &out) const -> void {
     writer.Write(brain.creditedIn);
     writer.Write(brain.creditedAt);
   }
-  // A part of the rules, which a replay has to start from as it starts from the rest.
+  // A part of the rules, which a rollback puts back and two machines compare as they do the rest.
   writer.Write(static_cast<int32_t>(reaction));
 }
 auto DuelSim::Load(const std::span<const std::byte> in) -> void {

@@ -82,7 +82,7 @@ inline constexpr Flag CAPTURE_FRAME_FLAG{"--capture-frame", FlagKind::Value, "<c
 /// motion. Each frame is piped to an `ffmpeg` found on the `PATH`, and the clock steps exactly one
 /// tick a frame while it records, so the video plays at the game's speed however slowly it is made.
 inline constexpr Flag RECORD_FLAG{"--record", FlagKind::Value, "<file.mp4>", "record the run to this video through ffmpeg on the PATH, one tick a frame, and quit (Direct3D 12)"};
-inline constexpr Flag RECORD_FRAMES_FLAG{"--record-frames", FlagKind::Value, "<count>", "how many frames --record records before it quits (600, or all of a --replay)"};
+inline constexpr Flag RECORD_FRAMES_FLAG{"--record-frames", FlagKind::Value, "<count>", "how many frames --record records before it quits (600)"};
 /// @brief Starts with the settings menu open on a page, which is how a capture shows it: nobody is
 /// there to press Escape.
 inline constexpr Flag SETTINGS_FLAG{"--settings", FlagKind::Value, "<page>", "start with the settings open on a page: game, graphics or controls"};

@@ -25,6 +25,7 @@ kuki_add_game_tests(
   SOURCES
     ${TEST_SOURCES}
     "${CMAKE_CURRENT_SOURCE_DIR}/src/duel_sim.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/match_record.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/stage_parts.cpp"
 )
 # The fighters against what the game asks of them by name: the roster, the bones, the clips and the

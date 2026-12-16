@@ -78,35 +78,7 @@ Messages go over UDP, and may be lost or come out of order. Each carries every i
 has not yet confirmed, so a lost one is made up for by the next. If one machine gets ahead, its clock
 runs a little slower until the other has caught up.
 
-## Saving a match
-
-The same rules from the same state and buttons give the same match, so a match is saved as its
-buttons and not its pictures: a few bytes a tick, and a held button is written once. A
-[`ReplayWriter`](../api/replay.md#replaywriter) keeps every tick the match has settled, with both
-seats' buttons, and now and then a checksum of the rules' state. Online, a tick is settled once
-both machines' buttons for it are known, so each machine saves the same match.
-
-```mermaid
-flowchart LR
-  start["The rules before tick 0"] --> header["Header"]
-  values["The game's own choices:<br/>fighters, stage, seed"] --> header
-  header --> file[("Replay")]
-  ticks["Each settled tick's buttons"] --> file
-  sums["A checksum every 30 ticks"] --> file
-```
-
-Playing it again puts the rules back to the saved state and gives each tick the saved buttons in
-place of the players. The state is checked against each saved checksum, so a replay that the rules
-no longer agree with stops where they parted, and says so.
-
-A choice the game makes on its own, which the rules do not hold, is named with `SetReplayValue`:
-read as each match begins, and read back with `GetReplayValue` when a replay is played. What a
-game changes in the middle of a match is not saved, so whatever changes what the rules do belongs
-in their state.
-
 ## Trying it
 
 A game with [`NetworkSystem`](../api/network_system.md#networksystem) takes `--host` and `--join`. With
-`--lag`, `--jitter` and `--loss`, one PC can stand in for the internet. `--save-replay` saves each
-match, and `--replay` plays one again; with `--record` it is recorded to a video, whole, and the
-run ends with it.
+`--lag`, `--jitter` and `--loss`, one PC can stand in for the internet.
