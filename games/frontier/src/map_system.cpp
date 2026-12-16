@@ -102,9 +102,12 @@ auto MapSystem::PostStart() -> void {
 }
 auto MapSystem::DemoPath() -> void {
   Random random(map.seed, 77u);
+  // Round where the camera starts, which is what a capture of the demo shows: picked over the whole
+  // map, the two ends were often off the picture.
+  constexpr float REACH = 10.f;
   std::vector<CellIndex> walkable;
   for (CellIndex c = 0; c < map.CellCount(); ++c)
-    if (!map.nav.IsBlocked(c) && !map.grid.IsRim(c))
+    if (!map.nav.IsBlocked(c) && !map.grid.IsRim(c) && glm::distance(map.grid.GetCell(c).centroid, start) < REACH)
       walkable.push_back(c);
   if (walkable.size() < 2)
     return;
@@ -112,9 +115,9 @@ auto MapSystem::DemoPath() -> void {
   for (auto attempt = 0; attempt < 60; ++attempt) {
     const auto a = map.grid.GetCell(walkable[random.Below(static_cast<uint32_t>(walkable.size()))]).centroid;
     const auto b = map.grid.GetCell(walkable[random.Below(static_cast<uint32_t>(walkable.size()))]).centroid;
-    // Far apart, but not so far the camera cannot see both.
+    // As far apart as the reach allows.
     const auto distance = glm::distance(a, b);
-    if (distance < best || distance > 30.f)
+    if (distance < best)
       continue;
     auto found = map.nav.FindPath(a, b, .12f);
     if (found.empty())
@@ -379,7 +382,18 @@ auto MapSystem::BuildLayer() -> void {
 auto MapSystem::BuildPath() -> void {
   MeshBuilder ribbon;
   constexpr float HALF = .07f;
+  // Dashes and gaps, measured along the whole path rather than each leg, so a dash runs on round a
+  // turn instead of every leg starting a fresh one at its post. Long enough to read as a line from
+  // the camera's usual distance, with gaps short enough that it still reads as one.
+  constexpr float DASH = .5f;
+  constexpr float GAP = .3f;
+  constexpr float PERIOD = DASH + GAP;
+  // No piece longer than this, so a dash still follows the ground over a ridge.
+  constexpr float PIECE = .3f;
+  // The least a piece moves on by, so rounding can never hold the walk in place.
+  constexpr float NUDGE = 1e-4f;
   const auto Ground = [&](const glm::vec2 &p) { return std::max(map.GroundAt(p), .0f) + .08f; };
+  auto travelled = .0f;
   for (size_t i = 1; i < path.size(); ++i) {
     const auto a = path[i - 1];
     const auto b = path[i];
@@ -388,12 +402,19 @@ auto MapSystem::BuildPath() -> void {
       continue;
     const auto along = (b - a) / length;
     const glm::vec2 side{-along.y * HALF, along.x * HALF};
-    const auto steps = std::max(1, static_cast<int>(length / .3f));
-    for (auto k = 0; k < steps; ++k) {
-      const auto p = a + (b - a) * (static_cast<float>(k) / static_cast<float>(steps));
-      const auto q = a + (b - a) * (static_cast<float>(k + 1) / static_cast<float>(steps));
+    for (auto from = .0f; from < length;) {
+      const auto phase = std::fmod(travelled + from, PERIOD);
+      if (phase >= DASH) {
+        from += std::max(PERIOD - phase, NUDGE);
+        continue;
+      }
+      const auto to = std::min({length, from + std::max(DASH - phase, NUDGE), from + PIECE});
+      const auto p = a + along * from;
+      const auto q = a + along * to;
       ribbon.OrientedQuad(ToWorld(p - side, Ground(p)), ToWorld(p + side, Ground(p)), ToWorld(q + side, Ground(q)), ToWorld(q - side, Ground(q)), UP);
+      from = to;
     }
+    travelled += length;
   }
   // A post at each end and at every turn.
   for (const auto &point : path)
