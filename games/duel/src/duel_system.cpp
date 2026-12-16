@@ -114,6 +114,7 @@ auto DuelSystem::PostStart() -> void {
   const auto &preferences = app.GetPreferences();
   watching = preferences.GetBool(PREF_WATCH, true) && !HasFlag(GetCommandLineArguments(), NO_IK_FLAG);
   flashing = preferences.GetBool(PREF_FLASH, true) && !HasFlag(GetCommandLineArguments(), NO_FLASH_FLAG);
+  opponent = std::min<size_t>(static_cast<size_t>(std::max(0, preferences.GetInt(PREF_OPPONENT, 1))), REACTIONS.size() - 1);
   spdlog::info("[Duel] Inverse kinematics {}", watching ? "on" : "off");
   if (auto *network = app.GetNetwork(); network) {
     network->SetProtocol(PROTOCOL);
@@ -275,6 +276,15 @@ auto DuelSystem::AddSettings() -> void {
     if ((!netplay || !netplay->IsOnline()) && app.GetLocalPlayers() < 2)
       wanted[1] = DrawOpponent(wanted[0]);
     matchPending = true; });
+  // How quick the unattended player is to see a blow coming, which is most of how hard it is to beat.
+  std::vector<SettingsOption> opponents;
+  for (const auto *name : OPPONENTS)
+    opponents.push_back({name});
+  menu.AddChoice(SettingsPage::Game, "Opponent", std::move(opponents), [this] { return opponent; }, [this](const size_t index) {
+    opponent = std::min(index, REACTIONS.size() - 1);
+    app.GetPreferences().Set(PREF_OPPONENT, static_cast<int>(opponent));
+    if (sim)
+      sim->SetReaction(REACTIONS[opponent]); });
   menu.AddToggle(SettingsPage::Game, "Fighters watch each other", [this] { return watching; }, [this](const bool value) {
     watching = value;
     app.GetPreferences().Set(PREF_WATCH, value);
@@ -392,9 +402,10 @@ auto DuelSystem::StartFight() -> void {
   // player is gives the same rules -- which is what lets two machines that drew differently play
   // each other.
   const auto *animator = GetAnimator(0);
-  if (const auto *model = animator ? app.GetAsset<ModelAsset>(animator->modelAssetId) : nullptr; model)
+  if (const auto *model = animator ? app.GetAsset<ModelAsset>(animator->modelAssetId) : nullptr; model) {
     sim = std::make_shared<DuelSim>(*model, app.TickRate(), RootSpace(*model, ROOT_NODE));
-  else {
+    sim->SetReaction(REACTIONS[opponent]);
+  } else {
     spdlog::warn("[Duel] The fighter has no model, so the rules will not run");
     sim.reset();
   }

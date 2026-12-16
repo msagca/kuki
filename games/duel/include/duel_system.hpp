@@ -61,6 +61,12 @@ public:
   /// @brief Keys the two presentation settings are kept under. See `kuki::Preferences`.
   static constexpr const char *PREF_WATCH = "duel.watch";
   static constexpr const char *PREF_FLASH = "duel.flash";
+  static constexpr const char *PREF_OPPONENT = "duel.opponent";
+  /// @brief How many ticks late the unattended player sees a blow, for each of the game page's
+  /// "Opponent" choices: too late to see a punch in time, in time for a guard or a duck, and soon
+  /// enough to step back. A punch lands 18 ticks after it starts.
+  static constexpr std::array<int, 3> REACTIONS{20, 14, 9};
+  static constexpr std::array<const char *, 3> OPPONENTS{"Easy", "Normal", "Hard"};
   explicit DuelSystem(kuki::Application &);
   /// @brief Whether a blow, or the stage's lightning, may whiten or invert the whole screen.
   auto IsFlashing() const -> bool {
@@ -107,6 +113,7 @@ private:
   /// Whether the figures turn their heads to each other, and whether a blow may invert or whiten the
   /// whole screen. Both are settings, kept between runs; `--no-ik` and `--no-flash` turn them off
   /// for one run whatever was saved.
+  size_t opponent{1};
   bool watching{true};
   bool flashing{true};
   /// The health each bar shows, and the pale trail that follows it down, as a share of a bar.
