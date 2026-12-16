@@ -46,6 +46,12 @@ pick writes the row, not the instance. Its tests are `SphereInView`, `ScreenShar
 and `DitherThreshold`, word for word, and `KeptByDither` is kept alike in both shaders: change them
 together.
 
+`scene.hlsl` shades in `Shade`, with what only some frames need folded in or out by literals at its
+entry points, never by a branch on a constant the compiler cannot see through: `PSMain` has neither
+the probe field's lookup nor the debug views, `PSField` has the lookup for a graph that traces a
+field (`RenderPass::ProbeTrace`), and `PSDebug` has both, while a debug view is up.
+`DXPipelineCache::GetScenePipeline` chooses among them.
+
 `SkyViewUV` (where a direction falls in the sky-view table) is kept word for word in
 `atmosphere.hlsl` and `skybox.hlsl`: change both, or the background is drawn from the wrong
 texels.

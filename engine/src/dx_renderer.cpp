@@ -3078,8 +3078,13 @@ auto DXRenderer::CullPools(const std::span<const CullPlanes> views, const std::s
   cullSlots.assign(views.size() * pools.size(), {});
   auto context = GetContext();
   auto *commandList = context ? context->GetCommandList() : nullptr;
-  const auto *pipeline = context ? pipelines.GetCullPipeline(context->GetDevice()) : nullptr;
-  if (!commandList || !pipeline || !*pipeline || !cullRows || !cullArgs)
+  // The buffers are made only once a pool is culled (`EnsureCullCapacity`), so a game with no pool
+  // that large never asks for the pipeline either: it was compiled anyway, on a worker in the first
+  // frames, beside the pipelines those frames draw with.
+  if (!commandList || !cullRows || !cullArgs)
+    return cullSlots;
+  const auto *pipeline = pipelines.GetCullPipeline(context->GetDevice());
+  if (!pipeline || !*pipeline)
     return cullSlots;
   KUKI_PROFILE_SCOPE("CullPools");
   cullJobs.clear();
@@ -4086,13 +4091,16 @@ auto DXRenderer::RenderScene(std::span<std::string> inputs, std::span<std::strin
   // The skinned and blended variants are asked for with the plain one, so all four are made at once.
   // Otherwise each would be asked for only on reaching a draw that needs it, and the pass returns
   // below until the plain one is there, so they would arrive frames apart.
-  // With the debug views compiled in only while one is up; see `DXPipelineCache::GetScenePipeline`.
+  // With the debug views compiled in only while one is up, and the probe field's lookup only where
+  // the graph traces a field, which then names it among this pass's inputs; see
+  // `DXPipelineCache::GetScenePipeline`. A graph is built once, so the second never changes.
   const auto views = lightingDebugView != LightingDebugView::None;
+  const auto field = std::ranges::find(inputs, "ProbeField") != inputs.end();
   for (const auto skinned : {false, true})
     for (const auto blended : {false, true})
       if (skinned || blended)
-        pipelines.GetScenePipeline(context->GetDevice(), TargetFormatToRTVDXGI(target.desc.format), samples, skinned, blended, views);
-  const auto pipeline = pipelines.GetScenePipeline(context->GetDevice(), TargetFormatToRTVDXGI(target.desc.format), samples, false, false, views);
+        pipelines.GetScenePipeline(context->GetDevice(), TargetFormatToRTVDXGI(target.desc.format), samples, skinned, blended, views, field);
+  const auto pipeline = pipelines.GetScenePipeline(context->GetDevice(), TargetFormatToRTVDXGI(target.desc.format), samples, false, false, views, field);
   if (!pipeline || !*pipeline)
     return;
   sceneDrawn = true;
@@ -4237,7 +4245,7 @@ auto DXRenderer::RenderScene(std::span<std::string> inputs, std::span<std::strin
     opaqueOrder.emplace_back(Distance(draw), &draw);
   }
   if (const auto skinnedDraws = PrepareSkinned(*scene); !skinnedDraws.empty()) {
-    if (const auto skinnedPipeline = pipelines.GetScenePipeline(context->GetDevice(), TargetFormatToRTVDXGI(target.desc.format), samples, true, false, views); skinnedPipeline && *skinnedPipeline) {
+    if (const auto skinnedPipeline = pipelines.GetScenePipeline(context->GetDevice(), TargetFormatToRTVDXGI(target.desc.format), samples, true, false, views, field); skinnedPipeline && *skinnedPipeline) {
       commandList->SetPipelineState(skinnedPipeline->pipelineState.Get());
       for (const auto &draw : skinnedDraws) {
         if (draw.visible == 0)
@@ -4294,7 +4302,7 @@ auto DXRenderer::RenderScene(std::span<std::string> inputs, std::span<std::strin
     std::sort(deferred.begin(), deferred.end(), [](const DXDeferredDraw &first, const DXDeferredDraw &second) { return first.depth > second.depth; });
     const DXPipeline *current{};
     for (const auto &draw : deferred) {
-      const auto deferredPipeline = pipelines.GetScenePipeline(context->GetDevice(), TargetFormatToRTVDXGI(target.desc.format), samples, draw.skinned, true, views);
+      const auto deferredPipeline = pipelines.GetScenePipeline(context->GetDevice(), TargetFormatToRTVDXGI(target.desc.format), samples, draw.skinned, true, views, field);
       if (!deferredPipeline || !*deferredPipeline)
         continue;
       if (deferredPipeline != current) {

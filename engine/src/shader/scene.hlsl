@@ -1049,15 +1049,21 @@ void ShadeLamp(Lamp lamp, float3 worldPosition, float3 GN, float2 pixel, float3 
   if (toon > 0.0)
     LoToon += ToonContribution(L, radiance, 1.0 - shadow, A, N, V, R, cel);
 }
-// The whole of the shading, with the debug views in it or not.
+// The whole of the shading, with the debug views in it or not, and the probe field or not.
 //
-// `views` is a literal at both entry points below, so each is compiled with the views' branch
+// `views` is a literal at every entry point below, so each is compiled with the views' branch
 // folded away or kept. They were a branch on `u_debug` alone, uniform across a draw and so taken
 // for free, but a branch the compiler cannot see through keeps everything it reads alive: the
 // probe field's visibility and weight totals, its fallback and the leaf's colour were worked out
 // in every pixel of every frame to be thrown away, along with the registers holding them. In the
 // duel's alley at 2560x1440 that was about 0.3 ms of the pass on the reference machine.
-PSOutput Shade(PSInput input, bool views) {
+//
+// `field` is a literal for the same reason: whether the graph traces a probe field at all. Without
+// it the lookup is not compiled in, rather than skipped by a branch on `u_probeCounts.w`, which left
+// its octree walks, quad reads and eight corners in the shader of every game that has no field, and
+// sized the shader's registers for them. With it the branch stays, as the field can be turned off
+// while the game runs and is not ready until its first trace.
+PSOutput Shade(PSInput input, bool views, bool field) {
   PSOutput output;
   if (!KeptByDither(input.position.xy, input.dither))
     discard;
@@ -1116,13 +1122,16 @@ PSOutput Shade(PSInput input, bool views) {
   float NdotV = max(dot(N, V), 0.0);
   float3 F = FresnelSchlickRoughness(NdotV, F0, R);
   float3 kD = (1.0 - F) * (1.0 - M);
-  ProbeSample probes = SampleProbeVolume(input.worldPosition, N, uint2(input.position.xy), u_alphaMode != ALPHA_MODE_MASK);
+  ProbeSample probes = (ProbeSample)0;
+  if (field)
+    probes = SampleProbeVolume(input.worldPosition, N, uint2(input.position.xy), u_alphaMode != ALPHA_MODE_MASK);
   // What the sky sends straight down, for the ground's bounce: the sky's irradiance where there is
   // a sky, the sun's flat ambient where there is only a sun, and the fallback where there is neither.
   float3 skyAbove = u_flags.x != 0 ? SkyIrradiance(float3(0.0, 1.0, 0.0)) * u_indirectScale.y : u_sceneAmbient.rgb;
-  // The field's bounce where a graph traces one, the ground's otherwise. A branch on a constant, so
-  // the ground costs nothing where there is a field and the field nothing where there is not.
-  float3 bounce = u_probeCounts.w != 0 ? probes.irradiance : GroundBounce(N, skyAbove);
+  // The field's bounce where a graph traces one and it is ready, the ground's otherwise. Where the
+  // graph traces none the field is not compiled in at all (`field`); where it does, this is a branch
+  // on a constant, so the ground costs nothing while the field answers.
+  float3 bounce = field && u_probeCounts.w != 0 ? probes.irradiance : GroundBounce(N, skyAbove);
   // Scaled here rather than inside the reconstruction, so the debug view above still reports what
   // the field actually holds. A view that moved with the slider could not answer the question it is
   // for -- whether the bounce is too dim because the field is dark or because it is being turned
@@ -1262,9 +1271,15 @@ PSOutput Shade(PSInput input, bool views) {
   return output;
 }
 PSOutput PSMain(PSInput input) {
-  return Shade(input, false);
+  return Shade(input, false, false);
+}
+// The scene of a graph that traces a probe field (`RenderPass::ProbeTrace`).
+PSOutput PSField(PSInput input) {
+  return Shade(input, false, true);
 }
 // The scene shaded with the debug views in, which the pipeline is made with while one is selected.
+// With the field's lookup too, for the views that show it; where no field is traced it answers
+// nothing, by `u_probeCounts.w`, and the views show the ground's bounce.
 PSOutput PSDebug(PSInput input) {
-  return Shade(input, true);
+  return Shade(input, true, true);
 }
