@@ -23,6 +23,7 @@
 #include <kuki_engine_export.h>
 #include <material_asset.hpp>
 #include <mesh.hpp>
+#include <model_asset.hpp>
 #include <overlay.hpp>
 #include <particle_emitter.hpp>
 #include <pool.hpp>
@@ -32,6 +33,7 @@
 #include <span>
 #include <string>
 #include <texture.hpp>
+#include <tint.hpp>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -60,7 +62,7 @@ struct DXPoolDraw {
   BoundingBox bounds{};
   /// @brief Whether the camera may see any of it. Culled a pool at a time; see `PreparePools`.
   bool visible{true};
-  /// @brief Drawn an entity at a time with its bones instead (`PrepareSkinned`).
+  /// @brief Drawn with its bones instead (`PrepareSkinned`).
   bool skinned{};
   /// @brief Filled in by `PreparePools`, once a frame, at the first pass that draws.
   D3D12_GPU_VIRTUAL_ADDRESS matrices{};
@@ -106,24 +108,29 @@ struct DXDeferredDraw {
   bool skinned{};
   float depth{};
 };
-/// @brief One skinned mesh, which is always drawn alone, already in the frame's instance arena.
+/// @brief One skinned pool, every figure in it an instance of one draw, already in the frame's
+/// instance arena.
 ///
-/// Skinned meshes cannot be batched: the bone palette is per entity, so two entities sharing a
-/// mesh still pose it differently. The world matrix is uploaded anyway, for a mesh with no weights.
-/// Uploaded once a frame (`PrepareSkinned`) and drawn by
-/// every pass that draws figures, as many times as it has views -- a spot light's shadow map draws
-/// the same figures into every layer.
+/// Each figure poses the mesh with bones of its own, so the bones of all of them go in one buffer,
+/// one figure after another, after a matrix whose first word is how many bones a figure has: the
+/// vertex stage reads figure `i`'s bone `b` at `1 + i * count + b` (`skin.hlsli`). The world matrix
+/// is uploaded too, for a vertex moved by no bone. The figures the camera sees come first, so a pass
+/// drawn from the camera draws `visible` of them and a shadow all `count`. Uploaded once a frame
+/// (`PrepareSkinned`) and drawn by every pass that draws figures, as many times as it has views -- a
+/// spot light's shadow map draws the same figures into every layer.
 struct DXSkinnedDraw {
-  /// @brief The entity drawn, for a pick to name.
-  EntityID entity{EntityID::Invalid};
   const DXMesh *mesh{};
   const DXMaterial *material{};
-  /// @brief Where the mesh's origin is, for sorting it among the see-through draws.
+  /// @brief Where the seen figures are together, for sorting the pool among the see-through draws.
   glm::vec3 position{};
-  D3D12_GPU_VIRTUAL_ADDRESS instance{};
+  D3D12_GPU_VIRTUAL_ADDRESS instances{};
   D3D12_GPU_VIRTUAL_ADDRESS bones{};
-  /// @brief The entity's `Tint`, one colour.
-  D3D12_GPU_VIRTUAL_ADDRESS tint{};
+  /// @brief Each figure's `Tint`, in the same order.
+  D3D12_GPU_VIRTUAL_ADDRESS tints{};
+  uint32_t count{};
+  uint32_t visible{};
+  /// @brief Where its figures are named in `skinnedEntities`, in the order they are drawn, for a pick.
+  uint32_t firstEntity{};
 };
 /// @brief One emitter's particles on the GPU, and the little the processor keeps about them.
 ///
@@ -347,6 +354,8 @@ private:
     std::string name;
     uint32_t revision{};
     bool skinned{};
+    /// A model mesh's bones, which a skinned mesh's reach is measured against.
+    std::span<const Bone> bones;
   };
   /// @brief A mesh by its asset and, for a model's, its index there (`PoolKey::NONE` otherwise).
   auto FindMeshSource(const AssetID, const uint32_t index) -> DXMeshSource;
@@ -441,7 +450,17 @@ private:
   /// whether it has yet. Kept, with the palette it works each one's bones out in, so neither is
   /// allocated again once a scene runs.
   std::vector<DXSkinnedDraw> skinnedDraws;
-  std::vector<glm::mat4> bonePalette;
+  /// @brief Every figure drawn, by pool and in each the order drawn, for a pick to name.
+  std::vector<EntityID> skinnedEntities;
+  /// @brief One pool's figures as uploaded: their matrices, tints and bones, the seen ones first.
+  std::vector<glm::mat4> skinWorlds;
+  std::vector<Tint> skinTints;
+  /// @brief One pool's figures as found, in the pool's order, before the seen ones are put first:
+  /// each one's bones, and whether the camera sees it.
+  std::vector<glm::mat4> rowPalettes;
+  std::vector<uint8_t> rowSeen;
+  /// @brief One figure's bones in the world, its bounds measured from.
+  std::vector<glm::mat4> boneWorlds;
   bool skinnedUploaded{};
   /// @brief Per pool, what is worked out from its entities and kept until they change. Keyed by the
   /// table, which lives as long as its scene does; emptied when the scene drawn is another one.
@@ -868,6 +887,10 @@ private:
   ///
   /// @return Their address, or zero when the arena could not be grown.
   auto AllocateUpload(const void *, const uint64_t) -> D3D12_GPU_VIRTUAL_ADDRESS;
+  /// @brief Room in the frame's instance arena, for the caller to write into where it lies.
+  ///
+  /// @return Where to write and its address, or null and zero when the arena could not be grown.
+  auto ReserveUpload(const uint64_t) -> std::pair<std::byte *, D3D12_GPU_VIRTUAL_ADDRESS>;
   /// @brief Copies world matrices into the frame's instance arena: what `g_instances` reads.
   auto AllocateInstances(std::span<const glm::mat4>) -> D3D12_GPU_VIRTUAL_ADDRESS;
   /// @brief Grows the instance arena to hold at least the requested number of bytes.
@@ -900,8 +923,9 @@ private:
   /// transform composed with the bone's offset, which is what takes a vertex from its bind pose
   /// into the posed skeleton.
   ///
-  /// Found through the skinned pools and drawn whether the camera sees them or not: their pools'
-  /// bounds do not say where the bones have put them.
+  /// One draw a skinned pool. A figure is culled by bounds taken from its bones (`PosedBounds`), not
+  /// by its pool's, which say where the mesh is in its bind pose and not where the bones have put
+  /// it; the seen figures are put first (`DXSkinnedDraw`).
   ///
   /// Once a frame, the first time a pass asks, as `PreparePools` is: the scene pass, the depth
   /// prepass and both shadow maps draw the same figures, and each used to work the palettes out and
@@ -918,9 +942,10 @@ private:
   /// draw. The colour is the first resolved input; the depth the full-sized one.
   auto BindFullscreenInputs(std::span<std::string>, std::span<std::string>, DXRenderTarget *&, DXRenderTarget *&, DXRenderTarget *&, const bool multisampled = false) -> bool;
   /// @brief Draws the frame's figures into whatever depth target is bound, under the constants
-  /// already set, then puts `restore` back for the rigid draws that follow. Not culled by any
-  /// camera: a figure out of shot still casts a shadow into it.
-  auto DrawSkinnedDepth(Scene &, const DXPipeline *restore) -> void;
+  /// already set, then puts `restore` back for the rigid draws that follow. Only those the camera
+  /// sees where `seen`, for a pass drawn from the camera; all of them for a shadow, as a figure out
+  /// of shot still casts one into it.
+  auto DrawSkinnedDepth(Scene &, const DXPipeline *restore, const bool seen) -> void;
   /// @brief Places the frame's batches into the acceleration structures a ray is traced against.
   ///
   /// Flattens the batches back into one placement each, because instancing is a property of the

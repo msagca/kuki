@@ -12,8 +12,8 @@ cbuffer ShadowConstants : register(b0) {
 };
 // A pool's world matrices, one per entity, as they lie in the pool's column.
 StructuredBuffer<float4x4> g_instances : register(t0);
-// The skinned meshes' bones, already carried into world space -- the same buffer the scene pass is
-// handed for the same draw. Read only by `VSSkinned`.
+// A skinned pool's bones, already carried into world space, every figure's after a count (see
+// skin.hlsli) -- the same buffer the scene pass is handed for the same draw. Read only by `VSSkinned`.
 StructuredBuffer<float4x4> g_bones : register(t1);
 struct VSInput {
   float3 position : POSITION;
@@ -22,6 +22,7 @@ struct VSInput {
   float3 tangent : TANGENT;
 };
 #include "wind.hlsli"
+#include "skin.hlsli"
 // A depth pass's vertex. `pick` is read only by `PSPick`: the depth passes have no pixel stage, and
 // the vertex stage is the same for a pick so that it rasterizes exactly what the prepass did.
 struct DepthOutput {
@@ -53,13 +54,8 @@ struct VSSkinnedInput {
 // particles, the fog, the ink -- saw straight through it. Weighted exactly as `scene.hlsl` weights
 // it, so the silhouette in the map is the silhouette on the screen.
 DepthOutput VSSkinned(VSSkinnedInput input, uint instance : SV_InstanceID) {
-  float4x4 world = (float4x4)0;
-  float total = 0.0;
-  [unroll] for (int i = 0; i < 4; ++i)
-    if (input.boneIds[i] >= 0 && input.boneWeights[i] > 0.0) {
-      world += g_bones[input.boneIds[i]] * input.boneWeights[i];
-      total += input.boneWeights[i];
-    }
+  float total;
+  float4x4 world = SkinMatrix(input.boneIds, input.boneWeights, instance, total);
   if (total <= 0.0)
     world = g_instances[instance];
   DepthOutput output;

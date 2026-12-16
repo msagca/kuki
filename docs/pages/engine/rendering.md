@@ -80,6 +80,24 @@ tint straight from the pool's columns of world matrices and tints, so the proces
 each one. A pool outside the view is
 skipped as a whole, by its bounds.
 
+A pool of a skinned mesh, a figure posed by bones, is one draw too. Each figure poses the mesh its own
+way, so every figure's bones are put in one buffer, one after another, and the graphics card finds a
+vertex's bones by which figure it is drawing. A pool's bounds say where its mesh is before the bones
+move it, so a figure is culled by bounds of its own instead: a sphere round each bone, as large as the
+furthest vertex that bone moves. The figures in view are drawn first, so the passes drawn from the
+camera draw only those. A shadow draws them all, since a figure out of view can still cast one into
+it.
+
+```mermaid
+flowchart LR
+  bones["Each figure's bones, where the animation put them"] --> bounds["A sphere per bone, measured once from the mesh"]
+  bounds --> seen{"In view?"}
+  seen -->|yes| first["Its bones put first in the pool's buffer"]
+  seen -->|no| last["Its bones put after"]
+  first --> draws["One draw: the scene and the depth prepass the first ones, the shadows all"]
+  last --> draws
+```
+
 ## Colour on the way to the screen
 
 Light is worked out in linear, high range colour, and turned into what a screen can show at the end:

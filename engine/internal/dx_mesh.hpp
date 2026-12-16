@@ -2,6 +2,7 @@
 #ifdef KUKI_HAS_DIRECTX
 #include <buffer_object.hpp>
 #include <dx_common.hpp>
+#include <vector>
 namespace kuki {
 /// @brief Vertex and index buffers for one mesh, with the views the input assembler binds.
 ///
@@ -22,6 +23,9 @@ struct DXMesh final : public BufferObject {
   /// A skinned mesh needs a different pipeline, a different vertex layout and a per-draw bone
   /// buffer, so it cannot share a batch with a static one even when the geometry is identical.
   bool skinned{};
+  /// @brief For a skinned mesh, how far each bone reaches (`MeasureBoneReach`), which a figure is
+  /// culled by. Empty where some vertex is moved by no bone, and the mesh is then never culled.
+  std::vector<float> boneReach;
   /// @brief The `MeshAsset::revision` this copy was uploaded from.
   uint32_t revision{};
   /// @brief Whether it has been uploaded, if only to find there is nothing in it.

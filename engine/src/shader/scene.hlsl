@@ -183,6 +183,7 @@ Texture2D g_shadowMap : register(t6);
 Texture2DArray g_spotShadowMap : register(t7);
 // A pool's world matrices, one per entity, as they lie in the pool's column.
 StructuredBuffer<float4x4> g_instances : register(t8);
+// A skinned pool's bones, every figure's after a count: see skin.hlsli.
 StructuredBuffer<float4x4> g_bones : register(t9);
 // Each entity's `Tint`, in the same order as its matrix, multiplied into the vertex colour.
 StructuredBuffer<float4> g_tints : register(t11);
@@ -230,6 +231,7 @@ struct PSOutput {
   float4 color : SV_TARGET0;
 };
 #include "wind.hlsli"
+#include "skin.hlsli"
 PSInput BuildVertex(float4x4 world, float3 position, float3 normal, float3 tangent, float2 texture0, float4 color, float sway, float waves, float tall) {
   PSInput output;
   float4 worldPosition = mul(world, float4(position, 1.0));
@@ -251,13 +253,8 @@ PSInput VSMain(VSInput input, uint instance : SV_InstanceID) {
   return BuildVertex(g_instances[instance], input.position, input.normal, input.tangent, input.texture0, input.color * g_tints[instance], u_style.y, u_style.z, u_style.w);
 }
 PSInput VSSkinned(VSSkinnedInput input, uint instance : SV_InstanceID) {
-  float4x4 world = (float4x4)0;
-  float total = 0.0;
-  [unroll] for (int i = 0; i < 4; ++i)
-    if (input.boneIds[i] >= 0 && input.boneWeights[i] > 0.0) {
-      world += g_bones[input.boneIds[i]] * input.boneWeights[i];
-      total += input.boneWeights[i];
-    }
+  float total;
+  float4x4 world = SkinMatrix(input.boneIds, input.boneWeights, instance, total);
   if (total <= 0.0)
     world = g_instances[instance];
   return BuildVertex(world, input.position, input.normal, input.tangent, input.texture0, input.color * g_tints[instance], 0.0, 0.0, 1.0);

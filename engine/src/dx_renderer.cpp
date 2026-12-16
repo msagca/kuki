@@ -35,6 +35,7 @@
 #include <screenshot.hpp>
 #include <shader_definitions.hpp>
 #include <skeleton.hpp>
+#include <skinned_bounds.hpp>
 #include <spdlog/spdlog.h>
 #include <string>
 #include <stylization.hpp>
@@ -685,7 +686,7 @@ auto DXRenderer::FindMeshSource(const AssetID assetId, const uint32_t index) -> 
   if (!model || index >= model->meshes.size())
     return {};
   const auto &mesh = model->meshes[index];
-  return {.mesh = &mesh.mesh, .name = mesh.name, .skinned = !mesh.bones.empty()};
+  return {.mesh = &mesh.mesh, .name = mesh.name, .skinned = !mesh.bones.empty(), .bones = mesh.bones};
 }
 auto DXRenderer::ReplaceMesh(DXMesh &mesh, DXMesh made, const DXMeshSource &source) -> void {
   // The batches are collected each frame after this and find the new copy in the same slot; the old
@@ -702,6 +703,9 @@ auto DXRenderer::ReplaceMesh(DXMesh &mesh, DXMesh made, const DXMeshSource &sour
   mesh = std::move(made);
   mesh.revision = source.revision;
   mesh.skinned = source.skinned;
+  // Measured once, here, from the vertices the GPU now has: a figure's bounds are worked out from it
+  // every frame.
+  mesh.boneReach = source.skinned && source.mesh ? MeasureBoneReach(*source.mesh, source.bones) : std::vector<float>{};
   mesh.made = true;
   mesh.queued = queued;
 }
@@ -2705,6 +2709,18 @@ auto DXRenderer::AllocateUpload(const void *data, const uint64_t bytes) -> D3D12
   instanceCursor = offset + bytes;
   return instanceBuffer->GetGPUVirtualAddress() + frameOffset + offset;
 }
+auto DXRenderer::ReserveUpload(const uint64_t bytes) -> std::pair<std::byte *, D3D12_GPU_VIRTUAL_ADDRESS> {
+  auto context = GetContext();
+  if (!context || bytes == 0)
+    return {};
+  constexpr uint64_t ALIGNMENT = D3D12_RAW_UAV_SRV_BYTE_ALIGNMENT;
+  const auto offset = (instanceCursor + ALIGNMENT - 1) & ~(ALIGNMENT - 1);
+  if (!EnsureInstanceCapacity(offset + bytes))
+    return {};
+  const auto frameOffset = instanceCapacity * (context->GetFrameIndex() % DX_FRAME_COUNT);
+  instanceCursor = offset + bytes;
+  return {reinterpret_cast<std::byte *>(instanceData + frameOffset + offset), instanceBuffer->GetGPUVirtualAddress() + frameOffset + offset};
+}
 auto DXRenderer::AllocateInstances(std::span<const glm::mat4> matrices) -> D3D12_GPU_VIRTUAL_ADDRESS {
   return AllocateUpload(matrices.data(), matrices.size_bytes());
 }
@@ -2728,26 +2744,30 @@ auto DXRenderer::PrepareSkinned(Scene &scene) -> std::span<const DXSkinnedDraw> 
   KUKI_PROFILE_SCOPE("PrepareSkinned");
   skinnedUploaded = true;
   skinnedDraws.clear();
+  skinnedEntities.clear();
+  const auto *camera = scene.GetActiveCamera();
   for (const auto &pool : poolDraws) {
-    if (!pool.skinned || pool.table->pool.meshIndex == PoolKey::NONE)
+    if (!pool.skinned || !pool.mesh || pool.table->pool.meshIndex == PoolKey::NONE)
       continue;
     auto modelAsset = app.GetAsset<ModelAsset>(pool.table->pool.mesh);
     if (!modelAsset || pool.table->pool.meshIndex >= modelAsset->meshes.size())
       continue;
     const auto &modelMesh = modelAsset->meshes[pool.table->pool.meshIndex];
     const auto *worlds = pool.table->GetColumn<WorldMatrix>();
-    if (!worlds)
+    const auto rows = pool.table->entities.size();
+    const auto boneCount = modelMesh.bones.size();
+    if (!worlds || rows == 0 || boneCount == 0)
       continue;
     const auto *tints = pool.table->GetColumn<Tint>();
-    // Reserved for the pool in one go, so the arena grows once rather than part way through it.
-    EnsureInstanceCapacity(instanceCursor + pool.table->entities.size() * (sizeof(glm::mat4) + modelMesh.bones.size() * sizeof(glm::mat4) + sizeof(Tint) + 3 * D3D12_RAW_UAV_SRV_BYTE_ALIGNMENT));
-    for (size_t row = 0; row < pool.table->entities.size(); ++row) {
+    const auto &reach = pool.mesh->boneReach;
+    // Each figure's bones worked out and its bounds taken from them, in the pool's order; then the
+    // seen ones put first, so a pass drawn from the camera draws a prefix of the instances.
+    rowPalettes.resize(rows * boneCount);
+    rowSeen.resize(rows);
+    auto seen = 0u;
+    BoundingBox seenBounds;
+    for (size_t row = 0; row < rows; ++row) {
       const auto id = pool.table->entities[row];
-      // Not culled. A skinned mesh's vertices are put where they are by its bones, not by its own
-      // world matrix, so its pool's bounds taken through that matrix are somewhere else entirely --
-      // tried, and it threw away a fighter standing in plain view. There are a handful of figures
-      // in a scene, and drawing one out of shot costs less than losing one in it.
-      const auto &world = worlds->components[row].matrix;
       const Rig *rig{};
       auto ancestorId = id;
       for (auto depth = 0; depth < 64 && ancestorId; ++depth) {
@@ -2757,30 +2777,73 @@ auto DXRenderer::PrepareSkinned(Scene &scene) -> std::span<const DXSkinnedDraw> 
         }
         ancestorId = scene.Entities().GetParent(ancestorId);
       }
-      bonePalette.assign(modelMesh.bones.size(), glm::mat4(1.f));
-      if (rig)
-        for (size_t i = 0; i < modelMesh.bones.size(); ++i) {
-          const auto &bone = modelMesh.bones[i];
-          if (bone.nodeIndex >= rig->nodes.size())
-            continue;
-          const auto boneEntityId = rig->nodes[bone.nodeIndex];
-          if (!boneEntityId)
-            continue;
-          if (auto boneTransform = scene.Entities().GetComponent<WorldMatrix>(boneEntityId); boneTransform)
-            bonePalette[i] = boneTransform->matrix * bone.offsetMatrix;
+      auto *palette = rowPalettes.data() + row * boneCount;
+      boneWorlds.resize(boneCount);
+      auto posed = rig != nullptr;
+      for (size_t i = 0; i < boneCount; ++i) {
+        palette[i] = glm::mat4(1.f);
+        const auto &bone = modelMesh.bones[i];
+        const auto boneEntityId = rig && bone.nodeIndex < rig->nodes.size() ? rig->nodes[bone.nodeIndex] : EntityID::Invalid;
+        const auto *boneTransform = boneEntityId ? scene.Entities().GetComponent<WorldMatrix>(boneEntityId) : nullptr;
+        if (!boneTransform) {
+          posed = false;
+          continue;
         }
-      DXSkinnedDraw draw{.entity = id, .mesh = pool.mesh, .material = pool.material, .position = glm::vec3(world[3])};
-      draw.instance = AllocateInstances(std::span(&world, 1));
-      draw.bones = bonePalette.empty() ? draw.instance : AllocateUpload(bonePalette.data(), bonePalette.size() * sizeof(glm::mat4));
-      constexpr Tint white{};
-      draw.tint = AllocateUpload(tints ? &tints->components[row] : &white, sizeof(Tint));
-      if (draw.instance && draw.bones && draw.tint)
-        skinnedDraws.push_back(draw);
+        boneWorlds[i] = boneTransform->matrix;
+        palette[i] = boneTransform->matrix * bone.offsetMatrix;
+      }
+      // A figure is drawn where it cannot be told where it is: a mesh with a vertex no bone moves,
+      // or a bone not found, which the identity leaves at the mesh's own place.
+      const auto bounds = posed && !reach.empty() ? PosedBounds(boneWorlds, reach) : BoundingBox{};
+      const auto visible = !camera || !bounds || IntersectsFrustum(*camera, bounds);
+      if (visible) {
+        ++seen;
+        if (bounds) {
+          seenBounds.min = glm::min(seenBounds.min, bounds.min);
+          seenBounds.max = glm::max(seenBounds.max, bounds.max);
+        } else {
+          const auto origin = glm::vec3(worlds->components[row].matrix[3]);
+          seenBounds.min = glm::min(seenBounds.min, origin);
+          seenBounds.max = glm::max(seenBounds.max, origin);
+        }
+      }
+      rowSeen[row] = visible ? 1 : 0;
     }
+    // Reserved for the pool in one go, so the arena grows once rather than part way through it.
+    const auto paletteBytes = (1 + rows * boneCount) * sizeof(glm::mat4);
+    EnsureInstanceCapacity(instanceCursor + rows * (sizeof(glm::mat4) + sizeof(Tint)) + paletteBytes + 3 * D3D12_RAW_UAV_SRV_BYTE_ALIGNMENT);
+    const auto [palette, bonesAddress] = ReserveUpload(paletteBytes);
+    if (!palette)
+      continue;
+    DXSkinnedDraw draw{.mesh = pool.mesh, .material = pool.material, .bones = bonesAddress, .count = static_cast<uint32_t>(rows), .visible = seen, .firstEntity = static_cast<uint32_t>(skinnedEntities.size())};
+    // The count, and then each figure's bones written where the GPU reads them, the seen first and
+    // each group in the pool's order, so a figure keeps its place among its own from frame to frame.
+    const auto header = glm::mat4(.0f);
+    const auto bones = static_cast<uint32_t>(boneCount);
+    std::memcpy(palette, &header, sizeof(header));
+    std::memcpy(palette, &bones, sizeof(bones));
+    auto *written = palette + sizeof(glm::mat4);
+    skinWorlds.clear();
+    skinTints.clear();
+    for (const auto group : {uint8_t{1}, uint8_t{0}})
+      for (size_t row = 0; row < rows; ++row) {
+        if (rowSeen[row] != group)
+          continue;
+        skinnedEntities.push_back(pool.table->entities[row]);
+        skinWorlds.push_back(worlds->components[row].matrix);
+        skinTints.push_back(tints ? tints->components[row] : Tint{});
+        std::memcpy(written, rowPalettes.data() + row * boneCount, boneCount * sizeof(glm::mat4));
+        written += boneCount * sizeof(glm::mat4);
+      }
+    draw.position = seenBounds ? (seenBounds.min + seenBounds.max) * .5f : glm::vec3(worlds->components.front().matrix[3]);
+    draw.instances = AllocateInstances(skinWorlds);
+    draw.tints = AllocateUpload(skinTints.data(), skinTints.size() * sizeof(Tint));
+    if (draw.instances && draw.tints)
+      skinnedDraws.push_back(draw);
   }
   return skinnedDraws;
 }
-auto DXRenderer::DrawSkinnedDepth(Scene &scene, const DXPipeline *restore) -> void {
+auto DXRenderer::DrawSkinnedDepth(Scene &scene, const DXPipeline *restore, const bool seen) -> void {
   auto context = GetContext();
   auto *commandList = context ? context->GetCommandList() : nullptr;
   const auto draws = PrepareSkinned(scene);
@@ -2795,14 +2858,17 @@ auto DXRenderer::DrawSkinnedDepth(Scene &scene, const DXPipeline *restore) -> vo
     // does not either: `DrawPoolDepth` leaves those out of the same passes.
     if (draw.material && draw.material->fallback.alphaMode == AlphaMode::Blend)
       continue;
-    commandList->SetGraphicsRootShaderResourceView(1, draw.instance);
+    const auto instances = seen ? draw.visible : draw.count;
+    if (instances == 0)
+      continue;
+    commandList->SetGraphicsRootShaderResourceView(1, draw.instances);
     commandList->SetGraphicsRootShaderResourceView(2, draw.bones);
     commandList->IASetVertexBuffers(0, 1, &draw.mesh->vertexBufferView);
     if (draw.mesh->indexCount > 0) {
       commandList->IASetIndexBuffer(&draw.mesh->indexBufferView);
-      commandList->DrawIndexedInstanced(draw.mesh->indexCount, 1, 0, 0, 0);
+      commandList->DrawIndexedInstanced(draw.mesh->indexCount, instances, 0, 0, 0);
     } else
-      commandList->DrawInstanced(draw.mesh->vertexCount, 1, 0, 0);
+      commandList->DrawInstanced(draw.mesh->vertexCount, instances, 0, 0);
   }
   if (restore && *restore)
     commandList->SetPipelineState(restore->pipelineState.Get());
@@ -3730,6 +3796,7 @@ auto DXRenderer::RenderScene(std::span<std::string> inputs, std::span<std::strin
   };
   std::vector<DXDeferredDraw> deferred;
   auto drawnPools = 0;
+  auto drawnFigures = 0;
   opaqueOrder.clear();
   for (const auto &draw : pools) {
     if (draw.skinned || !draw.visible || !draw.matrices || !draw.tints)
@@ -3745,16 +3812,19 @@ auto DXRenderer::RenderScene(std::span<std::string> inputs, std::span<std::strin
     if (const auto skinnedPipeline = pipelines.GetScenePipeline(context->GetDevice(), TargetFormatToRTVDXGI(target.desc.format), samples, true, false, views); skinnedPipeline && *skinnedPipeline) {
       commandList->SetPipelineState(skinnedPipeline->pipelineState.Get());
       for (const auto &draw : skinnedDraws) {
+        if (draw.visible == 0)
+          continue;
         if (Blended(draw.material)) {
-          deferred.push_back({draw.mesh, draw.material, draw.instance, draw.bones, draw.tint, 1u, true, glm::distance(draw.position, camera->transform.position)});
+          deferred.push_back({draw.mesh, draw.material, draw.instances, draw.bones, draw.tints, draw.visible, true, glm::distance(draw.position, camera->transform.position)});
           continue;
         }
         ApplyMaterial(draw.material);
-        commandList->SetGraphicsRootShaderResourceView(5, draw.instance);
+        commandList->SetGraphicsRootShaderResourceView(5, draw.instances);
         commandList->SetGraphicsRootShaderResourceView(6, draw.bones);
-        commandList->SetGraphicsRootShaderResourceView(12, draw.tint);
-        DrawMesh(draw.mesh, 1);
-        ++drawnInstances;
+        commandList->SetGraphicsRootShaderResourceView(12, draw.tints);
+        DrawMesh(draw.mesh, draw.visible);
+        drawnInstances += static_cast<int>(draw.visible);
+        ++drawnFigures;
       }
     }
   }
@@ -3815,7 +3885,7 @@ auto DXRenderer::RenderScene(std::span<std::string> inputs, std::span<std::strin
   if (drawnPools != lastBatches || drawnInstances != lastInstances) {
     lastBatches = drawnPools;
     lastInstances = drawnInstances;
-    spdlog::info("[DXRenderer] Scene pass drew {} instances from {} of {} pools plus {} skinned meshes", drawnInstances, drawnPools, pools.size(), skinnedDraws.size());
+    spdlog::info("[DXRenderer] Scene pass drew {} instances from {} of {} pools, {} of them skinned", drawnInstances, drawnPools + drawnFigures, pools.size(), drawnFigures);
   }
 }
 auto DXRenderer::EnsureProbeMesh() -> DXMesh * {
@@ -3906,7 +3976,7 @@ auto DXRenderer::CreateDepthPrepass(std::span<std::string>, std::span<std::strin
   commandList->SetGraphicsRoot32BitConstants(0, sizeof(DXShadowConstants) / sizeof(uint32_t), &constants, 0);
   // Drawn from the camera, so a pool it cannot see has nothing to give the depth it keeps.
   DrawPoolDepth(true);
-  DrawSkinnedDepth(*scene, nullptr);
+  DrawSkinnedDepth(*scene, nullptr, true);
   DrawPick(*scene, target);
 }
 auto DXRenderer::RequestPick(const float x, const float y, const uint32_t request) -> void {
@@ -4032,17 +4102,17 @@ auto DXRenderer::DrawPick(Scene &scene, const DXRenderTarget &prepass) -> void {
   }
   commandList->SetPipelineState(skinnedPipeline->pipelineState.Get());
   for (const auto &draw : PrepareSkinned(scene)) {
-    if (draw.material && draw.material->fallback.alphaMode == AlphaMode::Blend)
+    if (draw.visible == 0 || (draw.material && draw.material->fallback.alphaMode == AlphaMode::Blend))
       continue;
     const auto number = static_cast<uint32_t>(frame.firstOfDraw.size()) + 1;
     frame.firstOfDraw.push_back(static_cast<uint32_t>(frame.entities.size()));
-    frame.entities.push_back(draw.entity);
+    frame.entities.insert(frame.entities.end(), skinnedEntities.begin() + draw.firstEntity, skinnedEntities.begin() + draw.firstEntity + draw.visible);
     float constants[4]{};
     memcpy(&constants[2], &number, sizeof(number));
     commandList->SetGraphicsRoot32BitConstants(0, 4, constants, DXShadowConstants::DRAW_OFFSET);
-    commandList->SetGraphicsRootShaderResourceView(1, draw.instance);
+    commandList->SetGraphicsRootShaderResourceView(1, draw.instances);
     commandList->SetGraphicsRootShaderResourceView(2, draw.bones);
-    Draw(*draw.mesh, 1);
+    Draw(*draw.mesh, draw.visible);
   }
   const auto toCopy = CD3DX12_RESOURCE_BARRIER::Transition(pickColor.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
   commandList->ResourceBarrier(1, &toCopy);
@@ -4229,8 +4299,8 @@ auto DXRenderer::CreateShadowMap(std::span<std::string>, std::span<std::string> 
     // to the whole scene is drawn from all of them; a cascade from those that can reach its square,
     // which leaves the far side of a wide world out of the near ones.
     DrawPoolDepth(false, sunCasts, i);
-    // The figures into every square, not culled for `PrepareSkinned`'s reason: a handful of them.
-    DrawSkinnedDepth(*scene, whole ? nullptr : pipeline);
+    // Every figure into every square, seen or not, as every pool is.
+    DrawSkinnedDepth(*scene, whole ? nullptr : pipeline, false);
   }
   sunShadow = fit;
 }
@@ -4282,7 +4352,7 @@ auto DXRenderer::CreateSpotShadowMap(std::span<std::string>, std::span<std::stri
     commandList->ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH, 1.f, 0, 0, nullptr);
     commandList->SetGraphicsRoot32BitConstants(0, sizeof(DXShadowConstants) / sizeof(uint32_t), &constants, 0);
     DrawPoolDepth(false);
-    DrawSkinnedDepth(*scene, pipeline);
+    DrawSkinnedDepth(*scene, pipeline, false);
   }
   spotShadowCount = static_cast<uint32_t>(layers);
 }
