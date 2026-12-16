@@ -321,18 +321,211 @@ TEST(DuelSim, ALungeIsTwoTapsForwardsForEitherFigure) {
     EXPECT_NE(other.GetAnimator(player).state, Lunge) << "player " << player;
   }
 }
-TEST(DuelSim, TheUnattendedPlayerClosesInAndPunches) {
-  const auto model = MakeModel();
+/// @brief A blow begun in a match, and what the figure it was aimed at was doing as it began.
+struct Begun {
+  int attacker{};
+  int blow{};
+  int target{};
+  bool landed{};
+};
+/// @brief Plays a match with the second figure left to `Think` and the first to `first`, and returns
+/// every blow either began, with whether it landed.
+template <typename F>
+auto Blows(DuelSim &sim, const int ticks, F first) -> std::vector<Begun> {
+  std::vector<Begun> blows;
+  std::array<int, 2> open{-1, -1};
+  for (auto tick = 0; tick < ticks; ++tick) {
+    const auto now = sim.GetTick();
+    const std::array<ButtonMask, 2> masks{first(sim, now), sim.Think(1)};
+    const std::array before{sim.GetAnimator(0).state, sim.GetAnimator(1).state};
+    sim.Advance(now, masks, false);
+    for (auto player = 0; player < 2; ++player) {
+      const auto state = sim.GetAnimator(player).state;
+      if ((state == Punching || state == Kicking) && state != before[player]) {
+        open[player] = static_cast<int>(blows.size());
+        blows.push_back({player, state, before[1 - player]});
+      }
+    }
+    for (const auto &impact : sim.GetImpacts())
+      if (impact.tick == now && open[impact.attacker] >= 0)
+        blows[static_cast<size_t>(open[impact.attacker])].landed = impact.hit;
+  }
+  return blows;
+}
+/// @brief Walks the first figure in to within a punch of the second, and stops.
+auto WalkIn(const DuelSim &sim) -> ButtonMask {
+  return Distance(sim) > 1.1f ? RIGHT : 0u;
+}
+TEST(DuelSim, TheUnattendedPlayerMeetsThePlayerAndLandsBlows) {
+  const auto model = MakeTimedModel();
   DuelSim sim(model, RATE);
   sim.SetLogging(false);
-  // It closes to a little over two units and waits there, and throws a punch only at something
-  // within reach, so the player has to walk the rest of the way.
-  for (auto tick = 0; tick < 900; ++tick) {
-    const std::array<ButtonMask, 2> masks{tick < 120 ? RIGHT : 0u, sim.Think(1)};
-    sim.Advance(sim.GetTick(), masks, false);
-  }
-  EXPECT_LT(Distance(sim), 1.3f);
+  // The player walks a little way and waits; the other closes the rest and strikes.
+  Blows(sim, 1200, [](const DuelSim &, const int64_t tick) { return tick < 60 ? RIGHT : 0u; });
+  EXPECT_LT(Distance(sim), 2.f);
   EXPECT_GT(sim.GetFighter(1).hits, 0);
+}
+/// @brief The first figure walks in and throws one blow on `blowAt`, while the other plays itself;
+/// what came of it, whether the other was free to answer when it could first have seen it, and what
+/// the other did meanwhile.
+struct Answer {
+  bool thrown{};
+  bool landed{};
+  bool free{};
+  bool ducked{};
+  bool jumped{};
+};
+auto AnswerTo(const ModelAsset &model, const int reaction, const ButtonMask blow, const int64_t blowAt) -> Answer {
+  DuelSim sim(model, RATE);
+  sim.SetLogging(false);
+  sim.SetReaction(reaction);
+  Answer answer;
+  auto start = int64_t{-1};
+  for (int64_t tick = 0; tick < blowAt + 80; ++tick) {
+    auto first = tick < blowAt ? WalkIn(sim) : 0u;
+    if (tick >= blowAt && start < 0 && (sim.GetAnimator(0).state == Idle || sim.GetAnimator(0).state == Walk)) {
+      first = blow;
+      start = tick;
+    }
+    const std::array<ButtonMask, 2> masks{first, sim.Think(1)};
+    const auto before = sim.GetAnimator(1).state;
+    sim.Advance(tick, masks, false);
+    // The other sees the blow `reaction` ticks after it begins, and answers from the tick after.
+    if (start >= 0 && tick == start + reaction)
+      answer.free = sim.GetAnimator(1).state == Idle || sim.GetAnimator(1).state == Walk || sim.GetAnimator(1).state == Back || sim.GetAnimator(1).state == Guarding;
+    answer.ducked |= start >= 0 && sim.GetAnimator(1).state == Crouching;
+    // Only a jump begun while the blow is on its way is an answer to it; one later is to a blow the
+    // other's habits say comes next.
+    answer.jumped |= start >= 0 && tick < start + 24 && sim.GetAnimator(1).state == Jumping && before != Jumping;
+    for (const auto &impact : sim.GetImpacts())
+      if (impact.tick == tick && impact.attacker == 0 && start >= 0) {
+        answer.thrown = std::abs(Distance(sim)) <= 1.5f;
+        answer.landed = impact.hit;
+      }
+  }
+  return answer;
+}
+TEST(DuelSim, TheUnattendedPlayerTurnsAsideAPunchItSeesInTimeAndSometimesDucksIt) {
+  const auto model = MakeTimedModel();
+  auto ducks = 0;
+  auto answered = 0;
+  for (int64_t at = 150; at < 210; ++at) {
+    const auto answer = AnswerTo(model, 8, PUNCH, at);
+    if (!answer.thrown || !answer.free)
+      continue;
+    ++answered;
+    EXPECT_FALSE(answer.landed) << "a punch thrown on tick " << at;
+    ducks += answer.ducked ? 1 : 0;
+  }
+  EXPECT_GT(answered, 10);
+  EXPECT_GT(ducks, 0);
+}
+TEST(DuelSim, TheUnattendedPlayerJumpsAKickOnlyIfItSeesItEarlyEnough) {
+  const auto model = MakeTimedModel();
+  auto jumps = 0;
+  auto answered = 0;
+  for (int64_t at = 150; at < 210; ++at) {
+    const auto early = AnswerTo(model, 3, KICK, at);
+    if (early.thrown && early.free) {
+      ++answered;
+      EXPECT_FALSE(early.landed) << "a kick thrown on tick " << at;
+      jumps += early.jumped ? 1 : 0;
+    }
+    // Seen ten ticks in, the feet could not be up when it lands, so it does not try.
+    const auto late = AnswerTo(model, 10, KICK, at);
+    EXPECT_FALSE(late.thrown && late.free && late.jumped) << "a kick thrown on tick " << at;
+  }
+  EXPECT_GT(answered, 10);
+  EXPECT_GT(jumps, 0);
+}
+TEST(DuelSim, TheUnattendedPlayerCannotAnswerABlowBeforeItsReaction) {
+  const auto model = MakeTimedModel();
+  for (const auto reaction : {6, 14, 20}) {
+    // Two matches the same until one throws a punch: what the other does is the same in both until
+    // the punch could have been seen.
+    DuelSim quiet(model, RATE);
+    DuelSim punched(model, RATE);
+    for (auto *sim : {&quiet, &punched}) {
+      sim->SetLogging(false);
+      sim->SetReaction(reaction);
+    }
+    constexpr int64_t PUNCH_AT = 200;
+    for (int64_t tick = 0; tick <= PUNCH_AT + reaction; ++tick) {
+      const auto walk = tick < PUNCH_AT ? WalkIn(quiet) : 0u;
+      ASSERT_EQ(quiet.Think(1), punched.Think(1)) << "reaction " << reaction << ", tick " << tick;
+      const std::array<ButtonMask, 2> calm{walk, quiet.Think(1)};
+      const std::array<ButtonMask, 2> blow{tick == PUNCH_AT ? PUNCH : walk, punched.Think(1)};
+      quiet.Advance(tick, calm, false);
+      punched.Advance(tick, blow, false);
+    }
+    ASSERT_EQ(punched.GetAnimator(0).state, Punching);
+  }
+}
+/// @brief The share of the ticks the first figure stood still within a punch of the second that the
+/// second spent on guard or crouched, over the second minute of a match against a first figure who
+/// walks in and, if `punches`, punches whenever it can.
+auto ShareOnGuard(const ModelAsset &model, const bool punches) -> float {
+  DuelSim sim(model, RATE);
+  sim.SetLogging(false);
+  // Too slow to see a punch in time, so whatever guard it keeps up it keeps from the habit.
+  sim.SetReaction(20);
+  auto guarded = 0;
+  auto standing = 0;
+  for (int64_t tick = 0; tick < 3600 * 2; ++tick) {
+    const auto first = Distance(sim) > 1.1f ? RIGHT : (punches && tick % 50 == 0 ? PUNCH : 0u);
+    const std::array<ButtonMask, 2> masks{first, sim.Think(1)};
+    sim.Advance(tick, masks, false);
+    const auto own = sim.GetAnimator(1).state;
+    if (tick >= 3600 && sim.GetAnimator(0).state == Idle && Distance(sim) < 1.3f) {
+      ++standing;
+      guarded += own == Guarding || own == Blocking || own == Crouching ? 1 : 0;
+    }
+  }
+  EXPECT_GT(standing, 300);
+  return static_cast<float>(guarded) / static_cast<float>(std::max(1, standing));
+}
+TEST(DuelSim, TheUnattendedPlayerLearnsToGuardAgainstAPlayerWhoKeepsPunching) {
+  const auto model = MakeTimedModel();
+  EXPECT_GT(ShareOnGuard(model, true), ShareOnGuard(model, false) + .15f);
+}
+/// @brief The share of the second figure's blows that are kicks, over three minutes against a first
+/// figure who walks in and stands and, if `ducks`, drops into a crouch whenever a blow begins.
+auto ShareKicked(const ModelAsset &model, const bool ducks) -> float {
+  DuelSim sim(model, RATE);
+  sim.SetLogging(false);
+  int64_t downUntil = 0;
+  const auto blows = Blows(sim, 3600 * 3, [&](const DuelSim &rules, const int64_t tick) {
+    const auto other = rules.GetAnimator(1).state;
+    if (ducks && (other == Punching || other == Kicking) && rules.GetAnimator(1).stateTicks == 0)
+      downUntil = tick + 40;
+    if (tick < downUntil)
+      return CROUCH;
+    return Distance(rules) > 1.1f ? RIGHT : 0u;
+  });
+  auto thrown = 0;
+  auto kicked = 0;
+  // Only those begun at someone standing: the kick is chosen for the crouch to come, not one seen.
+  for (const auto &blow : blows)
+    if (blow.attacker == 1 && blow.target != Crouching) {
+      ++thrown;
+      kicked += blow.blow == Kicking ? 1 : 0;
+    }
+  EXPECT_GT(thrown, 50);
+  return static_cast<float>(kicked) / static_cast<float>(std::max(1, thrown));
+}
+TEST(DuelSim, TheUnattendedPlayerKicksMoreAgainstAPlayerWhoKeepsDucking) {
+  const auto model = MakeTimedModel();
+  EXPECT_GT(ShareKicked(model, true), ShareKicked(model, false) + .3f);
+}
+TEST(DuelSim, TheUnattendedPlayerPlaysTheSameMatchEveryTime) {
+  const auto model = MakeTimedModel();
+  const auto Play = [&] {
+    DuelSim sim(model, RATE);
+    sim.SetLogging(false);
+    Blows(sim, 2400, [](const DuelSim &, const int64_t tick) { return ScriptedButtons(0, tick); });
+    return Snapshot(sim);
+  };
+  EXPECT_EQ(Play(), Play());
 }
 TEST(DuelSim, ARoundTripThroughASnapshotIsExact) {
   const auto model = MakeModel();

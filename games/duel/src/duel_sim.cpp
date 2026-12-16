@@ -5,6 +5,8 @@
 #include <duel_sim.hpp>
 #include <glm/geometric.hpp>
 #include <model_asset.hpp>
+#include <numeric>
+#include <random.hpp>
 #include <spdlog/spdlog.h>
 using namespace kuki;
 namespace duel {
@@ -34,9 +36,32 @@ constexpr int JUMP_CLEAR_FROM = 18;
 constexpr int JUMP_CLEAR_UNTIL = 33;
 static_assert(KICK_HEIGHT < CROUCH_TOP && CROUCH_TOP < PUNCH_HEIGHT, "a crouch has to duck the punch and not the kick");
 static_assert(KICK_HEIGHT < JUMP_CLEARANCE && JUMP_CLEARANCE < PUNCH_HEIGHT, "a jump has to clear the kick and not the punch");
-/// How far apart the unattended player wants to stand, and how often it throws a punch, in ticks.
+/// How far apart the unattended player wants to stand: past this it closes in, and it steps back
+/// inside a punch's reach when nothing else is worth doing there.
 constexpr float CLOSE_ENOUGH = 2.4f;
-constexpr int PUNCH_EVERY = 150;
+/// How far past a blow's reach the other may be for a lunge to bring it into reach.
+constexpr float LUNGE_GAIN = .8f;
+/// How long a decision is held, so the guard does not flicker: a new one is taken sooner only for a
+/// blow seen coming or an opening, never just because the moment passed.
+constexpr int HOLD_TICKS = 6;
+/// How far each count of the habit model fades at each new one, and how likely a blow next has to
+/// look before the unattended player guards against it unseen.
+constexpr float HABIT_FADE = .9f;
+constexpr float EXPECTED_BLOW = .3f;
+/// How much has to have been counted after something before the model is trusted to guess.
+constexpr float HABIT_EVIDENCE = 2.f;
+/// How much an outcome moves an option's weight, within what bounds, and for how long after a
+/// choice an outcome is still its doing.
+constexpr float LEARNING_RATE = .25f;
+constexpr float LOWEST_WEIGHT = .1f;
+constexpr float HIGHEST_WEIGHT = 4.f;
+constexpr int64_t CREDIT_TICKS = 40;
+/// What each outcome is worth to the choice behind it: a blow landed or turned aside is good, one
+/// taken is bad, and one thrown that touched nothing is a little bad.
+constexpr float LANDED = 1.f;
+constexpr float DEFENDED = 1.f;
+constexpr float TAKEN = -1.f;
+constexpr float WASTED = -.5f;
 /// How many ticks of impacts are kept for whatever draws them to find. Far longer than a rollback
 /// reaches, so that a blow thrown again is always found.
 constexpr int64_t IMPACT_MEMORY = 300;
@@ -53,6 +78,61 @@ auto Relative(const ButtonMask mask, const float facing) -> ButtonMask {
 auto Go(const AnimatorController &controller, Animator &animator, const int state, const bool restart = false) -> void {
   if (restart || animator.state != state)
     Enter(animator, controller, state);
+}
+auto HabitOf(const int state) -> Habit {
+  switch (state) {
+  case Walk:
+  case Lunge:
+    return Habit::Forward;
+  case Back:
+    return Habit::Retreat;
+  case Punching:
+    return Habit::Punch;
+  case Kicking:
+    return Habit::Kick;
+  case Guarding:
+  case Blocking:
+    return Habit::Guard;
+  case Jumping:
+    return Habit::Jump;
+  case Crouching:
+    return Habit::Crouch;
+  default:
+    return Habit::Still;
+  }
+}
+auto BandOf(const float distance) -> int {
+  return distance <= PUNCH_REACH ? 0 : distance <= KICK_REACH + LUNGE_GAIN ? 1
+                                                                           : 2;
+}
+auto Index(const auto value) -> size_t {
+  return static_cast<size_t>(value);
+}
+/// @brief The share of a habit model's row that is one thing, or nought where the row is empty.
+auto Share(const std::array<float, HABITS> &row, const Habit habit) -> float {
+  const auto total = std::accumulate(row.begin(), row.end(), .0f);
+  return total > .0f ? row[Index(habit)] / total : .0f;
+}
+/// @brief How long a state's clip lasts, in ticks of the rules.
+auto ClipTicks(const ModelAsset &model, const AnimationState &state, const int tickRate) -> int {
+  for (const auto &clip : model.animations)
+    if (clip.name == state.clip && clip.ticksPerSecond > .0f)
+      return std::max(1, static_cast<int>(std::ceil(clip.duration / clip.ticksPerSecond * static_cast<float>(tickRate) / state.speed)));
+  return 1;
+}
+/// @brief How far the root travels along the floor in a tick of a looping clip, from its first key
+/// to its last.
+auto TravelPerTick(const ModelAsset &model, const std::string_view name, const glm::mat3 &rootSpace, const int tickRate) -> float {
+  for (const auto &clip : model.animations) {
+    if (clip.name != name || clip.ticksPerSecond <= .0f || clip.duration <= .0f)
+      continue;
+    for (const auto &channel : clip.channels)
+      if (channel.nodeName == ROOT_NODE && channel.positions.size() > 1) {
+        const auto travel = rootSpace * (channel.positions.back().value - channel.positions.front().value);
+        return std::abs(travel.z) / (clip.duration / clip.ticksPerSecond * static_cast<float>(tickRate));
+      }
+  }
+  return .0f;
 }
 } // namespace
 auto ScriptedButtons(const int player, const int64_t tick) -> ButtonMask {
@@ -134,6 +214,26 @@ DuelSim::DuelSim(const ModelAsset &model, const int tickRate, const glm::mat3 &r
   }
   fighters[0] = {.position = -1.6f, .previous = -1.6f, .facing = 1.f};
   fighters[1] = {.position = 1.6f, .previous = 1.6f, .facing = -1.f};
+  const auto states = DuelStates();
+  for (size_t state = 0; state < states.size() && state < stateTicks.size(); ++state)
+    stateTicks[state] = ClipTicks(model, states[state], tickRate);
+  retreatSpeed = TravelPerTick(model, "WalkBack", rootSpace, tickRate);
+  for (auto player = 0; player < PLAYERS; ++player) {
+    auto &brain = brains[player];
+    for (auto &situation : brain.weights)
+      situation.fill(1.f);
+    // Until it has seen anything, the other is where it starts and doing nothing.
+    brain.seen.fill({.state = Idle, .position = fighters[1 - player].position});
+  }
+}
+auto DuelSim::SetReaction(const int ticks) -> void {
+  reaction = std::clamp(ticks, 1, SIGHT_MEMORY - 2);
+}
+auto DuelSim::GetReaction() const -> int {
+  return reaction;
+}
+auto DuelSim::GetBrain(const int player) const -> const Brain & {
+  return brains[player];
 }
 auto DuelSim::GetTick() const -> int64_t {
   return tick;
@@ -164,13 +264,187 @@ auto DuelSim::Avoids(const Animator &animator, const float height) const -> bool
   return false;
 }
 auto DuelSim::Think(const int player) const -> ButtonMask {
+  const auto &brain = brains[player];
+  const auto forward = 1u << (fighters[player].facing > 0.f ? Right : Left);
+  const auto backward = 1u << (fighters[player].facing > 0.f ? Left : Right);
+  // How far into the decision this tick is: a blow or a jump is a press, on its first tick alone, so
+  // the next one is a press too; a lunge is two taps forwards.
+  const auto into = tick - brain.since;
+  switch (brain.option) {
+  case Option::Guard:
+    return 1u << Guard;
+  case Option::Retreat:
+    return backward;
+  case Option::Duck:
+    return 1u << Crouch;
+  case Option::Jump:
+    return into == 0 ? 1u << Jump : 0u;
+  case Option::Punch:
+    return into == 0 ? 1u << Punch : 0u;
+  case Option::Kick:
+    return into == 0 ? 1u << Kick : 0u;
+  case Option::Lunge:
+    return into == 0 || into == 2 ? forward : 0u;
+  case Option::Approach:
+    return forward;
+  default:
+    return 0;
+  }
+}
+auto DuelSim::Plan(const int player) -> void {
+  auto &brain = brains[player];
   const auto &self = fighters[player];
-  const auto distance = std::abs(fighters[1 - player].position - self.position);
-  if (distance > CLOSE_ENOUGH)
-    return 1u << (self.facing > 0.f ? Right : Left);
-  if (distance < PUNCH_REACH && tick % PUNCH_EVERY == 0)
-    return 1u << Punch;
-  return 0;
+  const auto &other = fighters[1 - player];
+  const auto &own = animators[player];
+  // What it sees now, which is what happened a reaction ago: the other's state, how far into it and
+  // where it stood. Its own state it knows at once.
+  brain.seen[Index(tick % SIGHT_MEMORY)] = {.state = animators[1 - player].state, .stateTicks = animators[1 - player].stateTicks, .position = other.position};
+  const auto &sight = brain.seen[Index((tick - reaction + SIGHT_MEMORY) % SIGHT_MEMORY)];
+  const auto distance = std::abs(sight.position - self.position);
+  const auto band = BandOf(distance);
+  // How far into its state the other is by now, as far as can be told from what was seen.
+  const auto elapsed = sight.stateTicks + reaction;
+  const auto left = stateTicks[Index(sight.state)] - elapsed;
+  const auto free = IsFree(own);
+  // A blow seen coming, and how long until it lands; or, with none seen, one the habits say is next.
+  auto incoming = -1;
+  auto blowTicks = 0;
+  auto blowReach = .0f;
+  if ((sight.state == Punching && elapsed < PUNCH_TICK) || (sight.state == Kicking && elapsed < KICK_TICK)) {
+    incoming = sight.state;
+    blowTicks = (sight.state == Punching ? PUNCH_TICK : KICK_TICK) - elapsed;
+    blowReach = sight.state == Punching ? PUNCH_REACH : KICK_REACH;
+  }
+  // Counted each time the other changes what it does, after what it did before: what it tends to
+  // do next. Counting every tick instead would fill every row with standing still.
+  if (const auto seenNow = HabitOf(sight.state); seenNow != brain.lastHabit) {
+    auto &counts = brain.habits[Index(band)][Index(brain.lastHabit)];
+    for (auto &count : counts)
+      count *= HABIT_FADE;
+    counts[Index(seenNow)] += 1.f;
+    brain.lastHabit = seenNow;
+  }
+  const auto &row = brain.habits[Index(band)][Index(brain.lastHabit)];
+  const auto expectPunch = Share(row, Habit::Punch);
+  const auto expectKick = Share(row, Habit::Kick);
+  // Only from someone free to throw one: a figure still in a blow, a stagger or a jump cannot start
+  // another, and guarding against it then is guarding against nothing.
+  const auto otherFree = sight.state == Idle || sight.state == Walk || sight.state == Back || sight.state == Guarding;
+  const auto seenEnough = std::accumulate(row.begin(), row.end(), .0f) >= HABIT_EVIDENCE;
+  // A guard can go up straight from a block, so a guess is made then too.
+  const auto canGuard = free || own.state == Blocking;
+  const auto expected = incoming < 0 && otherFree && seenEnough && distance <= KICK_REACH && expectPunch + expectKick > EXPECTED_BLOW && canGuard;
+  if (expected) {
+    // Only that one is coming, not when: it may have begun a reaction ago and be about to land, so
+    // nothing slower than a guard is trusted against it.
+    incoming = expectPunch >= expectKick ? Punching : Kicking;
+    blowTicks = 1;
+    blowReach = incoming == Punching ? PUNCH_REACH : KICK_REACH;
+  }
+  auto situation = Situation::Neutral;
+  if (incoming >= 0 && distance <= blowReach + .1f)
+    situation = Situation::Threat;
+  else if (free && left > 0 && (sight.state == Hit || ((sight.state == Punching || sight.state == Kicking || sight.state == Jumping) && incoming < 0)))
+    situation = Situation::Opening;
+  else if (free && sight.state == Crouching)
+    situation = Situation::Opening;
+  // Held unless something urgent has come up: a blow, or an opening, it was not already answering.
+  const auto urgent = situation != Situation::Neutral && situation != brain.situation;
+  if (tick < brain.until && !urgent)
+    return;
+  // Each option, weighted by how well it suits the moment, times how well it has gone before; nought
+  // where it cannot work. A blow thrown has to land before the other is free again, and an escape
+  // has to be in place before the blow lands.
+  std::array<float, OPTIONS> fit{};
+  const auto Fit = [&](const Option option, const float value) { fit[Index(option)] = value; };
+  const auto punchLands = PUNCH_TICK + 1;
+  const auto kickLands = KICK_TICK + 1;
+  switch (situation) {
+  case Situation::Threat: {
+    const auto inTime = blowTicks >= 1;
+    if (inTime && (free || own.state == Guarding || own.state == Blocking))
+      Fit(Option::Guard, 1.f);
+    if (inTime && incoming == Punching && free)
+      Fit(Option::Duck, 1.f);
+    // Feet up when the kick lands: a jump begun next tick is `blowTicks - 1` into its clip then.
+    if (incoming == Kicking && free && blowTicks - 1 >= JUMP_CLEAR_FROM && blowTicks - 1 < JUMP_CLEAR_UNTIL)
+      Fit(Option::Jump, 1.f);
+    if (free && distance + retreatSpeed * static_cast<float>(blowTicks) > blowReach + .05f)
+      Fit(Option::Retreat, .7f);
+    break;
+  }
+  case Situation::Opening: {
+    const auto busy = sight.state == Crouching ? 1 << 20 : left;
+    const auto lunge = stateTicks[Lunge];
+    // What beats the other's posture: a kick goes under a crouch's head only if it is a kick, and a
+    // jump is answered with a punch, which its feet cannot clear.
+    if (distance <= PUNCH_REACH && busy > punchLands && sight.state != Crouching)
+      Fit(Option::Punch, sight.state == Jumping ? 1.5f : 1.f);
+    if (distance <= KICK_REACH && busy > kickLands && sight.state != Jumping)
+      Fit(Option::Kick, sight.state == Crouching ? 1.5f : 1.f);
+    if (distance > PUNCH_REACH && distance <= PUNCH_REACH + LUNGE_GAIN && busy > lunge + punchLands)
+      Fit(Option::Lunge, 1.f);
+    if (distance > KICK_REACH)
+      Fit(Option::Approach, .3f);
+    break;
+  }
+  default: {
+    // Keeping its distance: closer when far, back a little when standing in the other's punch, and
+    // a blow now and then, a kick the likelier the more the other has been crouching.
+    const auto crouches = Share(row, Habit::Crouch);
+    if (distance > CLOSE_ENOUGH)
+      Fit(Option::Approach, 2.f);
+    else if (distance > KICK_REACH)
+      Fit(Option::Approach, .6f);
+    Fit(Option::Wait, 1.f);
+    if (free && distance <= PUNCH_REACH)
+      Fit(Option::Retreat, .4f);
+    if (free && distance <= PUNCH_REACH)
+      Fit(Option::Punch, .35f * (1.f - crouches));
+    if (free && distance <= KICK_REACH)
+      Fit(Option::Kick, .25f + .6f * crouches);
+    if (distance <= KICK_REACH)
+      Fit(Option::Guard, .25f);
+    break;
+  }
+  }
+  const auto &weights = brain.weights[Index(situation)];
+  for (auto option = 0; option < OPTIONS; ++option)
+    fit[Index(option)] *= weights[Index(option)];
+  const auto total = std::accumulate(fit.begin(), fit.end(), .0f);
+  auto chosen = Option::Wait;
+  if (total > .0f) {
+    // Drawn from the tick and the player, so a fixed loop cannot read it and a test still plays the
+    // same match every time.
+    Random random(static_cast<uint64_t>(tick), static_cast<uint64_t>(player) * 2u + 1u);
+    auto pick = random.Float() * total;
+    for (auto option = 0; option < OPTIONS; ++option) {
+      pick -= fit[Index(option)];
+      if (fit[Index(option)] > .0f && pick <= .0f) {
+        chosen = static_cast<Option>(option);
+        break;
+      }
+    }
+  }
+  brain.option = chosen;
+  brain.situation = situation;
+  brain.since = tick;
+  // An escape is held until the blow has passed, a blow and a jump only for their press.
+  const auto hold = situation == Situation::Threat ? std::max(HOLD_TICKS, blowTicks + 2) : chosen == Option::Lunge ? 3
+                                                                                                                   : HOLD_TICKS;
+  brain.until = tick + hold;
+  if (chosen != Option::Wait && chosen != Option::Approach) {
+    brain.credited = chosen;
+    brain.creditedIn = situation;
+    brain.creditedAt = tick;
+  }
+}
+auto DuelSim::Reward(const int player, const float value) -> void {
+  auto &brain = brains[player];
+  if (tick - brain.creditedAt > CREDIT_TICKS)
+    return;
+  auto &weight = brain.weights[Index(brain.creditedIn)][Index(brain.credited)];
+  weight = std::clamp(weight + LEARNING_RATE * value, LOWEST_WEIGHT, HIGHEST_WEIGHT);
 }
 auto DuelSim::Advance(const int64_t, const std::span<const ButtonMask> buttons, const bool replay) -> void {
   replaying = replay;
@@ -229,6 +503,9 @@ auto DuelSim::Advance(const int64_t, const std::span<const ButtonMask> buttons, 
       Go(controller, animator, direction > 0 ? Walk : direction < 0 ? Back : Idle);
   }
   ++tick;
+  // After the tick, for the next: what each sees and decides from here on.
+  Plan(0);
+  Plan(1);
 }
 auto DuelSim::Step(const int player) -> void {
   auto &fighter = fighters[player];
@@ -277,6 +554,11 @@ auto DuelSim::Strike(const int player, const float reach, const float height) ->
   found->x = where;
   found->height = height;
   std::erase_if(impacts, [this](const Impact &impact) { return impact.tick < tick - IMPACT_MEMORY; });
+  // What it came to, for each side's last choice: a blow landed or turned aside, or one taken or
+  // wasted.
+  Reward(player, landed ? LANDED : WASTED);
+  if (inReach)
+    Reward(1 - player, landed ? TAKEN : DEFENDED);
   // A blocked blow knocks the defender back, by the block clip's own travel as a hit's is, and holds
   // them for less time than one that landed. See `Block` in `tools/make_fighter.py`.
   if (blocked) {
@@ -301,6 +583,7 @@ auto DuelSim::Save(std::vector<std::byte> &out) const -> void {
     const auto memory = gestures[player].GetMemory();
     writer.Write(memory.history);
     writer.Write(memory.count);
+    writer.Write(brains[player]);
   }
 }
 auto DuelSim::Load(const std::span<const std::byte> in) -> void {
@@ -317,6 +600,7 @@ auto DuelSim::Load(const std::span<const std::byte> in) -> void {
     memory.history = reader.Read<std::array<ButtonMask, GestureRecognizer::HISTORY>>();
     memory.count = reader.Read<int64_t>();
     gestures[player].SetMemory(memory);
+    brains[player] = reader.Read<Brain>();
   }
   if (!reader.Ok())
     spdlog::error("[Duel] A snapshot ran out before the state did");

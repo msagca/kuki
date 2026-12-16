@@ -6,18 +6,17 @@ A one-on-one fight over the network (`NetworkSystem`: `--host`, `--join`; `--lag
 It opens in a fight between two of the six fighters, drawn at random or from `--seed`, and loads
 only those two before its first frame: a worker reads the others (`TakeInFighters`), and a change to
 one waits until it is on the GPU. A fight is on the keys the hands rest on: H/L step, D punches, F
-kicks, S guards, K jumps and J crouches, or on a pad the d-pad steps, jumps and crouches, X
-punches, A kicks and RT guards -- a crouch ducks a punch and a jump clears a kick, each
-judged by where its clip has the figure (`Avoids`). Q/E change the player's fighter where they
-stand (`ChangeFighter`) and PageUp/PageDown the stage, at once and with nothing between: a fighter
-is the same rig under another mesh, so neither touches the rules. Two may play on one machine
-(`localPlayers`): the second takes the other figure from `Think` by pressing Start on a pad of their
-own, or on the arrows and the keypad's 1, 2 and 3, with 4 and 6 for their fighter. Over the
-picture it draws only the fight's health bars (`DrawHud`): no title and no names -- a fighter is
-told by how they look. The settings' game page picks the fighter and the stage, starts a new match
-(against another opponent or, over a network, by connecting again), and turns off the fighters'
-watching (`--no-ik`) and the screen flashes (`--no-flash`); a flag wins over what was saved, for
-that run.
+kicks, S guards, K jumps and J crouches, or on a pad the d-pad steps, jumps and crouches, X punches,
+A kicks and RT guards -- a crouch ducks a punch and a jump clears a kick, each judged by where its
+clip has the figure (`Avoids`). Q/E change the player's fighter where they stand (`ChangeFighter`)
+and PageUp/PageDown the stage, at once and with nothing between: a fighter is the same rig under
+another mesh, so neither touches the rules. Two may play on one machine (`localPlayers`): the second
+takes the other figure from `Think` by pressing Start on a pad of their own, or on the arrows and
+the keypad's 1, 2 and 3, with 4 and 6 for their fighter. Over the picture it draws only the fight's
+health bars (`DrawHud`): no title and no names -- a fighter is told by how they look. The settings'
+game page picks the fighter, the stage and how quick the opponent is, starts a new match (against
+another opponent or, over a network, by connecting again), and turns off the fighters' watching
+(`--no-ik`) and the screen flashes (`--no-flash`); a flag wins over what was saved, for that run.
 
 The six fighters come from `tools/make_fighter.py`: one rig, with clips shared by every armature so
 any two can fight, and an armature in a .blend's `Export` collection exported with its skin and
@@ -50,6 +49,15 @@ are dressed in `stage.cpp`. Changing to one makes it on a worker and uploads it 
 mesh of one surface (`StageSurfaces`), and the tests hold the two lists to each other. `StageSystem`
 builds the one `--stage` names, switches on its `STAGE_KEYS` or the game page, and animates the
 lights and lightning, each as a light's `pulse` about its mean, so a probe field would settle.
+
+The figure nobody plays is played by `Think`, from a `Brain` each figure keeps of the other in the
+rules' state, so a rollback replays its decisions too. It sees the other a reaction late
+(`SetReaction`, the game page's Opponent: 20, 14 or 9 ticks, against a punch that lands 18 ticks
+in), escapes a blow the way that beats it where that is in time, punishes an opening only with a
+blow that lands before the other is free, and otherwise keeps its distance. It learns within a
+match: a fading count of what the other does next at each distance, which lets it guard before it
+sees a blow, and a weight for each option in each situation, nudged by what came of it. It chooses
+by weight through `Random` seeded by the tick, so a match plays the same every time.
 
 The rules (`duel_sim.cpp`) are windowless and compiled into the game's tests,
 `tests/duel_sim_test.cpp`. `tests/check_fighter.py` holds `fighter.blend` to the roster, bones,
