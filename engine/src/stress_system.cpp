@@ -274,8 +274,6 @@ auto StressSystem::SetLoad(const StressLoad &requested) -> void {
   load.pools = std::clamp(load.pools, 1u, std::max(1u, maxPools));
   if (load.instances + load.rigs + load.lights + load.emitters == 0)
     return;
-  if (load.lights / 2 > 8)
-    spdlog::warn("[Stress] {} lights asked for; the renderer shades eight point lights and eight spot lights, and draws nothing of the rest", load.lights);
   // In a box that grows with the instances so they are as crowded at any count, its near face a
   // step in front of the camera. Not far enough off to be seen whole, which was tried: the editor's
   // own scene was a closed room, and a box far enough away to fit the view stood behind its back
@@ -328,22 +326,44 @@ auto StressSystem::SetLoad(const StressLoad &requested) -> void {
     if (auto *animator = app.GetEntityComponent<Animator>(id); animator)
       animator->time = random.Range(.0f, FIGURE_CLIP_TICKS);
   }
-  // Point lights inside the box, spot lights above it shining down into it, alternately.
-  for (uint32_t i = 0; i < load.lights; ++i) {
-    const auto id = EngineWorld::Create<LightObject>(app);
-    auto *light = app.GetEntityComponent<Light>(id);
-    light->color = Hue(static_cast<float>(i) / static_cast<float>(std::max(1u, load.lights)));
-    if (i % 2 == 0) {
-      light->type = LightType::Point;
-      light->intensity = 2.f;
-      Place(id, Inside());
-    } else {
-      light->type = LightType::Spot;
-      light->intensity = 4.f;
-      light->farPlane = 4.f * extent + 20.f;
-      const glm::vec3 position{random.Range(-extent, extent), extent + 4.f, random.Range(-extent, extent)};
-      const glm::vec3 target{random.Range(-extent, extent) * .5f, -extent, random.Range(-extent, extent) * .5f};
-      Place(id, position, LookRotation(target - position));
+  // Lamps of short reach over a floor of their own, below the rigs, LAMP_SPACING apart on a grid
+  // taken ring by ring from the middle, so that a smaller load is the middle of a larger one: the
+  // same lamps where both have them, which is what lets the cost of many be held to the cost of the
+  // nearest few. Point lights just over the floor, and every other lamp a spot above its pool.
+  if (load.lights > 0) {
+    constexpr auto FLOOR_HEIGHT = -2.5f;
+    constexpr auto LAMP_SPACING = 2.f;
+    constexpr auto LAMP_RANGE = 3.f;
+    const auto radius = static_cast<int>(std::ceil(std::sqrt(static_cast<float>(load.lights)))) / 2 + 1;
+    std::vector<glm::ivec2> cells;
+    for (auto z = -radius; z <= radius; ++z)
+      for (auto x = -radius; x <= radius; ++x)
+        cells.emplace_back(x, z);
+    std::ranges::sort(cells, [](const glm::ivec2 &a, const glm::ivec2 &b) {
+      const auto da = a.x * a.x + a.y * a.y;
+      const auto db = b.x * b.x + b.y * b.y;
+      return da != db ? da < db : (a.y != b.y ? a.y < b.y : a.x < b.x);
+    });
+    const auto reach = LAMP_SPACING * static_cast<float>(radius) + LAMP_RANGE;
+    const PoolKey floor{.mesh = meshes.front(), .material = materials.front()};
+    const auto id = EngineWorld::Create<MeshObject>(app, floor);
+    Place(id, {.0f, FLOOR_HEIGHT - .05f, .0f}, glm::quat(1.f, .0f, .0f, .0f), {2.f * reach, .1f, 2.f * reach});
+    for (uint32_t i = 0; i < load.lights && i < cells.size(); ++i) {
+      const auto lamp = EngineWorld::Create<LightObject>(app);
+      auto *light = app.GetEntityComponent<Light>(lamp);
+      light->color = Hue(static_cast<float>(i) / 16.f);
+      light->range = LAMP_RANGE;
+      const auto at = glm::vec2(cells[i]) * LAMP_SPACING;
+      if (i % 2 == 0) {
+        light->type = LightType::Point;
+        light->intensity = 2.f;
+        Place(lamp, {at.x, FLOOR_HEIGHT + .8f, at.y});
+      } else {
+        light->type = LightType::Spot;
+        light->intensity = 4.f;
+        light->farPlane = LAMP_RANGE + 2.f;
+        Place(lamp, {at.x, FLOOR_HEIGHT + 2.f, at.y}, LookRotation(glm::vec3(.0f, -1.f, .0f)));
+      }
     }
   }
   for (uint32_t i = 0; i < load.emitters; ++i) {

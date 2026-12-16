@@ -26,6 +26,16 @@ a change to one compiles every shader again. Each shader that includes it declar
 `skin.hlsli` holds `SkinMatrix`, included by `scene.hlsl` and `shadow.hlsl` after each declares
 `g_bones`: a skinned pool is one draw, and its bones buffer is every figure's after a count.
 
+`lamps.hlsli` holds the point and spot lights' record (`DXLight`'s layout) and its falloff, and,
+for a shader that defines the registers it binds them at, the frame's light buffer
+(`LAMPS_REGISTER`: `scene.hlsl`, `probe_trace.hlsl`) and the walk of the light grid
+(`LAMP_GRID_REGISTER`: `scene.hlsl`, `LightGrid`). `volumetric.hlsl` includes it with neither, for
+the lamps its frame constants carry. A walk is kept uniform across the wave (`WaveActiveBitOr` over
+the bits, `WaveActiveMin`/`WaveActiveMax` over the range), so a light is read once for the wave.
+Where a loop can shade the point lights apart (few lights, or the fog's), it does: a point light has
+no cone and no shadow, and branching on them in one loop cost the duel's alley 0.1 ms each in the
+scene pass and the fog.
+
 `SkyViewUV` (where a direction falls in the sky-view table) is kept word for word in
 `atmosphere.hlsl` and `skybox.hlsl`: change both, or the background is drawn from the wrong
 texels.

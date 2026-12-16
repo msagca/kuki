@@ -18,6 +18,19 @@ struct Light {
   float constant{1.f};
   float linear{.09f};
   float quadratic{.032f};
+  /// @brief How far a point or spot light reaches, in scene units: its falloff is faded to nothing
+  /// there, by `(1 - (d / range)^4)^2` (Karis, "Real Shading in Unreal Engine 4", 2013), and nothing
+  /// further is lit by it or asks after it.
+  ///
+  /// What lets a lamp be bright and short. The falloff above never ends, and a light that gives a
+  /// lit surface's worth beside it still gives some at the far side of a town: a lamp of intensity
+  /// five on the default falloff is above `LIGHT_REACH_THRESHOLD` for some two hundred units. The
+  /// picture is shaded by the lights whose reach takes in each part of it (`LightGrid`), so a reach
+  /// that short of the screen is what makes many lamps cost little more than a few.
+  ///
+  /// Nought works it out from the falloff and the brightness: where it gives less than
+  /// `LIGHT_REACH_THRESHOLD`, which leaves the light as it would be without one.
+  float range{};
   float innerCutoff{.91f};
   float outerCutoff{.82f};
   float nearPlane{.1f};

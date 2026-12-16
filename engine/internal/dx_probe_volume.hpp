@@ -572,7 +572,8 @@ public:
   ///
   /// Records into the frame's command list and never stalls. Runs every frame.
   ///
-  /// @param frameConstants Address of the lights the hit shading reads, in the scene pass's layout.
+  /// @param frameConstants Address of the sun the hit shading reads, in the scene pass's layout.
+  /// @param lights Address of every point and spot light, as `DXLight`s, the count in the constants.
   /// @param lightHash What the trace looks at that reaches every probe and the camera does not move:
   /// the lights, the sky, and the reconstruction values the trace samples the field with. A change
   /// winds every probe back. The placements and materials are not in it: they reach the probes near
@@ -581,7 +582,7 @@ public:
   /// @param settings The values shaping what the trace gathers. Hashed in alongside `lightHash`, so
   /// changing one winds the mean back exactly as a light moving does -- which is the honest
   /// treatment, since a mean of estimates taken under two different settings is a mean of nothing.
-  auto Trace(DXContext &, DXPipelineCache &, const DXAccelerationStructure &, const D3D12_GPU_VIRTUAL_ADDRESS, const D3D12_GPU_VIRTUAL_ADDRESS, const size_t, const IndirectLighting &) -> void;
+  auto Trace(DXContext &, DXPipelineCache &, const DXAccelerationStructure &, const D3D12_GPU_VIRTUAL_ADDRESS frameConstants, const D3D12_GPU_VIRTUAL_ADDRESS lights, const D3D12_GPU_VIRTUAL_ADDRESS skyHarmonics, const size_t lightHash, const IndirectLighting &settings) -> void;
   /// @brief Most probes traced a frame, `PROBE_TRACE_BUDGET` unless the lighting quality lowers it.
   /// Not hashed into the mean: a smaller budget sweeps more slowly but gathers the same estimates.
   auto SetTraceBudget(const uint32_t) -> void;

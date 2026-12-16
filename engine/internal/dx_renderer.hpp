@@ -21,6 +21,7 @@
 #include <gpu_timings.hpp>
 #include <id.hpp>
 #include <kuki_engine_export.h>
+#include <light_grid.hpp>
 #include <material_asset.hpp>
 #include <mesh.hpp>
 #include <model_asset.hpp>
@@ -656,7 +657,18 @@ private:
   /// `poolDraws`. Kept between frames so it is not allocated again.
   std::vector<uint8_t> sunCasts;
   uint32_t spotShadowCount{};
-  std::array<glm::mat4, MAX_SPOT_LIGHTS> spotShadowViewProjection{};
+  std::array<glm::mat4, MAX_SPOT_SHADOW_LIGHTS> spotShadowViewProjection{};
+  /// @brief The spot light each layer of their shadow map was drawn for this frame, which the light
+  /// buffer finds its layers by.
+  std::array<EntityID, MAX_SPOT_SHADOW_LIGHTS> spotShadowLights{};
+  /// @brief The frame's point and spot lights in the scene's order, as the shaders read them, and
+  /// the sphere each reaches; gathered again by each pass that shades by them, into the same room.
+  std::vector<DXLight> gatheredLights;
+  std::vector<LightSphere> lightSpheres;
+  /// @brief How far each gathered light reaches into the fog's air, for the picture's gathering only.
+  std::vector<float> lightAirReach;
+  /// @brief Which lights reach which part of the picture, built by the scene pass (`LightGrid`).
+  LightGrid lightGrid;
   /// @brief Where `ReadTarget` copies a target to, kept between calls so that reading every frame
   /// does not make a committed resource every frame; grown, never shrunk, as a larger target asks.
   ComPtr<ID3D12Resource> targetReadbackBuffer;
@@ -863,18 +875,28 @@ private:
   auto ReleaseTexture(DXTexture &) -> void;
   /// @brief Hands a buffer to `retiredUploadBuffers` rather than releasing it outright.
   auto RetireUploadBuffer(ComPtr<ID3D12Resource>) -> void;
-  /// @brief Gathers the frame's camera and lights into the layout the scene shader expects.
-  ///
-  /// Lights are read in scene order and truncated at `MAX_POINT_LIGHTS` / `MAX_SPOT_LIGHTS`. The
-  /// spot lights must be gathered in the same order the shadow pass used, since a spot light's
-  /// shadow map is found by its index rather than by any identity of its own.
+  /// @brief Gathers the frame's camera and its sun into the layout the shaders expect. The point and
+  /// spot lights are `UploadLights`'s.
   ///
   /// The last directional light in the scene wins.
   ///
-  /// The second flag says whether each light's `pulse` is taken: by the scene pass, and so the fog
+  /// The second flag says whether the sun's `pulse` is taken: by the scene pass, and so the fog
   /// that shades from its constants, but not by the probe trace, which gathers the steady light and
   /// hashes it (see `Light::pulse`).
   auto BuildFrameConstants(Scene &, const Camera &, const bool, const bool, DXFrameConstants &) const -> void;
+  /// @brief Gathers the scene's point and spot lights into `gatheredLights` and `lightSpheres`, each
+  /// spot light that has a shadow map layer this frame given it. For the picture (the scene pass and
+  /// the fog) with their pulses and their reach into the fog's air; otherwise as a probe field
+  /// gathers them, steady and with no air (see `Light::pulse`).
+  auto GatherLights(Scene &, const bool pictured) -> void;
+  /// @brief Uploads the gathered lights and returns where they are and where their grid is.
+  ///
+  /// With a picture's size, the grid is laid over it from the camera and the lights are written in
+  /// its order, those it does not keep left out; its numbers go in the constants. Without one, as for
+  /// the probe trace, the first `MAX_LIGHTS` are written in the scene's order and no grid is made.
+  /// The light count goes in the constants either way. Something is always uploaded, so the
+  /// addresses can be bound whatever the scene holds.
+  auto UploadLights(const Camera &, const uint32_t width, const uint32_t height, DXFrameConstants &) -> std::pair<D3D12_GPU_VIRTUAL_ADDRESS, D3D12_GPU_VIRTUAL_ADDRESS>;
   /// @brief Uploads the frame constants and returns the address to bind, or zero on failure.
   auto UploadFrameConstants(const DXFrameConstants &) -> D3D12_GPU_VIRTUAL_ADDRESS;
   /// @brief Builds a material's contiguous run of texture views, filling unused slots with white.
@@ -890,7 +912,7 @@ private:
   /// @brief Room in the frame's instance arena, for the caller to write into where it lies.
   ///
   /// @return Where to write and its address, or null and zero when the arena could not be grown.
-  auto ReserveUpload(const uint64_t) -> std::pair<std::byte *, D3D12_GPU_VIRTUAL_ADDRESS>;
+  auto ReserveUpload(const uint64_t, const uint64_t alignment = D3D12_RAW_UAV_SRV_BYTE_ALIGNMENT) -> std::pair<std::byte *, D3D12_GPU_VIRTUAL_ADDRESS>;
   /// @brief Copies world matrices into the frame's instance arena: what `g_instances` reads.
   auto AllocateInstances(std::span<const glm::mat4>) -> D3D12_GPU_VIRTUAL_ADDRESS;
   /// @brief Grows the instance arena to hold at least the requested number of bytes.

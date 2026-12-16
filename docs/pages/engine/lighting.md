@@ -45,7 +45,35 @@ Each light is added by the Cook-Torrance model, the usual one for physically bas
 
 What is not reflected goes into the surface and comes back as its colour. A metal has none of that.
 
-A scene has one sun, and up to eight point lights and eight spot lights.
+A scene has one sun, and any number of point and spot lights: the picture is shaded by the nearest
+thousand the camera sees. A pixel adds only the lights that reach it, so a street of a hundred lamps,
+each lighting the pool under it, costs little more than the few that light any one place. Each
+light reaches as far as its [`range`](../api/light.md#light-range), where it is faded to nothing,
+or, with none, as far as its falloff gives anything that shows. A short range is what lets a lamp be
+bright and cheap.
+
+The lights are found through a grid, made on the processor each frame. The lights the camera sees
+are sorted by how far ahead of it they are, and the distance from the camera is cut into bins, each
+holding the first and the last light, in that order, that reach into it. The screen is cut into
+tiles of 32 pixels, each holding a bit for every light whose outline on the screen touches it. A
+pixel walks the bits of its tile from its bin's first light to its last. The pixels shaded
+together on the GPU walk the lights any of them needs, as one, so a light is read once for all of
+them. A frame with eight lights or fewer, which most scenes of these games are, is shaded by all of
+them without the grid, as the grid has nothing to cull where each light reaches the whole screen.
+
+The fog is lit by the sixteen lamps nearest the camera that reach into its air, each as far as the
+fog's quality lets it glow. A probe field, which is lit wherever the camera is, walks every light.
+
+```mermaid
+flowchart LR
+  lights["The lights the camera sees, sorted by depth"] --> bins["Depth bins: a first and last light each"]
+  lights --> tiles["Screen tiles: a bit for each light touching it"]
+  bins --> walk["A pixel walks its tile's bits within its bin's range"]
+  tiles --> walk
+```
+
+Reading: Drobot, *Improved Culling for Tiled and Clustered Rendering* (SIGGRAPH 2017), for the bins
+and tiles; Karis, *Real Shading in Unreal Engine 4* (2013), for the fade at a light's reach.
 
 ## Shadows
 
