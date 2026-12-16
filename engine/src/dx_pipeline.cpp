@@ -156,10 +156,16 @@ auto DXPipelineCache::GetSceneRootSignature(ID3D12Device *device) -> ID3D12RootS
     return nullptr;
   return sceneRootSignature.Get();
 }
-auto DXPipelineCache::GetScenePipeline(ID3D12Device *device, const DXGI_FORMAT format, const uint32_t samples, const bool skinned, const bool blended, const bool views) -> const DXPipeline * {
+auto DXPipelineCache::GetScenePipeline(ID3D12Device *device, const DXGI_FORMAT format, const uint32_t samples, const bool skinned, const bool blended, const bool views, const bool field) -> const DXPipeline * {
   if (!device)
     return nullptr;
-  const auto variant = std::string(skinned ? "sceneSkinned" : "scene") + (blended ? "Blended" : "") + (views ? "Views" : "");
+  // The debug views' shader has the field's lookup in it either way, so `field` makes no variant of it.
+  const char *pixelEntry = "PSMain";
+  if (views)
+    pixelEntry = "PSDebug";
+  else if (field)
+    pixelEntry = "PSField";
+  const auto variant = std::string(skinned ? "sceneSkinned" : "scene") + (blended ? "Blended" : "") + pixelEntry;
   const auto key = MakeKey(format, samples) ^ std::hash<std::string>{}(variant);
   if (auto it = pipelines.find(key); it != pipelines.end())
     return Poll(key, it->second);
@@ -169,7 +175,7 @@ auto DXPipelineCache::GetScenePipeline(ID3D12Device *device, const DXGI_FORMAT f
     return nullptr;
   pipeline.rootSignature = sceneRootSignature;
   const auto vertexShader = FindShader("scene", skinned ? "VSSkinned" : "VSMain");
-  const auto pixelShader = FindShader("scene", views ? "PSDebug" : "PSMain");
+  const auto pixelShader = FindShader("scene", pixelEntry);
   if (!vertexShader.BytecodeLength || !pixelShader.BytecodeLength)
     return nullptr;
   const D3D12_INPUT_ELEMENT_DESC inputLayout[]{
