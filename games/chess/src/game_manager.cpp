@@ -308,6 +308,20 @@ auto Notation(const Board &board, const Move &move) -> std::string {
     text += "=Q";
   return text;
 }
+// Where the corner's text goes, measured against a 1080-line picture, as the engine's own corner
+// text is, so it keeps its place and size on the screen at any resolution: in from the bottom-left
+// corner as far from either edge, and far enough in to be read without looking away from the
+// board, since hard against the corner it is out at the edge of sight.
+constexpr auto CORNER_MARGIN = 80.f;
+// The move in progress, at the bottom.
+constexpr auto TYPED_SIZE = 48.f;
+// The last moves above it: smaller, as they are read back rather than watched, and a line apart.
+constexpr auto MOVE_SIZE = 32.f;
+constexpr auto MOVE_LINE = 40.f;
+constexpr auto MOVES_ABOVE_TYPED = 16.f;
+// Dark, as the clock's figures are: what lies behind the corner is the pale table, which white text
+// vanishes into.
+constexpr glm::vec4 CORNER_INK{.1f, .1f, .1f, .85f};
 } // namespace
 GameManager::GameManager(Application &app)
   : System(std::in_place_type<GameManager>, app) {
@@ -326,7 +340,35 @@ auto GameManager::Update(const float) -> void {
     OnPress();
   ReadKeys(app);
   Frame(app);
+  DrawMoves(app);
   DrawTyped(app);
+}
+auto GameManager::DrawMoves(Application &application) -> void {
+  if (shownMoves == 0 || application.GetSettingsMenu().IsOpen() || plies == 0)
+    return;
+  const auto [width, height] = application.GetSurfaceSize();
+  if (height <= 0)
+    return;
+  const auto unit = static_cast<float>(height) / 1080.f;
+  // Above the line the move in progress takes, whether or not one is being typed, so the list stays
+  // where it is when one starts.
+  auto bottom = CORNER_MARGIN + TYPED_SIZE + MOVES_ABOVE_TYPED;
+  const auto count = static_cast<int>(moves.size());
+  const auto shown = static_cast<int>(std::min(shownMoves, moves.size()));
+  // The latest first, at the bottom, and each older one a line further up and fainter, so the order
+  // reads without the numbers.
+  for (auto back = 0; back < shown; ++back, bottom += MOVE_LINE) {
+    const auto i = count - 1 - back;
+    const auto ply = plies - 1 - back;
+    if (ply < 0 || moves[static_cast<size_t>(i)].empty())
+      break;
+    // `12. Nf3` for White's move and `12... Nc6` for Black's, as a game score numbers them. Short
+    // enough to stay in the string's own storage, so a frame that writes them allocates nothing.
+    auto line = std::to_string(ply / 2 + 1) + (ply % 2 == 0 ? ". " : "... ") + moves[static_cast<size_t>(i)];
+    auto ink = CORNER_INK;
+    ink.a *= 1.f - .5f * static_cast<float>(back) / static_cast<float>(shown);
+    application.GetOverlay().DrawText(std::move(line), {CORNER_MARGIN * unit, -bottom * unit}, MOVE_SIZE * unit, ink, TextAnchor::BottomLeft);
+  }
 }
 auto GameManager::DrawTyped(Application &application) -> void {
   if (!showTyped || !playable || application.GetSettingsMenu().IsOpen() || (selected < 0 && !fileTyped))
@@ -343,14 +385,9 @@ auto GameManager::DrawTyped(Application &application) -> void {
   }
   if (fileTyped)
     text += static_cast<char>('a' + Board::FileOf(cursor));
-  // In the bottom-left corner, as far from either edge, and far enough in to be read without looking
-  // away from the board: hard against the corner it is out at the edge of sight. Measured against a
-  // 1080-line picture, as the engine's own corner text is, so it keeps its place and size on the
-  // screen at any resolution. Dark, as the clock's figures are: what lies behind it is the pale
-  // table, which white text vanishes into.
-  constexpr auto MARGIN = 80.f;
+  // In the bottom-left corner (`CORNER_MARGIN`), below the last moves.
   const auto unit = static_cast<float>(height) / 1080.f;
-  application.GetOverlay().DrawText(std::move(text), {MARGIN * unit, -MARGIN * unit}, 48.f * unit, {.1f, .1f, .1f, .85f}, TextAnchor::BottomLeft);
+  application.GetOverlay().DrawText(std::move(text), {CORNER_MARGIN * unit, -CORNER_MARGIN * unit}, TYPED_SIZE * unit, CORNER_INK, TextAnchor::BottomLeft);
 }
 auto GameManager::Shutdown() -> void {
   End(app);
@@ -376,7 +413,6 @@ auto GameManager::Begin(Application &application) -> void {
   CreateSparks();
   // Before `Refresh`, which draws the pieces and reads the king's colour off `state`.
   UpdateStanding();
-  UpdateTitle();
   Refresh();
   // Every action a binding, so the game is played from the keyboard alone and the controls page
   // lists and moves each. The arrows alone step the cursor, as they would on a diagram: the letters
@@ -445,6 +481,11 @@ auto GameManager::AddSettings(Application &application) -> void {
   menu.AddToggle(SettingsPage::Game, "Show typed move", [this] { return showTyped; }, [this](const bool on) {
     showTyped = on;
     SaveSettings(app); });
+  // A count rather than a toggle, none to all that are kept: a player who follows the game from the
+  // board wants none, one coming back to it a few, and one studying it more.
+  menu.AddNumber(SettingsPage::Game, "Last moves shown", {.min = 0.f, .max = static_cast<float>(MOVE_HISTORY), .step = 1.f, .decimals = 0}, [this] { return static_cast<float>(shownMoves); }, [this](const float count) {
+    shownMoves = static_cast<size_t>(std::clamp(std::lround(count), 0l, static_cast<long>(MOVE_HISTORY)));
+    SaveSettings(app); });
   menu.AddAction(SettingsPage::Game, "New game", [this] { Restart(); });
 }
 auto GameManager::Frame(Application &application) -> void {
@@ -482,6 +523,7 @@ auto GameManager::LoadSettings(Application &application) -> void {
     if (theme == THEMES[i].key)
       themeOption = i;
   showTyped = preferences.GetBool(PREF_SHOW_TYPED, showTyped);
+  shownMoves = static_cast<size_t>(std::clamp(preferences.GetInt(PREF_SHOWN_MOVES, static_cast<int>(shownMoves)), 0, static_cast<int>(MOVE_HISTORY)));
 }
 auto GameManager::SaveSettings(Application &application) -> void {
   auto &preferences = application.GetPreferences();
@@ -489,13 +531,15 @@ auto GameManager::SaveSettings(Application &application) -> void {
   preferences.Set(PREF_INCREMENT, INCREMENT_OPTIONS[incrementOption]);
   preferences.Set(PREF_THEME, std::string(THEMES[themeOption].key));
   preferences.Set(PREF_SHOW_TYPED, showTyped);
+  preferences.Set(PREF_SHOWN_MOVES, static_cast<int>(shownMoves));
 }
 auto GameManager::PushMove(std::string text) -> void {
-  // Oldest first, so the list reads downward the way a game score does. Shifting three strings a
-  // move is not worth a ring buffer and the index arithmetic that comes with one.
+  // Oldest first, as a game score is written. Shifting a few strings a move is not worth a ring
+  // buffer and the index arithmetic that comes with one.
   for (size_t i = 1; i < moves.size(); ++i)
     moves[i - 1] = std::move(moves[i]);
   moves.back() = std::move(text);
+  ++plies;
 }
 auto GameManager::UpdateClocks(Application &application) -> void {
   // Neither clock runs while the game is paused, which it is while the settings are open: time spent
@@ -1139,10 +1183,7 @@ auto GameManager::Play(const Move &move) -> void {
     text += '#';
   else if (state == GameState::Check)
     text += '+';
-  // Then recorded, and only then written up -- the title shows the move that was just made, so it
-  // cannot be built before the move reaches the list.
   PushMove(std::move(text));
-  UpdateTitle();
   Select(-1);
 }
 auto GameManager::Choose(const int square) -> bool {
@@ -1170,10 +1211,10 @@ auto GameManager::Restart() -> void {
   clocks = {StartSeconds(), StartSeconds()};
   flagged = -1;
   moves = {};
+  plies = 0;
   // Before `Select` for the reason given there: the pieces are drawn from `state`, and a new game
   // whose standing still said checkmate would open with a red king.
   UpdateStanding();
-  UpdateTitle();
   Select(-1);
   spdlog::info("[Chess] New game");
 }
@@ -1359,28 +1400,5 @@ auto GameManager::UpdateVictory() -> void {
     emitter->emitting = true;
     return;
   }
-}
-auto GameManager::UpdateTitle() -> void {
-  auto *app = GetApp();
-  if (!app)
-    return;
-  // The name, then the moves, and nothing else. What the title used to say is now said better
-  // elsewhere: whose move it is by which clock is bright, check by the `+` the notation already
-  // writes, and a fallen flag by a clock reading nothing in red.
-  std::string title = "Kuki Chess";
-  // Most recent first, and as many as the budget allows. The first is taken whatever its length --
-  // the move just played is the one worth showing, and a title with nothing after the bar would be
-  // a worse answer than one slightly over it.
-  std::string played;
-  for (auto move = moves.rbegin(); move != moves.rend(); ++move) {
-    if (move->empty())
-      continue;
-    if (!played.empty() && played.size() + 1 + move->size() > TITLE_MOVE_BUDGET)
-      break;
-    played += played.empty() ? *move : " " + *move;
-  }
-  if (!played.empty())
-    title += " | " + played;
-  app->SetWindowTitle(title);
 }
 } // namespace chess

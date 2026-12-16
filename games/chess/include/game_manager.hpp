@@ -75,18 +75,18 @@ private:
   static constexpr const char *PREF_THEME = "board.theme";
   /// @brief Key the typed-move readout's toggle is kept under.
   static constexpr const char *PREF_SHOW_TYPED = "board.showTyped";
-  /// @brief How many recent moves are kept for the title bar.
+  /// @brief Key the number of last moves shown is kept under.
+  static constexpr const char *PREF_SHOWN_MOVES = "board.shownMoves";
+  /// @brief How many of the last moves are kept, the most the game page lets be shown.
   ///
-  /// More than will usually fit, because what fits is decided in characters by
-  /// `TITLE_MOVE_BUDGET` rather than in moves: `O-O-O` and `e4` are not the same width.
-  static constexpr size_t MOVE_HISTORY = 12;
-  /// @brief Characters of the title given over to moves.
+  /// Ten, five moves of each side, reach from the bottom-left corner to about the middle of the
+  /// picture's height; more would be a column down its side rather than a corner of it.
+  static constexpr size_t MOVE_HISTORY = 10;
+  /// @brief How many of them are shown until the player chooses.
   ///
-  /// A title bar is one line and cannot scroll, so without a limit the moves walk the name of the
-  /// game off the left of it. Sixty reads comfortably beside a title in a window of ordinary width;
-  /// past that the bar elides the middle and the whole row stops being worth reading. Older moves
-  /// fall off the end rather than the name giving way.
-  static constexpr size_t TITLE_MOVE_BUDGET = 60;
+  /// Enough to see the exchange that led here -- a capture and its recapture, a check and the
+  /// answer to it -- and few enough to stay a corner of the picture.
+  static constexpr size_t DEFAULT_SHOWN_MOVES = 5;
   /// @brief How far the labels sit above the board frame's top face, which is also the squares'.
   ///
   /// The labels are painted onto the frame, and two surfaces at the same height fight over which
@@ -270,15 +270,18 @@ private:
   bool fileTyped{};
   /// @brief Whether the move in progress is written in the bottom-left corner. See `DrawTyped`.
   bool showTyped{true};
+  /// @brief How many of the last moves are written above it, none to `MOVE_HISTORY`. See
+  /// `DrawMoves`.
+  size_t shownMoves{DEFAULT_SHOWN_MOVES};
   /// @brief The four thin bars framing the cursor's square, in one pool. A frame rather than a
   /// tint, because the square's own colour already says whether it can be moved to, and the
   /// cursor has to be seen on a green or red square as well as a plain one.
   std::array<kuki::EntityID, 4> cursorBars{};
-  /// @brief The position's standing, as `UpdateTitle` last worked it out.
+  /// @brief The position's standing, as `UpdateStanding` last worked it out.
   ///
   /// Cached because `Board::State` generates every move for both sides to answer, and the king's
   /// colour is read every time the pieces are drawn -- which is whenever the occlusion changes,
-  /// and so potentially every frame. See `UpdateTitle` for when it is refreshed.
+  /// and so potentially every frame. See `UpdateStanding` for when it is refreshed.
   GameState state{GameState::Playing};
   /// @brief Seconds left on each side's clock, White first.
   ///
@@ -293,6 +296,8 @@ private:
   size_t themeOption{};
   /// @brief The last few moves in algebraic notation, oldest first, empty where none was played.
   std::array<std::string, MOVE_HISTORY> moves{};
+  /// @brief How many moves of each side together have been played this game, which numbers them.
+  int plies{};
   /// @brief Index of the side whose flag has fallen, or -1 while both are still running.
   ///
   /// Kept apart from `playable` because the position cannot answer for it: `Board::State` looks at
@@ -301,8 +306,8 @@ private:
   /// @brief Whether the position still has a move in it.
   ///
   /// Cached rather than asked for, because `Board::State` generates every move for both sides to
-  /// answer and the occlusion pass would otherwise ask it once a frame. Refreshed by `UpdateTitle`,
-  /// which is called at exactly the points the board changes and needs the answer anyway.
+  /// answer and the occlusion pass would otherwise ask it once a frame. Refreshed by
+  /// `UpdateStanding`, which is called at exactly the points the board changes.
   bool playable{true};
   /// @brief The bindings, in the order the controls page lists them: the cursor, acting on its
   /// square, putting a piece back, the files and ranks a square is typed with, turning and raising
@@ -396,6 +401,14 @@ private:
   /// says where a typed file went but not that it is waiting for its rank, and a player who lost
   /// track of what they typed makes a move they did not mean. It is a toggle, as a hint is.
   auto DrawTyped(kuki::Application &) -> void;
+  /// @brief Writes the last `shownMoves` moves above the move in progress, one a line, numbered as
+  /// a game score numbers them (`12. Nf3`, `12... Nc6`), the latest at the bottom, nearest what is
+  /// being typed. Nothing while the settings menu is open, or with none chosen on the game page.
+  ///
+  /// In place whether or not a move is being typed, so the list does not jump when one starts.
+  /// The notation says what the board cannot once a move is over: which piece went where, and
+  /// what it took, so a player who looked away can follow the exchange that led here.
+  auto DrawMoves(kuki::Application &) -> void;
   /// @brief Reads the bindings: the cursor, acting on its square, putting a piece back, and a
   /// square typed as its file and rank. Turning the camera is the engine's `OrbitCameraSystem`'s,
   /// on the bindings named here.
@@ -469,20 +482,9 @@ private:
   auto UpdateVictory() -> void;
   /// @brief Works out where the game stands, which is `state` and `playable`.
   ///
-  /// Split from the title because the two are wanted at different moments. This is the expensive
-  /// one -- `Board::State` generates every move for both sides -- and has to run before anything
-  /// reads what it works out: the king takes its colour from `state`, so a redraw ahead of this
-  /// draws the position as it stood a move ago. The title is cheap and has to run *after* the
-  /// move it is meant to show has been recorded.
-  ///
-  /// It was one function doing both, named for the lesser half, and the order that suited one
-  /// half was wrong for the other.
+  /// The expensive part of a move -- `Board::State` generates every move for both sides -- and
+  /// has to run before anything reads what it works out: the king takes its colour from `state`,
+  /// so a redraw ahead of this draws the position as it stood a move ago.
   auto UpdateStanding() -> void;
-  /// @brief Puts the game's name and its recent moves in the window's title bar.
-  ///
-  /// Only those two. Whose move it is shows in which time is drawn black and which way the rocker
-  /// leans, check in the `+` the notation already carries, and a fallen flag in a time reading
-  /// nothing in red -- so a running commentary here would repeat the scene rather than add to it.
-  auto UpdateTitle() -> void;
 };
 } // namespace chess

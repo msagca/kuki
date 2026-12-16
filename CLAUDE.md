@@ -297,7 +297,7 @@ gap. An enum listed on the settings menu by name has `EnumTraits<T>` (`enum_trai
 
 The scene is built with the builder (`game_builder.hpp`), which checks each call against the
 entity's archetype at compile time
-(`ChessWorld::Game(app, "Chess").Entity<MeshObject>().Mesh("Cube")`) and, through
+(`ChessWorld::Game(app, "Kuki Chess").Entity<MeshObject>().Mesh("Cube")`) and, through
 `World::Game`, refuses an archetype the world does not declare; entities made at run time come from
 `World::Create<A>`, which refuses one too. There is no unchecked creation. An entity is its
 `EntityID` and has no name: code keeps the ids it makes (the builder's `.Id()`) and finds the rest
