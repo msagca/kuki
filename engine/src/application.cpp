@@ -182,10 +182,15 @@ auto Application::PreUpdate() -> void {
     deltaTime = static_cast<float>(tickClock.Step());
   inputManager.ResetScroll();
   inputManager.ResetPulses();
+  inputManager.ResetMotion();
   {
     KUKI_PROFILE_SCOPE("Input");
     glfwPollEvents();
     PollGamepads();
+    // After the events, which may have opened the settings menu or taken the window out of focus.
+    // What was asked for is the last frame's, and is asked for afresh by this one's systems.
+    ApplyPointerHold(pointerAsked);
+    pointerAsked = false;
   }
   if (graphicsContext) {
     KUKI_PROFILE_SCOPE("BeginFrame");
@@ -540,6 +545,9 @@ auto Application::IsMouseReleased(const MouseButton button) const -> bool {
 auto Application::GetMousePosition() const -> glm::vec2 {
   return inputManager.GetMousePosition();
 };
+auto Application::GetMouseMotion() const -> glm::vec2 {
+  return settingsMenu.IsOpen() ? glm::vec2{} : inputManager.GetMouseMotion();
+}
 auto Application::GetWindowSize() const -> glm::ivec2 {
   glm::ivec2 size{};
   if (window)
@@ -662,13 +670,33 @@ auto ApplicationInternal::SetTickScale(const double scale) -> void {
 auto ApplicationInternal::IsCursorShown() const -> bool {
   return app.window && glfwGetInputMode(app.window, GLFW_CURSOR) == GLFW_CURSOR_NORMAL && glfwGetWindowAttrib(app.window, GLFW_HOVERED) == GLFW_TRUE;
 }
-auto ApplicationInternal::SetCursorLocked(const bool locked) -> void {
-  glfwSetInputMode(app.window, GLFW_CURSOR, locked ? GLFW_CURSOR_DISABLED : GLFW_CURSOR_NORMAL);
-  if (!locked) {
-    double x, y;
-    glfwGetCursorPos(app.window, &x, &y);
-    app.inputManager.CursorPosCallback(app.window, x, y);
-  }
+auto Application::HoldPointer() -> void {
+  // Taken at once rather than at the next frame's input, so the frame that asks already reads its
+  // motion from a held pointer.
+  if (!pointerHeld)
+    ApplyPointerHold(true);
+  pointerAsked = true;
+}
+auto Application::IsPointerHeld() const -> bool {
+  return pointerHeld;
+}
+auto Application::ApplyPointerHold(const bool asked) -> void {
+  const auto hold = asked && window && shown && !settingsMenu.IsOpen() && glfwGetWindowAttrib(window, GLFW_FOCUSED) == GLFW_TRUE;
+  if (hold == pointerHeld)
+    return;
+  pointerHeld = hold;
+  // Raw motion where the system offers it: unscaled by the pointer's acceleration, which is meant for
+  // landing on a button and makes a turn depend on how fast the mouse was swept.
+  if (glfwRawMouseMotionSupported())
+    glfwSetInputMode(window, GLFW_RAW_MOUSE_MOTION, hold ? GLFW_TRUE : GLFW_FALSE);
+  glfwSetInputMode(window, GLFW_CURSOR, hold ? GLFW_CURSOR_DISABLED : GLFW_CURSOR_NORMAL);
+  // GLFW moves the pointer when it holds it (to the middle of the window) and when it lets go (back
+  // to where it was taken), and either move would otherwise arrive as motion: a turn of the camera
+  // nobody made. So the position is taken afresh, as no motion.
+  double x{};
+  double y{};
+  glfwGetCursorPos(window, &x, &y);
+  inputManager.SetPointerHeld(hold, {x, y});
 }
 auto Application::GetExePath() -> std::filesystem::path {
   return GetLaunchPath();

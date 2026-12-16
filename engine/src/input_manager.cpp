@@ -79,8 +79,22 @@ auto InputManager::CursorPosCallback(GLFWwindow *window, double xpos, double ypo
   if (!buttonsEnabled)
     return;
   lastInputTime = glfwGetTime();
-  mousePosition.x = xpos;
-  mousePosition.y = ypos;
+  const glm::vec2 position{xpos, ypos};
+  mouseMotion += position - mousePosition;
+  mousePosition = position;
+}
+auto InputManager::SetPointerHeld(const bool held, const glm::vec2 &position) -> void {
+  if (held && !heldAt)
+    heldAt = mousePosition;
+  else if (!held)
+    heldAt.reset();
+  mousePosition = position;
+}
+auto InputManager::GetMouseMotion() const -> glm::vec2 {
+  return mouseMotion;
+}
+auto InputManager::ResetMotion() -> void {
+  mouseMotion = {};
 }
 auto InputManager::GetBinding(const std::string &name, const size_t slot, const size_t player) const -> Trigger {
   const auto it = bindings.find(name);
@@ -171,7 +185,7 @@ auto InputManager::GetInactivityTime() const -> double {
   return glfwGetTime() - lastInputTime;
 }
 auto InputManager::GetMousePosition() const -> glm::vec2 {
-  return mousePosition;
+  return heldAt.value_or(mousePosition);
 }
 auto InputManager::GetScrollOffset() const -> glm::vec2 {
   return scrollOffset;
@@ -329,6 +343,7 @@ auto InputManager::ReleaseAll() -> void {
   tickLatch.reset();
   tickButtons = {};
   scrollOffset = {};
+  mouseMotion = {};
 }
 auto InputManager::SetBinding(const std::string &name, const Trigger &trigger, const size_t slot, const size_t player) -> void {
   if (slot < SLOTS && player < PLAYERS && bindings.contains(name) && (player == 0 || !bindings.at(name).shared))

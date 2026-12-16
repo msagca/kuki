@@ -63,7 +63,8 @@ struct StrategyCameraSettings {
 /// The movement bindings move the point over the plane, relative to which way the camera faces;
 /// the wheel brings it nearer or further; the turn bindings turn it about the point -- while
 /// turning is on, which a game turns off to give the keys to something else -- and the tilt
-/// bindings and a middle-button drag tilt it. Every value is eased towards where the input put it,
+/// bindings and a middle-button drag, which holds the pointer (`Application::HoldPointer`), tilt it.
+/// Every value is eased towards where the input put it,
 /// so the camera glides rather than steps, and the point is kept within the bounds and rides the
 /// ground as the game's `SetGroundHeight` says it lies.
 ///
@@ -110,7 +111,6 @@ private:
   float targetHeight{};
   bool turning{true};
   bool dragging{};
-  glm::vec2 dragFrom{};
   auto Held(const char *) const -> bool;
 };
 } // namespace kuki
