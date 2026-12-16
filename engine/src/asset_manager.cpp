@@ -2,6 +2,7 @@
 #include <animator.hpp>
 #include <animator_controller.hpp>
 #include <application.hpp>
+#include <array>
 #include <asset.hpp>
 #include <asset_manager.hpp>
 #include <asset_type.hpp>
@@ -26,6 +27,7 @@
 #include <id.hpp>
 #include <iterator>
 #include <limits>
+#include <macros.hpp>
 #include <manager.hpp>
 #include <material_asset.hpp>
 #include <material_type.hpp>
@@ -33,10 +35,13 @@
 #include <mesh_asset.hpp>
 #include <model_asset.hpp>
 #include <model_import.hpp>
+#include <primitive.hpp>
+#include <profiler.hpp>
 #include <scene.hpp>
 #include <skeleton.hpp>
 #include <spdlog/spdlog.h>
 #include <string>
+#include <string_view>
 #include <texture.hpp>
 #include <texture_asset.hpp>
 #include <texture_content.hpp>
@@ -55,6 +60,33 @@ namespace {
     glm::vec3 skew;
     glm::vec4 perspective;
     glm::decompose(local, transform.scale, transform.rotation, transform.position, skew, perspective);
+  }
+  /// @brief One of the engine's own meshes: its name, and its coarser levels', most detailed first.
+  struct PrimitiveName {
+    std::string_view name;
+    std::array<std::string_view, 3> levels{};
+  };
+  /// @brief The engine's own meshes, made the first time one is asked for (`AssetManager::Get`).
+  constexpr std::array PRIMITIVES{
+    PrimitiveName{.name = "Cube"},
+    PrimitiveName{.name = "CubeInverted"},
+    PrimitiveName{.name = "Cylinder", .levels = {"Cylinder/1", "Cylinder/2"}},
+    PrimitiveName{.name = "Frame"},
+    PrimitiveName{.name = "Plane"},
+    PrimitiveName{.name = "Sphere", .levels = {"Sphere/1", "Sphere/2", "Sphere/3"}},
+  };
+  /// @brief The material they are drawn with.
+  constexpr std::string_view DEFAULT_LIT = "DefaultLit";
+  /// @brief The primitive an id makes, its own or one of its levels', or null.
+  auto FindPrimitive(const AssetID id) -> const PrimitiveName * {
+    for (const auto &primitive : PRIMITIVES) {
+      if (MakeAssetID(primitive.name) == id)
+        return &primitive;
+      for (const auto level : primitive.levels)
+        if (!level.empty() && MakeAssetID(level) == id)
+          return &primitive;
+    }
+    return nullptr;
   }
 } // namespace
 const std::unordered_map<std::type_index, AssetType> AssetManager::typeIndexToAssetType = {
@@ -108,7 +140,7 @@ auto AssetManager::AddLoaded(std::unique_ptr<Asset> asset, const std::string &na
   return Add(std::move(asset));
 }
 auto AssetManager::GetState(const AssetID id) const -> AssetState {
-  if (idToAsset.contains(id))
+  if (idToAsset.contains(id) || IsPrimitive(id))
     return AssetState::Ready;
   if (loading.contains(id))
     return AssetState::Loading;
@@ -163,10 +195,70 @@ auto AssetManager::Add(std::unique_ptr<Asset> asset) -> bool {
 auto AssetManager::GetType(const AssetID id) const -> AssetType {
   if (auto it = idToAsset.find(id); it != idToAsset.end())
     return it->second->GetType();
+  if (id == MakeAssetID(DEFAULT_LIT))
+    return AssetType::Material;
+  if (FindPrimitive(id))
+    return AssetType::Mesh;
   return AssetType::Texture;
 }
 auto AssetManager::IsLoaded(const AssetID id) const -> bool {
-  return idToAsset.contains(id);
+  return idToAsset.contains(id) || IsPrimitive(id);
+}
+auto AssetManager::IsPrimitive(const AssetID id) -> bool {
+  return id == MakeAssetID(DEFAULT_LIT) || FindPrimitive(id);
+}
+auto AssetManager::MakePrimitive(const AssetID id) -> Asset * {
+  const auto defaultLitId = MakeAssetID(DEFAULT_LIT);
+  const auto *primitive = FindPrimitive(id);
+  if (!primitive && id != defaultLitId)
+    return nullptr;
+  KUKI_PROFILE_SCOPE("MakePrimitive");
+  if (!idToAsset.contains(defaultLitId)) {
+    auto defaultLit = std::make_unique<MaterialAsset>(defaultLitId);
+    defaultLit->type = MaterialType::Lit;
+    Add(std::move(defaultLit));
+  }
+  if (primitive) {
+    const auto name = primitive->name;
+    auto meshAsset = std::make_unique<MeshAsset>(MakeAssetID(name));
+    if (name == "Cube")
+      meshAsset->mesh.vertices = Primitive::Cube();
+    else if (name == "CubeInverted") {
+      meshAsset->mesh.vertices = Primitive::Cube();
+      Primitive::FlipWindingOrder(meshAsset->mesh.vertices);
+    } else if (name == "Frame")
+      meshAsset->mesh.vertices = Primitive::Frame();
+    else if (name == "Plane")
+      meshAsset->mesh.vertices = Primitive::Plane();
+    else if (name == "Cylinder")
+      meshAsset->mesh.vertices = Primitive::Cylinder();
+    else if (name == "Sphere")
+      meshAsset->mesh.vertices = Primitive::Sphere();
+    meshAsset->bounds = BoundingBox::Calculate(meshAsset->mesh.vertices);
+    meshAsset->material = defaultLitId;
+    // The round ones are the detailed ones, and a pool of them seen from afar is drawn with coarser
+    // ones (`MeshAsset::levels`), each below about where its facets would show: the sphere's a quarter
+    // of the triangles of the one before, the cylinder's fewer sides.
+    const auto AddLevel = [&](const std::string_view level, std::vector<Vertex> vertices, const float below) {
+      auto coarser = std::make_unique<MeshAsset>(MakeAssetID(level));
+      coarser->bounds = meshAsset->bounds;
+      coarser->material = meshAsset->material;
+      coarser->mesh.vertices = std::move(vertices);
+      meshAsset->levels.push_back({.mesh = coarser->id, .below = below});
+      Add(std::move(coarser));
+    };
+    if (name == "Sphere") {
+      AddLevel(primitive->levels[0], Primitive::Sphere(3), .1f);
+      AddLevel(primitive->levels[1], Primitive::Sphere(2), .04f);
+      AddLevel(primitive->levels[2], Primitive::Sphere(1), .015f);
+    } else if (name == "Cylinder") {
+      AddLevel(primitive->levels[0], Primitive::Cylinder(16), .05f);
+      AddLevel(primitive->levels[1], Primitive::Cylinder(8), .02f);
+    }
+    Add(std::move(meshAsset));
+  }
+  const auto it = idToAsset.find(id);
+  return it != idToAsset.end() ? it->second.get() : nullptr;
 }
 auto AssetManager::Instantiate(const AssetID assetId, Scene &scene, const ComponentMask &root) -> EntityID {
   if (const auto *meshAsset = Get<MeshAsset>(assetId)) {

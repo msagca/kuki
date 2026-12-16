@@ -24,6 +24,7 @@
 #include <string_view>
 #include <texture_asset.hpp>
 #include <thread>
+#include <type_traits>
 #include <typeindex>
 #include <unordered_map>
 #include <unordered_set>
@@ -62,6 +63,16 @@ public:
   auto ForEach(this auto &, const AssetType, auto &&) -> void;
   auto ForEachType(this auto &, auto &&) -> void;
   /// @brief The asset named `name`: the one under its hash, `MakeAssetID(name)`.
+  ///
+  /// The engine's own meshes -- `Cube`, `CubeInverted`, `Cylinder`, `Frame`, `Plane` and `Sphere`,
+  /// with the sphere's and cylinder's coarser `levels`, and the `DefaultLit` material they are drawn
+  /// with -- are made here the first time one is asked for, by a lookup that can change the
+  /// manager, however it is reached: by name, by a `PoolKey` the renderer looks up, by
+  /// `PrepareAsset`. A game that names none makes none, where every game used to make all eleven
+  /// meshes before its first frame. A const lookup cannot make one and finds nothing.
+  ///
+  /// Making one adds to the manager, so nothing may look a primitive up while it walks the assets
+  /// with `ForEach`.
   auto Get(this auto &, const std::string_view) -> decltype(auto);
   auto Get(this auto &, const AssetID) -> decltype(auto);
   auto GetType(const AssetID) const -> AssetType;
@@ -81,6 +92,7 @@ public:
   /// A mesh is placed as a `MeshObject` in the pool of the mesh and the material it came with.
   auto Instantiate(const AssetID, Scene &, const ComponentMask &root) -> EntityID;
   auto Instantiate(const std::string_view, Scene &, const ComponentMask &root) -> EntityID;
+  /// @brief Whether it is held, or is one of the engine's own meshes, which the first lookup makes.
   auto IsLoaded(const AssetID) const -> bool;
   /// @brief Gives a placed model's rig the entities that stand for its nodes, one per node of the
   /// model, invalid for a node that was not placed.
@@ -110,6 +122,8 @@ public:
   /// which `Instantiate` gives a model already loaded, would arrive after the game had placed it.
   template <IsAsset T>
   auto LoadInBackground(const std::filesystem::path &) -> AssetID;
+  /// @brief Where it stands. One of the engine's own meshes is `AssetState::Ready` before it is made,
+  /// as the first lookup makes it at once.
   auto GetState(const AssetID) const -> AssetState;
   /// @brief Has the work queue take in the loads the workers finished, and place what was waiting on
   /// them. Once a frame.
@@ -170,6 +184,12 @@ private:
   auto AddModelTextures(ModelAsset &, const std::string &modelName) -> void;
   template <IsAsset T>
   auto Load(const AssetID, const std::filesystem::path &) -> std::unique_ptr<Asset>;
+  /// @brief Whether an id is one of the engine's own meshes, one of their levels or their material,
+  /// which `MakePrimitive` makes.
+  static auto IsPrimitive(const AssetID) -> bool;
+  /// @brief Makes the engine's own mesh an id names, with its levels and its material, or the
+  /// material alone, and returns the asset under the id; null for any other id.
+  auto MakePrimitive(const AssetID) -> Asset *;
 };
 auto AssetManager::ForEach(this auto &self, auto &&func) -> void {
   for (auto &[id, asset] : self.idToAsset)
@@ -191,9 +211,13 @@ auto AssetManager::ForEachType(this auto &self, auto &&func) -> void {
   }
 }
 auto AssetManager::Get(this auto &self, const AssetID id) -> decltype(auto) {
+  // Const through a const manager: a `unique_ptr` held const still hands out a pointer that is not.
   if (auto it = self.idToAsset.find(id); it != self.idToAsset.end())
-    return it->second.get();
-  return ConstCorrectPointer<decltype(self), Asset>(nullptr);
+    return ConstCorrectPointer<decltype(self), Asset>(it->second.get());
+  if constexpr (std::is_const_v<std::remove_reference_t<decltype(self)>>)
+    return ConstCorrectPointer<decltype(self), Asset>(nullptr);
+  else
+    return self.MakePrimitive(id);
 }
 auto AssetManager::Get(this auto &self, const std::string_view name) -> decltype(auto) {
   return self.Get(MakeAssetID(name));
@@ -222,8 +246,11 @@ template <IsAsset T>
 auto AssetManager::Get(this auto &self, const AssetID id) -> decltype(auto) {
   if (auto it = self.idToAsset.find(id); it != self.idToAsset.end()) {
     auto asset = it->second.get();
-    return asset->template As<T>();
+    return ConstCorrectPointer<decltype(self), T>(asset->template As<T>());
   }
+  if constexpr (!std::is_const_v<std::remove_reference_t<decltype(self)>>)
+    if (auto *made = self.MakePrimitive(id))
+      return ConstCorrectPointer<decltype(self), T>(made->template As<T>());
   return ConstCorrectPointer<decltype(self), T>(nullptr);
 }
 template <IsAsset T>

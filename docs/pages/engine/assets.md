@@ -35,6 +35,11 @@ A mesh made in code can bring coarser versions of itself for when it is small in
 drawn instead. The code that makes the mesh makes them with fewer segments or less detail
 ([Rendering](rendering.md#levels-of-detail)).
 
+The engine has a few meshes of its own, found by name like any other: `Cube`, `CubeInverted`,
+`Cylinder`, `Frame`, `Plane` and `Sphere`. Each is made the first time something asks for it, by its
+name or its id, so a game that uses none of them makes none, and nothing waits for them before the
+first frame.
+
 ## Swapping with nothing in between
 
 To change one thing for another while the game runs, ask for the new one with `PrepareAsset` every
