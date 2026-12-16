@@ -102,7 +102,11 @@ by the scene's `Stylization`), `Ink`'s outlines (from prepass depth, skinned mes
 the grade in `Composite`.
 
 Direct3D 12 draws a pool as one instanced draw from its `WorldMatrix` and `Tint` columns, copied as
-they lie, and culls per pool. A skinned pool is one draw too (`PrepareSkinned`): every figure's
+they lie, and culls per pool. A pool whose table's `version` did not rise since the last frame is
+drawn from a buffer of its own in video memory (`DXPoolCache::resident`), copied into once and again
+only when the version rises or a tint differs from the copy held (a tint is written in place, which
+raises nothing); one that moved is drawn from upload memory that frame, so a pool that moves all the
+time costs no copy on top. A skinned pool is one draw too (`PrepareSkinned`): every figure's
 bones in one buffer after their count (`skin.hlsli`), each figure culled by bounds from its bones
 (`PosedBounds`, from the reach `MeasureBoneReach` took when the mesh was uploaded), the seen ones
 first so a pass drawn from the camera draws a prefix and a shadow all of them. The tint is multiplied into the vertex

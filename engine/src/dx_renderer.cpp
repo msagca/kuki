@@ -2983,7 +2983,11 @@ auto DXRenderer::PreparePools() -> std::span<const DXPoolDraw> {
   for (const auto &draw : poolDraws)
     if (!draw.skinned)
       required += draw.count * (sizeof(glm::mat4) + sizeof(Tint)) + 2 * D3D12_RAW_UAV_SRV_BYTE_ALIGNMENT;
-  EnsureInstanceCapacity(required);
+  if (!EnsureInstanceCapacity(required))
+    return poolDraws;
+  auto context = GetContext();
+  auto *commandList = context ? context->GetCommandList() : nullptr;
+  residentCopies.clear();
   for (auto &draw : poolDraws) {
     if (draw.skinned)
       continue;
@@ -2992,15 +2996,87 @@ auto DXRenderer::PreparePools() -> std::span<const DXPoolDraw> {
     // nothing else, which is what lets its column be read as matrices.
     static_assert(sizeof(WorldMatrix) == sizeof(glm::mat4));
     const auto *worlds = draw.table->GetColumn<WorldMatrix>();
-    if (!worlds)
+    if (!worlds || worlds->components.empty())
       continue;
-    draw.matrices = AllocateUpload(worlds->components.data(), worlds->components.size() * sizeof(glm::mat4));
     // The tints the same way: a colour and nothing else, so its column is read as the shader's float4s.
     static_assert(sizeof(Tint) == sizeof(glm::vec4));
-    if (const auto *tints = draw.table->GetColumn<Tint>())
-      draw.tints = AllocateUpload(tints->components.data(), tints->components.size() * sizeof(Tint));
+    const auto *tints = draw.table->GetColumn<Tint>();
+    const auto rows = static_cast<uint32_t>(worlds->components.size());
+    auto &cache = poolCache[draw.table];
+    const auto still = cache.seenVersion == draw.table->version;
+    cache.seenVersion = draw.table->version;
+    // A pool that moved since the last frame is drawn from upload memory, as it lies, and kept there
+    // until it stands still for a frame: one that moves all the time -- birds, a crowd -- costs no
+    // copy into video memory on top, and one that has stopped is copied there once.
+    if (!still || !commandList || !EnsureResident(cache, rows)) {
+      draw.matrices = AllocateUpload(worlds->components.data(), rows * sizeof(glm::mat4));
+      if (tints)
+        draw.tints = AllocateUpload(tints->components.data(), tints->components.size() * sizeof(Tint));
+      continue;
+    }
+    const auto address = cache.resident->GetGPUVirtualAddress();
+    const auto tintOffset = static_cast<uint64_t>(cache.residentRows) * sizeof(glm::mat4);
+    if (cache.residentVersion != draw.table->version) {
+      cache.residentVersion = draw.table->version;
+      residentCopies.push_back({&cache, 0, AllocateUpload(worlds->components.data(), rows * sizeof(glm::mat4)), rows * sizeof(glm::mat4)});
+    }
+    if (tints && (cache.tints.size() != tints->components.size() || memcmp(cache.tints.data(), tints->components.data(), tints->components.size() * sizeof(Tint)) != 0)) {
+      cache.tints.assign(tints->components.begin(), tints->components.end());
+      residentCopies.push_back({&cache, tintOffset, AllocateUpload(tints->components.data(), tints->components.size() * sizeof(Tint)), tints->components.size() * sizeof(Tint)});
+    }
+    draw.matrices = address;
+    draw.tints = tints ? address + tintOffset : 0;
   }
+  if (residentCopies.empty())
+    return poolDraws;
+  // Into the copy's state and back, a barrier each way for every pool copied into: one set of
+  // barriers either side rather than a pair per copy, so the GPU waits once.
+  auto &barriers = residentBarriers;
+  barriers.clear();
+  for (const auto &copy : residentCopies)
+    if (copy.cache->residentState != D3D12_RESOURCE_STATE_COPY_DEST) {
+      barriers.push_back(CD3DX12_RESOURCE_BARRIER::Transition(copy.cache->resident.Get(), copy.cache->residentState, D3D12_RESOURCE_STATE_COPY_DEST));
+      copy.cache->residentState = D3D12_RESOURCE_STATE_COPY_DEST;
+    }
+  if (!barriers.empty())
+    commandList->ResourceBarrier(static_cast<UINT>(barriers.size()), barriers.data());
+  const auto arena = instanceBuffer->GetGPUVirtualAddress();
+  for (const auto &copy : residentCopies)
+    if (copy.source)
+      commandList->CopyBufferRegion(copy.cache->resident.Get(), copy.destination, instanceBuffer.Get(), copy.source - arena, copy.bytes);
+  barriers.clear();
+  for (const auto &copy : residentCopies)
+    if (copy.cache->residentState != D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE) {
+      barriers.push_back(CD3DX12_RESOURCE_BARRIER::Transition(copy.cache->resident.Get(), copy.cache->residentState, D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE));
+      copy.cache->residentState = D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE;
+    }
+  if (!barriers.empty())
+    commandList->ResourceBarrier(static_cast<UINT>(barriers.size()), barriers.data());
   return poolDraws;
+}
+auto DXRenderer::EnsureResident(DXPoolCache &cache, const uint32_t rows) -> bool {
+  if (cache.resident && cache.residentRows >= rows)
+    return true;
+  auto context = GetContext();
+  if (!context || !context->GetDevice())
+    return false;
+  // Room to grow, so a pool gaining a few entities is not given a new buffer each time.
+  auto capacity = std::max(cache.residentRows, 64u);
+  while (capacity < rows)
+    capacity *= 2;
+  const auto heapProperties = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_DEFAULT);
+  const auto bufferDesc = CD3DX12_RESOURCE_DESC::Buffer(static_cast<uint64_t>(capacity) * (sizeof(glm::mat4) + sizeof(Tint)));
+  ComPtr<ID3D12Resource> grown;
+  if (DXFailed(context->GetDevice()->CreateCommittedResource(&heapProperties, D3D12_HEAP_FLAG_NONE, &bufferDesc, D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&grown)), "CreateCommittedResource for a pool's instances"))
+    return false;
+  // Frames still in flight may be drawing from the old one.
+  RetireUploadBuffer(std::move(cache.resident));
+  cache.resident = std::move(grown);
+  cache.residentState = D3D12_RESOURCE_STATE_COMMON;
+  cache.residentRows = capacity;
+  cache.residentVersion = ~0ull;
+  cache.tints.clear();
+  return true;
 }
 auto DXRenderer::DrawPoolDepth(const bool culled, std::span<const uint8_t> casts, const uint32_t cascade) -> void {
   auto context = GetContext();
@@ -4484,6 +4560,8 @@ auto DXRenderer::Clear() -> void {
   probeVolume.Clear();
   rayScene.Clear();
   ReleaseAllTargets();
+  // Each pool's buffer in video memory with it, once the GPU is idle (`ReleaseAllTargets` waits).
+  poolCache.clear();
   pipelines.Clear();
   targetReadbackBuffer.Reset();
   targetReadbackSize = 0;

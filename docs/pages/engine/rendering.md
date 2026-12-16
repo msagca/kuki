@@ -77,8 +77,9 @@ always have something to read.
 
 Each [pool](entities.md#pools) is one draw call. The graphics card reads where each entity is and its
 tint straight from the pool's columns of world matrices and tints, so the processor does nothing for
-each one. A pool outside the view is
-skipped as a whole, by its bounds.
+each one. A pool whose entities stand still is copied into the graphics card's own memory once and
+drawn from there until one of them moves or changes its tint. A pool that moves is handed over as it
+lies each frame, with no copy on top. A pool outside the view is skipped as a whole, by its bounds.
 
 A pool of a skinned mesh, a figure posed by bones, is one draw too. Each figure poses the mesh its own
 way, so every figure's bones are put in one buffer, one after another, and the graphics card finds a
