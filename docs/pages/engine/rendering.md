@@ -81,6 +81,30 @@ each one. A pool whose entities stand still is copied into the graphics card's o
 drawn from there until one of them moves or changes its tint. A pool that moves is handed over as it
 lies each frame, with no copy on top. A pool outside the view is skipped as a whole, by its bounds.
 
+A large pool spread wider than the view, such as a forest across a map, is also culled entity by
+entity, on the graphics card. A compute pass tests each entity's bounding sphere against the view's
+sides, and against the far plane for the camera. It writes the rows it keeps to a list, and counts
+them into the arguments of an indirect draw (`ExecuteIndirect`), which the processor never reads
+back. The vertex stage reads each instance's row from the list, so the matrices stay where they lie.
+The camera's cull is shared by the depth prepass, the scene pass and the picking, so all three draw
+the same entities. Each square of the sun's shadow and each spot light's layer is culled by its own
+sides only. Whatever stands between it and the light still casts into it.
+
+A pool is drawn whole, with no cull, when culling could save little:
+
+- it has fewer than 64 entities or 32,768 triangles in all;
+- it lies wholly inside the view, as a whole map does under a strategy camera;
+- it is see-through, since a cull keeps rows in no fixed order and those pools blend in theirs.
+
+```mermaid
+flowchart LR
+  pool["A pool of 64 entities or more, and 32,768 triangles"] --> inside{"Wholly inside the view?"}
+  inside -->|yes| whole["Drawn whole"]
+  inside -->|no| cull["Each entity's sphere tested on the graphics card"]
+  cull --> list["The rows kept, and their count in an indirect draw"]
+  list --> draw["Drawn by ExecuteIndirect, reading each row from the list"]
+```
+
 A pool of a skinned mesh, a figure posed by bones, is one draw too. Each figure poses the mesh its own
 way, so every figure's bones are put in one buffer, one after another, and the graphics card finds a
 vertex's bones by which figure it is drawing. A pool's bounds say where its mesh is before the bones

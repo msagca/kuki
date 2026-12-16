@@ -113,7 +113,7 @@ auto DXPipelineCache::GetSceneRootSignature(ID3D12Device *device) -> ID3D12RootS
   spotShadowRange.Init(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, MATERIAL_TEXTURE_SLOTS + 1);
   CD3DX12_DESCRIPTOR_RANGE occlusionRange{};
   occlusionRange.Init(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, MATERIAL_TEXTURE_SLOTS + 12);
-  CD3DX12_ROOT_PARAMETER parameters[15]{};
+  CD3DX12_ROOT_PARAMETER parameters[16]{};
   // Visible to the vertex stage too, which reads the material's sway and waves from them.
   parameters[0].InitAsConstants(sizeof(DXSceneConstants) / sizeof(uint32_t), 0, 0, D3D12_SHADER_VISIBILITY_ALL);
   parameters[1].InitAsConstantBufferView(1, 0, D3D12_SHADER_VISIBILITY_ALL);
@@ -134,6 +134,8 @@ auto DXPipelineCache::GetSceneRootSignature(ID3D12Device *device) -> ID3D12RootS
   // The frame's point and spot lights in the light grid's order, and the grid (`LightGrid`).
   parameters[13].InitAsConstantBufferView(2, 0, D3D12_SHADER_VISIBILITY_PIXEL);
   parameters[14].InitAsShaderResourceView(MATERIAL_TEXTURE_SLOTS + 13, 0, D3D12_SHADER_VISIBILITY_PIXEL);
+  // Which row each instance drawn is: a culled view's list, or every row in order (`g_rows`).
+  parameters[15].InitAsShaderResourceView(MATERIAL_TEXTURE_SLOTS + 14, 0, D3D12_SHADER_VISIBILITY_VERTEX);
   CD3DX12_STATIC_SAMPLER_DESC samplers[3]{};
   samplers[0] = CD3DX12_STATIC_SAMPLER_DESC(0, D3D12_FILTER_MIN_MAG_MIP_LINEAR, D3D12_TEXTURE_ADDRESS_MODE_WRAP, D3D12_TEXTURE_ADDRESS_MODE_WRAP, D3D12_TEXTURE_ADDRESS_MODE_WRAP);
   samplers[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
@@ -532,10 +534,12 @@ auto DXPipelineCache::GetShadowRootSignature(ID3D12Device *device) -> ID3D12Root
     return shadowRootSignature.Get();
   // The bones are a root view of their own, read only by the skinned variant. One signature for
   // both, so a pass drawing the two kinds switches the pipeline and nothing else.
-  CD3DX12_ROOT_PARAMETER parameters[3]{};
+  CD3DX12_ROOT_PARAMETER parameters[4]{};
   parameters[0].InitAsConstants(sizeof(DXShadowConstants) / sizeof(uint32_t), 0, 0, D3D12_SHADER_VISIBILITY_VERTEX);
   parameters[1].InitAsShaderResourceView(0, 0, D3D12_SHADER_VISIBILITY_VERTEX);
   parameters[2].InitAsShaderResourceView(1, 0, D3D12_SHADER_VISIBILITY_VERTEX);
+  // Which row each instance drawn is: a culled view's list, or every row in order (`g_rows`).
+  parameters[3].InitAsShaderResourceView(2, 0, D3D12_SHADER_VISIBILITY_VERTEX);
   CD3DX12_ROOT_SIGNATURE_DESC desc{};
   desc.Init(_countof(parameters), parameters, 0, nullptr, D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT);
   ComPtr<ID3DBlob> serialized;
@@ -896,6 +900,60 @@ auto DXPipelineCache::GetParticleUpdatePipeline(ID3D12Device *device) -> const D
   desc.pRootSignature = rootSignature;
   desc.CS = computeShader;
   return Submit(device, key, pipeline, desc, "particle update pipeline");
+}
+auto DXPipelineCache::GetCullRootSignature(ID3D12Device *device) -> ID3D12RootSignature * {
+  if (cullRootSignature)
+    return cullRootSignature.Get();
+  CD3DX12_ROOT_PARAMETER parameters[4]{};
+  parameters[0].InitAsConstants(sizeof(DXCullConstants) / sizeof(uint32_t), 0);
+  parameters[1].InitAsShaderResourceView(0);
+  parameters[2].InitAsUnorderedAccessView(0);
+  parameters[3].InitAsUnorderedAccessView(1);
+  CD3DX12_ROOT_SIGNATURE_DESC desc{};
+  desc.Init(4, parameters);
+  ComPtr<ID3DBlob> serialized;
+  ComPtr<ID3DBlob> errors;
+  if (FAILED(D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, &serialized, &errors))) {
+    const auto log = errors ? std::string(static_cast<const char *>(errors->GetBufferPointer()), errors->GetBufferSize()) : std::string("no output");
+    spdlog::error("[DX12] Failed to serialise the cull root signature: {}", log);
+    return nullptr;
+  }
+  if (DXFailed(device->CreateRootSignature(0, serialized->GetBufferPointer(), serialized->GetBufferSize(), IID_PPV_ARGS(&cullRootSignature)), "CreateRootSignature"))
+    return nullptr;
+  return cullRootSignature.Get();
+}
+auto DXPipelineCache::GetCullPipeline(ID3D12Device *device) -> const DXPipeline * {
+  if (!device)
+    return nullptr;
+  const auto key = std::hash<std::string>{}("cull:CSCull");
+  if (auto it = pipelines.find(key); it != pipelines.end())
+    return Poll(key, it->second);
+  auto &pipeline = pipelines[key];
+  auto *rootSignature = GetCullRootSignature(device);
+  if (!rootSignature)
+    return nullptr;
+  pipeline.rootSignature = cullRootSignature;
+  const auto computeShader = FindShader("cull", "CSCull");
+  if (!computeShader.BytecodeLength)
+    return nullptr;
+  D3D12_COMPUTE_PIPELINE_STATE_DESC desc{};
+  desc.pRootSignature = rootSignature;
+  desc.CS = computeShader;
+  return Submit(device, key, pipeline, desc, "cull pipeline");
+}
+auto DXPipelineCache::GetDrawSignature(ID3D12Device *device, const bool indexed) -> ID3D12CommandSignature * {
+  auto &signature = indexed ? drawIndexedSignature : drawSignature;
+  if (signature || !device)
+    return signature.Get();
+  D3D12_INDIRECT_ARGUMENT_DESC argument{};
+  argument.Type = indexed ? D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED : D3D12_INDIRECT_ARGUMENT_TYPE_DRAW;
+  D3D12_COMMAND_SIGNATURE_DESC desc{};
+  desc.ByteStride = CULL_ARG_WORDS * sizeof(uint32_t);
+  desc.NumArgumentDescs = 1;
+  desc.pArgumentDescs = &argument;
+  if (DXFailed(device->CreateCommandSignature(&desc, nullptr, IID_PPV_ARGS(&signature)), "CreateCommandSignature"))
+    return nullptr;
+  return signature.Get();
 }
 auto DXPipelineCache::GetParticleDrawRootSignature(ID3D12Device *device) -> ID3D12RootSignature * {
   if (particleDrawRootSignature)
@@ -1421,6 +1479,9 @@ auto DXPipelineCache::Clear() -> void {
   volumetricRootSignature.Reset();
   particleUpdateRootSignature.Reset();
   particleDrawRootSignature.Reset();
+  cullRootSignature.Reset();
+  drawSignature.Reset();
+  drawIndexedSignature.Reset();
   rayProbeRootSignature.Reset();
   probeAuditRootSignature.Reset();
   probeTraceRootSignature.Reset();

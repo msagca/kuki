@@ -180,6 +180,9 @@ StructuredBuffer<float4x4> g_instances : register(t8);
 StructuredBuffer<float4x4> g_bones : register(t9);
 // Each entity's `Tint`, in the same order as its matrix, multiplied into the vertex colour.
 StructuredBuffer<float4> g_tints : register(t11);
+// Which row of the pool each instance drawn is: the rows the cull kept for this view (`cull.hlsl`),
+// or every row in order for a pool drawn whole. Read only by `VSMain`; a figure is drawn whole.
+StructuredBuffer<uint> g_rows : register(t20);
 // The sky above the horizon as nine spherical harmonics, from `RenderPass::Sky`; read only where
 // `u_flags.x` says the scene has a sky and they hold it.
 StructuredBuffer<float4> g_skyHarmonics : register(t10);
@@ -246,7 +249,8 @@ PSInput BuildVertex(float4x4 world, float3 position, float3 normal, float3 tange
   return output;
 }
 PSInput VSMain(VSInput input, uint instance : SV_InstanceID) {
-  return BuildVertex(g_instances[instance], input.position, input.normal, input.tangent, input.texture0, input.color * g_tints[instance], u_style.y, u_style.z, u_style.w);
+  uint row = g_rows[instance];
+  return BuildVertex(g_instances[row], input.position, input.normal, input.tangent, input.texture0, input.color * g_tints[row], u_style.y, u_style.z, u_style.w);
 }
 PSInput VSSkinned(VSSkinnedInput input, uint instance : SV_InstanceID) {
   float total;
