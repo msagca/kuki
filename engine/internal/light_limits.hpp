@@ -1,44 +1,56 @@
 #pragma once
 #include <cstdint>
 namespace kuki {
-/// @brief How many point lights one draw can be shaded by, shared by both backends and both
-/// shading languages.
+/// @brief How many point and spot lights the picture is shaded by at once: the nearest this many of
+/// those the camera sees (`LightGrid`). Shared with the shaders, which are handed it and the rest of
+/// these as preprocessor definitions (`SHADER_DEFINITIONS` in `shader_definitions.hpp`), so a limit
+/// written down once cannot disagree with itself between the C++ that gathers the lights and the
+/// HLSL that reads them: a shader that reads one without being given it fails the build.
 ///
-/// These sit here rather than in each backend for the reason the post-processing constants do, and
-/// with more at stake. A light limit is written down in several places at once: the C++ that
-/// gathers the lights and sizes the constant buffer, the HLSL that loops over them, and the HLSL the
-/// probe trace shades its rays with -- and, while there was an OpenGL backend, its GLSL. It used to
-/// be written down in all four independently -- `dx_pipeline.hpp` held the two counts,
-/// `gl_renderer.hpp` held the shadow count, `lit.frag` and `scene.hlsl` and `probe_trace.hlsl` each
-/// declared their own -- held in agreement
-/// by a comment asking the next person to keep them in step.
+/// A light index is kept in sixteen bits in a depth bin, which this stays well under.
+inline constexpr uint32_t MAX_LIGHTS = 1024;
+/// @brief How many lamps light the fog's air: the nearest this many the camera sees that reach into
+/// it (`DXFrameConstants::airLamps`).
 ///
-/// What made that worse than the usual duplication is how it fails. Raising the count in the C++
-/// alone does not overflow anything: the gather clamps to the array it is filling, so the extra
-/// lights are collected, counted, and then quietly dropped. Nothing asserts, nothing logs, and the
-/// scene simply stops lighting from a light that is plainly there in the hierarchy. The two shader
-/// copies failed the same way in reverse.
+/// Few and in the frame constants, where the march reads each at a place it knows. It marches every
+/// pixel of a fraction of the picture a few dozen steps, and a lamp it found by an index it worked
+/// out, as the scene pass finds its lights in the grid, was read again at every step: the duel's
+/// alley, eight lamps all of which reach every ray, cost its fog scatter 1.4 to 1.9 ms that way
+/// against 0.9 with them in place, however the walk was laid out. Sixteen, the eight point and eight
+/// spot lights the fog had before, is more than the air of any stage shows apart.
+inline constexpr uint32_t MAX_AIR_LAMPS = 16;
+/// @brief How many lights the camera may see for the scene pass to shade every point by all of them,
+/// unrolled, rather than by the light grid.
 ///
-/// So the shaders no longer declare these at all. They are handed the values as preprocessor
-/// definitions -- see `SHADER_DEFINITIONS` in `shader_definitions.hpp`, which `KukiShaderCompiler`
-/// includes and carries to the HLSL when the engine is built, and which a second backend's compiler
-/// must carry too. A shader that reads one of these without being given it fails the build with a
-/// message naming the macro, which is the loud failure the comment was standing in for.
-inline constexpr uint32_t MAX_POINT_LIGHTS = 8;
-/// @brief How many spot lights one draw can be shaded by, on the same footing.
-inline constexpr uint32_t MAX_SPOT_LIGHTS = 8;
-/// @brief How many of those spot lights get a shadow map layer of their own.
+/// A few lights are what most scenes of these games have, and each of them commonly reaches the whole
+/// screen, which the grid then culls nothing of: walking the duel's four to eight that way cost their
+/// scene pass 0.1 to 0.15 ms more than this at 2560x1440 on an RTX 3070. Eight, as many as the duel's
+/// busiest stage has.
+inline constexpr uint32_t LIGHT_GRID_FLAT_LIGHTS = 8;
+/// @brief The side of a screen tile of the light grid, in pixels. See `LightGrid`.
 ///
-/// Separate from the count above because a shadow costs a depth pass and a rendered layer where
-/// being shaded costs a few instructions, so there is a real reason to want fewer of these than of
-/// those. It cannot be the larger of the two: a spot light with a layer that nothing shades is a
-/// map drawn and never read.
+/// Thirty-two: at 2560x1440 a tile is a few times the size of a wave's pixels, so a wave mostly reads
+/// one tile's bits, and a lamp that covers the whole screen sets 3600 of them.
+inline constexpr uint32_t LIGHT_TILE_SIZE = 32;
+/// @brief How many bins depth is cut into between the camera's near and far planes, each wider than
+/// the one before by the same ratio. See `LightGrid`.
+inline constexpr uint32_t LIGHT_DEPTH_BINS = 64;
+/// @brief The light below which a lamp is taken to give nothing: a light with no `Light::range`
+/// reaches as far as its falloff, times its intensity and brightest channel, takes to come down to
+/// this (`LightReach`). The shaders' fade to nothing at the reach takes an eighth off where a light
+/// falling with the square of distance gives four times as much, and less nearer, so it changes
+/// nothing that shows.
 ///
-/// This one has a second job. The render graph sizes the `SpotShadowMap` texture array from it, and
+/// A 256th of what a white light of intensity one gives a surface at the lamp: about one step of
+/// an eight-bit picture at the exposure of a lit scene.
+inline constexpr float LIGHT_REACH_THRESHOLD = 1.f / 256.f;
+/// @brief How many spot lights get a shadow map layer of their own.
+///
+/// Few, because a shadow costs a depth pass and a rendered layer where being shaded costs a few
+/// instructions. It has a second job. The render graph sizes the `SpotShadowMap` texture array from it, and
 /// the graph is shared, so every backend's layer count comes from here whether it wanted to say so
-/// or not. That is precisely why it cannot live in `gl_renderer.hpp`, which is where it used to.
+/// or not.
 inline constexpr uint32_t MAX_SPOT_SHADOW_LIGHTS = 8;
-static_assert(MAX_SPOT_SHADOW_LIGHTS <= MAX_SPOT_LIGHTS, "a spot light with a shadow map layer nobody shades is a map drawn and never read");
 /// @brief How many cascades the sun's map is cut into where the scene is too large for it to cover
 /// whole and finely (`FitShadowCascades`).
 ///

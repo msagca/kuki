@@ -3,8 +3,10 @@ static const uint ALPHA_MODE_MASK = 1;
 static const uint ALPHA_MODE_BLEND = 2;
 static const float EPSILON = 1.0e-6;
 static const float PI = 3.14159265359;
-static const uint MAX_POINT_LIGHTS = KUKI_MAX_POINT_LIGHTS;
-static const uint MAX_SPOT_LIGHTS = KUKI_MAX_SPOT_LIGHTS;
+static const uint MAX_SPOT_SHADOW_LIGHTS = KUKI_MAX_SPOT_SHADOW_LIGHTS;
+// How many lights a frame may have for the scene pass to walk them all rather than by the grid
+// (`LIGHT_GRID_FLAT_LIGHTS`).
+static const uint MAX_FLAT_LIGHTS = KUKI_LIGHT_GRID_FLAT_LIGHTS;
 static const uint MAX_SHADOW_CASCADES = KUKI_MAX_SHADOW_CASCADES;
 // Taps the shadow filter takes to each side of the centre, so two is a five by five kernel and
 // twenty-six shades between lit and shadowed. One tap gives two shades and a staircase for an edge;
@@ -92,18 +94,6 @@ static const uint DEBUG_VIEW_PROBE_WEIGHT = 6;
 static const uint DEBUG_VIEW_PROBE_FALLBACK = 7;
 static const uint DEBUG_VIEW_PROBE_CELL = 8;
 static const uint DEBUG_VIEW_PROBE_BLEND = 9;
-struct PointLight {
-  float4 position;
-  float4 color;
-  float4 attenuation;
-};
-struct SpotLight {
-  float4 position;
-  float4 direction;
-  float4 color;
-  float4 attenuation;
-  float4 cutoff;
-};
 struct OctreeNode {
   float3 center;
   float extent;
@@ -145,14 +135,12 @@ cbuffer FrameConstants : register(b1) {
   float4x4 u_sunShadowViewProjection[MAX_SHADOW_CASCADES];
   float4 u_sunShadowTiles[MAX_SHADOW_CASCADES];
   uint4 u_sunShadowCascades;
-  float4x4 u_spotLightViewProjection[MAX_SPOT_LIGHTS];
+  float4x4 u_spotLightViewProjection[MAX_SPOT_SHADOW_LIGHTS];
   float4 u_viewPosition;
   float4 u_directionalDirection;
   float4 u_sceneAmbient;
   float4 u_directionalColor;
   float4 u_directionalIntensity;
-  PointLight u_pointLights[MAX_POINT_LIGHTS];
-  SpotLight u_spotLights[MAX_SPOT_LIGHTS];
   uint4 u_counts;
   uint4 u_flags;
   float4 u_probeVolume;
@@ -172,6 +160,11 @@ cbuffer FrameConstants : register(b1) {
   float4 u_waves;
   // The ground's albedo. See `GroundBounce`.
   float4 u_ground;
+  // The light grid: tiles across and words a tile; the near plane and bins a unit of log depth; and
+  // the way the camera looks. See lamps.hlsli.
+  uint4 u_lightGrid;
+  float4 u_lightDepth;
+  float4 u_viewForward;
 };
 Texture2D g_albedo : register(t0);
 Texture2D g_normal : register(t1);
@@ -230,6 +223,9 @@ struct PSInput {
 struct PSOutput {
   float4 color : SV_TARGET0;
 };
+#define LAMPS_REGISTER b2
+#define LAMP_GRID_REGISTER t19
+#include "lamps.hlsli"
 #include "wind.hlsli"
 #include "skin.hlsli"
 PSInput BuildVertex(float4x4 world, float3 position, float3 normal, float3 tangent, float2 texture0, float4 color, float sway, float waves, float tall) {
@@ -919,7 +915,7 @@ float DirectionalShadowAmount(float3 worldPosition, float3 N, float3 L, float2 p
   }
   return 0.0;
 }
-float SpotShadowAmount(uint index, float3 worldPosition, float3 N, float3 L, float2 pixel) {
+float SpotShadowAmount(uint index, float sourceRadius, float3 worldPosition, float3 N, float3 L, float2 pixel) {
   if (index >= u_flags.y)
     return 0.0;
   float3 size;
@@ -932,8 +928,7 @@ float SpotShadowAmount(uint index, float3 worldPosition, float3 N, float3 L, flo
   float2 gradient = ShadowDepthGradient(ddx(projected), ddy(projected), texel);
   if (positionLight.w <= 0.0 || OutsideShadowMap(projected))
     return 0.0;
-  // The radius of the light itself, in scene units. Nought is a light with no size.
-  float sourceRadius = u_spotLights[index].cutoff.z;
+  // `sourceRadius` is the light's own, in scene units. Nought is a light with no size.
   if (sourceRadius <= 0.0)
     return FixedShadowAmount(int(index), projected, gradient, texel);
   // A perspective map's depth as a function of distance from the light is `x + y / w`, and both
@@ -995,6 +990,41 @@ float3 ToonContribution(float3 L, float3 radiance, float unshadowed, float3 A, f
     highlight = smoothstep(threshold - soft * 0.2, threshold + soft * 0.2, NdotH) * (1.0 - R) * (1.0 - R);
   }
   return diffuse + radiance * (highlight * cel * 0.35);
+}
+/// @brief `ShadeLamp` for a light known to be a point light, which has no cone and no shadow, and so
+/// nothing to branch on.
+void ShadePointLamp(Lamp lamp, float3 worldPosition, float3 F0, float3 A, float3 N, float M, float R, float3 V, float toon, inout float cel, inout float3 Lo, inout float3 LoToon) {
+  float3 offset = lamp.position - worldPosition;
+  float distanceSquared = dot(offset, offset);
+  float distance = sqrt(distanceSquared);
+  float3 L = offset / max(distance, EPSILON);
+  float x = distanceSquared / (lamp.reach * lamp.reach);
+  float window = saturate(1.0 - x * x);
+  float3 a = lamp.attenuation;
+  float3 radiance = lamp.color * (window * window / (a.x + a.y * distance + a.z * distanceSquared));
+  Lo += DirectContribution(L, radiance, F0, A, N, M, R, V);
+  if (toon > 0.0)
+    LoToon += ToonContribution(L, radiance, 1.0, A, N, V, R, cel);
+}
+/// @brief Adds one point or spot light to a point's shading, its physical half to `Lo` and its cel
+/// half to `LoToon`.
+void ShadeLamp(Lamp lamp, float3 worldPosition, float3 GN, float2 pixel, float3 F0, float3 A, float3 N, float M, float R, float3 V, float toon, inout float cel, inout float3 Lo, inout float3 LoToon) {
+  float3 L;
+  float distance;
+  float falloff = LampFalloff(lamp, worldPosition, L, distance);
+  // Outside the cone or past the reach the light gives nothing, so the rest would add nought -- but
+  // only after the shadow lookup below, which is the dearest thing here: a blocker search and a
+  // filter over a spot's map. A street lamp lights a pool under it and leaves the rest of the screen
+  // out of its cone, so most pixels would pay for it: skipping them took 0.3 to 0.6 ms off the duel's
+  // scene pass at 2560x1440 on the stages with a spot light.
+  if (falloff <= 0.0)
+    return;
+  uint layer = LampShadowLayer(lamp);
+  float shadow = layer != NO_SHADOW_LAYER ? SpotShadowAmount(layer, LampSourceRadius(lamp), worldPosition, GN, L, pixel) : 0.0;
+  float3 radiance = lamp.color * falloff;
+  Lo += (1.0 - shadow) * DirectContribution(L, radiance, F0, A, N, M, R, V);
+  if (toon > 0.0)
+    LoToon += ToonContribution(L, radiance, 1.0 - shadow, A, N, V, R, cel);
 }
 // The whole of the shading, with the debug views in it or not.
 //
@@ -1112,38 +1142,36 @@ PSOutput Shade(PSInput input, bool views) {
       sunRadiance = u_directionalColor.rgb * intensity / PI;
     }
   }
-  for (uint p = 0; p < min(u_counts.x, MAX_POINT_LIGHTS); ++p) {
-    float3 offset = u_pointLights[p].position.xyz - input.worldPosition;
-    float distance = length(offset);
-    float3 L = offset / max(distance, EPSILON);
-    float3 a = u_pointLights[p].attenuation.xyz;
-    float intensity = u_pointLights[p].attenuation.w;
-    float attenuation = intensity / (a.x + a.y * distance + a.z * distance * distance);
-    Lo += DirectContribution(L, u_pointLights[p].color.rgb * attenuation, F0, A.rgb, N, M, R, V);
-    if (toon > 0.0)
-      LoToon += ToonContribution(L, u_pointLights[p].color.rgb * attenuation, 1.0, A.rgb, N, V, R, cel);
-  }
-  for (uint s = 0; s < min(u_counts.y, MAX_SPOT_LIGHTS); ++s) {
-    float3 offset = u_spotLights[s].position.xyz - input.worldPosition;
-    float distance = length(offset);
-    float3 L = offset / max(distance, EPSILON);
-    float3 a = u_spotLights[s].attenuation.xyz;
-    float intensity = u_spotLights[s].attenuation.w;
-    float theta = dot(L, normalize(-u_spotLights[s].direction.xyz));
-    float cone = saturate((theta - u_spotLights[s].cutoff.y) / max(u_spotLights[s].cutoff.x - u_spotLights[s].cutoff.y, EPSILON));
-    // Outside the cone the light gives nothing, so the rest would add nought -- but only after the
-    // shadow lookup below, which is the dearest thing in the loop: a blocker search and a filter
-    // over the spot's map, run for a light that cannot reach the point at all. A street lamp lights
-    // a pool under it and leaves the rest of the screen out of its cone, so most pixels paid for
-    // it: skipping them took 0.3 to 0.6 ms off the duel's scene pass at 2560x1440 on the stages with
-    // a spot light. The fog's march and the probe trace skip the same way.
-    if (cone <= 0.0)
-      continue;
-    float attenuation = intensity * cone / (a.x + a.y * distance + a.z * distance * distance);
-    float shadow = SpotShadowAmount(s, input.worldPosition, GN, L, input.position.xy);
-    Lo += (1.0 - shadow) * DirectContribution(L, u_spotLights[s].color.rgb * attenuation, F0, A.rgb, N, M, R, V);
-    if (toon > 0.0)
-      LoToon += ToonContribution(L, u_spotLights[s].color.rgb * attenuation, 1.0 - shadow, A.rgb, N, V, R, cel);
+  // The point and spot lights. A frame with few (`u_lightGrid.z`) walks them all, the point lights
+  // first (`u_lightGrid.w` of them) with nothing to branch on, as a point light has no cone and no
+  // shadow: the duel's stages have four to eight lights, each reaching the whole screen, and walking
+  // them by the grid cost their scene pass 0.1 to 0.15 ms more at 2560x1440 on an RTX 3070, for
+  // nothing culled, and walking them as one list with a branch for each one's cone and shadow 0.1
+  // more again.
+  //
+  // Otherwise by the light grid: the lights whose reach takes in this point's tile of the screen and
+  // its bin of depth (`LightGrid`). The wave walks the lights any of its pixels needs, so the index
+  // is the same in every lane and the light is read once for all of them (Drobot, "Improved culling
+  // for tiled and clustered rendering", 2017); a lane the light does not reach adds nothing.
+  if (u_lightGrid.z != 0) {
+    for (uint index = 0; index < u_lightGrid.w; ++index)
+      ShadePointLamp(g_lamps[index], input.worldPosition, F0, A.rgb, N, M, R, V, toon, cel, Lo, LoToon);
+    for (uint index = u_lightGrid.w; index < u_counts.x; ++index)
+      ShadeLamp(g_lamps[index], input.worldPosition, GN, input.position.xy, F0, A.rgb, N, M, R, V, toon, cel, Lo, LoToon);
+  } else {
+    uint lampTile = LampTile(uint2(input.position.xy));
+    uint2 lampRange = LampRange(LampDepth(input.worldPosition));
+    uint firstLamp = WaveActiveMin(lampRange.x);
+    uint lastLamp = WaveActiveMax(lampRange.y);
+    if (firstLamp <= lastLamp)
+      [loop] for (uint word = firstLamp / 32u; word <= lastLamp / 32u; ++word) {
+        uint lamps = WaveActiveBitOr(LampWord(lampTile, word, lampRange));
+        [loop] while (lamps != 0u) {
+          uint index = word * 32u + firstbitlow(lamps);
+          lamps &= lamps - 1u;
+          ShadeLamp(g_lamps[index], input.worldPosition, GN, input.position.xy, F0, A.rgb, N, M, R, V, toon, cel, Lo, LoToon);
+        }
+      }
   }
   // One step of the shading, promoted to the output.
   //

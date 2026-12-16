@@ -116,6 +116,19 @@ pass `SHADOW_FILTER_REACH` texels inside every square but the last, so its filte
 neighbour. The squares lead the frame constants, which `scene.hlsl`, `volumetric.hlsl` and
 `probe_trace.hlsl` each declare alike.
 
+The point and spot lights are not in the frame constants but in a buffer of `DXLight`s, gathered
+each frame (`DXRenderer::GatherLights`), the colour already times the intensity and the pulse, a
+constant buffer of 64-byte records. For the scene pass they are put in the order of `LightGrid`
+(`internal/light_grid.hpp`, tested windowless): the nearest `MAX_LIGHTS` the camera sees, sorted by
+depth, with `LIGHT_DEPTH_BINS` bins of the first and last light reaching each depth and a bitmask of
+lights a `LIGHT_TILE_SIZE` tile of the screen, uploaded beside them; or, with no more than
+`LIGHT_GRID_FLAT_LIGHTS`, the point lights first and every pixel shaded by all. The fog marches by
+the first `MAX_AIR_LAMPS` of that order that reach into its air, copied into the frame constants
+(`DXFrameConstants::airLamps`) with that reach. The probe trace reads every light, in the scene's
+order, and hashes them into what winds its probes back. A light reaches as far as its
+`Light::range`, or `LightReach`. The first `MAX_SPOT_SHADOW_LIGHTS` spot lights are given a shadow
+layer, and a light's record says which.
+
 With no `kuki.config.json`, the settings menu chooses the graphics while the game is played
 (`SettingsMenu::BeginTuning`): once the scene is in and the work queue empty, each change is given
 frames to take and then measured on the GPU's timestamps, and `NextTuningStep`

@@ -621,7 +621,7 @@ auto DXProbeVolume::ReadAudit() -> void {
 auto DXProbeVolume::SetTraceBudget(const uint32_t budget) -> void {
   traceBudget = std::max(budget, 1u);
 }
-auto DXProbeVolume::Trace(DXContext &context, DXPipelineCache &pipelines, const DXAccelerationStructure &scene, const D3D12_GPU_VIRTUAL_ADDRESS frameConstants, const D3D12_GPU_VIRTUAL_ADDRESS skyHarmonics, const size_t lightHash, const IndirectLighting &settings) -> void {
+auto DXProbeVolume::Trace(DXContext &context, DXPipelineCache &pipelines, const DXAccelerationStructure &scene, const D3D12_GPU_VIRTUAL_ADDRESS frameConstants, const D3D12_GPU_VIRTUAL_ADDRESS lights, const D3D12_GPU_VIRTUAL_ADDRESS skyHarmonics, const size_t lightHash, const IndirectLighting &settings) -> void {
   KUKI_PROFILE_SCOPE("ProbeVolume::Trace");
   if (!ready || !scene.IsReady() || !frameConstants)
     return;
@@ -701,6 +701,7 @@ auto DXProbeVolume::Trace(DXContext &context, DXPipelineCache &pipelines, const 
   // this only when the frame says a skybox has been prepared, which is exactly when the real buffer
   // is there.
   commandList->SetComputeRootShaderResourceView(9, skyHarmonics ? skyHarmonics : probeBuffer->GetGPUVirtualAddress());
+  commandList->SetComputeRootConstantBufferView(10, lights);
   // The whole pool, since which slots hold a probe is decided on the GPU this frame. See the trace.
   commandList->Dispatch((capacity - sweepPhase + stride - 1) / stride, 1, 1);
   // Under the same root signature and arguments, so only the pipeline changes. After the trace rather

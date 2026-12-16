@@ -72,6 +72,13 @@ namespace {
   auto YieldOf(const MaterialFallback &fallback) -> Yield {
     return {std::max(fallback.sway, .0f), std::clamp(fallback.waves, .0f, 1.f), std::max(fallback.swayHeight, .01f)};
   }
+  /// @brief Where a lamp's reach into the fog's air ends, as a share of its brightness at the lamp
+  /// (or at a unit's distance, for a falloff with no constant term): each `FogQuality` marches the
+  /// faint edge of fewer lamps' glow.
+  auto FogLampCutoff(const FogQuality quality) -> float {
+    return quality == FogQuality::Low ? 1.f / 8.f : quality == FogQuality::Medium ? 1.f / 16.f
+                                                                                  : 1.f / 64.f;
+  }
 } // namespace
 namespace {
 constexpr float TARGET_CLEAR_COLOR[4]{.05f, .05f, .06f, 1.f};
@@ -1727,8 +1734,6 @@ auto DXRenderer::MarchFog(std::span<std::string> inputs, std::span<std::string> 
   const auto stepShare = quality == FogQuality::Low ? 4u : quality == FogQuality::Medium ? 2u
                                                                                          : 1u;
   constants.steps = std::max(4u, fog->steps / stepShare);
-  constants.lampCutoff = quality == FogQuality::Low ? 1.f / 8.f : quality == FogQuality::Medium ? 1.f / 16.f
-                                                                                                : 1.f / 64.f;
   constants.lamps = GetFogLamps() ? 1u : 0u;
   constants.marchSize[0] = std::max(1u, static_cast<uint32_t>(destination.desc.width) / scale);
   constants.marchSize[1] = std::max(1u, static_cast<uint32_t>(destination.desc.height) / scale);
@@ -2709,12 +2714,11 @@ auto DXRenderer::AllocateUpload(const void *data, const uint64_t bytes) -> D3D12
   instanceCursor = offset + bytes;
   return instanceBuffer->GetGPUVirtualAddress() + frameOffset + offset;
 }
-auto DXRenderer::ReserveUpload(const uint64_t bytes) -> std::pair<std::byte *, D3D12_GPU_VIRTUAL_ADDRESS> {
+auto DXRenderer::ReserveUpload(const uint64_t bytes, const uint64_t alignment) -> std::pair<std::byte *, D3D12_GPU_VIRTUAL_ADDRESS> {
   auto context = GetContext();
   if (!context || bytes == 0)
     return {};
-  constexpr uint64_t ALIGNMENT = D3D12_RAW_UAV_SRV_BYTE_ALIGNMENT;
-  const auto offset = (instanceCursor + ALIGNMENT - 1) & ~(ALIGNMENT - 1);
+  const auto offset = (instanceCursor + alignment - 1) & ~(alignment - 1);
   if (!EnsureInstanceCapacity(offset + bytes))
     return {};
   const auto frameOffset = instanceCapacity * (context->GetFrameIndex() % DX_FRAME_COUNT);
@@ -3191,54 +3195,130 @@ auto DXRenderer::UploadFrameConstants(const DXFrameConstants &constants) -> D3D1
   memcpy(frameConstantData + offset, &constants, sizeof(constants));
   return frameConstantBuffer->GetGPUVirtualAddress() + offset;
 }
+auto DXRenderer::GatherLights(Scene &scene, const bool pictured) -> void {
+  gatheredLights.clear();
+  lightSpheres.clear();
+  lightAirReach.clear();
+  const auto pulsed = pictured;
+  const auto airCutoff = FogLampCutoff(GetFogQuality());
+  scene.Entities().ForEach<Light, WorldMatrix>([&](const EntityID id, const Light *light, const WorldMatrix *world) {
+    if (light->type == LightType::Directional)
+      return;
+    const auto position = WorldPosition(world->matrix);
+    const auto color = light->color * (pulsed ? light->pulse : glm::vec3(1.f)) * light->intensity;
+    DXLight target{};
+    memcpy(target.position, glm::value_ptr(position), sizeof(target.position));
+    memcpy(target.color, glm::value_ptr(color), sizeof(target.color));
+    target.attenuation[0] = light->constant;
+    target.attenuation[1] = light->linear;
+    target.attenuation[2] = light->quadratic;
+    // As far as its range says, or as it gives anything that shows: all the grid needs to know of it.
+    target.reach = light->range > .0f ? light->range : LightReach(light->constant, light->linear, light->quadratic, std::max({color.r, color.g, color.b}));
+    // Only the picture's fog reads it, and kept apart from what the trace hashes: a change of the
+    // fog's quality must not wind back a probe field.
+    if (pictured) {
+      const auto reference = light->constant > 1e-6f ? light->constant : light->constant + light->linear + light->quadratic;
+      lightAirReach.push_back(std::min(target.reach, FalloffReach(light->constant, light->linear, light->quadratic, reference / airCutoff)));
+    }
+    auto layer = NO_SHADOW_LAYER;
+    if (light->type == LightType::Spot) {
+      const auto forward = WorldForward(world->matrix);
+      memcpy(target.direction, glm::value_ptr(forward), sizeof(target.direction));
+      // Full inside the inner cutoff and nothing outside the outer, as a line in the cosine between.
+      target.coneScale = 1.f / std::max(light->innerCutoff - light->outerCutoff, 1e-4f);
+      target.coneOffset = -light->outerCutoff * target.coneScale;
+      for (uint32_t each = 0; each < spotShadowCount; ++each)
+        if (spotShadowLights[each] == id)
+          layer = each;
+    }
+    target.shadow = layer | glm::packHalf1x16(std::max(.0f, light->sourceRadius)) << 16;
+    gatheredLights.push_back(target);
+    lightSpheres.push_back({.centre = position, .reach = target.reach});
+  });
+}
+auto DXRenderer::UploadLights(const Camera &camera, const uint32_t width, const uint32_t height, DXFrameConstants &constants) -> std::pair<D3D12_GPU_VIRTUAL_ADDRESS, D3D12_GPU_VIRTUAL_ADDRESS> {
+  KUKI_PROFILE_SCOPE("UploadLights");
+  const auto gridded = width > 0 && height > 0;
+  // The camera looks down its view's -Z, which is the third row of the view's rotation turned round.
+  const auto &view = camera.transform.view;
+  const auto forward = -glm::normalize(glm::vec3(view[0][2], view[1][2], view[2][2]));
+  if (gridded)
+    lightGrid.Build({.viewProjection = camera.transform.projection * view, .position = camera.transform.position, .forward = forward, .nearPlane = camera.nearPlane, .farPlane = camera.farPlane, .width = width, .height = height}, lightSpheres);
+  const auto count = gridded ? static_cast<uint32_t>(lightGrid.GetOrder().size()) : static_cast<uint32_t>(std::min<size_t>(gatheredLights.size(), MAX_LIGHTS));
+  // Read as a constant buffer, which starts on a 256-byte boundary.
+  const auto [lightData, lightAddress] = ReserveUpload(std::max(1u, count) * sizeof(DXLight), D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT);
+  if (!lightData)
+    return {};
+  // Few enough to walk them all, the point lights first, which the scene pass shades with nothing to
+  // branch on (`LIGHT_GRID_FLAT_LIGHTS`); otherwise in the grid's order.
+  const auto flat = gridded && count <= LIGHT_GRID_FLAT_LIGHTS;
+  auto written = 0u;
+  auto points = 0u;
+  const auto Write = [&](const uint32_t index) {
+    memcpy(lightData + written++ * sizeof(DXLight), &gatheredLights[index], sizeof(DXLight));
+  };
+  if (flat) {
+    for (const auto index : lightGrid.GetOrder())
+      if (gatheredLights[index].coneScale == .0f) {
+        Write(index);
+        ++points;
+      }
+    for (const auto index : lightGrid.GetOrder())
+      if (gatheredLights[index].coneScale != .0f)
+        Write(index);
+  } else
+    for (uint32_t i = 0; i < count; ++i)
+      Write(gridded ? lightGrid.GetOrder()[i] : i);
+  constants.counts[0] = count;
+  if (!gridded)
+    return {lightAddress, lightAddress};
+  const auto bins = lightGrid.GetBins();
+  const auto masks = lightGrid.GetMasks();
+  const auto [gridData, gridAddress] = ReserveUpload(bins.size_bytes() + masks.size_bytes());
+  if (!gridData)
+    return {};
+  memcpy(gridData, bins.data(), bins.size_bytes());
+  if (!masks.empty())
+    memcpy(gridData + bins.size_bytes(), masks.data(), masks.size_bytes());
+  // The fog's lamps: the first of the grid's order, the nearest the camera, that reach into the air,
+  // then laid out with the point lights first, which the fog shades with nothing to branch on.
+  std::array<uint32_t, MAX_AIR_LAMPS> air{};
+  auto airCount = 0u;
+  for (const auto index : lightGrid.GetOrder())
+    if (airCount < MAX_AIR_LAMPS && index < lightAirReach.size() && lightAirReach[index] > .0f)
+      air[airCount++] = index;
+  std::stable_partition(air.begin(), air.begin() + airCount, [&](const uint32_t index) { return gatheredLights[index].coneScale == .0f; });
+  for (uint32_t i = 0; i < airCount; ++i) {
+    constants.airLamps[i] = gatheredLights[air[i]];
+    constants.airLamps[i].reach = lightAirReach[air[i]];
+    if (gatheredLights[air[i]].coneScale == .0f)
+      ++constants.airCounts[1];
+  }
+  constants.airCounts[0] = airCount;
+  constants.lightGrid[0] = lightGrid.GetTilesX();
+  constants.lightGrid[2] = flat ? 1u : 0u;
+  constants.lightGrid[3] = points;
+  constants.lightGrid[1] = lightGrid.GetWordsPerTile();
+  // The near plane as the grid took it, which it keeps off nought.
+  constants.lightDepth[0] = std::max(camera.nearPlane, 1e-3f);
+  constants.lightDepth[1] = lightGrid.GetBinScale();
+  memcpy(constants.viewForward, glm::value_ptr(forward), sizeof(float) * 3);
+  return {lightAddress, gridAddress};
+}
 auto DXRenderer::BuildFrameConstants(Scene &scene, const Camera &camera, const bool hasShadowMap, const bool pulsed, DXFrameConstants &constants) const -> void {
   const auto viewProjection = camera.transform.projection * camera.transform.view;
   memcpy(constants.viewProjection, glm::value_ptr(viewProjection), sizeof(constants.viewProjection));
   memcpy(constants.viewPosition, glm::value_ptr(camera.transform.position), sizeof(float) * 3);
   const Light *directional{};
   glm::vec3 directionalForward{.0f, .0f, -1.f};
-  auto pointCount = 0u;
-  auto spotCount = 0u;
-  // Folded into the colours rather than sent on its own, so the shaders need not know of it: the
+  // Folded into the colour rather than sent on its own, so the shaders need not know of it: the
   // trace, which leaves it out, reads the same layout as the scene pass.
   const auto Pulse = [pulsed](const Light &light) { return pulsed ? light.pulse : glm::vec3(1.f); };
   scene.Entities().ForEach<Light, WorldMatrix>([&](const EntityID, const Light *light, const WorldMatrix *world) {
-    const auto position = WorldPosition(world->matrix);
-    const auto forward = WorldForward(world->matrix);
-    const auto color = light->color * Pulse(*light);
-    switch (light->type) {
-    case LightType::Directional:
-      directional = light;
-      directionalForward = forward;
-      break;
-    case LightType::Point:
-      if (pointCount < MAX_POINT_LIGHTS) {
-        auto &target = constants.pointLights[pointCount++];
-        memcpy(target.position, glm::value_ptr(position), sizeof(float) * 3);
-        memcpy(target.color, glm::value_ptr(color), sizeof(float) * 3);
-        target.attenuation[0] = light->constant;
-        target.attenuation[1] = light->linear;
-        target.attenuation[2] = light->quadratic;
-        target.attenuation[3] = light->intensity;
-      }
-      break;
-    case LightType::Spot:
-      if (spotCount < MAX_SPOT_LIGHTS) {
-        auto &target = constants.spotLights[spotCount++];
-        memcpy(target.position, glm::value_ptr(position), sizeof(float) * 3);
-        memcpy(target.direction, glm::value_ptr(forward), sizeof(float) * 3);
-        memcpy(target.color, glm::value_ptr(color), sizeof(float) * 3);
-        target.attenuation[0] = light->constant;
-        target.attenuation[1] = light->linear;
-        target.attenuation[2] = light->quadratic;
-        target.attenuation[3] = light->intensity;
-        target.cutoff[0] = light->innerCutoff;
-        target.cutoff[1] = light->outerCutoff;
-        // In the row's spare third, where the shader's soft shadow reads the light's size from.
-        target.cutoff[2] = std::max(.0f, light->sourceRadius);
-      }
-      break;
-    }
+    if (light->type != LightType::Directional)
+      return;
+    directional = light;
+    directionalForward = WorldForward(world->matrix);
   });
   if (directional) {
     memcpy(constants.directionalDirection, glm::value_ptr(directionalForward), sizeof(float) * 3);
@@ -3250,10 +3330,8 @@ auto DXRenderer::BuildFrameConstants(Scene &scene, const Camera &camera, const b
     // where the tangent stops being a number.
     constants.directionalIntensity[1] = std::tan(glm::radians(std::clamp(directional->angularDiameter, .0f, 170.f) * .5f));
   }
-  for (auto i = 0u; i < spotShadowCount && i < MAX_SPOT_LIGHTS; ++i)
+  for (auto i = 0u; i < spotShadowCount && i < MAX_SPOT_SHADOW_LIGHTS; ++i)
     memcpy(constants.spotLightViewProjection[i], glm::value_ptr(spotShadowViewProjection[i]), sizeof(float) * 16);
-  constants.counts[0] = pointCount;
-  constants.counts[1] = spotCount;
   constants.counts[2] = directional ? 1u : 0u;
   constants.counts[3] = hasShadowMap ? 1u : 0u;
   // Whether the scene's sky lights it, through the harmonics `RenderPass::Sky` gathered.
@@ -3626,18 +3704,23 @@ auto DXRenderer::TraceProbes(std::span<std::string>, std::span<std::string>) -> 
   // Without the lights' pulses: the field gathers the light a flicker or a flash swings around, so
   // neither reaches the hash below and neither winds the field back (`Light::pulse`).
   BuildFrameConstants(*scene, *camera, false, false, frameConstants);
+  // Every light, not those the camera sees: a probe behind the camera is lit by what is behind it.
+  GatherLights(*scene, false);
+  const auto [lightAddress, unused] = UploadLights(*camera, 0, 0, frameConstants);
   const auto frameConstantAddress = UploadFrameConstants(frameConstants);
-  if (!frameConstantAddress)
+  if (!frameConstantAddress || !lightAddress)
     return;
   // What reaches every probe at once. The placements and their materials are not in it: they reach
   // the probes near them, and the volume winds those back from the geometry it was handed above.
   // They used to be, and a gull flying past then wound back every probe on the island.
   auto traceHash = HashLighting(frameConstants);
   hash_combine(traceHash, HashProbeTuning(frameConstants));
+  // The lights as the trace reads them, which the range above no longer holds.
+  HashWords(traceHash, gatheredLights.data(), std::min<size_t>(gatheredLights.size(), MAX_LIGHTS) * sizeof(DXLight));
   // The trace's own settings are hashed by the volume rather than here, since it is the one that
   // knows which of them it actually put into the dispatch.
   probeVolume.SetTraceBudget(GetLightingQuality() == LightingQuality::Medium ? PROBE_TRACE_BUDGET / 2 : PROBE_TRACE_BUDGET);
-  probeVolume.Trace(*context, pipelines, rayScene, frameConstantAddress, shBuffer ? shBuffer->GetGPUVirtualAddress() : 0, traceHash, indirect);
+  probeVolume.Trace(*context, pipelines, rayScene, frameConstantAddress, lightAddress, shBuffer ? shBuffer->GetGPUVirtualAddress() : 0, traceHash, indirect);
   // After the trace rather than before it, so the probes are in the state the audit reads them in.
   // Both wait for the tree to settle and run once, and both stall when they do.
   probeVolume.Validate(*context, pipelines);
@@ -3717,6 +3800,10 @@ auto DXRenderer::RenderScene(std::span<std::string> inputs, std::span<std::strin
   // makes the probe bounds gathered below current: the volume is rebuilt there, before they are read.
   // Without one the bounds stay empty and the scene shader takes its bounce from the ground.
   BuildFrameConstants(*scene, *camera, hasShadowMap, true, frameConstants);
+  GatherLights(*scene, true);
+  const auto [lightAddress, lightGridAddress] = UploadLights(*camera, static_cast<uint32_t>(target.desc.width), static_cast<uint32_t>(target.desc.height), frameConstants);
+  if (!lightAddress)
+    return;
   // Past `HashLighting`'s range, beside the view: the shade in the creases changes as the camera
   // moves, and is applied after the field is sampled rather than gathered into it.
   frameConstants.debug[1] = occlusion ? 1u : 0u;
@@ -3748,6 +3835,8 @@ auto DXRenderer::RenderScene(std::span<std::string> inputs, std::span<std::strin
     commandList->SetGraphicsRootDescriptorTable(4, spotShadowSrv);
     commandList->SetGraphicsRootShaderResourceView(7, shBuffer ? shBuffer->GetGPUVirtualAddress() : 0);
     commandList->SetGraphicsRootDescriptorTable(11, occlusion ? occlusion->srvGPU : fallbackTexture->srvGPU);
+    commandList->SetGraphicsRootConstantBufferView(13, lightAddress);
+    commandList->SetGraphicsRootShaderResourceView(14, lightGridAddress);
     BindProbeVolume(frameConstantAddress);
   };
   BindSceneRoot();
@@ -4320,10 +4409,14 @@ auto DXRenderer::CreateSpotShadowMap(std::span<std::string>, std::span<std::stri
   auto scene = Internal(app).GetScene();
   if (!scene)
     return;
+  // The first spot lights in the scene's order, each kept by its entity so the light buffer can give
+  // it its layer (`GatherLights`).
   std::vector<std::pair<const Light *, glm::mat4>> spotLights;
-  scene->Entities().ForEach<Light, WorldMatrix>([&](const EntityID, const Light *light, const WorldMatrix *world) {
-    if (light->type == LightType::Spot && spotLights.size() < MAX_SPOT_LIGHTS)
-      spotLights.emplace_back(light, world->matrix);
+  scene->Entities().ForEach<Light, WorldMatrix>([&](const EntityID id, const Light *light, const WorldMatrix *world) {
+    if (light->type != LightType::Spot || spotLights.size() >= MAX_SPOT_SHADOW_LIGHTS)
+      return;
+    spotShadowLights[spotLights.size()] = id;
+    spotLights.emplace_back(light, world->matrix);
   });
   if (spotLights.empty())
     return;

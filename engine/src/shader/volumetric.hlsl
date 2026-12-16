@@ -26,8 +26,7 @@
 // Named from the definitions every shader here is compiled with, exactly as `scene.hlsl` does it.
 // The constant buffer below has to match that pass's byte for byte, so the array lengths have to
 // come from the same place rather than being written down again. See `shader_definitions.hpp`.
-static const uint MAX_POINT_LIGHTS = KUKI_MAX_POINT_LIGHTS;
-static const uint MAX_SPOT_LIGHTS = KUKI_MAX_SPOT_LIGHTS;
+static const uint MAX_SPOT_SHADOW_LIGHTS = KUKI_MAX_SPOT_SHADOW_LIGHTS;
 static const uint MAX_SHADOW_CASCADES = KUKI_MAX_SHADOW_CASCADES;
 static const float PI = 3.14159265359;
 static const float EPSILON = 1.0e-6;
@@ -40,18 +39,6 @@ static const float EPSILON = 1.0e-6;
 /// not on anything. Nothing here is self-shadowing, so the bias only has to cover the map's own
 /// quantisation, and a large one would visibly detach every shaft from the edge that cast it.
 static const float VOLUMETRIC_SHADOW_BIAS = 0.0008;
-struct PointLight {
-  float4 position;
-  float4 color;
-  float4 attenuation;
-};
-struct SpotLight {
-  float4 position;
-  float4 direction;
-  float4 color;
-  float4 attenuation;
-  float4 cutoff;
-};
 cbuffer VolumetricConstants : register(b0) {
   float4x4 u_inverseViewProjection;
   float3 u_cameraPosition;
@@ -74,9 +61,7 @@ cbuffer VolumetricConstants : register(b0) {
   uint u_hasClouds;
   float u_kilometresPerUnit;
   float u_sunIntensity;
-  /// Where a lamp's reach ends, as a fraction of its brightness at the lamp; zero for no end.
-  float u_lampCutoff;
-  float u_padding0;
+  float2 u_padding0;
   /// Turns a depth-buffer value into a distance from the camera along its view axis: the third and
   /// fourth rows of the inverse projection, reduced to the two terms each that depth reaches.
   float4 u_depthUnproject;
@@ -91,6 +76,8 @@ cbuffer VolumetricConstants : register(b0) {
 // the same arrangement `probe_trace.hlsl` uses, and for the same reason. A cbuffer packs by
 // declaration order, so a pass that skipped a vector another pass declares would shift everything
 // past it and read somebody else's numbers. The unread ones are here to hold the layout.
+// The lamps' record and falloff, for the few the frame constants carry at their end (`u_airLamps`).
+#include "lamps.hlsli"
 cbuffer FrameConstants : register(b1) {
   float4x4 u_viewProjection;
   // The sun's map as each of its squares is read, the finest first: the world into the whole map's
@@ -98,14 +85,12 @@ cbuffer FrameConstants : register(b1) {
   float4x4 u_sunShadowViewProjection[MAX_SHADOW_CASCADES];
   float4 u_sunShadowTiles[MAX_SHADOW_CASCADES];
   uint4 u_sunShadowCascades;
-  float4x4 u_spotLightViewProjection[MAX_SPOT_LIGHTS];
+  float4x4 u_spotLightViewProjection[MAX_SPOT_SHADOW_LIGHTS];
   float4 u_viewPosition;
   float4 u_directionalDirection;
   float4 u_sceneAmbient;
   float4 u_directionalColor;
   float4 u_directionalIntensity;
-  PointLight u_pointLights[MAX_POINT_LIGHTS];
-  SpotLight u_spotLights[MAX_SPOT_LIGHTS];
   uint4 u_counts;
   uint4 u_flags;
   float4 u_probeVolume;
@@ -113,6 +98,23 @@ cbuffer FrameConstants : register(b1) {
   uint4 u_debug;
   float4 u_indirectScale;
   float4 u_probeTuning;
+  float4 u_toon;
+  float4 u_toonShade;
+  float4 u_toonRim;
+  float4 u_wind;
+  float4 u_gust;
+  float4 u_air;
+  float4 u_waves;
+  float4 u_ground;
+  // The scene pass's light grid, which the air does not walk. See lamps.hlsli.
+  uint4 u_lightGrid;
+  float4 u_lightDepth;
+  float4 u_viewForward;
+  // How many lamps the air is lit by, and how many of them, which come first, are point lights.
+  uint4 u_airCounts;
+  // The lamps, each with its reach into the air in place of its reach on a surface
+  // (`DXFrameConstants::airLamps`).
+  Lamp u_airLamps[MAX_AIR_LAMPS];
 };
 Texture2D g_scene : register(t0);
 Texture2D g_depth : register(t1);
@@ -229,36 +231,6 @@ float ViewDepth(float depth) {
 uint2 DepthTexel(uint2 texel, uint2 fullSize) {
   return min(uint2((float2(texel) + 0.5) * float2(fullSize) / float2(max(u_marchSize, uint2(1, 1)))), fullSize - 1);
 }
-/// @brief How far a lamp reaches into the air: where its falloff has dropped to `u_lampCutoff` of
-/// what it is beside the lamp.
-///
-/// The engine's falloff is `1 / (constant + linear d + quadratic d^2)`, which never reaches zero --
-/// a sign meant to light a doorway was still being asked about at the far end of the street. Past
-/// this distance `LampWindow` has brought it to nothing, which is what lets a ray that never comes
-/// this close skip the lamp outright. Measured against the brightness at the lamp, or at a unit's
-/// distance where the falloff has no constant term and is infinite at the lamp.
-float LampReach(float3 a) {
-  if (u_lampCutoff <= 0.0)
-    return 1.0e30;
-  float reference = a.x > EPSILON ? a.x : a.x + a.y + a.z;
-  float c = a.x - reference / u_lampCutoff;
-  if (a.z > EPSILON)
-    return (-a.y + sqrt(max(0.0, a.y * a.y - 4.0 * a.z * c))) / (2.0 * a.z);
-  if (a.y > EPSILON)
-    return -c / a.y;
-  return 1.0e30;
-}
-/// @brief One near the lamp, falling smoothly to nothing at its reach, from the squared distance.
-///
-/// The window physically based renderers put on an inverse square, so the end of a lamp's glow is a
-/// soft edge rather than the surface of a sphere standing in the air.
-float LampWindow(float distanceSquared, float reachSquared) {
-  if (u_lampCutoff <= 0.0)
-    return 1.0;
-  float x = distanceSquared / max(reachSquared, EPSILON);
-  float window = saturate(1.0 - x * x);
-  return window * window;
-}
 /// @brief Whether a ray from `origin` passes within `reach` of a lamp before `span`.
 bool RayNearLamp(float3 lamp, float reach, float3 origin, float3 direction, float span) {
   float3 toLamp = lamp - origin;
@@ -269,6 +241,49 @@ bool RayNearLamp(float3 lamp, float reach, float3 origin, float3 direction, floa
     return false;
   float chord = sqrt(reachSquared - across);
   return along + chord > 0.0 && along - chord < span;
+}
+/// @brief `LampInAir` for a point light, which has no cone and no shadow.
+float3 PointInAir(Lamp lamp, float reachSquared, float3 position, float3 direction) {
+  float3 offset = lamp.position - position;
+  float distanceSquared = dot(offset, offset);
+  if (distanceSquared >= reachSquared)
+    return float3(0.0, 0.0, 0.0);
+  float distanceToLight = sqrt(distanceSquared);
+  float x = distanceSquared / reachSquared;
+  float window = 1.0 - x * x;
+  float3 a = lamp.attenuation;
+  float falloff = window * window / (a.x + a.y * distanceToLight + a.z * distanceSquared);
+  return lamp.color * falloff * HenyeyGreenstein(dot(direction, offset / max(distanceToLight, EPSILON)), u_anisotropy) * u_lightScale;
+}
+/// @brief What one lamp scatters towards the camera from a point in the air, out to its reach into
+/// the air (its `reach` here), given that reach squared.
+float3 LampInAir(Lamp lamp, float reachSquared, float3 position, float3 direction) {
+  // Most steps of a ray that passes near a lamp are still out of its reach, so that is asked first,
+  // on the squared distance alone.
+  float3 offset = lamp.position - position;
+  float distanceSquared = dot(offset, offset);
+  if (distanceSquared >= reachSquared)
+    return float3(0.0, 0.0, 0.0);
+  float distanceToLight = sqrt(distanceSquared);
+  float3 L = offset / max(distanceToLight, EPSILON);
+  float cone = 1.0;
+  if (lamp.coneScale != 0.0) {
+    cone = saturate(dot(L, -lamp.direction) * lamp.coneScale + lamp.coneOffset);
+    if (cone <= 0.0)
+      return float3(0.0, 0.0, 0.0);
+  }
+  // The window physically based renderers put on an inverse square, so the end of a lamp's glow is
+  // a soft edge rather than the surface of a sphere standing in the air.
+  float x = distanceSquared / reachSquared;
+  float window = 1.0 - x * x;
+  float3 a = lamp.attenuation;
+  float falloff = cone * window * window / (a.x + a.y * distanceToLight + a.z * distanceSquared);
+  // A point light has no shadow map, so it is added unoccluded. A lamp in a room casts a glow
+  // whether or not anything stands in front of it, which is wrong and is a good deal less wrong
+  // than leaving the lamp out of the air entirely.
+  uint layer = LampShadowLayer(lamp);
+  float visibility = layer != NO_SHADOW_LAYER ? SpotVisibility(layer, position) : 1.0;
+  return visibility * lamp.color * falloff * HenyeyGreenstein(dot(direction, L), u_anisotropy) * u_lightScale;
 }
 struct PSInput {
   float4 position : SV_POSITION;
@@ -329,24 +344,18 @@ float4 PSScatter(PSInput input) : SV_TARGET {
   float cosSun = dot(direction, sunDirection);
   float span = min(distanceToSurface, u_maxDistance);
   // Which lamps this ray comes within reach of, asked once rather than at every step. Unrolled, so
-  // the reaches stay in registers rather than in an array the hardware would have to index.
-  uint pointCount = u_lamps != 0 ? min(u_counts.x, MAX_POINT_LIGHTS) : 0;
-  uint spotCount = u_lamps != 0 ? min(u_counts.y, MAX_SPOT_LIGHTS) : 0;
-  float pointReach[MAX_POINT_LIGHTS];
-  float spotReach[MAX_SPOT_LIGHTS];
-  uint pointMask = 0;
-  uint spotMask = 0;
-  [unroll] for (uint p = 0; p < MAX_POINT_LIGHTS; ++p) {
-    pointReach[p] = LampReach(u_pointLights[p].attenuation.xyz);
-    if (p < pointCount && RayNearLamp(u_pointLights[p].position.xyz, pointReach[p], origin, direction, span))
-      pointMask |= 1u << p;
-    pointReach[p] *= pointReach[p];
-  }
-  [unroll] for (uint s = 0; s < MAX_SPOT_LIGHTS; ++s) {
-    spotReach[s] = LampReach(u_spotLights[s].attenuation.xyz);
-    if (s < spotCount && RayNearLamp(u_spotLights[s].position.xyz, spotReach[s], origin, direction, span))
-      spotMask |= 1u << s;
-    spotReach[s] *= spotReach[s];
+  // each lamp is read at a place the compiler knows and its reach stays in a register rather than in
+  // an array the hardware would have to index: a lamp found by an index the shader works out, as the
+  // scene pass finds them in its grid, is read again at every step of every ray, and doing that cost
+  // the duel's alley twice the scatter it costs here, every way it was tried.
+  uint lampCount = u_lamps != 0 ? min(u_airCounts.x, MAX_AIR_LAMPS) : 0;
+  float lampReach[MAX_AIR_LAMPS];
+  uint lampMask = 0;
+  [unroll] for (uint l = 0; l < MAX_AIR_LAMPS; ++l) {
+    lampReach[l] = u_airLamps[l].reach;
+    if (l < lampCount && RayNearLamp(u_airLamps[l].position, lampReach[l], origin, direction, span))
+      lampMask |= 1u << l;
+    lampReach[l] *= lampReach[l];
   }
   float3 scattering = float3(0.0, 0.0, 0.0);
   // Grey, because the scene's medium removes light without preferring a wavelength -- what colour
@@ -373,40 +382,12 @@ float4 PSScatter(PSInput input) : SV_TARGET {
       float visibility = DirectionalVisibility(position);
       gathered += visibility * u_directionalColor.rgb * u_directionalIntensity.x * sunAttenuation * phase * u_lightScale;
     }
-    [unroll] for (uint p = 0; p < MAX_POINT_LIGHTS; ++p) {
-      if ((pointMask & (1u << p)) == 0)
-        continue;
-      float3 offsetToLight = u_pointLights[p].position.xyz - position;
-      float distanceSquared = dot(offsetToLight, offsetToLight);
-      if (distanceSquared >= pointReach[p])
-        continue;
-      float distanceToLight = sqrt(distanceSquared);
-      float3 a = u_pointLights[p].attenuation.xyz;
-      float attenuation = u_pointLights[p].attenuation.w * LampWindow(distanceSquared, pointReach[p]) / (a.x + a.y * distanceToLight + a.z * distanceSquared);
-      // No shadow map for a point light, so this is added unoccluded. A lamp in a room casts a
-      // glow whether or not anything stands in front of it, which is wrong and is a good deal
-      // less wrong than leaving the lamp out of the air entirely.
-      float pointPhase = HenyeyGreenstein(dot(direction, offsetToLight / max(distanceToLight, EPSILON)), u_anisotropy);
-      gathered += u_pointLights[p].color.rgb * attenuation * pointPhase * u_lightScale;
-    }
-    [unroll] for (uint s = 0; s < MAX_SPOT_LIGHTS; ++s) {
-      if ((spotMask & (1u << s)) == 0)
-        continue;
-      float3 offsetToLight = u_spotLights[s].position.xyz - position;
-      float distanceSquared = dot(offsetToLight, offsetToLight);
-      if (distanceSquared >= spotReach[s])
-        continue;
-      float distanceToLight = sqrt(distanceSquared);
-      float3 L = offsetToLight / max(distanceToLight, EPSILON);
-      float3 a = u_spotLights[s].attenuation.xyz;
-      float theta = dot(L, normalize(-u_spotLights[s].direction.xyz));
-      float cone = saturate((theta - u_spotLights[s].cutoff.y) / max(u_spotLights[s].cutoff.x - u_spotLights[s].cutoff.y, EPSILON));
-      if (cone <= 0.0)
-        continue;
-      float attenuation = u_spotLights[s].attenuation.w * cone * LampWindow(distanceSquared, spotReach[s]) / (a.x + a.y * distanceToLight + a.z * distanceSquared);
-      float spotPhase = HenyeyGreenstein(dot(direction, L), u_anisotropy);
-      gathered += SpotVisibility(s, position) * u_spotLights[s].color.rgb * attenuation * spotPhase * u_lightScale;
-    }
+    // The point lights first, which have no cone and no shadow, and so nothing to branch on: shaded
+    // as one with the spots, a branch for each one's cone and shadow, the duel's alley cost 0.1 ms
+    // more of its scatter.
+    [unroll] for (uint l = 0; l < MAX_AIR_LAMPS; ++l)
+      if ((lampMask & (1u << l)) != 0)
+        gathered += l < u_airCounts.y ? PointInAir(u_airLamps[l], lampReach[l], position, direction) : LampInAir(u_airLamps[l], lampReach[l], position, direction);
     // Integrated across the step rather than sampled at its middle, so that a thick medium does
     // not change brightness with the step count. The albedo is what separates this from the cloud
     // march: a droplet scatters nearly everything it removes and a hazy room does not, so the

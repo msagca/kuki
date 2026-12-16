@@ -21,24 +21,39 @@
 namespace kuki {
 /// @brief Number of texture slots a material's descriptor table holds, one per `TextureContent`.
 inline constexpr uint32_t MATERIAL_TEXTURE_SLOTS = 6;
-/// @brief One point light as the scene shader's constant buffer sees it.
+/// @brief One point or spot light as the shaders read it from the frame's light buffer, in the
+/// light grid's order (`LightGrid`). Laid out as `Lamp` in `lamps.hlsli`, sixteen bytes a row.
 ///
-/// Every member is padded to a four-float boundary. HLSL constant buffers never let a vector
-/// straddle a 16-byte register, so a tightly packed C++ struct would silently disagree with the
-/// shader's own view of the same bytes.
-struct DXPointLight {
-  float position[4]{};
-  float color[4]{};
-  float attenuation[4]{};
+/// The buffer is a constant buffer, not a structured one: every lane of a wave reads the same light
+/// (the walk is kept uniform), and a constant buffer read at one index for the whole wave is served
+/// from the constant cache at full rate, where a structured buffer is five loads a lane. From a
+/// structured buffer the duel's alley, eight lights that each reach the whole screen, cost the scene
+/// pass 3.06 ms at 2560x1440 on an RTX 3070, and 2.90 from this. Sixty-four bytes, so `MAX_LIGHTS` of
+/// them are the 64 KiB a constant buffer holds.
+///
+/// A point light is a spot light whose cone takes in every direction: `coneScale` nought and
+/// `coneOffset` one, so the shaders walk one list with no branch on the kind.
+struct DXLight {
+  float position[3]{};
+  /// @brief How far it reaches before it gives less than `LIGHT_REACH_THRESHOLD` (`LightReach`).
+  float reach{};
+  /// @brief Its colour times its intensity, and its pulse where the pass shades by one.
+  float color[3]{};
+  /// @brief Its layer of the spot lights' shadow map, or `NO_SHADOW_LAYER`, in the low half; and in
+  /// the high half how large the light is, as a half float, which widens its shadow's penumbra
+  /// (`Light::sourceRadius`).
+  uint32_t shadow{};
+  float attenuation[3]{};
+  /// @brief The cone as a line in the cosine of the angle off the light's axis: how much of the light
+  /// a direction gets is `saturate(cosine * coneScale + coneOffset)`.
+  float coneScale{};
+  float direction[3]{};
+  float coneOffset{1.f};
 };
-/// @brief One spot light as the scene shader's constant buffer sees it.
-struct DXSpotLight {
-  float position[4]{};
-  float direction[4]{};
-  float color[4]{};
-  float attenuation[4]{};
-  float cutoff[4]{};
-};
+static_assert(sizeof(DXLight) == 64, "laid out as `Lamp` in lamps.hlsli");
+static_assert(MAX_LIGHTS * sizeof(DXLight) <= 65536, "the lights must fit the 64 KiB of a constant buffer");
+/// @brief The shadow layer of a light that has none.
+inline constexpr uint32_t NO_SHADOW_LAYER = 0xFFFFu;
 /// @brief Everything the scene pass needs that is the same for every draw in a frame.
 ///
 /// Lives in a constant buffer rather than root constants because the light arrays alone are far
@@ -59,15 +74,15 @@ struct DXFrameConstants {
   /// @brief How many squares there are in `x`: one for a map fitted whole, which is shaded to its
   /// edges, or several, the last of which fades out towards its own.
   uint32_t sunShadowCascades[4]{};
-  float spotLightViewProjection[MAX_SPOT_LIGHTS][16]{};
+  float spotLightViewProjection[MAX_SPOT_SHADOW_LIGHTS][16]{};
   float viewPosition[4]{};
   float directionalDirection[4]{};
   /// @brief `IndirectLighting::ambient`, what a scene with no sky is lit by.
   float ambient[4]{};
   float directionalColor[4]{};
   float directionalIntensity[4]{};
-  DXPointLight pointLights[MAX_POINT_LIGHTS]{};
-  DXSpotLight spotLights[MAX_SPOT_LIGHTS]{};
+  /// @brief The point and spot lights in the frame's light buffer in `x`, which are in its grid's
+  /// order where the pass has a grid; whether there is a sun in `z` and a map of its shadow in `w`.
   uint32_t counts[4]{};
   uint32_t flags[4]{};
   float probeVolume[4]{};
@@ -111,9 +126,28 @@ struct DXFrameConstants {
   /// @brief The ground's albedo, from the scene's `IndirectLighting::groundAlbedo`: what the scene
   /// pass throws the sun and the sky back up with where no probe field is bound (`GroundBounce`).
   ///
-  /// Last, so the shaders that declare only the buffer's front (the shadow, fog and probe passes)
-  /// read what they did.
   float ground[4]{};
+  /// @brief The light grid the pass walks its lights by (`LightGrid`): tiles across in `x`, words of
+  /// bits a tile in `y`, in `z` whether there are few enough lights to walk them all instead
+  /// (`LIGHT_GRID_FLAT_LIGHTS`), and in `w`, then, how many of them are point lights, which come first.
+  ///
+  /// The grid's three vectors are last, past `HashLighting`'s range, as they move with the camera
+  /// and say nothing of the light. The probe trace, which shades rays anywhere and walks every light
+  /// in the buffer, declares only the buffer's front.
+  uint32_t lightGrid[4]{};
+  /// @brief The near plane its depth bins start from in `x`, and how many bins a unit of the
+  /// logarithm of depth spans in `y` (`LightGrid::GetBinScale`).
+  float lightDepth[4]{};
+  /// @brief The way the camera looks, which a point's depth is measured along.
+  float viewForward[4]{};
+  /// @brief How many lamps are in `airLamps` in `x`, and how many of those, which come first, are
+  /// point lights in `y`.
+  uint32_t airCounts[4]{};
+  /// @brief The lamps the fog's air is lit by: the nearest the camera sees in the grid's order that
+  /// reach into the air, the point lights first, each with that reach in place of its `reach`, where
+  /// its falloff comes down to the fog quality's share of its brightness at the lamp
+  /// (`FogLampCutoff`). Last, as only the fog declares them. See `MAX_AIR_LAMPS`.
+  DXLight airLamps[MAX_AIR_LAMPS]{};
 };
 /// @brief Root constants the scene pipeline takes, laid out to match `cbuffer DrawConstants`.
 ///
@@ -402,10 +436,7 @@ struct DXVolumetricConstants {
   uint32_t hasClouds{};
   float kilometresPerUnit{};
   float sunIntensity{};
-  /// @brief Where a lamp's reach into the air ends, as a fraction of its brightness at the lamp.
-  /// Set by `FogQuality`; zero lets a lamp reach as far as its falloff does.
-  float lampCutoff{};
-  float padding{};
+  float padding[2]{};
   /// @brief The terms of the inverse projection that turn a depth-buffer value into a view depth.
   float depthUnproject[4]{};
   uint32_t lamps{};

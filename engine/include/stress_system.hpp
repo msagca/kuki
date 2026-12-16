@@ -26,7 +26,9 @@ inline constexpr Flag STRESS_REPORT_FLAG{"--stress-report", FlagKind::Value, "<f
 /// Every kind is made of what a game makes its scene of, so that what it costs is what a game's
 /// scene of that size would: `instances` are mesh objects spread over `pools` pools (the stress
 /// test's meshes times its materials), `rigs` are skinned figures playing a clip, `lights` are
-/// point and spot lights, half each, and `emitters` are particle emitters of the default kind.
+/// lamps of a short `Light::range` over a floor of their own, point and spot lights, half each, laid
+/// from the middle out so that fewer are the middle of more, and `emitters` are particle emitters of
+/// the default kind.
 struct StressLoad {
   uint32_t instances{};
   uint32_t pools{1};
@@ -42,8 +44,8 @@ struct StressLoad {
 ///
 /// Each is sized to be well past what a game of this engine's puts on screen -- a fighting game's
 /// stage is a few hundred instances, two figures and a handful of lights -- so that it finds where
-/// the time goes rather than confirming there is time to spare. Lights stop at what the renderer
-/// shades, eight of each kind; more are drawn by nothing.
+/// the time goes rather than confirming there is time to spare: a street's lamps are a few dozen,
+/// the lights load ten times that.
 struct StressPreset {
   std::string_view name;
   StressLoad load;
@@ -51,9 +53,9 @@ struct StressPreset {
 inline constexpr std::array STRESS_PRESETS{
   StressPreset{"draws", {.instances = 20000, .pools = 16}},
   StressPreset{"rigs", {.rigs = 128}},
-  StressPreset{"lights", {.lights = 16}},
+  StressPreset{"lights", {.lights = 256}},
   StressPreset{"particles", {.emitters = 32}},
-  StressPreset{"all", {.instances = 20000, .pools = 16, .rigs = 128, .lights = 16, .emitters = 32}},
+  StressPreset{"all", {.instances = 20000, .pools = 16, .rigs = 128, .lights = 256, .emitters = 32}},
 };
 /// @brief The load of a preset by its name, if one has it.
 KUKI_ENGINE_API auto FindStressPreset(std::string_view) -> std::optional<StressLoad>;

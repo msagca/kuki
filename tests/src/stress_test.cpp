@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include <light_limits.hpp>
 #include <set>
 #include <stress_system.hpp>
 #include <string_view>
@@ -43,7 +44,7 @@ TEST(Stress, PresetsAskForNoMoreThanCanBeMade) {
   for (const auto &preset : STRESS_PRESETS) {
     EXPECT_GE(preset.load.pools, 1u) << preset.name;
     EXPECT_LE(preset.load.pools, StressSystem::MAX_POOLS) << preset.name;
-    // Eight point lights and eight spot lights are what the renderer shades; more measure nothing.
-    EXPECT_LE(preset.load.lights, 16u) << preset.name;
+    // The nearest `MAX_LIGHTS` the camera sees are what the renderer shades; more measure nothing.
+    EXPECT_LE(preset.load.lights, kuki::MAX_LIGHTS) << preset.name;
   }
 }

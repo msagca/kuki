@@ -21,7 +21,7 @@ struct ShaderDefinition {
 /// A constant that both the engine and its shaders have to agree on has nowhere good to live. Put
 /// it in the shader and the C++ sizing the buffer is guessing; put it in the C++ and the shader is.
 /// Writing it in both is what the codebase did, and the failure is silent in both directions -- see
-/// the note on `MAX_POINT_LIGHTS`.
+/// the note on `MAX_LIGHTS`.
 ///
 /// The shaders are compiled by a tool of the engine's own, `KukiShaderCompiler`, while the engine is
 /// built, and that is what makes this fixable: the tool includes this header and hands each shader
@@ -39,12 +39,15 @@ struct ShaderDefinition {
 ///
 /// Each arrives with an unsigned suffix on it. Every value here is a count, both languages type a
 /// count as unsigned, and GLSL will not compare a `uint` against a signed literal -- `min(count,
-/// KUKI_MAX_POINT_LIGHTS)` is an error rather than a promotion if the macro expands to a bare
+/// KUKI_MAX_LIGHTS)` is an error rather than a promotion if the macro expands to a bare
 /// number. HLSL is happy either way; the suffix was for the GLSL the OpenGL backend had, and stays
 /// so that any language a later backend brings is given a form it accepts.
 inline constexpr ShaderDefinition SHADER_DEFINITIONS[]{
-  {"KUKI_MAX_POINT_LIGHTS", MAX_POINT_LIGHTS},
-  {"KUKI_MAX_SPOT_LIGHTS", MAX_SPOT_LIGHTS},
+  {"KUKI_MAX_LIGHTS", MAX_LIGHTS},
+  {"KUKI_MAX_AIR_LAMPS", MAX_AIR_LAMPS},
+  {"KUKI_LIGHT_GRID_FLAT_LIGHTS", LIGHT_GRID_FLAT_LIGHTS},
+  {"KUKI_LIGHT_TILE_SIZE", LIGHT_TILE_SIZE},
+  {"KUKI_LIGHT_DEPTH_BINS", LIGHT_DEPTH_BINS},
   {"KUKI_MAX_SPOT_SHADOW_LIGHTS", MAX_SPOT_SHADOW_LIGHTS},
   {"KUKI_MAX_SHADOW_CASCADES", MAX_SHADOW_CASCADES},
   {"KUKI_SHADOW_FILTER_REACH", SHADOW_FILTER_REACH},
