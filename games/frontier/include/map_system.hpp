@@ -125,6 +125,8 @@ private:
   /// @brief Has the work queue put a map in the scene in place of the last.
   auto Build(MapScene) -> void;
   auto BuildLayer() -> void;
+  /// @brief Lays the path along the ground as a dashed ribbon, one mesh, with a post at each end and
+  /// at every turn.
   auto BuildPath() -> void;
   /// @brief Places one of the map's own meshes, or of what is drawn over it, where it was made.
   auto Place(const std::string &mesh, const std::string &material) -> void;
