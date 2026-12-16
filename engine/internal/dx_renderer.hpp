@@ -20,6 +20,7 @@
 #include <glm/ext/vector_uint2.hpp>
 #include <gpu_timings.hpp>
 #include <id.hpp>
+#include <instance_culling.hpp>
 #include <kuki_engine_export.h>
 #include <light_grid.hpp>
 #include <material_asset.hpp>
@@ -54,6 +55,13 @@ namespace kuki {
 /// scene's entities by mesh and material for itself, five times a frame.
 ///
 /// The material may be null: a pool with no material is drawn with the fallback surface.
+/// @brief Where one pool's entities culled for one view are: its draw's arguments, as a slot of
+/// `CULL_ARG_WORDS` words, and the first of its rows. A slot of `NONE` is a pool drawn whole.
+struct DXCullSlot {
+  static constexpr uint32_t NONE = ~0u;
+  uint32_t args{NONE};
+  uint32_t firstRow{};
+};
 struct DXPoolDraw {
   const ArchetypeTable *table{};
   const DXMesh *mesh{};
@@ -70,6 +78,15 @@ struct DXPoolDraw {
   D3D12_GPU_VIRTUAL_ADDRESS matrices{};
   /// @brief The pool's `Tint` column, copied as it lies beside the matrices, for the scene pass alone.
   D3D12_GPU_VIRTUAL_ADDRESS tints{};
+  /// @brief Whether it is culled entity by entity on the GPU (`CullPools`): one with
+  /// `CULL_MIN_INSTANCES` or more and `CULL_MIN_TRIANGLES` in all, with bounds, drawn opaque and not
+  /// by bones.
+  bool cullsInstances{};
+  /// @brief The sphere round its mesh, which each entity's matrix carries to where it is culled.
+  glm::vec4 sphere{};
+  /// @brief Its entities the camera may see, for the depth prepass, the scene pass and the pick
+  /// alike, so all three draw exactly the same ones (`CullCamera`).
+  DXCullSlot camera{};
 };
 /// @brief What is kept of a pool between frames, worked out again only when the pool's version
 /// says its entities came, went or moved.
@@ -471,6 +488,33 @@ private:
   /// of them. Kept between frames so they are not allocated again.
   std::vector<ResidentCopy> residentCopies;
   std::vector<D3D12_RESOURCE_BARRIER> residentBarriers;
+  /// @brief The rows each culled view keeps (`g_rows`), and each culled pool's draw arguments for each
+  /// view, written by `cull.hlsl` and read by `ExecuteIndirect`. Both are filled from the start each
+  /// frame, a view after another; one queue runs them in order, so one of each serves every frame in
+  /// flight.
+  ComPtr<ID3D12Resource> cullRows;
+  ComPtr<ID3D12Resource> cullArgs;
+  uint64_t cullRowCapacity{};
+  uint64_t cullSlotCapacity{};
+  D3D12_RESOURCE_STATES cullRowState{D3D12_RESOURCE_STATE_COMMON};
+  D3D12_RESOURCE_STATES cullArgState{D3D12_RESOURCE_STATE_COMMON};
+  uint64_t cullRowCursor{};
+  uint64_t cullSlotCursor{};
+  /// @brief Every row in order, `0, 1, 2...`, which a pool drawn whole is drawn through: the vertex
+  /// stage reads its row from a list whether or not the pool was culled.
+  ComPtr<ID3D12Resource> identityRows;
+  uint32_t identityCount{};
+  /// @brief Whether the camera's cull has run this frame.
+  bool cameraCulled{};
+  /// @brief The slots `CullPools` hands back, a row a view; and what it dispatches. Kept between
+  /// frames so they are not allocated again.
+  std::vector<DXCullSlot> cullSlots;
+  struct CullJob {
+    const DXPoolDraw *draw{};
+    uint32_t view{};
+    DXCullSlot slot{};
+  };
+  std::vector<CullJob> cullJobs;
   /// @brief Whether `PreparePools` has put this frame's pools in the arena yet. `LoadScene` runs
   /// before the graph resets the arena, so the copy waits for the first pass.
   bool poolsUploaded{};
@@ -972,7 +1016,23 @@ private:
   /// prepass -- drawn from the camera -- may do. Given `casts`, a mask a pool in the order of
   /// `poolDraws`, it draws only the pools whose bit `cascade` is set: those that can cast into that
   /// square of the sun's map (`CastsInto`).
-  auto DrawPoolDepth(const bool culled, std::span<const uint8_t> casts = {}, uint32_t cascade = 0) -> void;
+  auto DrawPoolDepth(const bool culled, std::span<const uint8_t> casts = {}, uint32_t cascade = 0, std::span<const DXCullSlot> slots = {}) -> void;
+  /// @brief Culls, for each of `views`, the entities of every pool that is culled one by one
+  /// (`DXPoolDraw::cullsInstances`) and that the view draws, and returns where each pool's list is, a
+  /// row of `poolDraws.size()` slots a view. With `masks`, a byte a pool in the order of `poolDraws`,
+  /// view `v` culls only the pools whose bit `v` is set; with `visibleOnly`, only those the camera
+  /// may see. Leaves the compute pipeline bound: the caller sets its own again. Hands back nothing,
+  /// and every pool is drawn whole, until the cull's pipeline is made.
+  auto CullPools(std::span<const CullPlanes> views, std::span<const uint8_t> masks = {}, bool visibleOnly = false) -> std::span<const DXCullSlot>;
+  /// @brief Culls the pools against the camera, once a frame, into each one's `DXPoolDraw::camera`,
+  /// and sets `restore` again after.
+  auto CullCamera(const Camera &, const DXPipeline *restore) -> void;
+  /// @brief Draws a pool's entities: those a cull kept, by an indirect draw, or else every one,
+  /// with the list of rows bound at root parameter `rowsParameter` either way.
+  auto DrawPoolInstances(ID3D12GraphicsCommandList *, const DXPoolDraw &, const DXCullSlot &, UINT rowsParameter) -> void;
+  /// @brief Makes the cull's buffers large enough for `rows` rows and `slots` draws, and the list
+  /// of every row in order long enough for `identity` rows.
+  auto EnsureCullCapacity(uint64_t rows, uint64_t slots, uint32_t identity) -> bool;
   /// @brief Gathers the scene's skinned meshes, resolving each one's bone palette.
   ///
   /// A mesh's bones name nodes of a skeleton that lives on some ancestor entity rather than on the

@@ -15,6 +15,9 @@ StructuredBuffer<float4x4> g_instances : register(t0);
 // A skinned pool's bones, already carried into world space, every figure's after a count (see
 // skin.hlsli) -- the same buffer the scene pass is handed for the same draw. Read only by `VSSkinned`.
 StructuredBuffer<float4x4> g_bones : register(t1);
+// Which row of the pool each instance drawn is: the rows the cull kept for this view (`cull.hlsl`),
+// or every row in order for a pool drawn whole. Read only by `VSMain`; a figure is drawn whole.
+StructuredBuffer<uint> g_rows : register(t2);
 struct VSInput {
   float3 position : POSITION;
   float3 normal : NORMAL;
@@ -36,9 +39,11 @@ float4 PlacedPosition(VSInput input, uint instance) {
   return mul(u_lightViewProjection, worldPosition);
 }
 DepthOutput VSMain(VSInput input, uint instance : SV_InstanceID) {
+  uint row = g_rows[instance];
   DepthOutput output;
-  output.position = PlacedPosition(input, instance);
-  output.pick = uint2(asuint(u_draw.z), instance);
+  output.position = PlacedPosition(input, row);
+  // The row and not the instance, which a culled draw numbers in the order the cull kept them.
+  output.pick = uint2(asuint(u_draw.z), row);
   return output;
 }
 struct VSSkinnedInput {

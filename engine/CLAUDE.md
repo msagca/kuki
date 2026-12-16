@@ -106,7 +106,13 @@ they lie, and culls per pool. A pool whose table's `version` did not rise since 
 drawn from a buffer of its own in video memory (`DXPoolCache::resident`), copied into once and again
 only when the version rises or a tint differs from the copy held (a tint is written in place, which
 raises nothing); one that moved is drawn from upload memory that frame, so a pool that moves all the
-time costs no copy on top. A skinned pool is one draw too (`PrepareSkinned`): every figure's
+time costs no copy on top. A pool of `CULL_MIN_INSTANCES` entities and `CULL_MIN_TRIANGLES` that is
+not wholly inside a view is culled entity by entity on the GPU (`CullPools`, `cull.hlsl`; the test
+is `SphereInView`, `internal/instance_culling.hpp`, tested windowless) into a list of rows and an
+indirect draw's arguments (`ExecuteIndirect`): the camera once a frame (`CullCamera`), for the
+prepass, the scene pass and the pick alike, and each sun square and spot layer by its sides. Every
+pool draw goes through `DrawPoolInstances`, and the vertex stage reads its row from `g_rows`: the
+cull's list, or every row in order for a pool drawn whole. A skinned pool is one draw too (`PrepareSkinned`): every figure's
 bones in one buffer after their count (`skin.hlsli`), each figure culled by bounds from its bones
 (`PosedBounds`, from the reach `MeasureBoneReach` took when the mesh was uploaded), the seen ones
 first so a pass drawn from the camera draws a prefix and a shadow all of them. The tint is multiplied into the vertex

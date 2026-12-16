@@ -2970,8 +2970,196 @@ auto DXRenderer::ResolvePools(Scene &scene) -> void {
     }
     draw.bounds = cache.bounds;
     draw.visible = !camera || !draw.bounds || IntersectsFrustum(*camera, draw.bounds);
+    // A see-through pool is drawn in its own order, which a cull, keeping rows in whatever order the
+    // GPU reached them, would shuffle from frame to frame.
+    const auto triangles = static_cast<uint64_t>(draw.mesh->indexCount > 0 ? draw.mesh->indexCount : draw.mesh->vertexCount) / 3 * draw.count;
+    draw.cullsInstances = !draw.skinned && table.bounds && draw.count >= CULL_MIN_INSTANCES && triangles >= CULL_MIN_TRIANGLES && !(draw.material && draw.material->fallback.alphaMode == AlphaMode::Blend);
+    draw.sphere = BoundingSphere(table.bounds);
     poolDraws.push_back(draw);
   });
+  // Room for every culled pool in every view a frame can cull it for -- the camera, each of the
+  // sun's squares and each spot light's layer -- so the buffers never grow part way through a frame.
+  constexpr uint64_t CULL_VIEWS = 1 + MAX_SHADOW_CASCADES + MAX_SPOT_SHADOW_LIGHTS;
+  uint64_t culledRows = 0;
+  uint64_t culledPools = 0;
+  uint32_t longest = 0;
+  for (const auto &draw : poolDraws) {
+    if (draw.skinned)
+      continue;
+    longest = std::max(longest, draw.count);
+    if (draw.cullsInstances) {
+      culledRows += draw.count;
+      ++culledPools;
+    }
+  }
+  cullRowCursor = 0;
+  cullSlotCursor = 0;
+  cameraCulled = false;
+  EnsureCullCapacity(culledRows * CULL_VIEWS, culledPools * CULL_VIEWS, longest);
+}
+auto DXRenderer::EnsureCullCapacity(const uint64_t rows, const uint64_t slots, const uint32_t identity) -> bool {
+  auto context = GetContext();
+  auto *device = context ? context->GetDevice() : nullptr;
+  if (!device)
+    return false;
+  const auto Grow = [&](ComPtr<ID3D12Resource> &buffer, uint64_t &capacity, D3D12_RESOURCE_STATES &state, const uint64_t wanted, const uint64_t stride) {
+    if (wanted == 0 || (buffer && capacity >= wanted))
+      return true;
+    auto grown = std::max<uint64_t>(capacity, 1024);
+    while (grown < wanted)
+      grown *= 2;
+    const auto heapProperties = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_DEFAULT);
+    const auto bufferDesc = CD3DX12_RESOURCE_DESC::Buffer(grown * stride, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+    ComPtr<ID3D12Resource> made;
+    if (DXFailed(device->CreateCommittedResource(&heapProperties, D3D12_HEAP_FLAG_NONE, &bufferDesc, D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&made)), "CreateCommittedResource for the cull"))
+      return false;
+    // Frames still in flight may be drawing from the old one.
+    RetireUploadBuffer(std::move(buffer));
+    buffer = std::move(made);
+    capacity = grown;
+    state = D3D12_RESOURCE_STATE_COMMON;
+    return true;
+  };
+  auto ready = Grow(cullRows, cullRowCapacity, cullRowState, rows, sizeof(uint32_t));
+  ready = Grow(cullArgs, cullSlotCapacity, cullArgState, slots, CULL_ARG_WORDS * sizeof(uint32_t)) && ready;
+  if (identityRows && identityCount >= identity)
+    return ready;
+  // Written once, in upload memory: it never changes, and is grown only when a pool outgrows it.
+  auto count = std::max(identityCount, 1024u);
+  while (count < identity)
+    count *= 2;
+  const auto heapProperties = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_UPLOAD);
+  const auto bufferDesc = CD3DX12_RESOURCE_DESC::Buffer(static_cast<uint64_t>(count) * sizeof(uint32_t));
+  ComPtr<ID3D12Resource> made;
+  if (DXFailed(device->CreateCommittedResource(&heapProperties, D3D12_HEAP_FLAG_NONE, &bufferDesc, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&made)), "CreateCommittedResource for the rows in order"))
+    return false;
+  void *mapped{};
+  const CD3DX12_RANGE readRange(0, 0);
+  if (DXFailed(made->Map(0, &readRange, &mapped), "Map the rows in order"))
+    return false;
+  auto *rowsInOrder = static_cast<uint32_t *>(mapped);
+  for (uint32_t row = 0; row < count; ++row)
+    rowsInOrder[row] = row;
+  made->Unmap(0, nullptr);
+  RetireUploadBuffer(std::move(identityRows));
+  identityRows = std::move(made);
+  identityCount = count;
+  return ready;
+}
+auto DXRenderer::CullPools(const std::span<const CullPlanes> views, const std::span<const uint8_t> masks, const bool visibleOnly) -> std::span<const DXCullSlot> {
+  const auto pools = PreparePools();
+  cullSlots.assign(views.size() * pools.size(), {});
+  auto context = GetContext();
+  auto *commandList = context ? context->GetCommandList() : nullptr;
+  const auto *pipeline = context ? pipelines.GetCullPipeline(context->GetDevice()) : nullptr;
+  if (!commandList || !pipeline || !*pipeline || !cullRows || !cullArgs)
+    return cullSlots;
+  KUKI_PROFILE_SCOPE("CullPools");
+  cullJobs.clear();
+  for (uint32_t view = 0; view < views.size(); ++view)
+    for (size_t pool = 0; pool < pools.size(); ++pool) {
+      const auto &draw = pools[pool];
+      if (!draw.cullsInstances || !draw.matrices || (visibleOnly && !draw.visible) || (pool < masks.size() && !(masks[pool] >> view & 1u)))
+        continue;
+      // A pool wholly inside the view has nothing to leave out: a strategy camera over a whole map,
+      // or a sun's map fitted round the whole scene, sees every entity of every pool. Culled anyway,
+      // the frontier's 49 pools cost 0.11 ms more of the processor's frame and 0.04 of the GPU's.
+      if (BoxInsideView(views[view], draw.bounds))
+        continue;
+      // Past what the frame reserved -- which it never should be -- the pool is drawn whole.
+      if (cullSlotCursor >= cullSlotCapacity || cullRowCursor + draw.count > cullRowCapacity)
+        continue;
+      const DXCullSlot slot{.args = static_cast<uint32_t>(cullSlotCursor++), .firstRow = static_cast<uint32_t>(cullRowCursor)};
+      cullRowCursor += draw.count;
+      cullSlots[view * pools.size() + pool] = slot;
+      cullJobs.push_back({&draw, view, slot});
+    }
+  if (cullJobs.empty())
+    return cullSlots;
+  // Each draw's arguments with no instances yet, copied over the slots before the cull counts into
+  // them. The jobs' slots follow on from each other, so one copy covers them all.
+  constexpr auto ARG_BYTES = CULL_ARG_WORDS * sizeof(uint32_t);
+  const auto [templates, source] = ReserveUpload(cullJobs.size() * ARG_BYTES, sizeof(uint32_t));
+  if (!templates)
+    return cullSlots;
+  for (size_t job = 0; job < cullJobs.size(); ++job) {
+    const auto &mesh = *cullJobs[job].draw->mesh;
+    const uint32_t words[CULL_ARG_WORDS]{mesh.indexCount > 0 ? mesh.indexCount : mesh.vertexCount, 0, 0, 0, 0};
+    memcpy(templates + job * ARG_BYTES, words, ARG_BYTES);
+  }
+  std::array<D3D12_RESOURCE_BARRIER, 2> barriers{};
+  auto count = 0u;
+  if (cullArgState != D3D12_RESOURCE_STATE_COPY_DEST)
+    barriers[count++] = CD3DX12_RESOURCE_BARRIER::Transition(cullArgs.Get(), cullArgState, D3D12_RESOURCE_STATE_COPY_DEST);
+  cullArgState = D3D12_RESOURCE_STATE_COPY_DEST;
+  if (count)
+    commandList->ResourceBarrier(count, barriers.data());
+  commandList->CopyBufferRegion(cullArgs.Get(), cullJobs.front().slot.args * ARG_BYTES, instanceBuffer.Get(), source - instanceBuffer->GetGPUVirtualAddress(), cullJobs.size() * ARG_BYTES);
+  count = 0;
+  barriers[count++] = CD3DX12_RESOURCE_BARRIER::Transition(cullArgs.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+  cullArgState = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+  if (cullRowState != D3D12_RESOURCE_STATE_UNORDERED_ACCESS)
+    barriers[count++] = CD3DX12_RESOURCE_BARRIER::Transition(cullRows.Get(), cullRowState, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+  cullRowState = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+  commandList->ResourceBarrier(count, barriers.data());
+  commandList->SetComputeRootSignature(pipeline->rootSignature.Get());
+  commandList->SetPipelineState(pipeline->pipelineState.Get());
+  commandList->SetComputeRootUnorderedAccessView(2, cullRows->GetGPUVirtualAddress());
+  commandList->SetComputeRootUnorderedAccessView(3, cullArgs->GetGPUVirtualAddress());
+  for (const auto &job : cullJobs) {
+    const auto &planes = views[job.view];
+    DXCullConstants constants{};
+    for (uint32_t plane = 0; plane < planes.count; ++plane)
+      memcpy(constants.planes[plane], glm::value_ptr(planes.planes[plane]), sizeof(constants.planes[plane]));
+    memcpy(constants.sphere, glm::value_ptr(job.draw->sphere), sizeof(constants.sphere));
+    constants.count = job.draw->count;
+    constants.planeCount = planes.count;
+    constants.rowOffset = job.slot.firstRow;
+    constants.argOffset = job.slot.args * CULL_ARG_WORDS;
+    commandList->SetComputeRoot32BitConstants(0, sizeof(DXCullConstants) / sizeof(uint32_t), &constants, 0);
+    commandList->SetComputeRootShaderResourceView(1, job.draw->matrices);
+    commandList->Dispatch((job.draw->count + 63) / 64, 1, 1);
+  }
+  barriers[0] = CD3DX12_RESOURCE_BARRIER::Transition(cullArgs.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
+  barriers[1] = CD3DX12_RESOURCE_BARRIER::Transition(cullRows.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+  commandList->ResourceBarrier(2, barriers.data());
+  cullArgState = D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT;
+  cullRowState = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+  return cullSlots;
+}
+auto DXRenderer::CullCamera(const Camera &camera, const DXPipeline *restore) -> void {
+  if (cameraCulled)
+    return;
+  cameraCulled = true;
+  const auto planes = MakeCullPlanes(camera.transform.projection * camera.transform.view, true);
+  const auto slots = CullPools({&planes, 1}, {}, true);
+  for (size_t pool = 0; pool < poolDraws.size() && pool < slots.size(); ++pool)
+    poolDraws[pool].camera = slots[pool];
+  auto context = GetContext();
+  if (auto *commandList = context ? context->GetCommandList() : nullptr; commandList && restore && *restore)
+    commandList->SetPipelineState(restore->pipelineState.Get());
+}
+auto DXRenderer::DrawPoolInstances(ID3D12GraphicsCommandList *commandList, const DXPoolDraw &draw, const DXCullSlot &slot, const UINT rowsParameter) -> void {
+  const auto &mesh = *draw.mesh;
+  const auto indexed = mesh.indexCount > 0;
+  commandList->IASetVertexBuffers(0, 1, &mesh.vertexBufferView);
+  if (indexed)
+    commandList->IASetIndexBuffer(&mesh.indexBufferView);
+  if (slot.args != DXCullSlot::NONE && cullRows && cullArgs) {
+    auto context = GetContext();
+    if (auto *signature = context ? pipelines.GetDrawSignature(context->GetDevice(), indexed) : nullptr) {
+      commandList->SetGraphicsRootShaderResourceView(rowsParameter, cullRows->GetGPUVirtualAddress() + static_cast<uint64_t>(slot.firstRow) * sizeof(uint32_t));
+      commandList->ExecuteIndirect(signature, 1, cullArgs.Get(), static_cast<uint64_t>(slot.args) * CULL_ARG_WORDS * sizeof(uint32_t), nullptr, 0);
+      return;
+    }
+  }
+  if (!identityRows || identityCount < draw.count)
+    return;
+  commandList->SetGraphicsRootShaderResourceView(rowsParameter, identityRows->GetGPUVirtualAddress());
+  if (indexed)
+    commandList->DrawIndexedInstanced(mesh.indexCount, draw.count, 0, 0, 0);
+  else
+    commandList->DrawInstanced(mesh.vertexCount, draw.count, 0, 0);
 }
 auto DXRenderer::PreparePools() -> std::span<const DXPoolDraw> {
   if (poolsUploaded)
@@ -3078,7 +3266,7 @@ auto DXRenderer::EnsureResident(DXPoolCache &cache, const uint32_t rows) -> bool
   cache.tints.clear();
   return true;
 }
-auto DXRenderer::DrawPoolDepth(const bool culled, std::span<const uint8_t> casts, const uint32_t cascade) -> void {
+auto DXRenderer::DrawPoolDepth(const bool culled, std::span<const uint8_t> casts, const uint32_t cascade, const std::span<const DXCullSlot> slots) -> void {
   auto context = GetContext();
   auto *commandList = context ? context->GetCommandList() : nullptr;
   if (!commandList)
@@ -3096,12 +3284,10 @@ auto DXRenderer::DrawPoolDepth(const bool culled, std::span<const uint8_t> casts
     const float constants[4]{yield.sway, yield.waves, .0f, yield.height};
     commandList->SetGraphicsRoot32BitConstants(0, 4, constants, DXShadowConstants::DRAW_OFFSET);
     commandList->SetGraphicsRootShaderResourceView(1, draw.matrices);
-    commandList->IASetVertexBuffers(0, 1, &draw.mesh->vertexBufferView);
-    if (draw.mesh->indexCount > 0) {
-      commandList->IASetIndexBuffer(&draw.mesh->indexBufferView);
-      commandList->DrawIndexedInstanced(draw.mesh->indexCount, draw.count, 0, 0, 0);
-    } else
-      commandList->DrawInstanced(draw.mesh->vertexCount, draw.count, 0, 0);
+    // The camera's cull for the prepass, a view's own for a shadow, or the whole pool.
+    DrawPoolInstances(commandList, draw, index < slots.size() ? slots[index] : culled ? draw.camera
+                                                                                      : DXCullSlot{},
+      3);
   }
   // The figures after, which read no sway: left at zero so the constants say what is drawn.
   constexpr float still[4]{};
@@ -3918,6 +4104,9 @@ auto DXRenderer::RenderScene(std::span<std::string> inputs, std::span<std::strin
     commandList->SetGraphicsRootSignature(pipeline->rootSignature.Get());
     commandList->SetPipelineState(pipeline->pipelineState.Get());
     commandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    // Every row in order, for what is drawn whole: the see-through pools, which no cull reorders.
+    if (identityRows)
+      commandList->SetGraphicsRootShaderResourceView(15, identityRows->GetGPUVirtualAddress());
     commandList->SetGraphicsRootConstantBufferView(1, frameConstantAddress);
     commandList->SetGraphicsRootDescriptorTable(3, shadowSrv);
     commandList->SetGraphicsRootDescriptorTable(4, spotShadowSrv);
@@ -4020,6 +4209,8 @@ auto DXRenderer::RenderScene(std::span<std::string> inputs, std::span<std::strin
   // invocations a pixel there, counting a sky that was then drawn first under everything, so filling
   // this pass's depth before shading it would save a tenth at most and is not done.
   std::sort(opaqueOrder.begin(), opaqueOrder.end(), [](const auto &first, const auto &second) { return first.first < second.first; });
+  // The entities the prepass drew, culled once for the camera; here first if the prepass is left out.
+  CullCamera(*camera, nullptr);
   commandList->SetPipelineState(pipeline->pipelineState.Get());
   for (const auto &[distance, poolDraw] : opaqueOrder) {
     const auto &draw = *poolDraw;
@@ -4027,7 +4218,7 @@ auto DXRenderer::RenderScene(std::span<std::string> inputs, std::span<std::strin
     commandList->SetGraphicsRootShaderResourceView(5, draw.matrices);
     commandList->SetGraphicsRootShaderResourceView(6, draw.matrices);
     commandList->SetGraphicsRootShaderResourceView(12, draw.tints);
-    DrawMesh(draw.mesh, draw.count);
+    DrawPoolInstances(commandList, draw, draw.camera, 15);
     drawnInstances += static_cast<int>(draw.count);
   }
   // The sky after the opaque geometry rather than under it: drawn first with the depth test off, it
@@ -4151,7 +4342,9 @@ auto DXRenderer::CreateDepthPrepass(std::span<std::string>, std::span<std::strin
   commandList->SetPipelineState(pipeline->pipelineState.Get());
   commandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
   commandList->SetGraphicsRoot32BitConstants(0, sizeof(DXShadowConstants) / sizeof(uint32_t), &constants, 0);
-  // Drawn from the camera, so a pool it cannot see has nothing to give the depth it keeps.
+  // Drawn from the camera, so a pool it cannot see has nothing to give the depth it keeps, nor an
+  // entity of one; the scene pass and the pick draw what this cull keeps too.
+  CullCamera(*camera, pipeline);
   DrawPoolDepth(true);
   DrawSkinnedDepth(*scene, nullptr, true);
   DrawPick(*scene, target);
@@ -4275,7 +4468,8 @@ auto DXRenderer::DrawPick(Scene &scene, const DXRenderTarget &prepass) -> void {
     memcpy(&constants[2], &number, sizeof(number));
     commandList->SetGraphicsRoot32BitConstants(0, 4, constants, DXShadowConstants::DRAW_OFFSET);
     commandList->SetGraphicsRootShaderResourceView(1, draw.matrices);
-    Draw(*draw.mesh, draw.count);
+    // The prepass's cull, so what is picked is what the prepass drew; the shader writes the row.
+    DrawPoolInstances(commandList, draw, draw.camera, 3);
   }
   commandList->SetPipelineState(skinnedPipeline->pipelineState.Get());
   for (const auto &draw : PrepareSkinned(scene)) {
@@ -4464,6 +4658,13 @@ auto DXRenderer::CreateShadowMap(std::span<std::string>, std::span<std::string> 
       sunCasts.push_back(mask);
     }
   static_assert(MAX_SHADOW_CASCADES <= 8, "a pool's cascades are a bit each of a byte");
+  // Each square's entities culled by its sides alone, every square at once: what stands between a
+  // square and the sun throws its shadow into it, whatever its depth.
+  std::array<CullPlanes, MAX_SHADOW_CASCADES> squares{};
+  for (auto i = 0u; i < fit.count; ++i)
+    squares[i] = MakeCullPlanes(fit.cascades[i].viewProjection, false);
+  const auto sunSlots = CullPools({squares.data(), fit.count}, whole ? std::span<const uint8_t>{} : std::span<const uint8_t>{sunCasts});
+  commandList->SetPipelineState(pipeline->pipelineState.Get());
   for (auto i = 0u; i < fit.count; ++i) {
     const auto &cascade = fit.cascades[i];
     const auto viewport = CD3DX12_VIEWPORT(static_cast<float>(cascade.viewport.x), static_cast<float>(cascade.viewport.y), static_cast<float>(cascade.viewport.z), static_cast<float>(cascade.viewport.w));
@@ -4475,7 +4676,7 @@ auto DXRenderer::CreateShadowMap(std::span<std::string>, std::span<std::string> 
     // Every pool, seen or not: a caster out of shot can still throw its shadow into it. A map fitted
     // to the whole scene is drawn from all of them; a cascade from those that can reach its square,
     // which leaves the far side of a wide world out of the near ones.
-    DrawPoolDepth(false, sunCasts, i);
+    DrawPoolDepth(false, sunCasts, i, sunSlots.subspan(i * poolDraws.size(), poolDraws.size()));
     // Every figure into every square, seen or not, as every pool is.
     DrawSkinnedDepth(*scene, whole ? nullptr : pipeline, false);
   }
@@ -4533,7 +4734,13 @@ auto DXRenderer::CreateSpotShadowMap(std::span<std::string>, std::span<std::stri
   commandList->SetPipelineState(pipeline->pipelineState.Get());
   commandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
   const auto layers = std::min<size_t>(spotShadowCount, target.layerDsvIndices.size());
+  // Every layer's frustum first, so the layers' entities are culled at once, each layer's by its
+  // sides alone as the sun's squares are.
+  std::array<CullPlanes, MAX_SPOT_SHADOW_LIGHTS> spotViews{};
+  std::array<int, MAX_SPOT_SHADOW_LIGHTS> viewOfLayer{};
+  uint32_t viewCount = 0;
   for (size_t layer = 0; layer < layers; ++layer) {
+    viewOfLayer[layer] = -1;
     // A layer given up this frame, or whose light is gone, is not drawn: no light names it.
     const auto owner = spotShadowLayers.GetLayers()[layer].light;
     const auto found = std::ranges::find_if(shadowCandidates, [&](const ShadowCandidate &each) { return each.light == owner; });
@@ -4544,6 +4751,14 @@ auto DXRenderer::CreateSpotShadowMap(std::span<std::string>, std::span<std::stri
     glm::mat4 projection{1.f};
     FitSpotShadowFrustum(*light, world, view, projection);
     spotShadowViewProjection[layer] = projection * view;
+    viewOfLayer[layer] = static_cast<int>(viewCount);
+    spotViews[viewCount++] = MakeCullPlanes(spotShadowViewProjection[layer], false);
+  }
+  const auto spotSlots = CullPools({spotViews.data(), viewCount});
+  commandList->SetPipelineState(pipeline->pipelineState.Get());
+  for (size_t layer = 0; layer < layers; ++layer) {
+    if (viewOfLayer[layer] < 0)
+      continue;
     DXShadowConstants constants{};
     memcpy(constants.lightViewProjection, glm::value_ptr(spotShadowViewProjection[layer]), sizeof(constants.lightViewProjection));
     PackWind(*scene, windMotion, constants);
@@ -4551,7 +4766,7 @@ auto DXRenderer::CreateSpotShadowMap(std::span<std::string>, std::span<std::stri
     commandList->OMSetRenderTargets(0, nullptr, FALSE, &dsv);
     commandList->ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH, 1.f, 0, 0, nullptr);
     commandList->SetGraphicsRoot32BitConstants(0, sizeof(DXShadowConstants) / sizeof(uint32_t), &constants, 0);
-    DrawPoolDepth(false);
+    DrawPoolDepth(false, {}, 0, spotSlots.subspan(static_cast<size_t>(viewOfLayer[layer]) * poolDraws.size(), poolDraws.size()));
     DrawSkinnedDepth(*scene, pipeline, false);
   }
   spotShadowCount = static_cast<uint32_t>(layers);

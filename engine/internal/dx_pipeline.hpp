@@ -460,6 +460,20 @@ static_assert(sizeof(DXVolumetricConstants) == 224, "DXVolumetricConstants must 
 /// asked for: the pool is a ring, and this frame's new particles are `spawnCount` slots starting at
 /// `spawnStart`. No counter is shared between threads and nothing is read back to learn how many
 /// were alive.
+/// @brief What `cull.hlsl` culls a pool against, for one view: its planes, the pool's mesh's sphere,
+/// and where the pool's list and draw arguments go (`DXRenderer::CullPools`). Twenty-eight words.
+struct DXCullConstants {
+  float planes[5][4]{};
+  float sphere[4]{};
+  uint32_t count{};
+  uint32_t planeCount{};
+  uint32_t rowOffset{};
+  uint32_t argOffset{};
+};
+/// @brief The words of one pool's indirect draw for one view: an indexed draw's five, of which a draw
+/// that is not indexed reads the first four. The instance count is the second either way, which is
+/// what lets the cull count into it without knowing which.
+inline constexpr uint32_t CULL_ARG_WORDS = 5;
 struct DXParticleUpdateConstants {
   float emitterPosition[3]{};
   float deltaTime{};
@@ -816,6 +830,11 @@ public:
   /// Plain Shader Model 6.0: it reads and writes one structured buffer, reads a second for the
   /// particles born on a mesh, and samples nothing.
   auto GetParticleUpdatePipeline(ID3D12Device *) -> const DXPipeline *;
+  /// @brief Returns the compute pipeline that culls a pool's entities against a view (`cull.hlsl`).
+  auto GetCullPipeline(ID3D12Device *) -> const DXPipeline *;
+  /// @brief Returns the command signature of one indirect draw, indexed or not, of `CULL_ARG_WORDS`
+  /// words, made once. It changes nothing in the root, so it needs no root signature.
+  auto GetDrawSignature(ID3D12Device *, bool indexed) -> ID3D12CommandSignature *;
   /// @brief Returns a pipeline that draws a particle pool as quads, one per output format and per
   /// `ParticleBlend`.
   ///
@@ -902,6 +921,9 @@ private:
   ComPtr<ID3D12RootSignature> cloudRootSignature;
   ComPtr<ID3D12RootSignature> volumetricRootSignature;
   ComPtr<ID3D12RootSignature> particleUpdateRootSignature;
+  ComPtr<ID3D12RootSignature> cullRootSignature;
+  ComPtr<ID3D12CommandSignature> drawSignature;
+  ComPtr<ID3D12CommandSignature> drawIndexedSignature;
   ComPtr<ID3D12RootSignature> particleDrawRootSignature;
   ComPtr<ID3D12RootSignature> rayProbeRootSignature;
   ComPtr<ID3D12RootSignature> probeAuditRootSignature;
@@ -918,6 +940,9 @@ private:
   /// The pool is a root descriptor, as the probe passes' buffers are. A structured buffer can be
   /// bound by address alone, so neither particle pass allocates a descriptor or binds a heap.
   auto GetParticleUpdateRootSignature(ID3D12Device *) -> ID3D12RootSignature *;
+  /// @brief Root signature for the cull: its constants, the pool's matrices, and the rows and draw
+  /// arguments it writes, all by address.
+  auto GetCullRootSignature(ID3D12Device *) -> ID3D12RootSignature *;
   /// @brief Root signature for the particle draw: the camera and the look, and the pool to read.
   auto GetParticleDrawRootSignature(ID3D12Device *) -> ID3D12RootSignature *;
   /// @brief Root signature shared by every post pass: one source texture plus a scalar parameter.
