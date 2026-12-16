@@ -23,6 +23,9 @@ shadows and the prepass (and so the ink) move with the surface. A `.hlsli` is no
 a change to one compiles every shader again. Each shader that includes it declares `u_wind`, `u_gust`,
 `u_air` and `u_waves` in its own constants.
 
+`skin.hlsli` holds `SkinMatrix`, included by `scene.hlsl` and `shadow.hlsl` after each declares
+`g_bones`: a skinned pool is one draw, and its bones buffer is every figure's after a count.
+
 `SkyViewUV` (where a direction falls in the sky-view table) is kept word for word in
 `atmosphere.hlsl` and `skybox.hlsl`: change both, or the background is drawn from the wrong
 texels.

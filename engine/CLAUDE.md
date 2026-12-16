@@ -102,7 +102,10 @@ by the scene's `Stylization`), `Ink`'s outlines (from prepass depth, skinned mes
 the grade in `Composite`.
 
 Direct3D 12 draws a pool as one instanced draw from its `WorldMatrix` and `Tint` columns, copied as
-they lie, and culls per pool; skinned meshes are not culled. The tint is multiplied into the vertex
+they lie, and culls per pool. A skinned pool is one draw too (`PrepareSkinned`): every figure's
+bones in one buffer after their count (`skin.hlsli`), each figure culled by bounds from its bones
+(`PosedBounds`, from the reach `MeasureBoneReach` took when the mesh was uploaded), the seen ones
+first so a pass drawn from the camera draws a prefix and a shadow all of them. The tint is multiplied into the vertex
 colour in the scene pass alone.
 
 The sun's map is fitted once a frame by `FitShadowCascades` (`internal/shadow_cascades.hpp`, tested
