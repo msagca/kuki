@@ -412,13 +412,6 @@ private:
   /// @brief Does what of the queue the frame has time left for.
   auto RunWorkQueue() -> void;
   auto GetExePath() -> std::filesystem::path;
-  /// @brief Builds one built-in mesh asset by name, if it is not already loaded.
-  ///
-  /// Private because the only caller is `LoadPrimitiveAssets` below, and by the time anything
-  /// outside could ask, every name it accepts is already an asset: `GetAsset("Cube")` is the route
-  /// from out there, and it does not need the six-way string dispatch this carries.
-  auto LoadPrimitive(const std::string &) -> void;
-  auto LoadPrimitiveAssets() -> void;
   auto PreStart() -> void;
   auto PostStart() -> void;
   auto PreUpdate() -> void;

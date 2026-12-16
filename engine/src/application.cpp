@@ -24,13 +24,10 @@
 #include <id.hpp>
 #include <kaitai/kaitaistream.h>
 #include <launch_path.hpp>
-#include <material_asset.hpp>
-#include <material_type.hpp>
 #include <memory>
 #include <mesh_asset.hpp>
 #include <model_asset.hpp>
 #include <optional>
-#include <primitive.hpp>
 #include <profiler.hpp>
 #include <render_target.hpp>
 #include <rendering_system.hpp>
@@ -145,7 +142,6 @@ auto Application::PreStart() -> void {
   }
   if (!CreateWindow())
     return;
-  LoadPrimitiveAssets();
   StartSystems();
 };
 auto Application::PostStart() -> void {
@@ -569,56 +565,6 @@ auto Application::InstantiateAsset(const std::string &name, const ComponentMask 
 auto Application::IsEntity(const EntityID id) const -> bool {
   return scene->Entities().IsEntity(id);
 }
-auto Application::LoadPrimitive(const std::string &name) -> void {
-  if (assetManager.Get(name))
-    return;
-  auto meshAsset = std::make_unique<MeshAsset>(MakeAssetID(name));
-  if (name == "Cube")
-    meshAsset->mesh.vertices = Primitive::Cube();
-  else if (name == "CubeInverted") {
-    meshAsset->mesh.vertices = Primitive::Cube();
-    Primitive::FlipWindingOrder(meshAsset->mesh.vertices);
-  } else if (name == "Frame")
-    meshAsset->mesh.vertices = Primitive::Frame();
-  else if (name == "Plane")
-    meshAsset->mesh.vertices = Primitive::Plane();
-  else if (name == "Cylinder")
-    meshAsset->mesh.vertices = Primitive::Cylinder();
-  else if (name == "Sphere")
-    meshAsset->mesh.vertices = Primitive::Sphere();
-  else {
-    spdlog::warn("[App] Unknown primitive: {}", name);
-    return;
-  }
-  meshAsset->bounds = BoundingBox::Calculate(meshAsset->mesh.vertices);
-  if (!assetManager.Get("DefaultLit")) {
-    auto defaultLit = std::make_unique<MaterialAsset>(MakeAssetID("DefaultLit"));
-    defaultLit->type = MaterialType::Lit;
-    assetManager.Add(std::move(defaultLit));
-  }
-  if (auto defaultLit = assetManager.Get<MaterialAsset>("DefaultLit"); defaultLit)
-    meshAsset->material = defaultLit->id;
-  // The round ones are the detailed ones, and a pool of them seen from afar is drawn with coarser
-  // ones (`MeshAsset::levels`), each below about where its facets would show: the sphere's a quarter
-  // of the triangles of the one before, the cylinder's fewer sides.
-  const auto AddLevel = [&](const std::string &level, std::vector<Vertex> vertices, const float below) {
-    auto coarser = std::make_unique<MeshAsset>(MakeAssetID(level));
-    coarser->bounds = meshAsset->bounds;
-    coarser->material = meshAsset->material;
-    coarser->mesh.vertices = std::move(vertices);
-    meshAsset->levels.push_back({.mesh = coarser->id, .below = below});
-    assetManager.Add(std::move(coarser));
-  };
-  if (name == "Sphere") {
-    AddLevel("Sphere/1", Primitive::Sphere(3), .1f);
-    AddLevel("Sphere/2", Primitive::Sphere(2), .04f);
-    AddLevel("Sphere/3", Primitive::Sphere(1), .015f);
-  } else if (name == "Cylinder") {
-    AddLevel("Cylinder/1", Primitive::Cylinder(16), .05f);
-    AddLevel("Cylinder/2", Primitive::Cylinder(8), .02f);
-  }
-  assetManager.Add(std::move(meshAsset));
-}
 auto Application::IsBindingHeld(const std::string &name, const size_t player) const -> bool {
   return inputManager.IsBindingHeld(name, player);
 }
@@ -719,14 +665,6 @@ auto Application::ApplyPointerHold(const bool asked) -> void {
 }
 auto Application::GetExePath() -> std::filesystem::path {
   return GetLaunchPath();
-}
-auto Application::LoadPrimitiveAssets() -> void {
-  LoadPrimitive("Cube");
-  LoadPrimitive("CubeInverted");
-  LoadPrimitive("Cylinder");
-  LoadPrimitive("Frame");
-  LoadPrimitive("Plane");
-  LoadPrimitive("Sphere");
 }
 auto Application::SetFullscreen(const bool fullscreen) -> void {
   if (!window)
