@@ -22,6 +22,11 @@ target_include_directories(
 )
 # glfw for `input_trigger_test.cpp`, which writes triggers in GLFW's numbers as saved preferences do.
 target_link_libraries(${PROJECT_NAME} PRIVATE KukiEngineInternal glfw gtest)
+# A real face for the font's tests, read where it lies rather than staged beside the executable.
+target_compile_definitions(
+  ${PROJECT_NAME}
+  PRIVATE KUKI_TEST_FONT="${Kuki_SOURCE_DIR}/assets/fonts/Inter-Regular.ttf"
+)
 # The engine's tests and the CLI's, and no game's: a game's tests are beside its code, in
 # `games/<name>/tests/`, made by `kuki_add_game_tests` the same way here as in a repository of its own.
 #

@@ -31,8 +31,8 @@ auto AnchorFraction(const kuki::TextAnchor anchor) -> glm::vec2 {
 }
 } // namespace
 namespace kuki {
-auto Overlay::SetFont(const std::filesystem::path &path, const int pixelHeight) -> bool {
-  return font.Load(path, pixelHeight);
+auto Overlay::SetFont(const std::filesystem::path &path, const int pixelHeight, const std::span<const FontIcon> icons) -> bool {
+  return font.Load(path, pixelHeight, icons);
 }
 auto Overlay::GetFont() const -> const Font & {
   return font;

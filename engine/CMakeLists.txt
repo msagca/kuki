@@ -82,6 +82,7 @@ target_link_libraries(
     glfw
     kaitai_image
     kaitai_struct_cpp_stl_runtime
+    nanosvg
     nlohmann_json
     stb
     whereami

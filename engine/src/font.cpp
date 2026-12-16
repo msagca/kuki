@@ -1,10 +1,15 @@
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <font.hpp>
 #include <fstream>
+#include <nanosvg.h>
+#include <nanosvgrast.h>
 #include <spdlog/spdlog.h>
+#include <stb_rect_pack.h>
 #include <stb_truetype.h>
+#include <string>
 #include <vector>
 namespace {
 /// @brief Edges the atlas is tried at, in order, until every glyph fits.
@@ -30,6 +35,66 @@ constexpr int ATLAS_OVERSAMPLE = 2;
 /// the rows the block occupies. Four leaves the middle two texels clear of anything bilinear
 /// filtering could pull in from outside it.
 constexpr int SOLID_BLOCK = 4;
+/// @brief An icon's height and its bearing either side, as fractions of the font's ascent, and how far
+/// its foot is below the baseline as a fraction of the descent. About a capital's height with the
+/// foot just under the line, which is where an icon reads as part of the label and not above it.
+constexpr float ICON_HEIGHT = .92f;
+constexpr float ICON_BEARING = .08f;
+constexpr float ICON_FOOT = .35f;
+/// @brief An icon's coverage, rasterised before the packing, since its size does not depend on the
+/// atlas's.
+struct IconBitmap {
+  char32_t codepoint{};
+  int side{};
+  std::vector<unsigned char> coverage;
+};
+auto IsPrivateUse(const char32_t codepoint) -> bool {
+  return (codepoint >= 0xE000 && codepoint <= 0xF8FF) || (codepoint >= 0xF0000 && codepoint <= 0xFFFFD) || (codepoint >= 0x100000 && codepoint <= 0x10FFFD);
+}
+/// @brief Draws an SVG into a square of `side` texels, scaled to fit and centred, keeping only its
+/// coverage. Empty where nanosvg could not read it.
+auto RasterizeSvg(const std::filesystem::path &path, const int side) -> std::vector<unsigned char> {
+  auto *image = nsvgParseFromFile(path.string().c_str(), "px", 96.f);
+  if (!image)
+    return {};
+  std::vector<unsigned char> coverage;
+  if (image->width > .0f && image->height > .0f && image->shapes) {
+    auto *rasterizer = nsvgCreateRasterizer();
+    std::vector<unsigned char> rgba(static_cast<size_t>(side) * side * 4, 0);
+    const auto scale = static_cast<float>(side) / std::max(image->width, image->height);
+    const auto x = (static_cast<float>(side) - image->width * scale) * .5f;
+    const auto y = (static_cast<float>(side) - image->height * scale) * .5f;
+    nsvgRasterize(rasterizer, image, x, y, scale, rgba.data(), side, side, side * 4);
+    nsvgDeleteRasterizer(rasterizer);
+    coverage.resize(static_cast<size_t>(side) * side);
+    for (size_t i = 0; i < coverage.size(); ++i)
+      coverage[i] = rgba[i * 4 + 3];
+  }
+  nsvgDelete(image);
+  return coverage;
+}
+/// @brief The next codepoint of a UTF-8 string, moving `i` past it. A malformed byte is taken alone
+/// as U+FFFD, which nothing has a glyph for, so it is skipped like any other unknown character.
+auto DecodeUtf8(const std::string_view text, size_t &i) -> char32_t {
+  const auto lead = static_cast<unsigned char>(text[i++]);
+  if (lead < 0x80)
+    return lead;
+  const auto length = lead >= 0xF8 ? 0 : lead >= 0xF0 ? 3
+                                       : lead >= 0xE0 ? 2
+                                       : lead >= 0xC0 ? 1
+                                                      : 0;
+  if (length == 0 || i + length > text.size())
+    return 0xFFFD;
+  char32_t codepoint = lead & (0x3F >> length);
+  for (auto k = 0; k < length; ++k) {
+    const auto next = static_cast<unsigned char>(text[i + k]);
+    if ((next & 0xC0) != 0x80)
+      return 0xFFFD;
+    codepoint = (codepoint << 6) | (next & 0x3F);
+  }
+  i += length;
+  return codepoint;
+}
 auto ReadFile(const std::filesystem::path &path) -> std::vector<unsigned char> {
   std::ifstream fs(path, std::ios::binary | std::ios::ate);
   if (!fs)
@@ -46,7 +111,26 @@ auto ReadFile(const std::filesystem::path &path) -> std::vector<unsigned char> {
 }
 } // namespace
 namespace kuki {
-auto Font::Load(const std::filesystem::path &path, const int pixelHeight) -> bool {
+auto EncodeUtf8(const char32_t codepoint) -> std::string {
+  std::string text;
+  if (codepoint < 0x80)
+    text += static_cast<char>(codepoint);
+  else if (codepoint < 0x800) {
+    text += static_cast<char>(0xC0 | (codepoint >> 6));
+    text += static_cast<char>(0x80 | (codepoint & 0x3F));
+  } else if (codepoint < 0x10000) {
+    text += static_cast<char>(0xE0 | (codepoint >> 12));
+    text += static_cast<char>(0x80 | ((codepoint >> 6) & 0x3F));
+    text += static_cast<char>(0x80 | (codepoint & 0x3F));
+  } else if (codepoint < 0x110000) {
+    text += static_cast<char>(0xF0 | (codepoint >> 18));
+    text += static_cast<char>(0x80 | ((codepoint >> 12) & 0x3F));
+    text += static_cast<char>(0x80 | ((codepoint >> 6) & 0x3F));
+    text += static_cast<char>(0x80 | (codepoint & 0x3F));
+  }
+  return text;
+}
+auto Font::Load(const std::filesystem::path &path, const int pixelHeight, const std::span<const FontIcon> iconFiles) -> bool {
   const auto pathNormStr = path.lexically_normal().string();
   loaded = false;
   if (pixelHeight <= 0) {
@@ -63,7 +147,44 @@ auto Font::Load(const std::filesystem::path &path, const int pixelHeight) -> boo
     spdlog::error("[Font] Failed to parse font file: {}", pathNormStr);
     return false;
   }
+  // Every measurement below is divided by this, which is what puts the glyphs in ems and keeps the
+  // pixel height an implementation detail of how sharp the atlas is rather than a scale the caller
+  // has to undo.
+  const auto scale = static_cast<float>(pixelHeight);
+  int ascent, descent, lineGap;
+  stbtt_GetFontVMetrics(&info, &ascent, &descent, &lineGap);
+  const auto toEms = stbtt_ScaleForPixelHeight(&info, scale) / scale;
+  lineHeight = static_cast<float>(ascent - descent + lineGap) * toEms;
+  // The icons are drawn once, at the size and oversampling the glyphs are, and only then packed:
+  // what they look like does not depend on how large the atlas turns out to be.
+  const auto iconHeight = static_cast<float>(ascent) * toEms * ICON_HEIGHT;
+  const auto iconBearing = iconHeight * ICON_BEARING;
+  const auto iconFoot = static_cast<float>(descent) * toEms * ICON_FOOT;
+  const auto iconSide = std::max(1, static_cast<int>(std::lround(iconHeight * scale * ATLAS_OVERSAMPLE)));
+  std::vector<IconBitmap> bitmaps;
+  for (const auto &icon : iconFiles) {
+    if (!IsPrivateUse(icon.codepoint)) {
+      spdlog::warn("[Font] The icon {} is at U+{:04X}, outside the Private Use Area, and is left out", icon.svg.string(), static_cast<uint32_t>(icon.codepoint));
+      continue;
+    }
+    if (std::ranges::any_of(bitmaps, [&](const auto &bitmap) { return bitmap.codepoint == icon.codepoint; })) {
+      spdlog::warn("[Font] The icon {} is at U+{:04X}, which another icon has, and is left out", icon.svg.string(), static_cast<uint32_t>(icon.codepoint));
+      continue;
+    }
+    auto coverage = RasterizeSvg(icon.svg, iconSide);
+    if (coverage.empty()) {
+      spdlog::warn("[Font] Failed to read the icon {}, which is left out", icon.svg.string());
+      continue;
+    }
+    bitmaps.push_back({icon.codepoint, iconSide, std::move(coverage)});
+  }
   std::array<stbtt_packedchar, CharCount> packed{};
+  stbtt_pack_range range{};
+  range.font_size = scale;
+  range.first_unicode_codepoint_in_range = FirstChar;
+  range.num_chars = static_cast<int>(CharCount);
+  range.chardata_for_range = packed.data();
+  std::vector<stbrp_rect> rects(CharCount + bitmaps.size());
   std::vector<unsigned char> coverage;
   auto edge = 0;
   for (const auto size : ATLAS_SIZES) {
@@ -72,24 +193,42 @@ auto Font::Load(const std::filesystem::path &path, const int pixelHeight) -> boo
     if (!stbtt_PackBegin(&context, coverage.data(), size, size - SOLID_BLOCK, size, ATLAS_PADDING, nullptr))
       continue;
     stbtt_PackSetOversampling(&context, ATLAS_OVERSAMPLE, ATLAS_OVERSAMPLE);
-    const auto fits = stbtt_PackFontRange(&context, file.data(), 0, static_cast<float>(pixelHeight), FirstChar, static_cast<int>(CharCount), packed.data());
+    // The glyphs' rects and the icons' in one packing, through stb_truetype's own steps, which is
+    // what lets an icon share the glyphs' texture and draws.
+    std::ranges::fill(rects, stbrp_rect{});
+    const auto glyphRects = stbtt_PackFontRangesGatherRects(&context, &info, &range, 1, rects.data());
+    for (size_t i = 0; i < bitmaps.size(); ++i) {
+      rects[glyphRects + i].w = bitmaps[i].side + ATLAS_PADDING;
+      rects[glyphRects + i].h = bitmaps[i].side + ATLAS_PADDING;
+    }
+    const auto count = glyphRects + static_cast<int>(bitmaps.size());
+    stbtt_PackFontRangesPackRects(&context, rects.data(), count);
+    const auto fits = std::all_of(rects.begin(), rects.begin() + count, [](const auto &rect) { return rect.was_packed != 0; }) && stbtt_PackFontRangesRenderIntoRects(&context, &info, &range, 1, rects.data());
     stbtt_PackEnd(&context);
     if (fits) {
       edge = size;
+      icons.clear();
+      for (size_t i = 0; i < bitmaps.size(); ++i) {
+        const auto &bitmap = bitmaps[i];
+        const auto &rect = rects[glyphRects + i];
+        for (auto y = 0; y < bitmap.side; ++y)
+          std::copy_n(bitmap.coverage.begin() + static_cast<ptrdiff_t>(y) * bitmap.side, bitmap.side, coverage.begin() + static_cast<ptrdiff_t>(rect.y + y) * size + rect.x);
+        Glyph glyph;
+        glyph.uvMin = glm::vec2(rect.x, rect.y) / static_cast<float>(size);
+        glyph.uvMax = glm::vec2(rect.x + bitmap.side, rect.y + bitmap.side) / static_cast<float>(size);
+        glyph.min = {iconBearing, iconFoot};
+        glyph.max = {iconBearing + iconHeight, iconFoot + iconHeight};
+        glyph.advance = iconHeight + iconBearing * 2.f;
+        icons.emplace_back(bitmap.codepoint, glyph);
+      }
+      std::ranges::sort(icons, {}, &std::pair<char32_t, Glyph>::first);
       break;
     }
   }
   if (!edge) {
-    spdlog::error("[Font] {} glyphs of {} at {}px did not fit an atlas of {} texels a side", CharCount, pathNormStr, pixelHeight, LARGEST_ATLAS_SIZE);
+    spdlog::error("[Font] {} glyphs and {} icons of {} at {}px did not fit an atlas of {} texels a side", CharCount, bitmaps.size(), pathNormStr, pixelHeight, LARGEST_ATLAS_SIZE);
     return false;
   }
-  // Every measurement below is divided by this, which is what puts the glyphs in ems and keeps the
-  // pixel height an implementation detail of how sharp the atlas is rather than a scale the caller
-  // has to undo.
-  const auto scale = static_cast<float>(pixelHeight);
-  int ascent, descent, lineGap;
-  stbtt_GetFontVMetrics(&info, &ascent, &descent, &lineGap);
-  lineHeight = static_cast<float>(ascent - descent + lineGap) * stbtt_ScaleForPixelHeight(&info, scale) / scale;
   for (size_t i = 0; i < CharCount; ++i) {
     auto x = .0f;
     auto y = .0f;
@@ -121,7 +260,7 @@ auto Font::Load(const std::filesystem::path &path, const int pixelHeight) -> boo
   atlas.height = edge;
   atlas.data = std::move(pixels);
   loaded = true;
-  spdlog::info("[Font] Baked {} glyphs of {} at {}px into a {}x{} atlas", CharCount, pathNormStr, pixelHeight, edge, edge);
+  spdlog::info("[Font] Baked {} glyphs and {} icons of {} at {}px into a {}x{} atlas", CharCount, icons.size(), pathNormStr, pixelHeight, edge, edge);
   return true;
 }
 auto Font::IsLoaded() const -> bool {
@@ -136,17 +275,21 @@ auto Font::GetSolidCoord() const -> glm::vec2 {
 auto Font::GetLineHeight() const -> float {
   return lineHeight;
 }
-auto Font::Find(const char c) const -> const Glyph * {
-  if (c < FirstChar || c > LastChar)
-    return nullptr;
-  return &glyphs[static_cast<size_t>(c - FirstChar)];
+auto Font::Find(const char32_t c) const -> const Glyph * {
+  if (c >= static_cast<char32_t>(FirstChar) && c <= static_cast<char32_t>(LastChar))
+    return &glyphs[static_cast<size_t>(c - FirstChar)];
+  const auto it = std::ranges::lower_bound(icons, c, {}, &std::pair<char32_t, Glyph>::first);
+  return it != icons.end() && it->first == c ? &it->second : nullptr;
+}
+auto Font::Has(const char32_t c) const -> bool {
+  return loaded && Find(c) != nullptr;
 }
 auto Font::Measure(const std::string_view text) const -> float {
   auto width = .0f;
   if (!loaded)
     return width;
-  for (const auto c : text)
-    if (const auto *glyph = Find(c); glyph)
+  for (size_t i = 0; i < text.size();)
+    if (const auto *glyph = Find(DecodeUtf8(text, i)); glyph)
       width += glyph->advance;
   return width;
 }
@@ -155,8 +298,8 @@ auto Font::Bounds(const std::string_view text, glm::vec2 &min, glm::vec2 &max) c
     return false;
   auto pen = .0f;
   auto found = false;
-  for (const auto c : text) {
-    const auto *glyph = Find(c);
+  for (size_t i = 0; i < text.size();) {
+    const auto *glyph = Find(DecodeUtf8(text, i));
     if (!glyph)
       continue;
     if (glyph->max.x > glyph->min.x && glyph->max.y > glyph->min.y) {
@@ -175,7 +318,8 @@ auto Font::Append(const std::string_view text, Mesh &mesh, const glm::vec2 &orig
   if (!loaded)
     return pen;
   mesh.vertices.reserve(mesh.vertices.size() + text.size() * 6);
-  for (const auto c : text) {
+  for (size_t i = 0; i < text.size();) {
+    const auto c = DecodeUtf8(text, i);
     if (c == '\n') {
       pen = {origin.x, pen.y - lineHeight};
       continue;

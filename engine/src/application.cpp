@@ -426,8 +426,8 @@ auto Application::SetWindowTitle(const std::string &title) -> void {
 auto Application::AddAsset(std::unique_ptr<Asset> asset) -> bool {
   return assetManager.Add(std::move(asset));
 }
-auto Application::SetOverlayFont(const std::filesystem::path &path, const int pixelHeight) -> bool {
-  if (!overlay.SetFont(path, pixelHeight))
+auto Application::SetOverlayFont(const std::filesystem::path &path, const int pixelHeight, const std::span<const FontIcon> icons) -> bool {
+  if (!overlay.SetFont(path, pixelHeight, icons))
     return false;
   const auto id = MakeAssetID(Overlay::AtlasAssetName);
   auto atlas = std::make_unique<TextureAsset>(id);

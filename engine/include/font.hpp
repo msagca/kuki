@@ -5,8 +5,12 @@
 #include <glm/ext/vector_float2.hpp>
 #include <kuki_engine_export.h>
 #include <mesh.hpp>
+#include <span>
+#include <string>
 #include <string_view>
 #include <texture.hpp>
+#include <utility>
+#include <vector>
 namespace kuki {
 /// @brief Where one character sits in the atlas, and where it sits on the line.
 ///
@@ -24,6 +28,25 @@ struct Glyph {
   glm::vec2 max{};
   float advance{};
 };
+/// @brief An icon a game brings as an SVG file, baked into the overlay's atlas beside the text, and
+/// the codepoint that stands for it in a string.
+///
+/// An icon is a character like any other once baked: it sits inline in a label (`EncodeUtf8(SWORD) +
+/// " Attack"`), is measured and laid out with the text, and is drawn by the same quads and draws. It
+/// stands on the baseline about as tall as a capital, and is drawn in one colour, the text's: only
+/// the SVG's coverage is kept, so a coloured icon comes out as its silhouette.
+///
+/// The engine ships no icons, so a game picks its own set and its licence; an SVG drawn for a
+/// 24-unit grid, as most sets are, is scaled to fit and centred.
+struct FontIcon {
+  /// @brief In Unicode's Private Use Area (U+E000 to U+F8FF, or planes 15 and 16), where no font
+  /// has a letter of its own. Chosen by the game, a constant it writes into its strings.
+  char32_t codepoint{};
+  /// @brief The SVG file, a path resolved as the font's is (`ResolvePath`).
+  std::filesystem::path svg;
+};
+/// @brief A codepoint as UTF-8, which is how an icon goes into a string.
+KUKI_ENGINE_API auto EncodeUtf8(const char32_t) -> std::string;
 /// @brief A font baked into one atlas, and the layout of a string across it.
 ///
 /// The whole of the engine's text support, and deliberately less than a text renderer: this turns
@@ -37,9 +60,9 @@ struct Glyph {
 /// (`RotateEuler({-90, 0, 0})`) lays it face-up in the XZ plane with the text reading away from
 /// the viewer, which is the one a caller writing on the ground wants.
 ///
-/// ASCII only. A rank, a file and a clock are the cases in hand, an atlas covering more of Unicode
-/// is a different size of problem, and a codepoint the atlas has no glyph for is skipped rather
-/// than drawn as a box -- there is no box in the atlas to draw.
+/// ASCII, and the icons a game listed (`FontIcon`). A string is read as UTF-8, and a codepoint the
+/// atlas has no glyph for is skipped rather than drawn as a box -- there is no box in the atlas to
+/// draw. An atlas covering more of Unicode is a different size of problem.
 class KUKI_ENGINE_API Font {
 public:
   static constexpr char FirstChar = ' ';
@@ -51,14 +74,21 @@ public:
   /// size it was baked at and soft well above it. 48 covers a label a good fraction of a square
   /// tall on a 1080p window with room to be leaned into before it gives out.
   static constexpr int DefaultPixelHeight = 48;
-  /// @brief Bakes every ASCII glyph of a TrueType file into one atlas.
+  /// @brief Bakes every ASCII glyph of a TrueType file, and each icon's SVG, into one atlas.
   ///
   /// The atlas grows until the glyphs fit rather than being fixed, because the size that fits
   /// depends on the pixel height asked for and on how wide the face is, and guessing high wastes
   /// memory on every font that did not need it.
   ///
-  /// @return Whether the file was read and packed. A failure is logged and leaves this unloaded.
-  auto Load(const std::filesystem::path &, const int = DefaultPixelHeight) -> bool;
+  /// An icon is rasterised at the size the glyphs are, oversampled as they are, and packed among
+  /// them by the same packer, so it costs nothing a frame that a letter does not. One whose
+  /// codepoint is outside the Private Use Area or taken already, or whose file is not an SVG that
+  /// nanosvg reads, is left out and said so; the rest of the font loads.
+  ///
+  /// @return Whether the font was read and packed. A failure is logged and leaves this unloaded.
+  auto Load(const std::filesystem::path &, const int = DefaultPixelHeight, const std::span<const FontIcon> = {}) -> bool;
+  /// @brief Whether a codepoint has a glyph: a printable ASCII character, or an icon that loaded.
+  auto Has(const char32_t) const -> bool;
   auto IsLoaded() const -> bool;
   /// @brief The baked coverage, as an RGBA texture that is white everywhere and opaque on ink.
   ///
@@ -96,8 +126,10 @@ public:
   /// @return Where the pen finished, which is where a following call should start.
   auto Append(const std::string_view, Mesh &, const glm::vec2 & = {}) const -> glm::vec2;
 private:
-  auto Find(const char) const -> const Glyph *;
+  auto Find(const char32_t) const -> const Glyph *;
   std::array<Glyph, CharCount> glyphs{};
+  /// @brief The icons, sorted by codepoint for a binary search: a handful, looked up per character.
+  std::vector<std::pair<char32_t, Glyph>> icons;
   Texture atlas{};
   glm::vec2 solidCoord{};
   float lineHeight{1.f};

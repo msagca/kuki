@@ -351,6 +351,10 @@ trace, or leaves out what it never shows, which then costs nothing and is not on
 intensity are what a field holds, and any change to them winds back every probe, so a light that
 swings keeps its mean there and the swing in `pulse`.
 
+Text over the picture is the `Overlay`'s, laid out from one atlas baked when the game sets its font
+(`SetOverlayFont`): the font's ASCII and the icons the game brings, SVG files rasterised by nanosvg
+(`FontIcon`), each written into a string by its Private Use Area codepoint (`EncodeUtf8`).
+
 Procedural generation is windowless and deterministic, so a map is shared by its seed: `Random`
 (never `<random>`), `noise.hpp`, `IrregularGrid`, `GenerateLandPlan`, `GenerateStreets`,
 `WaveFunctionCollapse`, `NavMesh`, `Flock` and `MeshBuilder` (`engine/CLAUDE.md`).
