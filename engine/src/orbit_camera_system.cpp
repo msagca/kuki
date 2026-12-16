@@ -47,16 +47,14 @@ auto OrbitCameraSystem::Place() -> void {
 auto OrbitCameraSystem::BeginDrag() -> void {
   if (!Read())
     return;
-  dragFrom = app.GetMousePosition();
   dragging = true;
 }
 auto OrbitCameraSystem::Update(const float deltaTime) -> void {
   if (dragging && !app.IsMouseHeld(settings.dragButton))
     dragging = false;
   if (dragging) {
-    const auto pointer = app.GetMousePosition();
-    const auto drag = pointer - dragFrom;
-    dragFrom = pointer;
+    app.HoldPointer();
+    const auto drag = app.GetMouseMotion();
     if (drag.x == .0f && drag.y == .0f)
       return;
     // Dragging right turns the scene right, which means the camera goes the other way; dragging up

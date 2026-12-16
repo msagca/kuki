@@ -35,8 +35,9 @@ struct OrbitCameraSettings {
 ///
 /// A drag is the game's to start (`BeginDrag`), since only the game knows whether a press was meant
 /// for something under the pointer rather than for the camera; it lasts while the button is held,
-/// taking hold of the scene rather than of the camera, so dragging right turns it right. The keys
-/// turn it whenever no drag has it. Where it stands is read off the camera each time either starts,
+/// taking hold of the scene rather than of the camera, so dragging right turns it right. The pointer
+/// is held meanwhile (`Application::HoldPointer`), so a turn never stops at the edge of the screen.
+/// The keys turn it whenever no drag has it. Where it stands is read off the camera each time either starts,
 /// so anything else that moved it is picked up rather than fought.
 ///
 /// It moves the scene's camera entity, in `Update`; a game lists it after the system that starts
@@ -55,7 +56,6 @@ private:
   OrbitCameraSettings settings;
   OrbitCameraBindings bindings;
   bool dragging{};
-  glm::vec2 dragFrom{};
   float yaw{};
   float pitch{};
   float distance{};

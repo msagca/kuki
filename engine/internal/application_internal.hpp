@@ -107,7 +107,6 @@ public:
   auto SetNetwork(NetworkSystem *value) -> void {
     app.network = value;
   }
-  auto SetCursorLocked(const bool) -> void;
   /// @brief Whether the system draws the pointer over the window: while it is over it, and not
   /// locked or hidden. Off the window the last position reported is stale.
   auto IsCursorShown() const -> bool;

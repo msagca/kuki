@@ -250,7 +250,10 @@ the peer's gestures. A game names a `Key` (`key.hpp`, GLFW's numbers under the e
 being private) only as a binding's default, and reads no key directly; so too a `GamepadButton`,
 numbered past every key, which every connected pad works and the engine reads once a frame
 (`Application::PollGamepads`) into the same presses and releases as a key's. Mouse buttons are read
-directly (`IsMousePressed(MouseButton::Left)`) and cannot be rebound. Input takes no callbacks.
+directly (`IsMousePressed(MouseButton::Left)`) and cannot be rebound. Looking around with the mouse,
+or a drag that must not stop at the screen's edge, asks every frame for the pointer to be held
+(`HoldPointer`; let go of while the settings menu is open or the window is not in front) and reads
+`GetMouseMotion`. Input takes no callbacks.
 
 Up to `InputManager::PLAYERS` may play on one machine where the game's description allows
 (`ApplicationDescription::localPlayers`): every game binding has each player's triggers and each
