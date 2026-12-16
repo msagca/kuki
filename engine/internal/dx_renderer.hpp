@@ -84,6 +84,21 @@ struct DXPoolCache {
   std::vector<DXRayInstance> rays;
   uint64_t probeVersion{~0ull};
   std::vector<DXProbeGeometry> probes;
+  /// @brief The pool's matrices and tints, kept in video memory once its entities stand still: a
+  /// pool of trees is copied there once and never again, where every pool used to be copied into
+  /// upload memory each frame and read from there across the bus. The matrices first, then the
+  /// tints from `residentRows` matrices in. See `PreparePools`.
+  ComPtr<ID3D12Resource> resident;
+  D3D12_RESOURCE_STATES residentState{D3D12_RESOURCE_STATE_COMMON};
+  uint32_t residentRows{};
+  /// @brief The table's version whose matrices `resident` holds.
+  uint64_t residentVersion{~0ull};
+  /// @brief The table's version the last frame drew: a pool whose version is not it has moved since,
+  /// and is uploaded as it lies until it stands still.
+  uint64_t seenVersion{~0ull};
+  /// @brief The tints `resident` holds. A game writes a tint in place, which raises no version, so
+  /// the column is compared with this each frame: reading it costs a fraction of copying it.
+  std::vector<Tint> tints;
 };
 /// @brief One blended draw held back until every opaque surface has been rasterised.
 ///
@@ -445,6 +460,17 @@ private:
   uint64_t instanceCursor{};
   /// @brief The frame's pools, as `LoadScene` resolved them. See `DXPoolDraw`.
   std::vector<DXPoolDraw> poolDraws;
+  /// @brief A copy from upload memory into a pool's buffer in video memory (`DXPoolCache::resident`).
+  struct ResidentCopy {
+    DXPoolCache *cache{};
+    uint64_t destination{};
+    D3D12_GPU_VIRTUAL_ADDRESS source{};
+    uint64_t bytes{};
+  };
+  /// @brief This frame's copies into the pools' buffers in video memory, and the barriers either side
+  /// of them. Kept between frames so they are not allocated again.
+  std::vector<ResidentCopy> residentCopies;
+  std::vector<D3D12_RESOURCE_BARRIER> residentBarriers;
   /// @brief Whether `PreparePools` has put this frame's pools in the arena yet. `LoadScene` runs
   /// before the graph resets the arena, so the copy waits for the first pass.
   bool poolsUploaded{};
@@ -881,6 +907,9 @@ private:
   auto ReleaseTexture(DXTexture &) -> void;
   /// @brief Hands a buffer to `retiredUploadBuffers` rather than releasing it outright.
   auto RetireUploadBuffer(ComPtr<ID3D12Resource>) -> void;
+  /// @brief Gives a pool a buffer in video memory with room for `rows` matrices and tints, a new one
+  /// if it had none or too small a one, which then holds nothing yet.
+  auto EnsureResident(DXPoolCache &, uint32_t rows) -> bool;
   /// @brief Gathers the frame's camera and its sun into the layout the shaders expect. The point and
   /// spot lights are `UploadLights`'s.
   ///
