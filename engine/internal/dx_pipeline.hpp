@@ -39,9 +39,9 @@ struct DXLight {
   float reach{};
   /// @brief Its colour times its intensity, and its pulse where the pass shades by one.
   float color[3]{};
-  /// @brief Its layer of the spot lights' shadow map, or `NO_SHADOW_LAYER`, in the low half; and in
-  /// the high half how large the light is, as a half float, which widens its shadow's penumbra
-  /// (`Light::sourceRadius`).
+  /// @brief Its layer of the spot lights' shadow map, or `NO_SHADOW_LAYER`, in the low byte; how far
+  /// its shadow has faded in, out of 255, in the next (`SpotShadowLayers`); and in the high half how
+  /// large the light is, as a half float, which widens its shadow's penumbra (`Light::sourceRadius`).
   uint32_t shadow{};
   float attenuation[3]{};
   /// @brief The cone as a line in the cosine of the angle off the light's axis: how much of the light
@@ -53,7 +53,7 @@ struct DXLight {
 static_assert(sizeof(DXLight) == 64, "laid out as `Lamp` in lamps.hlsli");
 static_assert(MAX_LIGHTS * sizeof(DXLight) <= 65536, "the lights must fit the 64 KiB of a constant buffer");
 /// @brief The shadow layer of a light that has none.
-inline constexpr uint32_t NO_SHADOW_LAYER = 0xFFFFu;
+inline constexpr uint32_t NO_SHADOW_LAYER = 0xFFu;
 /// @brief Everything the scene pass needs that is the same for every draw in a frame.
 ///
 /// Lives in a constant buffer rather than root constants because the light arrays alone are far

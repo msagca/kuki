@@ -10,13 +10,14 @@ static const uint MAX_LIGHTS = KUKI_MAX_LIGHTS;
 static const uint MAX_AIR_LAMPS = KUKI_MAX_AIR_LAMPS;
 static const uint LIGHT_TILE_SIZE = KUKI_LIGHT_TILE_SIZE;
 static const uint LIGHT_DEPTH_BINS = KUKI_LIGHT_DEPTH_BINS;
-static const uint NO_SHADOW_LAYER = 0xFFFFu;
+static const uint NO_SHADOW_LAYER = 0xFFu;
 struct Lamp {
   float3 position;
   float reach;
   // Its colour times its intensity.
   float3 color;
-  // Its shadow layer in the low half, its size as a half float in the high.
+  // Its shadow layer in the low byte, how far its shadow has faded in in the next, and its size as a
+  // half float in the high half.
   uint shadow;
   float3 attenuation;
   // The cone as a line in the cosine off the axis; nought and one for a point light, which lights
@@ -33,7 +34,11 @@ cbuffer Lamps : register(LAMPS_REGISTER) {
 };
 #endif
 uint LampShadowLayer(Lamp lamp) {
-  return lamp.shadow & 0xFFFFu;
+  return lamp.shadow & 0xFFu;
+}
+/// @brief How far the lamp's shadow has faded in, as it gains or gives up a layer (`SpotShadowLayers`).
+float LampShadowStrength(Lamp lamp) {
+  return float((lamp.shadow >> 8) & 0xFFu) / 255.0;
 }
 /// @brief How large the lamp is, which widens its shadow's penumbra.
 float LampSourceRadius(Lamp lamp) {

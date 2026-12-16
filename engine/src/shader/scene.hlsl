@@ -1020,7 +1020,7 @@ void ShadeLamp(Lamp lamp, float3 worldPosition, float3 GN, float2 pixel, float3 
   if (falloff <= 0.0)
     return;
   uint layer = LampShadowLayer(lamp);
-  float shadow = layer != NO_SHADOW_LAYER ? SpotShadowAmount(layer, LampSourceRadius(lamp), worldPosition, GN, L, pixel) : 0.0;
+  float shadow = layer != NO_SHADOW_LAYER ? LampShadowStrength(lamp) * SpotShadowAmount(layer, LampSourceRadius(lamp), worldPosition, GN, L, pixel) : 0.0;
   float3 radiance = lamp.color * falloff;
   Lo += (1.0 - shadow) * DirectContribution(L, radiance, F0, A, N, M, R, V);
   if (toon > 0.0)

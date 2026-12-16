@@ -282,7 +282,7 @@ float3 LampInAir(Lamp lamp, float reachSquared, float3 position, float3 directio
   // whether or not anything stands in front of it, which is wrong and is a good deal less wrong
   // than leaving the lamp out of the air entirely.
   uint layer = LampShadowLayer(lamp);
-  float visibility = layer != NO_SHADOW_LAYER ? SpotVisibility(layer, position) : 1.0;
+  float visibility = layer != NO_SHADOW_LAYER ? lerp(1.0, SpotVisibility(layer, position), LampShadowStrength(lamp)) : 1.0;
   return visibility * lamp.color * falloff * HenyeyGreenstein(dot(direction, L), u_anisotropy) * u_lightScale;
 }
 struct PSInput {
