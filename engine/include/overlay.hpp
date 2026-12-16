@@ -103,7 +103,8 @@ public:
   /// why this class needs no graphics code: both backends already know how to get a texture asset
   /// onto the device, and the atlas rides that path like any other image.
   static constexpr const char *AtlasAssetName = "OverlayFont";
-  auto SetFont(const std::filesystem::path &, const int = Font::DefaultPixelHeight) -> bool;
+  /// @brief Bakes the font, and any icons the game brings (`FontIcon`), into the atlas. See `Font::Load`.
+  auto SetFont(const std::filesystem::path &, const int = Font::DefaultPixelHeight, const std::span<const FontIcon> = {}) -> bool;
   auto GetFont() const -> const Font &;
   /// @brief The atlas texture asset, or an invalid id until a font has been set.
   auto GetAtlasAssetId() const -> AssetID;

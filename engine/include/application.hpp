@@ -283,7 +283,10 @@ public:
   ///
   /// Nothing is drawn until this succeeds -- `Overlay::DrawText` ignores a request made with no
   /// font, rather than queueing text that could never be set.
-  auto SetOverlayFont(const std::filesystem::path &, const int = Font::DefaultPixelHeight) -> bool;
+  ///
+  /// The icons, SVG files the game brings, are baked into the same atlas and written into a string
+  /// by their codepoints (`FontIcon`, `EncodeUtf8`).
+  auto SetOverlayFont(const std::filesystem::path &, const int = Font::DefaultPixelHeight, const std::span<const FontIcon> = {}) -> bool;
   /// @brief Renames the window.
   ///
   /// Worth having for its own sake, and worth more than usual here: with no text rendering in the

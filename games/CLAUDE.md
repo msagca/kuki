@@ -37,7 +37,9 @@ game is put together. Each game's own `CLAUDE.md` says what it is.
   fighter's head turns to follow the other's; a blow flashes and shakes the camera). Text is only
   for what a player needs exactly and no picture says as exactly, a number or a name the game turns
   on (a chess clock's time, the board's files and ranks), and is printed on a thing in the world
-  where it can be (the clock's screen), not laid over the picture.
+  where it can be (the clock's screen), not laid over the picture. Where a symbol says it better
+  than a word, it is an icon the game brings as an SVG on a transparent background (`FontIcon`),
+  with its licence beside it in the game's assets, and written into a label like a letter.
 
 ## How a game is made
 

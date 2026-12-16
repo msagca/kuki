@@ -254,6 +254,13 @@ endif()
 add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/external/kaitai-struct")
 ## kaitai-image
 add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/external/kaitai-image")
+## nanosvg, for the icons a game bakes into the overlay's atlas beside its font (`FontIcon`).
+## Header-only, built once in `engine/src/nanosvg.c`.
+add_library(nanosvg INTERFACE)
+target_include_directories(
+  nanosvg
+  INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/external/nanosvg/src"
+)
 ## spdlog
 set(SPDLOG_INSTALL ON CACHE BOOL "")
 add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/external/spdlog")
@@ -293,6 +300,7 @@ set(
   "Inter|assets/fonts/Inter-LICENSE.txt"
   "JSON for Modern C++|external/json/LICENSE.MIT"
   "Kaitai Struct|external/kaitai-struct/LICENSE"
+  "NanoSVG|external/nanosvg/LICENSE.txt"
   "spdlog|external/spdlog/LICENSE"
   "stb|external/stb/LICENSE"
   "whereami|external/whereami/LICENSE.MIT"

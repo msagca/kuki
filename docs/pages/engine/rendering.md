@@ -92,6 +92,36 @@ Light is worked out in linear, high range colour, and turned into what a screen 
 
 Text is drawn after all of this, so its brightness never depends on the scene.
 
+## Text and icons
+
+Text over the picture is the [`Overlay`](../api/overlay.md#overlay)'s: whatever a system asked for
+this frame, laid out in the window's pixels and drawn as quads from one atlas, a draw for each colour.
+The atlas is baked once, when the game sets its font
+([`SetOverlayFont`](../api/application.md#application-setoverlayfont)), from the font's printable
+ASCII and any icons the game brings.
+
+```mermaid
+flowchart LR
+  font["The game's TrueType font"] --> glyphs["Glyphs, rasterised by stb_truetype"]
+  svg["The game's SVG icons"] --> icons["Icons, rasterised by NanoSVG"]
+  glyphs --> pack["One packing, by stb_rect_pack"]
+  icons --> pack
+  pack --> atlas["One atlas"]
+  atlas --> quads["Quads for this frame's text"]
+```
+
+An icon ([`FontIcon`](../api/font.md#fonticon)) is an SVG file and a codepoint in Unicode's Private Use
+Area, which no font has a letter at. It is rasterised at the glyphs' size, oversampled as they are, and
+packed among them, so once baked it is a character like any other: written into a label with
+[`EncodeUtf8`](../api/font.md#encodeutf8), measured and laid out with the text, and drawn by the same
+quads, at no cost a frame that a letter does not have. It stands on the baseline about as tall as a
+capital. Only an icon's coverage is kept, so it takes the text's colour, and an SVG drawn on a
+background square comes out as the square: icons are drawn on a transparent one. The engine ships
+none, so a game picks its own set, and ships its licence.
+
+Like the text, an icon is a bitmap: sharp at the size it was baked at, and soft at more than about
+twice that.
+
 ## Measuring it
 
 Each pass is timed on the graphics card. The Timings choice on the graphics page shows the costliest
