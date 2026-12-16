@@ -82,17 +82,16 @@ auto StrategyCameraSystem::Update(const float deltaTime) -> void {
     targetTilt = std::clamp(targetTilt + settings.tiltSpeed * dt, -settings.tiltLimit, settings.tiltLimit);
   if (const auto scroll = app.GetScrollOffset().y; scroll != .0f)
     targetDistance = std::clamp(targetDistance * std::pow(settings.zoomStep, scroll), settings.nearest, settings.furthest);
-  const auto pointer = app.GetMousePosition();
-  if (app.IsMousePressed(MouseButton::Middle)) {
+  if (app.IsMousePressed(MouseButton::Middle))
     dragging = true;
-    dragFrom = pointer;
-  }
   if (dragging) {
     if (!app.IsMouseHeld(MouseButton::Middle))
       dragging = false;
     else {
-      const auto delta = pointer - dragFrom;
-      dragFrom = pointer;
+      // The pointer is held for the drag, so the turn goes on past the edge of the screen and the
+      // pointer comes back where the drag began.
+      app.HoldPointer();
+      const auto delta = app.GetMouseMotion();
       targetYaw -= delta.x * settings.dragTurn;
       targetTilt = std::clamp(targetTilt + delta.y * settings.dragTilt, -settings.tiltLimit, settings.tiltLimit);
     }

@@ -57,6 +57,33 @@ Everything a player does in a tick is one `ButtonMask`: which of up to 32 button
 each. Everything else follows from a run of these, such as what was just pressed or how long something
 was held. This is why a match over a network only has to send these numbers.
 
+## The mouse
+
+Mouse buttons are read directly ([`IsMousePressed`](../api/application.md#application-ismousepressed)
+and its kin) and cannot be rebound, since the mouse is only ever a second way to do something.
+
+A game reads where the pointer is ([`GetMousePosition`](../api/application.md#application-getmouseposition)),
+or how far the mouse moved this frame
+([`GetMouseMotion`](../api/application.md#application-getmousemotion)). To look around with the mouse, or
+to turn a camera by a drag that must not stop at the edge of the screen, a system asks for the pointer
+to be held ([`HoldPointer`](../api/application.md#application-holdpointer)): hidden and kept in the
+window, so the motion goes on for as long as the mouse does. Meanwhile `GetMousePosition` answers where
+the pointer was taken, which is where it comes back, so what is under it stays put. Both engine cameras
+hold it while they are dragged.
+
+```mermaid
+flowchart LR
+  ask["A system calls HoldPointer this frame"] --> check{"Settings menu closed and window in front?"}
+  check -- yes --> held["Held: hidden, raw motion"]
+  check -- no --> free["Let go: the pointer is back where it was taken"]
+  held --> next["Next frame's input: asked again?"]
+  next -- no --> free
+```
+
+A hold is asked for every frame it is wanted, and let go of after a frame nobody asked. So any number of
+systems may want it at once, and one that stops running cannot leave the pointer held. The engine lets
+go of it while the settings menu is open or the window is not in front, and takes it back afterwards.
+
 ## Two players on one machine
 
 A game that lets two people play side by side says so in its description

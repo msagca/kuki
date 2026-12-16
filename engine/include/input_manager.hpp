@@ -79,6 +79,12 @@ public:
   auto GetButtonNames() const -> const std::vector<std::string> &;
   auto GetInactivityTime() const -> double;
   auto GetMousePosition() const -> glm::vec2;
+  /// @brief How far the pointer moved since `ResetMotion`, in the window's units.
+  auto GetMouseMotion() const -> glm::vec2;
+  /// @brief Holds the pointer where it is, or lets go of it, as `Application::HoldPointer` does:
+  /// held, `GetMousePosition` answers where it was taken. `position` is where GLFW put the pointer
+  /// itself in doing so, which is taken without counting the move as motion.
+  auto SetPointerHeld(const bool held, const glm::vec2 &position) -> void;
   auto GetScrollOffset() const -> glm::vec2;
   auto GetState(int) const -> bool;
   auto GetTriggerName(const Trigger &) const -> std::string;
@@ -180,6 +186,7 @@ public:
   auto SetEnabled(const InputKind, const bool) -> void;
   auto ResetPulses() -> void;
   auto ResetScroll() -> void;
+  auto ResetMotion() -> void;
   auto ScrollCallback(GLFWwindow *, double, double) -> void;
 private:
   bool buttonsEnabled{true};
@@ -191,6 +198,8 @@ private:
   size_t localPlayers{1};
   double lastInputTime{};
   glm::vec2 mousePosition{};
+  glm::vec2 mouseMotion{};
+  std::optional<glm::vec2> heldAt;
   glm::vec2 scrollOffset{};
   CaptureOutcome capturedResult{};
   std::bitset<256> inputState{0};

@@ -134,8 +134,32 @@ public:
   auto IsMouseHeld(const MouseButton) const -> bool;
   auto IsMousePressed(const MouseButton) const -> bool;
   auto IsMouseReleased(const MouseButton) const -> bool;
+  /// @brief Where the pointer is, in the window's units (`GetWindowSize`). While it is held
+  /// (`HoldPointer`), where it was taken, which is where it comes back: what was under it, a hover or
+  /// a pick, stays put while the mouse turns a camera.
   auto GetMousePosition() const -> glm::vec2;
+  /// @brief How far the mouse moved this frame, in the window's units, right and down positive.
+  ///
+  /// The way to look around with the mouse, together with `HoldPointer`: a held pointer has no edge
+  /// to stop at, so the motion goes on for as long as the mouse does. Nothing while the settings menu
+  /// is open, as the game hears no input then.
+  auto GetMouseMotion() const -> glm::vec2;
   auto GetScrollOffset() const -> glm::vec2;
+  /// @brief Asks for the pointer to be held in the window and hidden for this frame, for looking
+  /// around with the mouse or for a drag that must not stop at the edge of the screen.
+  ///
+  /// Asked for every frame it is wanted, by any system that wants it, and let go of after a frame
+  /// nobody asked: a request is state polled once a frame, so two systems never fight over a flag
+  /// one set and the other cleared, and a system that stops running cannot leave the pointer held.
+  /// The engine lets go of it whenever the settings menu is open or the window is not in front, and
+  /// takes it back afterwards, so a game handles neither. Let go of, the pointer reappears where it
+  /// was taken.
+  ///
+  /// The keyboard stays enough on its own: looking with the mouse is a second way.
+  auto HoldPointer() -> void;
+  /// @brief Whether the pointer is held now: asked for, with the settings menu closed and the window
+  /// in front.
+  auto IsPointerHeld() const -> bool;
   /// @brief The window's size in the units `GetMousePosition` reports the cursor in, which is what a
   /// cursor position is divided by to say where on the picture it is. Zeroes before there is a window.
   auto GetWindowSize() const -> glm::ivec2;
@@ -334,6 +358,9 @@ private:
   double presentMillis{};
   /// @brief Whether the window, made hidden, has been shown.
   bool shown{};
+  /// @brief Whether a system asked for the pointer this frame (`HoldPointer`), and whether it is held.
+  bool pointerAsked{};
+  bool pointerHeld{};
   uint32_t pickRequests{};
   bool fixedStep{};
   /// @brief Private and virtual: `SystemApplication` says what it is, and only the
@@ -432,6 +459,9 @@ private:
   /// Where only one may play, every pad is that player's. Where more may, a pad is nobody's until
   /// pressed (`ClaimPad`), and one pulled out is nobody's again.
   auto PollGamepads() -> void;
+  /// @brief Holds or lets go of the pointer as `HoldPointer`, the settings menu and the window's
+  /// focus say, which `HoldPointer` and every frame's input call.
+  auto ApplyPointerHold(const bool asked) -> void;
   /// @brief A key going down or up: the settings menu's if it keeps it, otherwise the input manager's.
   auto OnKey(const int key, const int action, const int mods) -> void;
   /// @brief The overlay text under a point in window coordinates. See `ApplicationInternal::PickOverlay`.
