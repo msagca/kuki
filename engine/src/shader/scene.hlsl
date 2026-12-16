@@ -222,10 +222,24 @@ struct PSInput {
   float4 color : COLOR0;
   // Above nought for a surface the waves move, which is shaded a flat facet a triangle.
   nointerpolation float waves : TEXCOORD3;
+  // How the entity is dithered between two levels of its mesh; nought for not at all.
+  nointerpolation uint dither : TEXCOORD4;
 };
 struct PSOutput {
   float4 color : SV_TARGET0;
 };
+// Whether a pixel of an entity two levels share in a band is this level's: the finer keeps the pixels
+// whose 4x4 ordered dither is under its weight, the coarser the rest, so each pixel is drawn once
+// (`DitherThreshold`; the codes are `CSCull`'s). Nought is drawn whole.
+bool KeptByDither(float2 pixel, uint code) {
+  if (code == 0)
+    return true;
+  static const uint BAYER[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
+  uint2 p = uint2(pixel) & 3u;
+  float threshold = (BAYER[p.y * 4 + p.x] + 0.5) / 16.0;
+  float weight = (code & 0x7Fu) / 128.0;
+  return (code & 0x80u) != 0 ? threshold < weight : threshold >= weight;
+}
 #define LAMPS_REGISTER b2
 #define LAMP_GRID_REGISTER t19
 #include "lamps.hlsli"
@@ -246,11 +260,16 @@ PSInput BuildVertex(float4x4 world, float3 position, float3 normal, float3 tange
   output.tangent = normalize(mul(model, tangent));
   output.texture0 = texture0;
   output.color = color;
+  output.dither = 0;
   return output;
 }
 PSInput VSMain(VSInput input, uint instance : SV_InstanceID) {
-  uint row = g_rows[instance];
-  return BuildVertex(g_instances[row], input.position, input.normal, input.tangent, input.texture0, input.color * g_tints[row], u_style.y, u_style.z, u_style.w);
+  // The row in the low three bytes, and how it is dithered between two levels in the top one.
+  uint packed = g_rows[instance];
+  uint row = packed & 0xFFFFFFu;
+  PSInput output = BuildVertex(g_instances[row], input.position, input.normal, input.tangent, input.texture0, input.color * g_tints[row], u_style.y, u_style.z, u_style.w);
+  output.dither = packed >> 24;
+  return output;
 }
 PSInput VSSkinned(VSSkinnedInput input, uint instance : SV_InstanceID) {
   float total;
@@ -1040,6 +1059,8 @@ void ShadeLamp(Lamp lamp, float3 worldPosition, float3 GN, float2 pixel, float3 
 // duel's alley at 2560x1440 that was about 0.3 ms of the pass on the reference machine.
 PSOutput Shade(PSInput input, bool views) {
   PSOutput output;
+  if (!KeptByDither(input.position.xy, input.dither))
+    discard;
   bool useAlbedo = (u_textureMask & 0x1) != 0;
   bool useNormal = (u_textureMask & 0x2) != 0;
   bool useMetalness = (u_textureMask & 0x4) != 0;

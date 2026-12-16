@@ -30,6 +30,11 @@ flowchart TB
 A model can be placed while it is still loading. Its entity is there at once, with nothing drawn under
 it until the file arrives.
 
+A mesh made in code can bring coarser versions of itself for when it is small in the picture: its
+`levels`, each a mesh added the same way and the share of the picture's height below which it is
+drawn instead. The code that makes the mesh makes them with fewer segments or less detail
+([Rendering](rendering.md#levels-of-detail)).
+
 ## Swapping with nothing in between
 
 To change one thing for another while the game runs, ask for the new one with `PrepareAsset` every

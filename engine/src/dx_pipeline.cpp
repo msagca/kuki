@@ -553,10 +553,10 @@ auto DXPipelineCache::GetShadowRootSignature(ID3D12Device *device) -> ID3D12Root
     return nullptr;
   return shadowRootSignature.Get();
 }
-auto DXPipelineCache::GetShadowPipeline(ID3D12Device *device, const bool skinned, const bool pick) -> const DXPipeline * {
+auto DXPipelineCache::GetShadowPipeline(ID3D12Device *device, const bool skinned, const bool pick, const bool dither) -> const DXPipeline * {
   if (!device)
     return nullptr;
-  const auto key = std::hash<std::string>{}(std::string(pick ? "pick" : "shadow") + (skinned ? "Skinned" : ""));
+  const auto key = std::hash<std::string>{}(std::string(pick ? "pick" : "shadow") + (skinned ? "Skinned" : "") + (dither ? "Dither" : ""));
   if (auto it = pipelines.find(key); it != pipelines.end())
     return Poll(key, it->second);
   auto &pipeline = pipelines[key];
@@ -597,8 +597,13 @@ auto DXPipelineCache::GetShadowPipeline(ID3D12Device *device, const bool skinned
     desc.PS = pixelShader;
     desc.NumRenderTargets = 1;
     desc.RTVFormats[0] = DXGI_FORMAT_R32G32_UINT;
+  } else if (dither) {
+    const auto pixelShader = FindShader("shadow", "PSDither");
+    if (!pixelShader.BytecodeLength)
+      return nullptr;
+    desc.PS = pixelShader;
   }
-  return Submit(device, key, pipeline, desc, std::format("{} {} pipeline", skinned ? "skinned" : "static", pick ? "pick" : "shadow"));
+  return Submit(device, key, pipeline, desc, std::format("{} {} pipeline{}", skinned ? "skinned" : "static", pick ? "pick" : "shadow", dither ? " with a dither" : ""));
 }
 auto DXPipelineCache::GetSkyboxRootSignature(ID3D12Device *device) -> ID3D12RootSignature * {
   if (skyboxRootSignature)

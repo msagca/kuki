@@ -598,6 +598,25 @@ auto Application::LoadPrimitive(const std::string &name) -> void {
   }
   if (auto defaultLit = assetManager.Get<MaterialAsset>("DefaultLit"); defaultLit)
     meshAsset->material = defaultLit->id;
+  // The round ones are the detailed ones, and a pool of them seen from afar is drawn with coarser
+  // ones (`MeshAsset::levels`), each below about where its facets would show: the sphere's a quarter
+  // of the triangles of the one before, the cylinder's fewer sides.
+  const auto AddLevel = [&](const std::string &level, std::vector<Vertex> vertices, const float below) {
+    auto coarser = std::make_unique<MeshAsset>(MakeAssetID(level));
+    coarser->bounds = meshAsset->bounds;
+    coarser->material = meshAsset->material;
+    coarser->mesh.vertices = std::move(vertices);
+    meshAsset->levels.push_back({.mesh = coarser->id, .below = below});
+    assetManager.Add(std::move(coarser));
+  };
+  if (name == "Sphere") {
+    AddLevel("Sphere/1", Primitive::Sphere(3), .1f);
+    AddLevel("Sphere/2", Primitive::Sphere(2), .04f);
+    AddLevel("Sphere/3", Primitive::Sphere(1), .015f);
+  } else if (name == "Cylinder") {
+    AddLevel("Cylinder/1", Primitive::Cylinder(16), .05f);
+    AddLevel("Cylinder/2", Primitive::Cylinder(8), .02f);
+  }
   assetManager.Add(std::move(meshAsset));
 }
 auto Application::IsBindingHeld(const std::string &name, const size_t player) const -> bool {

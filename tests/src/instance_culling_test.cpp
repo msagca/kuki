@@ -1,7 +1,9 @@
+#include <array>
 #include <glm/ext/matrix_clip_space.hpp>
 #include <glm/ext/matrix_transform.hpp>
 #include <gtest/gtest.h>
 #include <instance_culling.hpp>
+#include <mesh_asset.hpp>
 // The planes and the sphere test the GPU's cull mirrors (`cull.hlsl`), without a window.
 using namespace kuki;
 namespace {
@@ -58,4 +60,47 @@ TEST(InstanceCulling, TheSphereHoldsTheBox) {
   EXPECT_FLOAT_EQ(sphere.y, 2.f);
   EXPECT_FLOAT_EQ(sphere.w, glm::length(glm::vec3(2.f, 4.f, 2.f)) * .5f);
   EXPECT_EQ(BoundingSphere({}), glm::vec4(.0f));
+}
+TEST(MeshLevels, AShareFallsAsItGoesAway) {
+  const LevelView view{.eye = {}, .scale = 2.f, .perspective = true};
+  const auto near = ScreenShare(view, UNIT, At({.0f, .0f, -10.f}));
+  EXPECT_FLOAT_EQ(near, .2f);
+  EXPECT_FLOAT_EQ(ScreenShare(view, UNIT, At({.0f, .0f, -20.f})), .1f);
+  EXPECT_FLOAT_EQ(ScreenShare(view, UNIT, At({.0f, .0f, -10.f}, 2.f)), .4f);
+  const LevelView flat{.eye = {}, .scale = .05f, .perspective = false};
+  EXPECT_FLOAT_EQ(ScreenShare(flat, UNIT, At({.0f, .0f, -100.f})), .05f);
+}
+TEST(MeshLevels, ChoosesTheCoarsestThatItIsBelow) {
+  constexpr std::array below{.1f, .03f};
+  EXPECT_EQ(ChooseLevel(.5f, below, true).level, 0u);
+  EXPECT_EQ(ChooseLevel(.05f, below, true).level, 1u);
+  EXPECT_EQ(ChooseLevel(.01f, below, true).level, 2u);
+  EXPECT_FALSE(ChooseLevel(.05f, below, true).fading);
+  EXPECT_EQ(ChooseLevel(.5f, {}, true).level, 0u);
+}
+TEST(MeshLevels, FadesAcrossTheBandAndSnapsWithoutIt) {
+  constexpr std::array below{.1f};
+  const auto high = ChooseLevel(.1f * (1.f + MESH_LEVEL_BAND) - 1e-4f, below, true);
+  EXPECT_TRUE(high.fading);
+  EXPECT_EQ(high.level, 1u);
+  EXPECT_GT(high.weight, .99f);
+  const auto middle = ChooseLevel(.1f, below, true);
+  EXPECT_NEAR(middle.weight, .5f, 1e-4f);
+  const auto low = ChooseLevel(.1f * (1.f - MESH_LEVEL_BAND) + 1e-4f, below, true);
+  EXPECT_LT(low.weight, .01f);
+  EXPECT_EQ(ChooseLevel(.104f, below, false).level, 0u);
+  EXPECT_EQ(ChooseLevel(.096f, below, false).level, 1u);
+  EXPECT_FALSE(ChooseLevel(.104f, below, false).fading);
+}
+TEST(MeshLevels, TwoLevelsInABandCoverEachPixelOnce) {
+  // Every weight a band gives, quantized as the cull quantizes it: the finer level keeps the pixels
+  // under the weight and the coarser the rest, so over a 4x4 block the finer keeps about its share.
+  for (auto step = 1; step < 128; ++step) {
+    const auto weight = static_cast<float>(step) / 128.f;
+    auto finer = 0;
+    for (uint32_t y = 0; y < 4; ++y)
+      for (uint32_t x = 0; x < 4; ++x)
+        finer += DitherThreshold(x, y) < weight ? 1 : 0;
+    EXPECT_NEAR(finer / 16.f, weight, 1.f / 16.f);
+  }
 }

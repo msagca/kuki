@@ -105,6 +105,43 @@ flowchart LR
   list --> draw["Drawn by ExecuteIndirect, reading each row from the list"]
 ```
 
+### Levels of detail
+
+A mesh can bring coarser versions of itself, its levels (`MeshAsset::levels`). Each level is a mesh
+made by the same code with fewer segments or less detail, and is drawn wherever the mesh covers less
+than a given share of the picture's height. The engine's sphere and cylinder have levels. A pool culled
+entity by entity draws them; any other pool draws the mesh itself.
+
+The cull chooses each entity's level as it tests it:
+
+1. It measures the share of the picture the entity's sphere covers, from the camera.
+2. It puts the entity's row in that level's list.
+3. Each level is drawn by an `ExecuteIndirect` of its own.
+
+Where a level's share is crossed, the switch would show as a pop on a flat-shaded mesh. So, for a
+tenth either side of that share, an entity is drawn with both levels, each in half of a screen-door
+pattern: a 4x4 ordered dither. The finer level keeps the pixels whose dither is under how close the
+entity is to the finer side, and the coarser keeps the rest. Each pixel is drawn once, so as the entity
+shrinks one level dissolves into the other.
+
+The depth prepass draws those pools with the same pattern, so the ink's outlines follow the surface the
+picture shows. The shadows choose by the camera's measure too, but take whichever level the entity is
+more of, with no pattern: a dithered caster would cast a speckled shadow.
+
+```mermaid
+flowchart LR
+  entity["An entity the cull keeps"] --> share["The share of the picture its sphere covers"]
+  share --> band{"Near a level's share?"}
+  band -->|no| one["Its level's list"]
+  band -->|yes| both["Both levels' lists, each with half the dither"]
+  one --> draws["A draw a level"]
+  both --> draws
+```
+
+Under the stress test's 100,000 moving shapes, a quarter of them 5,120-triangle spheres, levels take
+the GPU frame from 127 to 35 ms on the reference machine. The shadow map goes from 90 to 21 ms and the
+scene pass from 23 to 7.
+
 A pool of a skinned mesh, a figure posed by bones, is one draw too. Each figure poses the mesh its own
 way, so every figure's bones are put in one buffer, one after another, and the graphics card finds a
 vertex's bones by which figure it is drawing. A pool's bounds say where its mesh is before the bones
