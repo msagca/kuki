@@ -205,7 +205,8 @@ public:
   /// @brief How many ticks late the unattended player sees what the other does, which is how hard it
   /// is to play against: a punch lands `PUNCH_TICK` ticks after it starts, so below that it can be
   /// seen in time. Clamped to what a `Brain` remembers. Part of the state, set before the first tick
-  /// as the rest of the state is: a change in the middle of a match is not one a replay can see.
+  /// as the rest of the state is: a change in the middle of a match is one the other machine of a
+  /// match over a network does not make.
   auto SetReaction(const int) -> void;
   auto GetReaction() const -> int;
   auto GetBrain(const int) const -> const Brain &;

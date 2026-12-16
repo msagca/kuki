@@ -11,6 +11,7 @@
 #include <duel_system.hpp>
 #include <duel_world.hpp>
 #include <entity_manager.hpp>
+#include <format>
 #include <game_builder.hpp>
 #include <glm/common.hpp>
 #include <glm/ext/matrix_float4x4.hpp>
@@ -30,6 +31,7 @@
 #include <skeleton.hpp>
 #include <spdlog/spdlog.h>
 #include <spring_bones.hpp>
+#include <stage_system.hpp>
 #include <string>
 #include <transform.hpp>
 #include <unordered_map>
@@ -79,9 +81,28 @@ constexpr float HIT_SHAKE = .07f;
 /// Blows a bar lasts before it fills again. The rules keep no health and end no match, so the bars
 /// are a way of reading the count of blows and nothing the game decides by.
 constexpr int BAR_HITS = 10;
+/// How many changes of buttons a saved match makes room for at its start: one every tick for nine
+/// minutes, half a megabyte.
+constexpr size_t RECORD_ROOM = 32768;
 } // namespace
 DuelSystem::DuelSystem(Application &app)
   : System(std::in_place_type<DuelSystem>, app) {}
+auto DuelSystem::Start() -> void {
+  const auto arguments = GetCommandLineArguments();
+  if (const auto path = GetFlagValue(arguments, SAVE_REPLAY_FLAG))
+    savePath = *path;
+  if (const auto path = GetFlagValue(arguments, REPLAY_FLAG)) {
+    std::string error;
+    playback = MatchRecord::Load(*path, error);
+    if (playback)
+      spdlog::info("[Duel] Playing {} again, {} ticks long", *path, playback->length);
+    else
+      spdlog::error("[Duel] {} cannot be played again, so this is a match of its own: {}", *path, error);
+  }
+}
+auto DuelSystem::GetPlayback() const -> const MatchRecord * {
+  return playback ? &*playback : nullptr;
+}
 auto DuelSystem::PostStart() -> void {
   // The order is the order of the bits, and the names below it are the same buttons in the same
   // order under the short names the gestures are written with.
@@ -196,13 +217,13 @@ auto DuelSystem::PostStart() -> void {
   random = Random(seed);
   picks[0] = random.Below(static_cast<uint32_t>(ROSTER.size()));
   picks[1] = DrawOpponent(picks[0]);
-  // A replay opens on the fighters its match opened on, and a match saved names them for one.
-  if (auto *network = app.GetNetwork()) {
-    for (auto player = 0; player < DuelSim::PLAYERS; ++player) {
-      if (const auto replayed = network->GetReplayValue(REPLAY_FIGHTERS[player]); replayed && *replayed >= 0 && *replayed < static_cast<int64_t>(ROSTER.size()))
-        picks[player] = static_cast<size_t>(*replayed);
-      network->SetReplayValue(REPLAY_FIGHTERS[player], [this, player] { return static_cast<int64_t>(picks[player]); });
-    }
+  // A match played again is played alone, by the two it was fought by.
+  if (playback) {
+    for (auto player = 0; player < DuelSim::PLAYERS; ++player)
+      if (playback->fighters[player] < ROSTER.size())
+        picks[player] = playback->fighters[player];
+    if (auto *network = app.GetNetwork())
+      network->SetOptions(std::nullopt);
   }
   wanted = picks;
   // The two the match opens with are waited for, about 8 ms each on the reference machine, and the
@@ -286,7 +307,7 @@ auto DuelSystem::AddSettings() -> void {
     matchPending = true; });
   // How quick the unattended player is to see a blow coming, which is most of how hard it is to beat.
   // From the next match: it is part of the rules' state, which a match does not change outside its
-  // ticks, or a replay of it would no longer agree with it.
+  // ticks, or two machines playing it would no longer agree on it.
   std::vector<SettingsOption> opponents;
   for (const auto *name : OPPONENTS)
     opponents.push_back({name});
@@ -317,7 +338,26 @@ auto DuelSystem::ApplyWatching() -> void {
       animator->ik.erase_if([](const IKGoal &goal) { return goal.name == "watch"; });
   }
 }
+auto DuelSystem::SaveMatch() -> void {
+  if (!record || record->length == 0)
+    return;
+  // Over a network the ticks after the last both machines have settled may yet be run again, and are
+  // left out: what is saved is what both would save.
+  const auto *network = app.GetNetwork();
+  const auto *netplay = network ? network->GetNetplay() : nullptr;
+  if (const auto *session = netplay && netplay->IsOnline() ? netplay->GetSession() : nullptr)
+    record->length = std::min(record->length, session->GetConfirmedTick() + 1);
+  auto path = savePath;
+  if (++matches > 1)
+    path.replace_filename(std::format("{}-{}{}", savePath.stem().string(), matches, savePath.extension().string()));
+  if (record->Save(path))
+    spdlog::info("[Duel] Saved the match, {} ticks long, to {}", record->length, path.string());
+  else
+    spdlog::error("[Duel] The match could not be saved to {}", path.string());
+  record.reset();
+}
 auto DuelSystem::Shutdown() -> void {
+  SaveMatch();
   if (auto *network = app.GetNetwork(); network)
     network->End();
 }
@@ -404,6 +444,7 @@ auto DuelSystem::CarryPose(const EntityID from, const EntityID to) -> void {
   }
 }
 auto DuelSystem::StartFight() -> void {
+  SaveMatch();
   PlaceFigures();
   // The rules take their clip lengths and the root's travel from the model, so they cannot be made
   // before there is one. Every fighter shares one rig and one set of clips, so whichever the first
@@ -420,10 +461,26 @@ auto DuelSystem::StartFight() -> void {
   // Handed to the network system, which plays them from here on: alone, with the other figure
   // played by `Think`, or against another machine, as the command line says. An application without
   // the system has none to hand them to, and Tick plays them itself.
+  // Played again, both seats are the record's, and the player's keys move nobody.
   if (auto *network = app.GetNetwork(); network && sim) {
-    network->SetSeat(1, [rules = sim](const int64_t) { return rules->Think(1); });
-    network->Begin(sim);
+    if (playback)
+      for (auto player = 0; player < DuelSim::PLAYERS; ++player)
+        network->SetSeat(player, [this, player](const int64_t tick) { return tick < playback->length ? playback->At(tick)[static_cast<size_t>(player)] : ButtonMask{}; });
+    else
+      network->SetSeat(1, [rules = sim](const int64_t) { return rules->Think(1); });
+    std::shared_ptr<RollbackGame> rules = sim;
+    if (!savePath.empty()) {
+      const auto *duel = dynamic_cast<Duel *>(&app);
+      record = std::make_shared<MatchRecord>();
+      record->fighters = picks;
+      record->stage = duel ? static_cast<size_t>(duel->GetSystem<StageSystem>()->GetStage()) : 0;
+      // Room for a change every tick of a long match, so that noting one is never what allocates.
+      record->changes.reserve(RECORD_ROOM);
+      rules = std::make_shared<RecordedRules>(sim, record);
+    }
+    network->Begin(std::move(rules));
   }
+  playbackOver = false;
   for (auto index = 0; index < DuelSim::PLAYERS; ++index) {
     shownState[index] = sim ? sim->GetAnimator(index).state : 0;
     shownHealth[index] = 1.f;
@@ -567,6 +624,10 @@ auto DuelSystem::Update(const float) -> void {
   clock += app.DeltaTime();
   if (!sim)
     return;
+  if (playback && !playbackOver && sim->GetTick() >= playback->length) {
+    playbackOver = true;
+    spdlog::info("[Duel] The match played again has ended, at tick {}, and both now stand still", playback->length);
+  }
   if (++frames == 10)
     CheckRootSpace();
   const auto alpha = app.TickAlpha();

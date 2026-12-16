@@ -1,7 +1,6 @@
 #pragma once
 #include <array>
 #include <cstdint>
-#include <filesystem>
 #include <functional>
 #include <gesture.hpp>
 #include <kuki_engine_export.h>
@@ -9,12 +8,8 @@
 #include <netplay.hpp>
 #include <network_options.hpp>
 #include <optional>
-#include <replay.hpp>
 #include <rollback.hpp>
-#include <string>
 #include <system.hpp>
-#include <utility>
-#include <vector>
 namespace kuki {
 /// @brief Plays a game's rules against another machine, or alone, a tick at a time.
 ///
@@ -39,10 +34,8 @@ public:
   static constexpr float CPU_SHARE = .5f;
   using Seat = std::function<ButtonMask(const int64_t)>;
   using Bot = std::function<ButtonMask(const int, const int64_t)>;
-  static constexpr Flag REPLAY_FLAG{"--replay", FlagKind::Value, "<file.kreplay>", "play a match saved with --save-replay again, in place of the players"};
-  static constexpr Flag SAVE_REPLAY_FLAG{"--save-replay", FlagKind::Value, "<file.kreplay>", "save each match as the buttons of its ticks, the second and later with -2, -3 ... in the name"};
   /// The flags it reads. See `NetworkOptions`.
-  static constexpr auto FLAGS = JoinFlags(NETWORK_FLAGS, std::array{REPLAY_FLAG, SAVE_REPLAY_FLAG});
+  static constexpr auto FLAGS = NETWORK_FLAGS;
   explicit NetworkSystem(Application &);
   /// @brief Makes itself known to the application and reads the command line.
   void Start() override;
@@ -69,19 +62,6 @@ public:
   auto SetOptions(std::optional<NetworkOptions>) -> void;
   /// @brief Whether the corner of the screen says how the match is going. On.
   auto ShowStatus(const bool) -> void;
-  /// @brief Names a choice the game makes on its own that the rules do not hold, for a replay to
-  /// begin from: the duel's fighters and stage, a map's seed. `get` is read as each match begins.
-  ///
-  /// A game that plays a replay reads the value back with `GetReplayValue`, in its `Start`, before
-  /// it makes the choice itself. A choice made in the middle of a match is not replayed, which is
-  /// right for what only changes the picture, such as the duel's fighters; whatever changes what the
-  /// rules do has to be in their state.
-  auto SetReplayValue(std::string name, std::function<int64_t()> get) -> void;
-  /// @brief What the replay being played says a named choice was, or nothing when there is no
-  /// replay or it does not say.
-  auto GetReplayValue(const std::string_view name) const -> std::optional<int64_t>;
-  /// @brief Whether a replay is being played, in place of the players.
-  auto IsReplaying() const -> bool;
   /// @brief Starts a match on these rules, ending any that was under way.
   ///
   /// Over a network this opens the connection, which then takes as many ticks as it takes for the
@@ -103,15 +83,5 @@ private:
   bool showStatus{true};
   /// Whether the command line asked for `--bot` with no match over a network to apply it to.
   bool botAlone{};
-  std::vector<std::pair<std::string, std::function<int64_t()>>> replayValues;
-  std::shared_ptr<const Replay> playback;
-  std::filesystem::path savePath;
-  /// The file the match under way is being saved to, or empty.
-  std::filesystem::path recording;
-  int matches{};
-  /// Whether the end of a replay, or its parting from the game, has been dealt with.
-  bool replayEnded{};
-  /// Whether the run is recording a video, which a replay's end then ends.
-  bool recordingVideo{};
 };
 } // namespace kuki

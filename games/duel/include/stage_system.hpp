@@ -31,13 +31,12 @@ public:
   static constexpr float CPU_SHARE = .3f;
   static constexpr kuki::Flag STAGE_FLAG{"--stage", kuki::FlagKind::Value, "<name>", "the stage to fight on: alley, temple, rooftop or shrine"};
   static constexpr std::array FLAGS{STAGE_FLAG};
-  /// @brief The name a replay keeps the stage the match opened on under
-  /// (`NetworkSystem::SetReplayValue`).
-  static constexpr const char *REPLAY_STAGE = "duel.stage";
   explicit StageSystem(kuki::Application &);
   /// @brief Settles the stage the match opens on, here and not where it is built, as `DuelSystem`
-  /// begins the first match before then and a replay reads it as a match begins.
+  /// begins the first match before then and notes the stage in its record.
   auto Start() -> void override;
+  /// @brief The stage being fought on, or the one the fight is to open on before it is built.
+  auto GetStage() const -> StageId;
   auto PostStart() -> void override;
   auto Update(const float) -> void override;
   auto Shutdown() -> void override;
@@ -58,7 +57,7 @@ private:
     StageKey{"Duel.PreviousStage", kuki::Key::PageUp, "Previous stage", -1},
   };
   StageScene stage;
-  /// @brief What the match opens on, from `--stage` or the replay being played, until it is built.
+  /// @brief What the match opens on, from `--stage` or the match being played again, until it is built.
   StageId opening{StageId::Alley};
   bool built{};
   /// @brief The stage asked for, built once it is ready (`PrepareStage`) with the last one drawn until

@@ -22,10 +22,8 @@
 #include <id.hpp>
 #include <light.hpp>
 #include <light_limits.hpp>
-#include <limits>
 #include <material_type.hpp>
 #include <memory>
-#include <network_system.hpp>
 #include <profiler.hpp>
 #include <queue>
 #include <render_pass.hpp>
@@ -73,9 +71,6 @@ auto RenderingSystem::Start() -> void {
         spdlog::warn("[RenderingSystem] --capture-frame wants a count, not {}", *frame);
       }
     }
-    // A replay recorded is recorded whole, and ends the run when it ends (`NetworkSystem`).
-    if (HasFlag(arguments, NetworkSystem::REPLAY_FLAG))
-      recordFrames = std::numeric_limits<size_t>::max();
     if (const auto frames = GetFlagValue(arguments, RECORD_FRAMES_FLAG)) {
       try {
         recordFrames = std::max<size_t>(1, std::stoul(*frames));

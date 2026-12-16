@@ -1,14 +1,14 @@
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <duel_sim.hpp>
-#include <filesystem>
 #include <gtest/gtest.h>
+#include <match_record.hpp>
 #include <memory>
 #include <model_asset.hpp>
 #include <netplay.hpp>
 #include <network_options.hpp>
 #include <optional>
-#include <replay.hpp>
 #include <string>
 #include <thread>
 // The engine's `Netplay` with the duel's rules as what it plays: alone, over a real socket with lag
@@ -142,51 +142,43 @@ TEST(Netplay, TurnsAwayAHostOfAnotherVersion) {
   EXPECT_EQ(joiner.GetPhase(), Netplay::Phase::Failed);
   EXPECT_EQ(host.GetPhase(), Netplay::Phase::Connecting);
 }
-TEST(Netplay, SavesAMatchPlayedOverTheNetworkForEitherEndToPlayAgainAlone) {
+TEST(Netplay, BothEndsOfAMatchOverTheNetworkRecordTheSameMatch) {
   const auto model = MakeModel();
-  const auto folder = std::filesystem::temp_directory_path();
-  const std::array paths{folder / "kuki_duel_host.kreplay", folder / "kuki_duel_join.kreplay"};
-  const auto Recorded = [&](std::optional<NetworkOptions> options, const std::filesystem::path &path) {
+  const std::array records{std::make_shared<duel::MatchRecord>(), std::make_shared<duel::MatchRecord>()};
+  const auto Recorded = [&](std::optional<NetworkOptions> options, const std::shared_ptr<duel::MatchRecord> &record) {
     auto config = MakeConfig(model, std::move(options));
-    ReplayHeader header{.protocol = duel::PROTOCOL, .tickRate = 60};
-    config.rules->Save(header.start);
-    config.recorder = std::make_shared<ReplayWriter>();
-    EXPECT_TRUE(config.recorder->Open(path, header));
+    config.rules = std::make_shared<duel::RecordedRules>(config.rules, record);
     return config;
   };
-  {
-    NetworkOptions hostOptions{.host = true, .lag = .004, .jitter = .003, .loss = .05f, .bot = true};
-    Netplay host(Recorded(hostOptions, paths[0]));
-    NetworkOptions joinOptions{.port = host.GetPort(), .address = "127.0.0.1", .lag = .004, .jitter = .003, .loss = .05f, .bot = true};
-    Netplay joiner(Recorded(joinOptions, paths[1]));
-    const auto ticks = [](const Netplay &netplay) { return netplay.GetSession() ? netplay.GetSession()->GetTick() : int64_t{0}; };
-    constexpr auto STEP = std::chrono::microseconds(2000);
-    auto due = std::chrono::steady_clock::now();
-    for (auto iteration = 0; iteration < 20000 && (ticks(host) < 400 || ticks(joiner) < 400); ++iteration) {
-      host.Step(0, std::chrono::duration<double>(STEP).count());
-      joiner.Step(0, std::chrono::duration<double>(STEP).count());
-      due += STEP;
-      while (std::chrono::steady_clock::now() < due)
-        std::this_thread::yield();
-    }
-    ASSERT_EQ(host.GetPhase(), Netplay::Phase::Playing);
-    ASSERT_GT(host.GetSession()->GetStats().rollbacks + joiner.GetSession()->GetStats().rollbacks, 0);
+  NetworkOptions hostOptions{.host = true, .lag = .004, .jitter = .003, .loss = .05f, .bot = true};
+  Netplay host(Recorded(hostOptions, records[0]));
+  NetworkOptions joinOptions{.port = host.GetPort(), .address = "127.0.0.1", .lag = .004, .jitter = .003, .loss = .05f, .bot = true};
+  Netplay joiner(Recorded(joinOptions, records[1]));
+  const auto ticks = [](const Netplay &netplay) { return netplay.GetSession() ? netplay.GetSession()->GetTick() : int64_t{0}; };
+  constexpr auto STEP = std::chrono::microseconds(2000);
+  auto due = std::chrono::steady_clock::now();
+  for (auto iteration = 0; iteration < 20000 && (ticks(host) < 400 || ticks(joiner) < 400); ++iteration) {
+    host.Step(0, std::chrono::duration<double>(STEP).count());
+    joiner.Step(0, std::chrono::duration<double>(STEP).count());
+    due += STEP;
+    while (std::chrono::steady_clock::now() < due)
+      std::this_thread::yield();
   }
-  // Each end kept the ticks it had settled, which the two agree on, and its session's checksums,
-  // which played back alone they must still agree with.
-  for (const auto &path : paths) {
-    std::string error;
-    auto replay = Replay::Load(path, error);
-    ASSERT_TRUE(replay) << error;
-    EXPECT_GT(replay->GetLength(), 300);
-    auto config = MakeConfig(model, std::nullopt);
-    config.playback = std::make_shared<const Replay>(std::move(*replay));
-    Netplay again(std::move(config));
-    for (auto step = 0; step < 1000 && !again.IsReplayOver() && again.GetPhase() == Netplay::Phase::Playing; ++step)
-      again.Step(0, 1. / 60.);
-    EXPECT_EQ(again.GetPhase(), Netplay::Phase::Playing) << (again.GetStatus().empty() ? "" : again.GetStatus().front());
-    EXPECT_TRUE(again.IsReplayOver());
-    EXPECT_GT(Sim(again).GetFighter(0).hits + Sim(again).GetFighter(1).hits, 0);
-    std::filesystem::remove(path);
-  }
+  ASSERT_EQ(host.GetPhase(), Netplay::Phase::Playing);
+  ASSERT_GT(host.GetSession()->GetStats().rollbacks + joiner.GetSession()->GetStats().rollbacks, 0);
+  // Every tick both have settled was noted the same at each end, the guesses a rollback took back
+  // overwritten by what was pressed.
+  const auto settled = std::min(host.GetSession()->GetConfirmedTick(), joiner.GetSession()->GetConfirmedTick()) + 1;
+  ASSERT_GT(settled, 300);
+  for (int64_t tick = 0; tick < settled; ++tick)
+    ASSERT_EQ(records[0]->At(tick), records[1]->At(tick)) << "at tick " << tick;
+  // Played again alone, from the seats, it is a fight.
+  auto config = MakeConfig(model, std::nullopt);
+  const auto record = records[0];
+  config.seats[0] = [record](const int64_t tick) { return record->At(tick)[0]; };
+  config.seats[1] = [record](const int64_t tick) { return record->At(tick)[1]; };
+  Netplay again(std::move(config));
+  for (int64_t tick = 0; tick < settled; ++tick)
+    again.Step(0, 1. / 60.);
+  EXPECT_GT(Sim(again).GetFighter(0).hits + Sim(again).GetFighter(1).hits, 0);
 }
