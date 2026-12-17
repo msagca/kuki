@@ -165,6 +165,8 @@ cbuffer FrameConstants : register(b1) {
   uint4 u_lightGrid;
   float4 u_lightDepth;
   float4 u_viewForward;
+  // Where the point lights, the lines and the rectangles end, when the pass walks them all.
+  uint4 u_lightKinds;
 };
 Texture2D g_albedo : register(t0);
 Texture2D g_normal : register(t1);
@@ -969,17 +971,24 @@ float SpotShadowAmount(uint index, float sourceRadius, float3 worldPosition, flo
   float search = clamp(spread * (positionLight.w - nearest) / max(nearest, EPSILON), SHADOW_MIN_RADIUS, SHADOW_MAX_RADIUS);
   return PenumbraShadowAmount(int(index), projected, gradient, texel, pixel, search, spread, depthLine, true);
 }
-float3 DirectContribution(float3 L, float3 radiance, float3 F0, float3 A, float3 N, float M, float R, float3 V) {
-  float3 H = normalize(V + L);
+// A light's diffuse from the way `L` and its highlight from the way `LS`, which differ for a line or
+// rectangle: lit from its place nearest the point, and seen in a mirror at its place nearest the ray
+// the view reflects to (`ShadeAreaLamp`).
+float3 DirectContribution(float3 L, float3 LS, float3 radiance, float3 F0, float3 A, float3 N, float M, float R, float3 V) {
+  float3 H = normalize(V + LS);
   float NdotL = max(dot(N, L), 0.0);
+  float NdotLS = max(dot(N, LS), 0.0);
   float NDF = DistributionGGX(N, H, R);
-  float G = GeometrySmith(N, V, L, R);
+  float G = GeometrySmith(N, V, LS, R);
   float3 F = FresnelSchlick(max(dot(H, V), 0.0), F0);
-  float denominator = 4.0 * max(dot(N, V), 0.0) * NdotL + EPSILON;
+  float denominator = 4.0 * max(dot(N, V), 0.0) * NdotLS + EPSILON;
   float3 kD = (1.0 - F) * (1.0 - M);
   float3 diffuse = (A / PI) * radiance;
   float3 specular = (NDF * G * F / denominator) * radiance;
-  return (kD * diffuse + specular) * NdotL;
+  return kD * diffuse * NdotL + specular * NdotLS;
+}
+float3 DirectContribution(float3 L, float3 radiance, float3 F0, float3 A, float3 N, float M, float R, float3 V) {
+  return DirectContribution(L, L, radiance, F0, A, N, M, R, V);
 }
 // A cosine stepped into the scene's bands: nought on the shaded side of the terminator, one at the
 // top, and as many evenly spaced tones between as were asked for. Each step is a smoothstep a few
@@ -1001,18 +1010,23 @@ float CelBands(float cosine) {
 // lit, rather than falling off with the cosine: in a drawing a lit plane is one colour. The shadow
 // map is stepped as well, so the edge of a cast shadow is a band edge like any other. The highlight
 // is a hard disc, as large as the scene asks and dimmer the rougher the surface.
-float3 ToonContribution(float3 L, float3 radiance, float unshadowed, float3 A, float3 N, float3 V, float R, out float cel) {
+//
+// The bands come from the way `L` and the highlight from the way `LS`, as in `DirectContribution`.
+float3 ToonContribution(float3 L, float3 LS, float3 radiance, float unshadowed, float3 A, float3 N, float3 V, float R, out float cel) {
   float soft = u_toon.y;
   cel = CelBands(dot(N, L)) * smoothstep(0.5 - soft * 4.0, 0.5 + soft * 4.0, unshadowed);
   float3 diffuse = (A / PI) * radiance * cel;
   float size = u_toon.w;
   float highlight = 0.0;
   if (size > 0.0) {
-    float NdotH = saturate(dot(N, normalize(V + L)));
+    float NdotH = saturate(dot(N, normalize(V + LS)));
     float threshold = 1.0 - size * 0.5;
     highlight = smoothstep(threshold - soft * 0.2, threshold + soft * 0.2, NdotH) * (1.0 - R) * (1.0 - R);
   }
   return diffuse + radiance * (highlight * cel * 0.35);
+}
+float3 ToonContribution(float3 L, float3 radiance, float unshadowed, float3 A, float3 N, float3 V, float R, out float cel) {
+  return ToonContribution(L, L, radiance, unshadowed, A, N, V, R, cel);
 }
 /// @brief `ShadeLamp` for a light known to be a point light, which has no cone and no shadow, and so
 /// nothing to branch on.
@@ -1029,9 +1043,42 @@ void ShadePointLamp(Lamp lamp, float3 worldPosition, float3 F0, float3 A, float3
   if (toon > 0.0)
     LoToon += ToonContribution(L, radiance, 1.0, A, N, V, R, cel);
 }
-/// @brief Adds one point or spot light to a point's shading, its physical half to `Lo` and its cel
-/// half to `LoToon`.
-void ShadeLamp(Lamp lamp, float3 worldPosition, float3 GN, float2 pixel, float3 F0, float3 A, float3 N, float M, float R, float3 V, float toon, inout float cel, inout float3 Lo, inout float3 LoToon) {
+/// @brief `ShadeLamp` for a light known to be a line, or a rectangle where `rectangle` says so (a
+/// literal at every call but the grid's), which has no shadow and so nothing to branch on.
+///
+/// Lit as by a point light at its place nearest the point, and its highlight taken from its place
+/// nearest `ray`, the way the view reflects to, which draws the source's shape in a shiny surface: lit
+/// from its nearest place alone, a neon tube made the same round spot on a wet street as a bulb.
+///
+/// Nearest not to the ray but to where it has gone as far as the source's nearest place is, which is
+/// that place moved along the source by the ray, measured alike: two dot products more, where the
+/// nearest the ray and the source come is a division more for a line and a plane's crossing for a
+/// rectangle (Karis, "Real Shading in Unreal Engine 4", 2013). The two differ where the ray runs along
+/// the source, which a cel highlight is too hard an edge to show. The alley's four lines and its
+/// window cost its scene pass 0.11 ms the way Karis finds it, at 2560x1440 on an RTX 3070.
+void ShadeAreaLamp(Lamp lamp, bool rectangle, float3 worldPosition, float3 ray, float3 F0, float3 A, float3 N, float M, float R, float3 V, float toon, inout float cel, inout float3 Lo, inout float3 LoToon) {
+  float3 toMiddle = lamp.position - worldPosition;
+  float inverseLengthSquared = LampInverseLengthSquared(lamp, rectangle);
+  float3 up = LampUp(lamp, rectangle, inverseLengthSquared);
+  float2 place;
+  float3 offset = LampToSource(lamp, rectangle, toMiddle, inverseLengthSquared, up, place);
+  float distanceSquared = dot(offset, offset);
+  float distance = sqrt(distanceSquared);
+  float3 L = offset / max(distance, EPSILON);
+  float x = distanceSquared / (lamp.reach * lamp.reach);
+  float window = saturate(1.0 - x * x);
+  float3 a = lamp.attenuation;
+  // A rectangle lights what is in front of its face, and nothing behind it.
+  float cone = rectangle ? saturate(dot(L, -LampFacing(lamp))) : 1.0;
+  float3 radiance = lamp.color * (cone * window * window / (a.x + a.y * distance + a.z * distanceSquared));
+  float2 seen = place + distance * float2(dot(ray, lamp.direction) * inverseLengthSquared, dot(ray, up));
+  float3 LS = normalize(LampToPlace(lamp, rectangle, toMiddle, up, seen));
+  Lo += DirectContribution(L, LS, radiance, F0, A, N, M, R, V);
+  if (toon > 0.0)
+    LoToon += ToonContribution(L, LS, radiance, 1.0, A, N, V, R, cel);
+}
+/// @brief `ShadeLamp` for a light known to be a spot light, or a point light walked with them.
+void ShadeSpotLamp(Lamp lamp, float3 worldPosition, float3 GN, float2 pixel, float3 F0, float3 A, float3 N, float M, float R, float3 V, float toon, inout float cel, inout float3 Lo, inout float3 LoToon) {
   float3 L;
   float distance;
   float falloff = LampFalloff(lamp, worldPosition, L, distance);
@@ -1042,12 +1089,20 @@ void ShadeLamp(Lamp lamp, float3 worldPosition, float3 GN, float2 pixel, float3 
   // scene pass at 2560x1440 on the stages with a spot light.
   if (falloff <= 0.0)
     return;
+  float3 radiance = lamp.color * falloff;
   uint layer = LampShadowLayer(lamp);
   float shadow = layer != NO_SHADOW_LAYER ? LampShadowStrength(lamp) * SpotShadowAmount(layer, LampSourceRadius(lamp), worldPosition, GN, L, pixel) : 0.0;
-  float3 radiance = lamp.color * falloff;
   Lo += (1.0 - shadow) * DirectContribution(L, radiance, F0, A, N, M, R, V);
   if (toon > 0.0)
     LoToon += ToonContribution(L, radiance, 1.0 - shadow, A, N, V, R, cel);
+}
+/// @brief Adds one point, spot, line or rectangle light to a point's shading, its physical half to
+/// `Lo` and its cel half to `LoToon`: the grid's walk, which meets every kind in one loop.
+void ShadeLamp(Lamp lamp, float3 worldPosition, float3 ray, float3 GN, float2 pixel, float3 F0, float3 A, float3 N, float M, float R, float3 V, float toon, inout float cel, inout float3 Lo, inout float3 LoToon) {
+  if (LampIsArea(lamp))
+    ShadeAreaLamp(lamp, lamp.coneScale == LAMP_RECTANGLE, worldPosition, ray, F0, A, N, M, R, V, toon, cel, Lo, LoToon);
+  else
+    ShadeSpotLamp(lamp, worldPosition, GN, pixel, F0, A, N, M, R, V, toon, cel, Lo, LoToon);
 }
 // The whole of the shading, with the debug views in it or not, and the probe field or not.
 //
@@ -1176,22 +1231,27 @@ PSOutput Shade(PSInput input, bool views, bool field) {
       sunRadiance = u_directionalColor.rgb * intensity / PI;
     }
   }
-  // The point and spot lights. A frame with few (`u_lightGrid.z`) walks them all, the point lights
-  // first (`u_lightGrid.w` of them) with nothing to branch on, as a point light has no cone and no
-  // shadow: the duel's stages have four to eight lights, each reaching the whole screen, and walking
-  // them by the grid cost their scene pass 0.1 to 0.15 ms more at 2560x1440 on an RTX 3070, for
-  // nothing culled, and walking them as one list with a branch for each one's cone and shadow 0.1
-  // more again.
+  // The point, line, rectangle and spot lights. A frame with few (`u_lightGrid.z`) walks them all, a
+  // loop a kind (`u_lightKinds`) with nothing to branch on, as a point light has no cone and no shadow
+  // and a line or rectangle no shadow: the duel's stages have four to eight lights, each reaching the
+  // whole screen, and walking them by the grid cost their scene pass 0.1 to 0.15 ms more at 2560x1440
+  // on an RTX 3070, for nothing culled, and walking them as one list with a branch for each one's cone
+  // and shadow 0.1 more again.
   //
   // Otherwise by the light grid: the lights whose reach takes in this point's tile of the screen and
   // its bin of depth (`LightGrid`). The wave walks the lights any of its pixels needs, so the index
   // is the same in every lane and the light is read once for all of them (Drobot, "Improved culling
   // for tiled and clustered rendering", 2017); a lane the light does not reach adds nothing.
   if (u_lightGrid.z != 0) {
-    for (uint index = 0; index < u_lightGrid.w; ++index)
+    uint index = 0;
+    for (; index < u_lightKinds.x; ++index)
       ShadePointLamp(g_lamps[index], input.worldPosition, F0, A.rgb, N, M, R, V, toon, cel, Lo, LoToon);
-    for (uint index = u_lightGrid.w; index < u_counts.x; ++index)
-      ShadeLamp(g_lamps[index], input.worldPosition, GN, input.position.xy, F0, A.rgb, N, M, R, V, toon, cel, Lo, LoToon);
+    for (; index < u_lightKinds.y; ++index)
+      ShadeAreaLamp(g_lamps[index], false, input.worldPosition, reflectDirection, F0, A.rgb, N, M, R, V, toon, cel, Lo, LoToon);
+    for (; index < u_lightKinds.z; ++index)
+      ShadeAreaLamp(g_lamps[index], true, input.worldPosition, reflectDirection, F0, A.rgb, N, M, R, V, toon, cel, Lo, LoToon);
+    for (; index < u_counts.x; ++index)
+      ShadeSpotLamp(g_lamps[index], input.worldPosition, GN, input.position.xy, F0, A.rgb, N, M, R, V, toon, cel, Lo, LoToon);
   } else {
     uint lampTile = LampTile(uint2(input.position.xy));
     uint2 lampRange = LampRange(LampDepth(input.worldPosition));
@@ -1203,7 +1263,7 @@ PSOutput Shade(PSInput input, bool views, bool field) {
         [loop] while (lamps != 0u) {
           uint index = word * 32u + firstbitlow(lamps);
           lamps &= lamps - 1u;
-          ShadeLamp(g_lamps[index], input.worldPosition, GN, input.position.xy, F0, A.rgb, N, M, R, V, toon, cel, Lo, LoToon);
+          ShadeLamp(g_lamps[index], input.worldPosition, reflectDirection, GN, input.position.xy, F0, A.rgb, N, M, R, V, toon, cel, Lo, LoToon);
         }
       }
   }

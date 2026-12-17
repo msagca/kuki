@@ -45,7 +45,7 @@ struct EnumTraits<ProbeDebugView> {
 template <>
 struct EnumTraits<LightType> {
   static const std::vector<const char *> &GetNames() {
-    static const std::vector<const char *> names = {"Directional", "Point", "Spot"};
+    static const std::vector<const char *> names = {"Directional", "Point", "Spot", "Line", "Rectangle"};
     return names;
   }
 };

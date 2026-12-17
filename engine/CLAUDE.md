@@ -133,17 +133,21 @@ pass `SHADOW_FILTER_REACH` texels inside every square but the last, so its filte
 neighbour. The squares lead the frame constants, which `scene.hlsl`, `volumetric.hlsl` and
 `probe_trace.hlsl` each declare alike.
 
-The point and spot lights are not in the frame constants but in a buffer of `DXLight`s, gathered
-each frame (`DXRenderer::GatherLights`), the colour already times the intensity and the pulse, a
-constant buffer of 64-byte records. For the scene pass they are put in the order of `LightGrid`
-(`internal/light_grid.hpp`, tested windowless): the nearest `MAX_LIGHTS` the camera sees, sorted by
-depth, with `LIGHT_DEPTH_BINS` bins of the first and last light reaching each depth and a bitmask of
-lights a `LIGHT_TILE_SIZE` tile of the screen, uploaded beside them; or, with no more than
-`LIGHT_GRID_FLAT_LIGHTS`, the point lights first and every pixel shaded by all. The fog marches by
-the first `MAX_AIR_LAMPS` of that order that reach into its air, copied into the frame constants
-(`DXFrameConstants::airLamps`) with that reach. The probe trace reads every light, in the scene's
-order, and hashes them into what winds its probes back. A light reaches as far as its
-`Light::range`, or `LightReach`. The `MAX_SPOT_SHADOW_LIGHTS` spot lights that show most in the
+The point, spot, line and rectangle lights are not in the frame constants but in a buffer of
+`DXLight`s, gathered each frame (`DXRenderer::GatherLights`), the colour already times the intensity
+and the pulse, a constant buffer of 64-byte records. A line or rectangle is marked by its
+`coneScale` (`LAMP_LINE`, `LAMP_RECTANGLE`) and keeps its size in the fields a spot light's cone and
+shadow use (`LampSource`, `PackFacing`; `internal/area_lights.hpp`, tested windowless). For the
+scene pass they are put in the order of `LightGrid` (`internal/light_grid.hpp`, tested windowless):
+the nearest `MAX_LIGHTS` the camera sees, sorted by depth, a line or rectangle by a sphere round all
+of it (`SourceExtent`), with `LIGHT_DEPTH_BINS` bins of the first and last light reaching each depth
+and a bitmask of lights a `LIGHT_TILE_SIZE` tile of the screen, uploaded beside them; or, with no
+more than `LIGHT_GRID_FLAT_LIGHTS`, by kind (`DXFrameConstants::lightKinds`) and every pixel shaded
+by all. The fog marches by the first `MAX_AIR_LAMPS` of that order that reach into its air, copied
+into the frame constants (`DXFrameConstants::airLamps`) with that reach, a line or rectangle as a
+point light at its middle. The probe trace reads every light, in the scene's order, and hashes them
+into what winds its probes back. A light reaches as far as its `Light::range`, or `LightReach`, from
+its nearest place. The `MAX_SPOT_SHADOW_LIGHTS` spot lights that show most in the
 picture have a shadow layer (`SpotShadowLayers`, `internal/shadow_selection.hpp`, tested
 windowless), fading in and out as they gain and give one up; a light's record says which layer and
 how far its shadow has faded in. The probe trace's records name no layer, so a fade winds nothing

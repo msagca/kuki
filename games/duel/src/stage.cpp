@@ -100,6 +100,28 @@ namespace {
     stage.lights.push_back({id, kind, intensity});
     return id;
   }
+  /// @brief A neon tube or a lit panel: a line or rectangle light `size` across, laid along its
+  /// rotation's X (and Y, for a rectangle, which lights down its -Z), that falls off over about `reach`
+  /// units from its nearest place.
+  auto AreaLight(Application &app, StageScene &stage, const LightType type, const glm::vec3 &position, const glm::quat &rotation, const glm::vec2 &size, const glm::vec3 &colour, const float intensity, const float reach, const StageLight::Kind kind = StageLight::Kind::Steady) -> EntityID {
+    const auto id = DuelWorld::Game(app)
+                      .Entity<LightObject>()
+                      .At(position)
+                      .Rotate(rotation)
+                      .With<Light>([&](Light &light) {
+                        light.type = type;
+                        light.color = colour;
+                        light.intensity = intensity;
+                        light.constant = 1.f;
+                        light.linear = 2.f / reach;
+                        light.quadratic = 4.f / (reach * reach);
+                        light.size = size;
+                      })
+                      .Id();
+    stage.entities.push_back(id);
+    stage.lights.push_back({id, kind, intensity});
+    return id;
+  }
   auto SpotLight(Application &app, StageScene &stage, const glm::vec3 &position, const glm::vec3 &direction, const glm::vec3 &colour, const float intensity, const float reach, const float inner, const float outer) -> EntityID {
     const auto id = DuelWorld::Game(app)
                       .Entity<LightObject>()
@@ -222,10 +244,17 @@ namespace {
     ApplyAir(app, stage, air);
     // The neon spills onto the street and the figures: pink, cyan and amber along the shopfronts, a
     // cold lamp over the kerb, the glow of the vending machines. One sign stutters.
-    PointLight(app, stage, {-12.f, 4.2f, -5.4f}, {1.f, .2f, .6f}, 7.f, 9.f); // neon pink
-    PointLight(app, stage, {-3.5f, 3.8f, -5.4f}, {.2f, .8f, 1.f}, 6.f, 9.f, StageLight::Kind::Stutter); // neon cyan
-    PointLight(app, stage, {5.5f, 3.6f, -5.4f}, {1.f, .55f, .12f}, 6.f, 8.f); // neon amber
-    PointLight(app, stage, {14.f, 4.4f, -5.4f}, {1.f, .25f, .7f}, 7.f, 9.f); // neon pink
+    //
+    // Each sign is a tube of light down its length, standing just in front of the hanging sign of its
+    // colour (`MakeAlley`, which `ALLEY_SEED` places them by), so the wall is lit the height of the
+    // sign and a shiny surface shows a streak of it rather than a spot. The shop's lit window stays a
+    // point light: as a rectangle of its size it cost the scene pass 0.06 ms more, which with the
+    // lines took the pass past a twentieth over its cost with points alone.
+    const auto upright = glm::angleAxis(glm::radians(90.f), glm::vec3(.0f, .0f, 1.f));
+    AreaLight(app, stage, LightType::Line, {-13.4f, 5.2f, -5.95f}, upright, {2.5f, .0f}, {1.f, .2f, .6f}, 7.f, 9.f); // neon pink
+    AreaLight(app, stage, LightType::Line, {-4.81f, 5.2f, -5.95f}, upright, {2.5f, .0f}, {.2f, .8f, 1.f}, 6.f, 9.f, StageLight::Kind::Stutter); // neon cyan
+    AreaLight(app, stage, LightType::Line, {5.81f, 5.2f, -5.95f}, upright, {2.5f, .0f}, {1.f, .55f, .12f}, 6.f, 8.f); // neon amber
+    AreaLight(app, stage, LightType::Line, {12.6f, 5.2f, -5.95f}, upright, {2.5f, .0f}, {1.f, .25f, .7f}, 7.f, 9.f); // neon pink
     PointLight(app, stage, {-3.f, 1.2f, -4.6f}, {.75f, .85f, 1.f}, 3.f, 4.f); // vending
     PointLight(app, stage, {-19.f, 1.5f, -5.6f}, {1.f, .7f, .35f}, 3.f, 6.f); // shop
     // A shop on this side of the street, out of shot, whose window lights the figures from the front.

@@ -26,15 +26,16 @@ a change to one compiles every shader again. Each shader that includes it declar
 `skin.hlsli` holds `SkinMatrix`, included by `scene.hlsl` and `shadow.hlsl` after each declares
 `g_bones`: a skinned pool is one draw, and its bones buffer is every figure's after a count.
 
-`lamps.hlsli` holds the point and spot lights' record (`DXLight`'s layout) and its falloff, and,
-for a shader that defines the registers it binds them at, the frame's light buffer
-(`LAMPS_REGISTER`: `scene.hlsl`, `probe_trace.hlsl`) and the walk of the light grid
+`lamps.hlsli` holds the lights' record (`DXLight`'s layout), its falloff and the place on a line or
+rectangle nearest a point (`LampToSource`, kept alike with `NearestOnSource`, and `LampFacing` with
+`UnpackFacing`), and, for a shader that defines the registers it binds them at, the frame's light
+buffer (`LAMPS_REGISTER`: `scene.hlsl`, `probe_trace.hlsl`) and the walk of the light grid
 (`LAMP_GRID_REGISTER`: `scene.hlsl`, `LightGrid`). `volumetric.hlsl` includes it with neither, for
 the lamps its frame constants carry. A walk is kept uniform across the wave (`WaveActiveBitOr` over
 the bits, `WaveActiveMin`/`WaveActiveMax` over the range), so a light is read once for the wave.
-Where a loop can shade the point lights apart (few lights, or the fog's), it does: a point light has
-no cone and no shadow, and branching on them in one loop cost the duel's alley 0.1 ms each in the
-scene pass and the fog.
+Where a loop can shade each kind apart (few lights, or the fog's), it does, a loop a kind with the
+kind a literal: a point light has no cone and no shadow, a line or rectangle no shadow, and branching
+on the kind in one loop cost the duel's alley 0.1 ms each in the scene pass and the fog.
 
 `cull.hlsl` culls a pool's entities against a view's planes, and chooses each a level of its mesh,
 into a list of rows a level, a wave reserving its place with one atomic a level, and counts them into

@@ -1,14 +1,22 @@
 #pragma once
 #include <cstdint>
 namespace kuki {
-/// @brief How many point and spot lights the picture is shaded by at once: the nearest this many of
-/// those the camera sees (`LightGrid`). Shared with the shaders, which are handed it and the rest of
-/// these as preprocessor definitions (`SHADER_DEFINITIONS` in `shader_definitions.hpp`), so a limit
-/// written down once cannot disagree with itself between the C++ that gathers the lights and the
-/// HLSL that reads them: a shader that reads one without being given it fails the build.
+/// @brief How many point, spot, line and rectangle lights the picture is shaded by at once: the
+/// nearest this many of those the camera sees (`LightGrid`). Shared with the shaders, which are
+/// handed it and the rest of these as preprocessor definitions (`SHADER_DEFINITIONS` in
+/// `shader_definitions.hpp`), so a limit written down once cannot disagree with itself between the
+/// C++ that gathers the lights and the HLSL that reads them: a shader that reads one without being
+/// given it fails the build.
 ///
 /// A light index is kept in sixteen bits in a depth bin, which this stays well under.
 inline constexpr uint32_t MAX_LIGHTS = 1024;
+/// @brief How a line light's record is told from the other kinds: its cone's scale
+/// (`DXLight::coneScale`) is this, negated, where a spot light's is above nought and a point light's
+/// nought. The shaders branch on the kind by a number they read anyway, and the record has no byte
+/// left for a kind of its own.
+inline constexpr uint32_t LAMP_LINE = 1;
+/// @brief How a rectangle light's record is told from the other kinds, as `LAMP_LINE` is.
+inline constexpr uint32_t LAMP_RECTANGLE = 2;
 /// @brief How many lamps light the fog's air: the nearest this many the camera sees that reach into
 /// it (`DXFrameConstants::airLamps`).
 ///

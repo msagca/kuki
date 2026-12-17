@@ -21,8 +21,9 @@
 namespace kuki {
 /// @brief Number of texture slots a material's descriptor table holds, one per `TextureContent`.
 inline constexpr uint32_t MATERIAL_TEXTURE_SLOTS = 6;
-/// @brief One point or spot light as the shaders read it from the frame's light buffer, in the
-/// light grid's order (`LightGrid`). Laid out as `Lamp` in `lamps.hlsli`, sixteen bytes a row.
+/// @brief One point, spot, line or rectangle light as the shaders read it from the frame's light
+/// buffer, in the light grid's order (`LightGrid`). Laid out as `Lamp` in `lamps.hlsli`, sixteen
+/// bytes a row.
 ///
 /// The buffer is a constant buffer, not a structured one: every lane of a wave reads the same light
 /// (the walk is kept uniform), and a constant buffer read at one index for the whole wave is served
@@ -32,7 +33,14 @@ inline constexpr uint32_t MATERIAL_TEXTURE_SLOTS = 6;
 /// them are the 64 KiB a constant buffer holds.
 ///
 /// A point light is a spot light whose cone takes in every direction: `coneScale` nought and
-/// `coneOffset` one, so the shaders walk one list with no branch on the kind.
+/// `coneOffset` one, so the shaders walk one list with no branch on the kind. A line or rectangle
+/// light has no cone, and its `coneScale` says which it is instead (`LAMP_LINE`, `LAMP_RECTANGLE`,
+/// negated): `position` is its source's middle, `direction` half its width along the entity's X
+/// (not a unit vector), `coneOffset` a rectangle's facing as `PackFacing` packs it, and the high
+/// half of `shadow` half a rectangle's height, nought for a line (`LampSource`). Neither has a
+/// shadow layer. Kept to these sixty-four bytes, as the lights must fit a constant buffer and the
+/// fog's sixteen the frame constants: a record of eighty would have halved `MAX_LIGHTS` for two
+/// kinds of light that need fewer numbers than a spot light's shadow does.
 struct DXLight {
   float position[3]{};
   /// @brief How far it reaches before it gives less than `LIGHT_REACH_THRESHOLD` (`LightReach`).
@@ -81,8 +89,9 @@ struct DXFrameConstants {
   float ambient[4]{};
   float directionalColor[4]{};
   float directionalIntensity[4]{};
-  /// @brief The point and spot lights in the frame's light buffer in `x`, which are in its grid's
-  /// order where the pass has a grid; whether there is a sun in `z` and a map of its shadow in `w`.
+  /// @brief The point, spot, line and rectangle lights in the frame's light buffer in `x`, which
+  /// are in its grid's order where the pass has a grid; whether there is a sun in `z` and a map of
+  /// its shadow in `w`.
   uint32_t counts[4]{};
   uint32_t flags[4]{};
   float probeVolume[4]{};
@@ -128,8 +137,8 @@ struct DXFrameConstants {
   ///
   float ground[4]{};
   /// @brief The light grid the pass walks its lights by (`LightGrid`): tiles across in `x`, words of
-  /// bits a tile in `y`, in `z` whether there are few enough lights to walk them all instead
-  /// (`LIGHT_GRID_FLAT_LIGHTS`), and in `w`, then, how many of them are point lights, which come first.
+  /// bits a tile in `y`, and in `z` whether there are few enough lights to walk them all instead
+  /// (`LIGHT_GRID_FLAT_LIGHTS`), by kind as `lightKinds` says.
   ///
   /// The grid's three vectors are last, past `HashLighting`'s range, as they move with the camera
   /// and say nothing of the light. The probe trace, which shades rays anywhere and walks every light
@@ -140,8 +149,14 @@ struct DXFrameConstants {
   float lightDepth[4]{};
   /// @brief The way the camera looks, which a point's depth is measured along.
   float viewForward[4]{};
+  /// @brief Where the kinds of light end when the pass walks them all: the point lights, which come
+  /// first, in `x`, the lines after them in `y` and the rectangles in `z`, the spot lights filling
+  /// the rest of the count. Each kind is walked by a loop of its own, with nothing to branch on:
+  /// shaded in one loop, branching on which each is, the duel alley's four neon lines and a lit
+  /// window cost its scene pass 0.1 ms more, at 2560x1440 on an RTX 3070.
+  uint32_t lightKinds[4]{};
   /// @brief How many lamps are in `airLamps` in `x`, and how many of those, which come first, are
-  /// point lights in `y`.
+  /// point lights in `y`: a line or rectangle among them, as a point at its middle.
   uint32_t airCounts[4]{};
   /// @brief The lamps the fog's air is lit by: the nearest the camera sees in the grid's order that
   /// reach into the air, the point lights first, each with that reach in place of its `reach`, where

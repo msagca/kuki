@@ -234,8 +234,8 @@ struct DXParticleDraw {
 /// @brief Direct3D 12 implementation of the engine renderer.
 ///
 /// The engine's one backend. The scene draw is physically based and instanced a pool at a time,
-/// with directional, point and spot lights, shadow maps, skinning, the skybox, the post-processing
-/// passes, the outline and asset previews.
+/// with directional, point, spot, line and rectangle lights, shadow maps, skinning, the skybox, the
+/// post-processing passes, the outline and asset previews.
 ///
 /// The sky lights the scene through nine spherical harmonics, gathered from the sky-view table the
 /// background is drawn from (`RenderPass::Sky`), for the diffuse sky light and a soft reflection.
@@ -748,8 +748,9 @@ private:
   /// frames so they are not allocated again.
   std::vector<ShadowCandidate> shadowCandidates;
   std::vector<std::pair<const Light *, glm::mat4>> shadowSpots;
-  /// @brief The frame's point and spot lights in the scene's order, as the shaders read them, and
-  /// the sphere each reaches; gathered again by each pass that shades by them, into the same room.
+  /// @brief The frame's point, spot, line and rectangle lights in the scene's order, as the shaders
+  /// read them, and the sphere each reaches; gathered again by each pass that shades by them, into
+  /// the same room.
   std::vector<DXLight> gatheredLights;
   std::vector<LightSphere> lightSpheres;
   /// @brief How far each gathered light reaches into the fog's air, for the picture's gathering only.
@@ -974,10 +975,11 @@ private:
   /// that shades from its constants, but not by the probe trace, which gathers the steady light and
   /// hashes it (see `Light::pulse`).
   auto BuildFrameConstants(Scene &, const Camera &, const bool, const bool, DXFrameConstants &) const -> void;
-  /// @brief Gathers the scene's point and spot lights into `gatheredLights` and `lightSpheres`, each
-  /// spot light that has a shadow map layer this frame given it. For the picture (the scene pass and
-  /// the fog) with their pulses and their reach into the fog's air; otherwise as a probe field
-  /// gathers them, steady and with no air (see `Light::pulse`).
+  /// @brief Gathers the scene's point, spot, line and rectangle lights into `gatheredLights` and
+  /// `lightSpheres` (a sphere round the whole of each), each spot light that has a shadow map layer
+  /// this frame given it. For the picture (the scene pass and the fog) with their pulses and their
+  /// reach into the fog's air; otherwise as a probe field gathers them, steady and with no air (see
+  /// `Light::pulse`).
   auto GatherLights(Scene &, const bool pictured) -> void;
   /// @brief Uploads the gathered lights and returns where they are and where their grid is.
   ///

@@ -252,7 +252,7 @@ public:
   auto SetFogQuality(const FogQuality quality) -> void {
     fogQuality = quality;
   }
-  /// @brief Whether point and spot lights scatter into the fog, or only the sun does.
+  /// @brief Whether point, spot, line and rectangle lights scatter into the fog, or only the sun does.
   ///
   /// Apart from `FogQuality` because it is the one part of the fog's cost that a scene, not the
   /// screen, decides: a street of lamps costs the march most of its time, a sunlit field nothing.

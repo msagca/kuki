@@ -65,7 +65,7 @@ cbuffer VolumetricConstants : register(b0) {
   /// Turns a depth-buffer value into a distance from the camera along its view axis: the third and
   /// fourth rows of the inverse projection, reduced to the two terms each that depth reaches.
   float4 u_depthUnproject;
-  /// Whether point and spot lights are counted in the march at all.
+  /// Whether point, spot, line and rectangle lights are counted in the march at all.
   uint u_lamps;
   /// Whether the march filled its buffer this frame, read by the composite.
   uint u_hasFog;
@@ -110,7 +110,10 @@ cbuffer FrameConstants : register(b1) {
   uint4 u_lightGrid;
   float4 u_lightDepth;
   float4 u_viewForward;
-  // How many lamps the air is lit by, and how many of them, which come first, are point lights.
+  // Where the scene pass's few lights change kind, which the air does not read.
+  uint4 u_lightKinds;
+  // How many lamps the air is lit by, and how many of them, which come first, are point lights: a
+  // line or rectangle among them, as a point at its middle.
   uint4 u_airCounts;
   // The lamps, each with its reach into the air in place of its reach on a surface
   // (`DXFrameConstants::airLamps`).
