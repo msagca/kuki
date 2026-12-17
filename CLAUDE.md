@@ -56,8 +56,11 @@ Flags for seeing what a build does:
   Release game has no console: read the report.
 - `--budget-check <frames>` runs that many frames from a cold start with the passes serialized and
   the GPU's clock held, which takes Windows' Developer Mode, and exits 1 if any frame went over the
-  budget, or the engine, a system or a pass over its share in a typical frame (`BudgetCheck`). Single
-  frames over a share are listed too, and fail nothing. A game that draws its scene at random is
+  budget, or the engine, a system or a pass over its share in a typical frame, or if the systems
+  waited, in any frame, longer than `WAIT_LIMIT_MS` for a file, a sleep or the GPU, named by the
+  scope they waited in (`BudgetCheck`). Single frames over a share are listed too, and fail nothing;
+  the report ends with how busy the GPU was and the processor time the threads had. A Debug build
+  also warns of each blocking call a system reaches (`Profiler::NoteBlocking`). A game that draws its scene at random is
   given a `--seed`, for two runs to compare. A CPU share is held to the processor time the main thread used, not
   to the time that passed, which a launch is half waiting in. CI has no GPU: it is run on the
   reference machine.

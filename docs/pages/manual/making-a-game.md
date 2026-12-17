@@ -227,7 +227,7 @@ These flags work in every game:
 | --- | --- |
 | `--capture <file.png>` | Saves frame `--capture-frame <n>` (300 by default) and quits. |
 | `--record <file.mp4>` | Records `--record-frames <n>` frames (600 by default) through an `ffmpeg` on the `PATH`, and quits. |
-| `--budget-check <frames>` | Runs that many frames and fails if one went over the budget, or a system or a render pass over its share in a typical one. Needs Windows' Developer Mode, to hold the GPU's clock. |
+| `--budget-check <frames>` | Runs that many frames and fails if one went over the budget, or a system or a render pass over its share in a typical one, or if the systems waited for a file or the GPU in any. Needs Windows' Developer Mode, to hold the GPU's clock. |
 | `--stress <load>` | Ramps up a load (`draws`, `rigs`, `lights`, `particles` or `all`) and logs each step's frame times. |
 
 `--help` lists every flag the game takes.

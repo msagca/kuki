@@ -66,7 +66,8 @@ public:
   /// cost alike share one. Kept as it is given, so a string literal.
   auto Add(const std::string_view kind, Step) -> void;
   /// @brief Does at least one step, and then as many as are expected to end by `deadline`, on the
-  /// queue's own clock.
+  /// queue's own clock. Each step is in a profile scope named by its kind, so a frame the queue made
+  /// long says which work it was.
   auto Run(const double deadline) -> void;
   /// @brief Now, on the clock `Run`'s deadline is on.
   auto Now() const -> double;

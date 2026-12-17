@@ -74,7 +74,10 @@ split before the game ever runs:
 The compiler adds these up, and refuses an application whose shares come to more than
 `FRAME_BUDGET_MS`. Each render pass has a share of the GPU's in `GPU_SHARES`, added up in the same way.
 
-A run with `--budget-check` measures a game against these shares. See
+A run with `--budget-check` measures a game against these shares. A share is processor time, so a
+system that waits -- reads a file, sleeps, waits for the GPU -- costs it nothing; the check fails a
+frame whose systems waited longer than `WAIT_LIMIT_MS` all the same, and says in which scope. A
+Debug build warns of a blocking call as a system reaches it. See
 [`frame_budget.hpp`](../api/frame_budget.md).
 
 ## Work that does not fit
