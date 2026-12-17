@@ -709,21 +709,6 @@ auto RenderingSystem::AdvanceScreenshot() -> void {
     return;
   Done(screenshotWrite.get());
 }
-auto RenderingSystem::GetUploadBudget() const -> size_t {
-#ifdef KUKI_HAS_DIRECTX
-  if (auto *dx = dynamic_cast<DXRenderer *>(activeRenderer); dx)
-    return dx->GetUploadBudget();
-#endif
-  return 0;
-}
-auto RenderingSystem::SetUploadBudget(const size_t bytes) -> void {
-#ifdef KUKI_HAS_DIRECTX
-  if (auto *dx = dynamic_cast<DXRenderer *>(activeRenderer); dx)
-    dx->SetUploadBudget(bytes);
-#else
-  (void)bytes;
-#endif
-}
 auto RenderingSystem::SetRenderer() -> void {
 #ifdef KUKI_HAS_DIRECTX
   if (!renderer)
