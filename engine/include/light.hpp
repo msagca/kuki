@@ -82,4 +82,18 @@ struct Light {
   /// The direct light, the fog and the particles shaded by the sun all take it.
   glm::vec3 pulse{1.f};
 };
+/// @brief A light of a kind, colour and intensity whose falloff takes it down over about `reach`
+/// scene units: a seventh of its brightness there, by `linear` two over the reach and `quadratic`
+/// four over its square, with `constant` one.
+///
+/// The falloff a lamp is usually given, worked out once here rather than by hand beside every lamp.
+/// The reach is how the light looks, not where it ends: `range`, left at nought, is still worked out
+/// from the falloff and the brightness, so a brighter lamp of the same reach shows further. Set
+/// `range` as well where a lamp has to end sooner, for its cost. Give the builder the light it
+/// returns, `.With<Light>(MakeLight(LightType::Point, {1.f, .8f, .5f}, 4.f, 6.f))`; for one that
+/// needs more (a spot light's cone), assign it in the function handed to `With` and set the rest
+/// after.
+constexpr auto MakeLight(const LightType type, const glm::vec3 &color, const float intensity, const float reach) -> Light {
+  return {.type = type, .color = color, .intensity = intensity, .constant = 1.f, .linear = 2.f / reach, .quadratic = 4.f / (reach * reach)};
+}
 } // namespace kuki
