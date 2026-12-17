@@ -101,7 +101,10 @@ public:
   /// the finished scene colour and returns it with the haze and the shafts already in it. The
   /// alternative would be a fourth full-screen target to hold a term that has exactly one consumer.
   virtual auto ApplyVolumetricFog(std::span<std::string>, std::span<std::string>) -> void = 0;
-  virtual auto MarchFog(std::span<std::string>, std::span<std::string>) -> void = 0;
+  /// @brief Lights the scene's own air, a volume of cells over the view, for `ApplyVolumetricFog` to
+  /// lay over the picture. Its inputs are the scene's picture (read for its order only), its depth,
+  /// the sun's shadow map and the spot lights', in that order.
+  virtual auto ScatterFog(std::span<std::string>, std::span<std::string>) -> void = 0;
   /// @brief Steps every particle emitter in the scene and draws the result over the picture.
   ///
   /// Simulation and drawing in one pass rather than two, because nothing else reads the particles:

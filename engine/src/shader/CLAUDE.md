@@ -28,14 +28,15 @@ a change to one compiles every shader again. Each shader that includes it declar
 
 `lamps.hlsli` holds the lights' record (`DXLight`'s layout), its falloff and the place on a line or
 rectangle nearest a point (`LampToSource`, kept alike with `NearestOnSource`, and `LampFacing` with
-`UnpackFacing`), and, for a shader that defines the registers it binds them at, the frame's light
-buffer (`LAMPS_REGISTER`: `scene.hlsl`, `probe_trace.hlsl`) and the walk of the light grid
-(`LAMP_GRID_REGISTER`: `scene.hlsl`, `LightGrid`). `volumetric.hlsl` includes it with neither, for
-the lamps its frame constants carry. A walk is kept uniform across the wave (`WaveActiveBitOr` over
-the bits, `WaveActiveMin`/`WaveActiveMax` over the range), so a light is read once for the wave.
-Where a loop can shade each kind apart (few lights, or the fog's), it does, a loop a kind with the
-kind a literal: a point light has no cone and no shadow, a line or rectangle no shadow, and branching
-on the kind in one loop cost the duel's alley 0.1 ms each in the scene pass and the fog.
+`UnpackFacing`), and, for a shader that defines `LAMPS_REGISTER`, the frame's light buffer
+(`scene.hlsl`, `probe_trace.hlsl`, `volumetric.hlsl`). `lamp_grid.hlsli` is the walk of the light
+grid (`LightGrid`), included after it and after the frame constants by a shader that defines
+`LAMP_GRID_REGISTER` (`scene.hlsl`, and `volumetric.hlsl` for the fog's volume). A walk is kept
+uniform across the wave (`WaveActiveBitOr` over the bits, `WaveActiveMin`/`WaveActiveMax` over the
+range), so a light is read once for the wave. Where the scene pass can shade each kind apart (few
+lights), it does, a loop a kind with the kind a literal: a point light has no cone and no shadow, a
+line or rectangle no shadow, and branching on the kind in one loop cost the duel's alley 0.1 ms. The
+fog's volume lights a cell once, not a pixel, and branches on the kind (`LampFalloff`).
 
 `cull.hlsl` culls a pool's entities against a view's planes, and chooses each a level of its mesh,
 into a list of rows a level, a wave reserving its place with one atomic a level, and counts them into

@@ -92,19 +92,20 @@ enum class RenderPass : uint8_t {
   /// sky, and marching it per pixel would cost several times what the rest of the frame does.
   VolumetricClouds,
   /// @brief The air between the camera and the scene laid over the picture: the clouds behind it,
-  /// the distance haze, and what `VolumetricScatter` gathered, brought up to the viewport.
+  /// the distance haze, and the air `VolumetricScatter` lit, read at each pixel's depth.
   ///
   /// After the clouds and the scatter deliberately: a shaft is broken by the cloud that stands in
   /// front of the sun, so the cloud has to be known first, and the air is applied in one place and
   /// one order -- cloud behind, then haze in front.
   VolumetricFog,
   /// @brief The light the scene's own air scatters towards the camera, and how much of what is
-  /// behind it the air hides, marched at a fraction of the viewport.
+  /// behind it the air hides, in a volume of cells over the view.
   ///
-  /// A pass of its own rather than a step inside `VolumetricFog` for the clouds' reason: the march is
-  /// the costly half of the fog, and a haze has no edges of its own, so it is marched at half the
-  /// viewport or less and `VolumetricFog` scales it back up against the depth. How much less, how
-  /// many steps, and which lamps it counts are `FogQuality`'s and `Renderer::SetFogLamps`'s.
+  /// A pass of its own rather than a step inside `VolumetricFog` for the clouds' reason: it is the
+  /// costly half of the fog, and a haze has no edges of its own, so its cells are a fraction of the
+  /// screen across, lit once each by the sun and every lamp that reaches them, and `VolumetricFog`
+  /// reads a pixel's air out of them at its depth. How large the cells are is `FogQuality`'s, and
+  /// whether the lamps light the air `Renderer::SetFogLamps`'s.
   VolumetricScatter
 };
 /// @brief How many passes the enum names, for anything that keeps one entry per pass.

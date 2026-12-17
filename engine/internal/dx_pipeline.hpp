@@ -38,9 +38,9 @@ inline constexpr uint32_t MATERIAL_TEXTURE_SLOTS = 6;
 /// negated): `position` is its source's middle, `direction` half its width along the entity's X
 /// (not a unit vector), `coneOffset` a rectangle's facing as `PackFacing` packs it, and the high
 /// half of `shadow` half a rectangle's height, nought for a line (`LampSource`). Neither has a
-/// shadow layer. Kept to these sixty-four bytes, as the lights must fit a constant buffer and the
-/// fog's sixteen the frame constants: a record of eighty would have halved `MAX_LIGHTS` for two
-/// kinds of light that need fewer numbers than a spot light's shadow does.
+/// shadow layer. Kept to these sixty-four bytes, as the lights must fit a constant buffer: a record of
+/// eighty would have halved `MAX_LIGHTS` for two kinds of light that need fewer numbers than a spot
+/// light's shadow does.
 struct DXLight {
   float position[3]{};
   /// @brief How far it reaches before it gives less than `LIGHT_REACH_THRESHOLD` (`LightReach`).
@@ -155,14 +155,6 @@ struct DXFrameConstants {
   /// shaded in one loop, branching on which each is, the duel alley's four neon lines and a lit
   /// window cost its scene pass 0.1 ms more, at 2560x1440 on an RTX 3070.
   uint32_t lightKinds[4]{};
-  /// @brief How many lamps are in `airLamps` in `x`, and how many of those, which come first, are
-  /// point lights in `y`: a line or rectangle among them, as a point at its middle.
-  uint32_t airCounts[4]{};
-  /// @brief The lamps the fog's air is lit by: the nearest the camera sees in the grid's order that
-  /// reach into the air, the point lights first, each with that reach in place of its `reach`, where
-  /// its falloff comes down to the fog quality's share of its brightness at the lamp
-  /// (`FogLampCutoff`). Last, as only the fog declares them. See `MAX_AIR_LAMPS`.
-  DXLight airLamps[MAX_AIR_LAMPS]{};
 };
 /// @brief Root constants the scene pipeline takes, laid out to match `cbuffer DrawConstants`.
 ///
@@ -353,7 +345,7 @@ static_assert(sizeof(DXAtmosphereConstants) == 176, "DXAtmosphereConstants must 
 inline constexpr uint32_t CLOUD_SRV_SLOTS = 5;
 /// @brief What they write: a noise volume while it is being built, and the sun transmittance texel.
 inline constexpr uint32_t CLOUD_UAV_SLOTS = 2;
-/// @brief Views the fog pass binds. See `volumetric.hlsl` for what each of the seven is.
+/// @brief Views the fog's passes bind. See `volumetric.hlsl` for what each of the eight is.
 inline constexpr uint32_t VOLUMETRIC_SRV_SLOTS = 8;
 /// @brief Where each of the fog's inputs sits in its table, as `volumetric.hlsl` declares them.
 inline constexpr uint32_t VOLUMETRIC_SCENE_SLOT = 0;
@@ -363,7 +355,19 @@ inline constexpr uint32_t VOLUMETRIC_SPOT_SHADOW_SLOT = 3;
 inline constexpr uint32_t VOLUMETRIC_CLOUD_SLOT = 4;
 inline constexpr uint32_t VOLUMETRIC_SUN_SLOT = 5;
 inline constexpr uint32_t VOLUMETRIC_CLOUD_SUN_SLOT = 6;
-inline constexpr uint32_t VOLUMETRIC_FOG_SLOT = 7;
+/// @brief The volume's air added up along depth, for the composite (`CSFroxelIntegrate`).
+inline constexpr uint32_t VOLUMETRIC_FOG_VOLUME_SLOT = 7;
+/// @brief What the volume's two passes write: each cell's light, and those added up along depth.
+inline constexpr uint32_t FROXEL_UAV_SLOTS = 2;
+/// @brief Where the volume's passes find their inputs, in the order of their root signature: the
+/// fog's constants, the scene pass's frame constants, the frame's lights, the light grid, the fog's
+/// table of views, and the two volumes.
+inline constexpr uint32_t FROXEL_CONSTANTS_PARAMETER = 0;
+inline constexpr uint32_t FROXEL_FRAME_PARAMETER = 1;
+inline constexpr uint32_t FROXEL_LAMPS_PARAMETER = 2;
+inline constexpr uint32_t FROXEL_GRID_PARAMETER = 3;
+inline constexpr uint32_t FROXEL_SRV_PARAMETER = 4;
+inline constexpr uint32_t FROXEL_UAV_PARAMETER = 5;
 /// @brief Root constants describing a cloud layer, for the march and for the two noise builds.
 ///
 /// A mirror of `CloudConstants` in `clouds.hlsl`, and the field order is load-bearing in exactly the
@@ -445,8 +449,9 @@ struct DXVolumetricConstants {
   float mieScattering{};
   float extinction[3]{};
   float mieAnisotropy{};
-  uint32_t steps{};
-  uint32_t frame{};
+  /// @brief The volume's slices of depth (`FogQuality`).
+  uint32_t slices{};
+  uint32_t padding1{};
   uint32_t hasAtmosphere{};
   uint32_t hasClouds{};
   float kilometresPerUnit{};
@@ -455,13 +460,14 @@ struct DXVolumetricConstants {
   /// @brief The terms of the inverse projection that turn a depth-buffer value into a view depth.
   float depthUnproject[4]{};
   uint32_t lamps{};
-  /// @brief Whether the march filled the scatter buffer this frame, for the composite.
+  /// @brief Whether the volume was built this frame, for the composite.
   uint32_t hasFog{};
-  /// @brief The part of the scatter buffer the march covers, in texels.
-  uint32_t marchSize[2]{};
+  /// @brief The volume's cells across and down (`FogQuality`).
+  uint32_t volumeSize[2]{};
 };
 // Fifty-six dwords, which with the frame constants' root descriptor and the table beside them is
-// fifty-nine of the sixty-four a root signature may hold.
+// fifty-nine of the sixty-four a root signature may hold, and with the volume's lights, grid and second
+// table all sixty-four (`GetFroxelRootSignature`): a field more needs one of those moved into a table.
 static_assert(sizeof(DXVolumetricConstants) == 224, "DXVolumetricConstants must stay fourteen float4 rows to match the HLSL cbuffer");
 /// @brief Root constants for the compute pass that steps one particle emitter.
 ///
@@ -854,6 +860,8 @@ public:
   auto GetCloudPipeline(ID3D12Device *, const DXGI_FORMAT) -> const DXPipeline *;
   /// @brief Returns the pipeline that scatters the lights out of the air, one per output format.
   auto GetVolumetricPipeline(ID3D12Device *, const DXGI_FORMAT, const char *entryPoint) -> const DXPipeline *;
+  /// @brief Returns a compute pipeline of the fog's volume: `CSFroxelScatter` or `CSFroxelIntegrate`.
+  auto GetFroxelPipeline(ID3D12Device *, const char *entryPoint) -> const DXPipeline *;
   /// @brief Returns the compute pipeline that steps a particle pool, building it once.
   ///
   /// Plain Shader Model 6.0: it reads and writes one structured buffer, reads a second for the
@@ -949,6 +957,7 @@ private:
   ComPtr<ID3D12RootSignature> atmosphereRootSignature;
   ComPtr<ID3D12RootSignature> cloudRootSignature;
   ComPtr<ID3D12RootSignature> volumetricRootSignature;
+  ComPtr<ID3D12RootSignature> froxelRootSignature;
   ComPtr<ID3D12RootSignature> particleUpdateRootSignature;
   ComPtr<ID3D12RootSignature> cullRootSignature;
   ComPtr<ID3D12CommandSignature> drawSignature;
@@ -964,6 +973,7 @@ private:
   auto GetCloudRootSignature(ID3D12Device *) -> ID3D12RootSignature *;
   /// @brief Root signature for the fog pass: its own constants, the shading pass's, and seven views.
   auto GetVolumetricRootSignature(ID3D12Device *) -> ID3D12RootSignature *;
+  auto GetFroxelRootSignature(ID3D12Device *) -> ID3D12RootSignature *;
   /// @brief Root signature for the particle step: the emitter's constants and the pool to write.
   ///
   /// The pool is a root descriptor, as the probe passes' buffers are. A structured buffer can be

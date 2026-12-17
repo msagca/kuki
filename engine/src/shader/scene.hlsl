@@ -161,7 +161,7 @@ cbuffer FrameConstants : register(b1) {
   // The ground's albedo. See `GroundBounce`.
   float4 u_ground;
   // The light grid: tiles across and words a tile; the near plane and bins a unit of log depth; and
-  // the way the camera looks. See lamps.hlsli.
+  // the way the camera looks. See lamp_grid.hlsli.
   uint4 u_lightGrid;
   float4 u_lightDepth;
   float4 u_viewForward;
@@ -245,6 +245,7 @@ bool KeptByDither(float2 pixel, uint code) {
 #define LAMPS_REGISTER b2
 #define LAMP_GRID_REGISTER t19
 #include "lamps.hlsli"
+#include "lamp_grid.hlsli"
 #include "wind.hlsli"
 #include "skin.hlsli"
 PSInput BuildVertex(float4x4 world, float3 position, float3 normal, float3 tangent, float2 texture0, float4 color, float sway, float waves, float tall) {

@@ -36,7 +36,7 @@ flowchart TB
   depth --> clouds[Volumetric clouds]
   sky --> clouds
   clouds --> fog
-  sun --> scatter["Volumetric scatter: march the air"]
+  sun --> scatter["Volumetric scatter: light the air's cells"]
   spots --> scatter
   scene -. runs after .-> scatter
   scatter --> fog

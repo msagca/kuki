@@ -65,7 +65,7 @@ inline constexpr std::array<float, RENDER_PASS_COUNT> GPU_SHARES = [] {
   Set(RenderPass::SpotShadowMap, .1f);
   Set(RenderPass::VolumetricClouds, 2.2f);
   Set(RenderPass::VolumetricFog, .3f);
-  Set(RenderPass::VolumetricScatter, .9f);
+  Set(RenderPass::VolumetricScatter, .4f);
   return shares;
 }();
 /// @brief The GPU shares of the default graph's passes added up, which the budget has to hold:

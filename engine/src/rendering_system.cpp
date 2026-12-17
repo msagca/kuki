@@ -213,14 +213,13 @@ auto RenderingSystem::Start() -> void {
       .EndPass();
     picture = "SceneParticles";
   }
-  // The scene's own air, marched at half the viewport for the clouds' reason: a haze
-  // has no edges of its own, and the march is most of what the fog costs. The depth
-  // says how far each ray runs, and both shadow maps what the lights reach. Low fog
-  // quality marches a quarter of this target and leaves the rest unread.
+  // The scene's own air, lit in a volume of cells over the view that the pass keeps
+  // itself (`AddResource`), at the size `FogQuality` asks for. The depth says how
+  // large the screen is, and both shadow maps what the lights reach.
   //
   // The scene's picture is not read, but is named so that this runs after the scene
-  // pass: the lights are read out of that pass's frame constants, which it leaves
-  // behind, and the depth alone would let this run ahead of it.
+  // pass: the lights and their grid are that pass's, which it leaves behind, and the
+  // depth alone would let this run ahead of it.
   if (Has(RenderPass::VolumetricScatter))
     graphBuilder.BeginPass(RenderPass::VolumetricScatter)
       .AddInput("SceneMulti")
@@ -228,13 +227,13 @@ auto RenderingSystem::Start() -> void {
       .AddInput("ShadowMap")
       .AddInput("SpotShadowMap")
       .AddInput("Sky")
-      .AddOutput("Fog", {.width = bloomWidth, .height = bloomHeight, .samples = 1}, TargetSizing::ViewportHalf)
+      .AddResource("Fog")
       .EndPass();
   // Everything the air needs laid over the picture at once, in this order: the
   // picture to put haze in front of, the depth that says how far away each pixel is
-  // and which of the two half-sized buffers' texels belong to it, the clouds behind
-  // it, and the scatter in front. The clouds and the scatter are named whether the graph
-  // holds their passes or not, as the pass tells them apart by where they are in this list.
+  // and where in the volume its air is, the clouds behind it, and the volume in front.
+  // The clouds and the volume are named whether the graph holds their passes or not,
+  // as the pass tells them apart by where they are in this list.
   //
   // Before the bright pass rather than after it, which is what makes a shaft bloom.
   // A god ray is a bright thing in a dark frame and is exactly what the bloom chain

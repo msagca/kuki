@@ -93,9 +93,10 @@ sample the table, and the scene pass lights by the harmonics. Its tables are mad
 pass only orders on them, so nothing waits on the GPU. Before
 the scene pass, `AmbientOcclusion` finds the creases in the depth prepass, and the scene pass
 scales its indirect light by it. After the scene pass: `Ink` (the resolve, then the lines),
-`PlanarReflection`, `Particles`, the fog (`VolumetricScatter` marches the air at a fraction of the
-viewport, as `FogQuality` sets it; `VolumetricFog` lays it, the clouds and the distance haze over
-the picture), `DepthOfField`, the bloom's bright pass and blur,
+`PlanarReflection`, `Particles`, the fog (`VolumetricScatter` lights a volume of cells over the view, as
+large as `FogQuality` sets them, from the sun and every lamp the light grid gives a cell, and adds
+them up along depth; `VolumetricFog` reads each pixel's air out of it at its depth and lays it, the
+clouds and the distance haze over the picture), `DepthOfField`, the bloom's bright pass and blur,
 `Composite` (the bloom added, exposure and tone mapping, the grade and `ScreenEffects`, in one pass
 because each reads only its own pixel of the one before), `Overlay`. The cel look is a material's `toon` (banded
 by the scene's `Stylization`), `Ink`'s outlines (from prepass depth, skinned meshes included) and
@@ -143,9 +144,8 @@ the nearest `MAX_LIGHTS` the camera sees, sorted by depth, a line or rectangle b
 of it (`SourceExtent`), with `LIGHT_DEPTH_BINS` bins of the first and last light reaching each depth
 and a bitmask of lights a `LIGHT_TILE_SIZE` tile of the screen, uploaded beside them; or, with no
 more than `LIGHT_GRID_FLAT_LIGHTS`, by kind (`DXFrameConstants::lightKinds`) and every pixel shaded
-by all. The fog marches by the first `MAX_AIR_LAMPS` of that order that reach into its air, copied
-into the frame constants (`DXFrameConstants::airLamps`) with that reach, a line or rectangle as a
-point light at its middle. The probe trace reads every light, in the scene's order, and hashes them
+by all. The fog's volume walks the same buffer and grid, each cell the lamps of its tile and of the
+bins its slice spans, a line or rectangle from its place nearest the cell. The probe trace reads every light, in the scene's order, and hashes them
 into what winds its probes back. A light reaches as far as its `Light::range`, or `LightReach`, from
 its nearest place. The `MAX_SPOT_SHADOW_LIGHTS` spot lights that show most in the
 picture have a shadow layer (`SpotShadowLayers`, `internal/shadow_selection.hpp`, tested
