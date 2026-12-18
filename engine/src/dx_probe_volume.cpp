@@ -223,24 +223,12 @@ auto DXProbeVolume::TrackGeometry(const std::vector<DXProbeGeometry> &geometry, 
     dirtyBoxes.emplace_back(to, 0.f);
   };
   for (const auto &item : geometry) {
-    if (item.vertices.empty())
-      continue;
-    const auto *mesh = static_cast<const void *>(item.vertices.data());
-    auto bounds = meshBounds.find(mesh);
-    if (bounds == meshBounds.end() || bounds->second.vertexCount != item.vertices.size()) {
-      MeshBounds local{.low = item.vertices.front().position, .high = item.vertices.front().position, .vertexCount = item.vertices.size()};
-      for (const auto &vertex : item.vertices) {
-        local.low = glm::min(local.low, vertex.position);
-        local.high = glm::max(local.high, vertex.position);
-      }
-      bounds = meshBounds.insert_or_assign(mesh, local).first;
-    }
     // Eight corners through the matrix and a fresh box around them: conservative under rotation,
     // which only ever asks for a little more re-measuring than was needed.
     auto worldLow = glm::vec3(std::numeric_limits<float>::max());
     auto worldHigh = glm::vec3(std::numeric_limits<float>::lowest());
     for (uint32_t corner = 0; corner < 8; ++corner) {
-      const glm::vec3 local{(corner & 1) ? bounds->second.high.x : bounds->second.low.x, (corner & 2) ? bounds->second.high.y : bounds->second.low.y, (corner & 4) ? bounds->second.high.z : bounds->second.low.z};
+      const glm::vec3 local{(corner & 1) ? item.box.max.x : item.box.min.x, (corner & 2) ? item.box.max.y : item.box.min.y, (corner & 4) ? item.box.max.z : item.box.min.z};
       const auto world = glm::vec3(item.transform * glm::vec4(local, 1.f));
       worldLow = glm::min(worldLow, world);
       worldHigh = glm::max(worldHigh, world);
@@ -250,7 +238,7 @@ auto DXProbeVolume::TrackGeometry(const std::vector<DXProbeGeometry> &geometry, 
     auto moved = !added && placed.moved;
     if (added)
       Dirty(worldLow, worldHigh);
-    else if (placed.mesh != mesh || placed.transform != item.transform) {
+    else if (placed.mesh != item.mesh || placed.transform != item.transform) {
       // Where it was and where it is, as two boxes rather than one around both: a piece moved across
       // the board would otherwise re-measure every square it passed over.
       Dirty(placed.low, placed.high);
@@ -261,7 +249,7 @@ auto DXProbeVolume::TrackGeometry(const std::vector<DXProbeGeometry> &geometry, 
       // around it were averaging light off a surface that is no longer there, and the box is how
       // they hear of it. Not a move: a surface that changes colour is still a fixed part of the scene.
       Dirty(worldLow, worldHigh);
-    placed = Placement{.mesh = mesh, .transform = item.transform, .look = item.look, .low = worldLow, .high = worldHigh, .seen = geometryFrame, .moved = moved};
+    placed = Placement{.mesh = item.mesh, .transform = item.transform, .look = item.look, .low = worldLow, .high = worldHigh, .seen = geometryFrame, .moved = moved};
     allLow = glm::min(allLow, worldLow);
     allHigh = glm::max(allHigh, worldHigh);
     // Only what has stood still since it appeared decides the volume's size. Something that moves is
@@ -291,9 +279,6 @@ auto DXProbeVolume::TrackGeometry(const std::vector<DXProbeGeometry> &geometry, 
     return true;
   }
   return any;
-}
-auto DXProbeVolume::Forget(const Vertex *vertices) -> void {
-  meshBounds.erase(vertices);
 }
 auto DXProbeVolume::ReadCounters(DXContext &context) -> void {
   // The frame that last recorded into this slot has finished: `BeginFrame` waited on its fence
@@ -1025,7 +1010,6 @@ auto DXProbeVolume::Clear() -> void {
   grownFrom = 0;
   resetPending = false;
   placements.clear();
-  meshBounds.clear();
   dirtyBoxes.clear();
   liveProbes = 0;
   leafCount = 0;

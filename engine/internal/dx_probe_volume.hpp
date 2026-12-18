@@ -2,6 +2,7 @@
 #ifdef KUKI_HAS_DIRECTX
 #include <algorithm>
 #include <array>
+#include <bounding_box.hpp>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -13,7 +14,6 @@
 #include <indirect_lighting.hpp>
 #include <primitive.hpp>
 #include <probe_limits.hpp>
-#include <span>
 #include <unordered_map>
 #include <vector>
 namespace kuki {
@@ -466,8 +466,7 @@ static_assert(sizeof(DXProbe) <= 2048, "a structured buffer element cannot be la
 ///
 /// The volume no longer reads triangles at all -- the tree is measured on the GPU against the
 /// acceleration structure the trace already has -- so what it needs from a placement is only where
-/// it is and whether it moved. The vertices are a span into the asset's own storage, read once per
-/// mesh for its bounding box and cached under their address.
+/// it is and whether it moved: the box round its mesh, and which mesh that is (`DXMesh::copy`).
 ///
 /// `entity` is what a placement is recognised by from one frame to the next. Not the mesh: a clock
 /// digit that swaps its mesh is the same placement showing something else, and what has to be
@@ -487,7 +486,8 @@ static_assert(sizeof(DXProbe) <= 2048, "a structured buffer element cannot be la
 /// not a move: the placement still decides the volume's size.
 struct DXProbeGeometry {
   uint64_t entity{};
-  std::span<const Vertex> vertices;
+  uint64_t mesh{};
+  BoundingBox box{};
   glm::mat4 transform{1.f};
   size_t look{};
   bool fits{true};
@@ -535,9 +535,6 @@ public:
   /// @return False when there is no volume to sample: no geometry has ever been seen, or the device
   /// could not create the buffers or the passes.
   auto Update(DXContext &, DXPipelineCache &, const DXAccelerationStructure &, const std::vector<DXProbeGeometry> &) -> bool;
-  /// @brief Forgets how large a mesh is, for one whose vertices are about to go: it is kept by where
-  /// they are, which another mesh's may be next.
-  auto Forget(const Vertex *) -> void;
   /// @brief Samples the lookup grid across the volume once and logs whether it agrees with the tree.
   ///
   /// The three structures are written by separate passes over the same octree, and a mistake in any
@@ -625,7 +622,7 @@ public:
 private:
   /// @brief Where one placement stood the last time it was seen, so a change can be told apart.
   struct Placement {
-    const void *mesh{};
+    uint64_t mesh{};
     glm::mat4 transform{1.f};
     size_t look{};
     glm::vec3 low{};
@@ -633,16 +630,6 @@ private:
     uint64_t seen{};
     /// @brief Whether it has moved or changed mesh since it first appeared. See `TrackGeometry`.
     bool moved{};
-  };
-  /// @brief A mesh's bounding box in its own space, with the vertex count it was taken from.
-  ///
-  /// Keyed on the address of the vertices, which carries the usual caveat: a freed mesh whose storage
-  /// is reused by another of exactly the same size would be mistaken for the original. The count is
-  /// held alongside so the common case of a differently shaped mesh is caught.
-  struct MeshBounds {
-    glm::vec3 low{};
-    glm::vec3 high{};
-    size_t vertexCount{};
   };
   DXContext *owner{};
   ComPtr<ID3D12Resource> nodeBuffer;
@@ -683,7 +670,6 @@ private:
   /// @brief Whether the passes recorded this frame start by laying the tree down from scratch.
   bool resetPending{};
   std::unordered_map<uint64_t, Placement> placements;
-  std::unordered_map<const void *, MeshBounds> meshBounds;
   uint64_t geometryFrame{};
   /// @brief Boxes of space whose geometry changed this frame, as minimum and maximum corner pairs.
   std::vector<glm::vec4> dirtyBoxes;

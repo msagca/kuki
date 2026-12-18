@@ -19,6 +19,7 @@ flowchart TB
   queue --> held["Held by the engine"]
   held --> upload["Uploaded to the graphics card, a piece a step"]
   upload --> drawn([Drawn])
+  upload --> dropped["A mesh's own copy let go of"]
 ```
 
 | | When to use it |
@@ -42,6 +43,10 @@ The engine has a few meshes of its own, found by name like any other: `Cube`, `C
 name or its id, so a game that uses none of them makes none, and nothing waits for them before the
 first frame.
 
+A mesh made in code is let go of in memory once it is on the graphics card, where every pass reads it:
+`mesh` is empty from then on. What a game wants of the vertices later, such as the bounds, it takes when
+it makes them, or it sets `keepsMesh`. A model keeps its vertices.
+
 ## Swapping with nothing in between
 
 To change one thing for another while the game runs, ask for the new one with `PrepareAsset` every
@@ -58,7 +63,7 @@ then give each of its meshes, materials, textures or models to `RemoveAsset`:
 - Its name is free at once, so a piece come back to is made again under the name it had.
 
 A world whose pieces are all alike can instead keep a fixed number of meshes and fill them again,
-raising each one's `revision` for it to be uploaded again.
+giving each a whole new `mesh` and raising its `revision` for it to be uploaded again.
 
 ## Models
 

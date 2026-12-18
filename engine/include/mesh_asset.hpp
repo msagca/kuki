@@ -27,7 +27,15 @@ inline constexpr size_t MAX_MESH_LEVELS = 3;
 inline constexpr float MESH_LEVEL_BAND = .1f;
 struct KUKI_ENGINE_API MeshAsset final : public Asset {
   MeshAsset(AssetID);
+  /// @brief The mesh as it was made, which is let go of once it is on the GPU, where every pass reads
+  /// it: from then on this is empty. What is wanted of it later, such as its bounds, is taken first,
+  /// or it is kept with `keepsMesh`.
   Mesh mesh;
+  /// @brief Whether `mesh` stays in memory after its upload, for a game that reads it again.
+  ///
+  /// Off, since a world made in pieces would otherwise hold every vertex twice, which for a town two
+  /// kilometres across is some 250 megabytes.
+  bool keepsMesh{};
   AssetID material{};
   BoundingBox bounds{};
   /// @brief Coarser meshes, from the finest to the coarsest, each with a smaller `below` than the
@@ -55,7 +63,8 @@ struct KUKI_ENGINE_API MeshAsset final : public Asset {
   /// A backend uploads a mesh once and draws that copy from then on, so a mesh built by a game and
   /// rebuilt as the game goes -- a highlight under the cursor, a path, an overlay of the map -- would
   /// otherwise go on being drawn as it first was. Raising this makes the Direct3D 12 backend upload
-  /// it again, and let the old copy go once the frames drawing it are done.
+  /// it again, and let the old copy go once the frames drawing it are done. The whole of `mesh` is
+  /// given again with it, as what was there is gone once uploaded (`keepsMesh`).
   uint32_t revision{};
 };
 } // namespace kuki

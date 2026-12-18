@@ -1,5 +1,6 @@
 #pragma once
 #ifdef KUKI_HAS_DIRECTX
+#include <bounding_box.hpp>
 #include <buffer_object.hpp>
 #include <dx_common.hpp>
 #include <vector>
@@ -29,6 +30,13 @@ struct DXMesh final : public BufferObject {
   /// @brief For a skinned mesh, how far each bone reaches (`MeasureBoneReach`), which a figure is
   /// culled by. Empty where some vertex is moved by no bone, and the mesh is then never culled.
   std::vector<float> boneReach;
+  /// @brief Which upload made this copy, counted over every mesh, so that what was worked out from one
+  /// is told from what another, uploaded into the same place, needs worked out again. Nought for none.
+  uint64_t copy{};
+  /// @brief The box round its vertices in its own space, for a probe field to place it by: empty until
+  /// one is traced (`DXRenderer::MeasureMesh`). Not the asset's bounds, which are the game's to give
+  /// and may be left out.
+  BoundingBox box{};
   /// @brief The `MeshAsset::revision` this copy was uploaded from.
   uint32_t revision{};
   /// @brief Whether it has been uploaded, if only to find there is nothing in it.

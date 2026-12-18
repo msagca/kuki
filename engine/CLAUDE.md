@@ -203,6 +203,11 @@ change one thing for another with nothing between, poll `Application::PrepareAss
 and swap when it is true, as the duel does its stages and fighters. A mesh in a pool made
 `PoolSettings::dynamic` is uploaded at once when it changes, so a highlight keeps up with the pointer.
 
+The last step of a `MeshAsset`'s upload empties its `mesh` (`DXRenderer::DropSource`), unless it
+`keepsMesh`, so nothing may read a `MeshAsset`'s vertices once it has been drawn: what is needed later is
+kept in its `DXMesh`, as the box a probe field places it by is (`DXMesh::box`). A `ModelAsset`'s meshes
+stay, for the bounds and the bones read from them as it is placed.
+
 A `MeshAsset` whose `revision` rises is uploaded again and its ray-tracing structure dropped: that
 cache is keyed by `DXMesh` address, and a stale entry reads freed memory.
 
