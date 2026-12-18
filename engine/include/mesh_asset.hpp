@@ -1,9 +1,11 @@
 #pragma once
 #include <asset.hpp>
 #include <bounding_box.hpp>
+#include <cstdint>
 #include <id.hpp>
 #include <kuki_engine_export.h>
 #include <mesh.hpp>
+#include <optional>
 #include <primitive.hpp>
 #include <string>
 #include <vector>
@@ -39,6 +41,15 @@ struct KUKI_ENGINE_API MeshAsset final : public Asset {
   /// the fade. A pool is drawn with its levels once every one is uploaded, and with the mesh alone
   /// until then. The mesh's bounds and material are the levels' too.
   std::vector<MeshLevel> levels;
+  /// @brief How many of the mesh's triangles, counted from its first, cast a shadow; all of them if
+  /// unset, and none for nought.
+  ///
+  /// For what cannot throw a shadow on anything: the ground and the streets of a piece of a flat
+  /// world, a window painted on a wall. Ground fills every texel of every square of the sun's map to
+  /// shade nothing, so leaving it out saves more than most of what stands on it costs. Build the mesh
+  /// with what casts first. Each level has its own, being a mesh of its own. A spot light's shadows go
+  /// by it too, and what is left out is still shadowed by the rest.
+  std::optional<uint32_t> casting;
   /// @brief Raised by whoever changes `mesh` after it has been drawn, for the change to be seen.
   ///
   /// A backend uploads a mesh once and draws that copy from then on, so a mesh built by a game and

@@ -18,6 +18,9 @@ struct DXMesh final : public BufferObject {
   D3D12_INDEX_BUFFER_VIEW indexBufferView{};
   uint32_t vertexCount{};
   uint32_t indexCount{};
+  /// @brief How many of its indices, or vertices if it has none, a shadow is drawn from: those of the
+  /// triangles that cast one (`MeshAsset::casting`).
+  uint32_t castingCount{};
   /// @brief Whether the mesh is posed by a bone palette rather than by its entity's transform.
   ///
   /// A skinned mesh needs a different pipeline, a different vertex layout and a per-draw bone
@@ -33,6 +36,12 @@ struct DXMesh final : public BufferObject {
   /// @brief Which job of the work queue is uploading it, nought for none. A number, so that a job
   /// left over from a mesh since removed does not take one made under the same id for its own.
   uint64_t upload{};
+  /// @brief How many indices, or vertices if it has none, a pass draws: the camera's all of them, a
+  /// shadow's those that cast.
+  auto DrawCount(const bool camera) const -> uint32_t {
+    return !camera ? castingCount : indexCount > 0 ? indexCount
+                                                   : vertexCount;
+  }
   explicit operator bool() const {
     return vertexBuffer && vertexCount > 0;
   }

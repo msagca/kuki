@@ -4,7 +4,9 @@
 #include <glm/ext/matrix_transform.hpp>
 #include <gtest/gtest.h>
 #include <instance_culling.hpp>
+#include <limits>
 #include <mesh_asset.hpp>
+#include <optional>
 #include <transform.hpp>
 #include <vector>
 // The planes and the sphere test the GPU's cull mirrors (`cull.hlsl`), without a window.
@@ -134,6 +136,13 @@ TEST(MeshLevels, ListsAPiecesLevelByHowFarItIs) {
   EXPECT_EQ(rows[1][0] >> 24, 64u);
   List(10.f, false);
   EXPECT_EQ(rows[0].size() + rows[1].size(), 1u);
+}
+TEST(ShadowCasters, AreTheMeshsFirstTriangles) {
+  EXPECT_EQ(CountCasting(std::nullopt, 36), 36u) << "every one, for a mesh that says nothing";
+  EXPECT_EQ(CountCasting(10, 36), 30u);
+  EXPECT_EQ(CountCasting(0, 36), 0u);
+  EXPECT_EQ(CountCasting(12, 36), 36u);
+  EXPECT_EQ(CountCasting(std::numeric_limits<uint32_t>::max(), 36), 36u) << "and no more than there are";
 }
 TEST(MeshLevels, ListsEveryEntityOfAPoolOnceWhateverItsLevel) {
   const LevelView view{.eye = {}, .scale = 1.f, .perspective = true};

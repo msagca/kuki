@@ -27,6 +27,7 @@
 #include <mesh.hpp>
 #include <mesh_asset.hpp>
 #include <model_asset.hpp>
+#include <optional>
 #include <overlay.hpp>
 #include <particle_emitter.hpp>
 #include <pool.hpp>
@@ -405,6 +406,8 @@ private:
     const Mesh *mesh{};
     std::string name;
     uint32_t revision{};
+    /// The triangles that cast a shadow (`MeshAsset::casting`).
+    std::optional<uint32_t> casting;
     bool skinned{};
     /// A model mesh's bones, which a skinned mesh's reach is measured against.
     std::span<const Bone> bones;

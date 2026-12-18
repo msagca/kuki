@@ -6,6 +6,7 @@
 #include <glm/ext/vector_float3.hpp>
 #include <glm/ext/vector_float4.hpp>
 #include <mesh_asset.hpp>
+#include <optional>
 #include <span>
 #include <transform.hpp>
 #include <vector>
@@ -75,6 +76,9 @@ using LevelRows = std::array<std::vector<uint32_t>, MAX_MESH_LEVELS + 1>;
 /// What chooses for a pool too small to cull: a piece of a world is a pool of one, and asking the GPU
 /// for its level would cost a dispatch and an indirect draw in every view.
 auto ListLevels(const LevelView &, const glm::vec4 &sphere, std::span<const float> below, std::span<const WorldMatrix>, bool fade, LevelRows &) -> void;
+/// @brief How many of a mesh's `corners`, three a triangle, a shadow is drawn from, where the first
+/// `casting` triangles cast one, or all of them if it is unset (`MeshAsset::casting`).
+auto CountCasting(std::optional<uint32_t> casting, uint32_t corners) -> uint32_t;
 /// @brief The screen-door pattern two levels in a band are drawn with: a level keeps a pixel where
 /// it, a 4x4 ordered dither from nought to one, is under its weight, the other level the rest, so
 /// that the two cover the pixels between them once each. As `scene.hlsl` and `shadow.hlsl` have it.
