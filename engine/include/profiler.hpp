@@ -92,6 +92,14 @@ public:
   auto Begin(std::string_view) -> void;
   auto End() -> void;
   auto Mark(std::string_view) -> void;
+  /// @brief Says that the thread is about to block on `what` -- a file read, a wait for the GPU --
+  /// and, in a Debug build, warns once of each that a system's `Tick`, `Update` or `LateUpdate`
+  /// reaches, from the scopes open now.
+  ///
+  /// A wait there is held to `WAIT_LIMIT_MS` by `--budget-check`, which can say only where it was;
+  /// this says what it was, while the game is being made. The drawing (`RenderingSystem`) is left
+  /// out, as the check leaves it out: what it waits for is the driver's.
+  auto NoteBlocking(std::string_view what) -> void;
   /// @brief Drops every node, mark and statistic, including the frame history.
   auto Reset() -> void;
   auto IsEnabled() const -> bool;
@@ -134,6 +142,8 @@ private:
   std::vector<ProfileMark> marks;
   std::vector<ProfileMark> frameMarks;
   std::vector<float> frameHistory;
+  /// @brief What `NoteBlocking` has warned of, each once.
+  std::vector<std::string> blockingWarned;
   std::array<StackEntry, PROFILE_MAX_DEPTH> stack{};
   Clock::time_point frameStart{};
   std::thread::id owner{};

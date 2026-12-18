@@ -24,6 +24,10 @@ sequenceDiagram
 
 Nothing in a `Start` or a `PostStart` may use the device, which may not be there yet.
 
+On closing, the work queue is emptied and every system's `Shutdown` runs, in the reverse of the order
+the systems are listed in, then the game's own `Shutdown`. A system may use those listed before it,
+such as the network a game's system ends its match on, so they are still running when it stops.
+
 ## One frame
 
 ```mermaid
@@ -74,7 +78,10 @@ split before the game ever runs:
 The compiler adds these up, and refuses an application whose shares come to more than
 `FRAME_BUDGET_MS`. Each render pass has a share of the GPU's in `GPU_SHARES`, added up in the same way.
 
-A run with `--budget-check` measures a game against these shares. See
+A run with `--budget-check` measures a game against these shares. A share is processor time, so a
+system that waits -- reads a file, sleeps, waits for the GPU -- costs it nothing; the check fails a
+frame whose systems waited longer than `WAIT_LIMIT_MS` all the same, and says in which scope. A
+Debug build warns of a blocking call as a system reaches it. See
 [`frame_budget.hpp`](../api/frame_budget.md).
 
 ## Work that does not fit

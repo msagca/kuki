@@ -3,6 +3,7 @@
 #include <GLFW/glfw3.h>
 #include <GLFW/glfw3native.h>
 #include <dx_common.hpp>
+#include <profiler.hpp>
 #include <spdlog/spdlog.h>
 #include <string>
 namespace kuki {
@@ -291,18 +292,10 @@ auto DXContext::ReleaseRetiredResources() -> void {
   const auto completed = fence ? fence->GetCompletedValue() : UINT64_MAX;
   std::erase_if(pendingReleases, [completed](const auto &entry) { return entry.first <= completed; });
 }
-auto DXContext::GetUploadHeapBudget() const -> uint64_t {
-  ComPtr<IDXGIAdapter3> adapter3;
-  if (!adapter || FAILED(adapter.As(&adapter3)))
-    return 0;
-  DXGI_QUERY_VIDEO_MEMORY_INFO info{};
-  if (FAILED(adapter3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL, &info)))
-    return 0;
-  return info.Budget;
-}
 auto DXContext::WaitForGPU() -> void {
   if (!commandQueue || !fence || !fenceEvent)
     return;
+  Profiler::Get().NoteBlocking("Waiting for the GPU (DXContext::WaitForGPU)");
   const auto signalled = nextFenceValue++;
   if (DXFailed(commandQueue->Signal(fence.Get(), signalled), "CommandQueue::Signal"))
     return;

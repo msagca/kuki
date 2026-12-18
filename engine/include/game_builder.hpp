@@ -12,6 +12,7 @@
 #include <memory>
 #include <string>
 #include <transform.hpp>
+#include <type_traits>
 #include <utility>
 #include <vector>
 namespace kuki {
@@ -29,8 +30,8 @@ enum class BuilderScope : uint8_t { Game,
 /// above it is discarded on the way. Descending is explicit (`Child`) and so is coming back up
 /// (`Parent`), because those are the two cases the level of a call cannot disambiguate: at entity
 /// scope a second `Child` is a grandchild, never a sibling. That is the limitation of doing without
-/// paired delimiters, and it is why anything with real hierarchy is better off calling
-/// `CreateEntity` and `AddChildEntity` directly.
+/// paired delimiters, and it is why anything with real hierarchy is better off made with
+/// `World::Create` and put under its parent with `AddChildEntity`.
 class BuilderStack {
 public:
   explicit BuilderStack(Application &app)
@@ -176,15 +177,21 @@ public:
     builder::MakeActiveCamera(*stack);
     return *this;
   }
-  /// @brief Hands one of the entity's components to a callable to fill in.
+  /// @brief Hands one of the entity's components to a callable to fill in, or sets it to a value.
   ///
   /// The escape hatch that keeps this class from needing a method per component type. Anything
-  /// with no named convenience above is reached with `With<Light>([](Light &l) { ... })`.
+  /// with no named convenience above is reached with `With<Light>([](Light &l) { ... })`, or, with
+  /// a whole value made elsewhere, `With<Light>(MakeLight(...))`.
   template <IsComponent T>
   auto With(auto &&configure) -> EntityBuilder {
     static_assert(A::template Has<T>, "With: this entity's archetype does not have that component, and an entity cannot be given one -- declare an archetype that has it");
-    if (auto *component = Get<T>(); component)
-      configure(*component);
+    static_assert(std::is_invocable_v<decltype(configure), T &> || std::is_assignable_v<T &, decltype(configure)>, "With: give it a callable taking the component, or a value of it");
+    if (auto *component = Get<T>(); component) {
+      if constexpr (std::is_invocable_v<decltype(configure), T &>)
+        configure(*component);
+      else
+        *component = std::forward<decltype(configure)>(configure);
+    }
     return *this;
   }
   /// @brief Makes a child of the current entity, of archetype `B`, and descends into it.

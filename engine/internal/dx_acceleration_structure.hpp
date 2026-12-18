@@ -105,8 +105,10 @@ public:
   /// backend reads the structures yet, so without this the build is unverifiable and a mistake in
   /// it would surface much later, wearing the costume of a lighting bug.
   ///
-  /// Runs at most once per scene, and stalls the pipeline to read its results back. Must be called
-  /// where a stall is allowed, which is the same place `Build` is: before any pass binds state.
+  /// Runs at most once per scene. The trace is recorded in one frame and read in a later one, once
+  /// its slot comes round again and `BeginFrame` has waited on that frame's fence, so it costs no
+  /// stall: called every frame after `Build`, before any pass binds state, it reads the trace when
+  /// it can and records one only until it has.
   ///
   /// @param inverseViewProjection Inverse of the camera's view-projection, which turns a pixel of
   /// the grid into a world-space ray.
@@ -164,6 +166,13 @@ private:
   uint32_t instanceCount{};
   bool ready{};
   bool validated{};
+  /// @brief Whether a validation trace was recorded and is not read yet, the frame slot it was
+  /// recorded in, and how many frames are left before that slot's fence has surely passed.
+  bool validationPending{};
+  uint32_t validationSlot{};
+  uint32_t validationWait{};
+  /// @brief Reads the validation trace back and logs what it found.
+  auto ReadValidation() -> void;
   /// @brief Builds a mesh's bottom-level structure and the views its buffers are reached through.
   ///
   /// Geometry is declared opaque here and stays that way, because a bottom-level structure is
@@ -181,8 +190,9 @@ private:
   /// @brief Grows the per-frame instance and geometry rings to hold at least this many instances.
   ///
   /// One region per frame in flight, because both are written by the processor while the GPU may
-  /// still be reading the previous frame's. Growing releases the old buffers, so it waits on the
-  /// GPU; it happens when an instance count reaches a new high and then stops.
+  /// still be reading the previous frame's. Growing retires the old buffers to the context, which
+  /// keeps them until the GPU is past this frame; it happens when an instance count reaches a new
+  /// high and then stops.
   auto EnsureCapacity(const uint32_t) -> bool;
   /// @brief Grows the shared scratch buffer, which every build in a frame borrows in turn.
   auto EnsureScratch(const uint64_t) -> bool;
