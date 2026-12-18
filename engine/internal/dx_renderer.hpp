@@ -416,6 +416,14 @@ private:
   auto FindMeshSource(const AssetID, const uint32_t index) -> DXMeshSource;
   /// @brief The copy of a mesh, uploaded or not, or null for one never asked for.
   auto FindMesh(const AssetID, const uint32_t index) -> DXMesh *;
+  /// @brief Lets go of a mesh asset's own copy of its vertices once the GPU has them, unless it is to be
+  /// kept (`MeshAsset::keepsMesh`), taking first what is still wanted of them.
+  auto DropSource(const AssetID, DXMesh &) -> void;
+  /// @brief Works out the box round a mesh (`DXMesh::box`), if it has not been, from what it was
+  /// uploaded from.
+  static auto MeasureMesh(DXMesh &, const Mesh &) -> void;
+  /// @brief How many copies of a mesh have been made, which numbers them (`DXMesh::copy`).
+  uint64_t meshCopies{};
   /// @brief How many uploads have been queued, which numbers them (`DXMesh::upload`).
   uint64_t meshUploads{};
   /// @brief Lets go of a mesh's buffers and its ray-tracing structure once the frames reading them

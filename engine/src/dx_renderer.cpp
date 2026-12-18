@@ -740,6 +740,7 @@ auto DXRenderer::ReplaceMesh(DXMesh &mesh, DXMesh made, const DXMeshSource &sour
   RetireMesh(mesh);
   const auto upload = mesh.upload;
   mesh = std::move(made);
+  mesh.copy = ++meshCopies;
   mesh.revision = source.revision;
   mesh.skinned = source.skinned;
   mesh.castingCount = CountCasting(source.casting, mesh.DrawCount(true));
@@ -748,6 +749,20 @@ auto DXRenderer::ReplaceMesh(DXMesh &mesh, DXMesh made, const DXMeshSource &sour
   mesh.boneReach = source.skinned && source.mesh ? MeasureBoneReach(*source.mesh, source.bones) : std::vector<float>{};
   mesh.made = true;
   mesh.upload = upload;
+}
+auto DXRenderer::MeasureMesh(DXMesh &mesh, const Mesh &source) -> void {
+  if (!mesh.box)
+    mesh.box = BoundingBox::Calculate(source.vertices);
+}
+auto DXRenderer::DropSource(const AssetID assetId, DXMesh &mesh) -> void {
+  auto *asset = app.GetAsset<MeshAsset>(assetId);
+  // One the GPU was given nothing of, for want of memory or of vertices, is all there is of it.
+  if (!asset || asset->keepsMesh || !mesh || mesh.revision != asset->revision)
+    return;
+  // Only where a field is traced, as going through a large mesh takes as long as copying it.
+  if (Internal(app).GetDescription().passes.Has(RenderPass::ProbeTrace))
+    MeasureMesh(mesh, asset->mesh);
+  asset->mesh = {};
 }
 auto DXRenderer::QueueMesh(DXMesh &mesh, const AssetID assetId, const uint32_t index) -> void {
   if (mesh.upload)
@@ -765,9 +780,13 @@ auto DXRenderer::QueueMesh(DXMesh &mesh, const AssetID assetId, const uint32_t i
     auto &mesh = *slot;
     const auto source = FindMeshSource(assetId, index);
     if (!source.mesh || (mesh.made && mesh.revision == source.revision)) {
+      if (source.mesh && index == PoolKey::NONE)
+        DropSource(assetId, mesh);
       mesh.upload = 0;
       return true;
     }
+    if (mesh && source.mesh->vertices.empty())
+      spdlog::warn("[DXRenderer] Mesh {} was changed to one with no vertices, so it is no longer drawn. They are let go of once uploaded: give them all again, or set MeshAsset::keepsMesh", source.name);
     // Its memory first, and then a page of it at a time; from the start again for one changed
     // meanwhile, whose vertices are no longer where they were.
     if (!upload || revision != source.revision) {
@@ -783,8 +802,9 @@ auto DXRenderer::QueueMesh(DXMesh &mesh, const AssetID assetId, const uint32_t i
     if (auto page = UPLOAD_PAGE_BYTES; !ContinueMeshUpload(*upload, made, page))
       return false;
     ReplaceMesh(mesh, std::move(made), source);
-    mesh.upload = 0;
-    return true;
+    // Once more, to find it made and let go of what it was made from: giving back the memory of a
+    // large mesh is a step's work of its own.
+    return false;
   });
 }
 auto DXRenderer::EnsureMesh(const AssetID assetId, const bool atOnce) -> DXMesh * {
@@ -796,6 +816,7 @@ auto DXRenderer::EnsureMesh(const AssetID assetId, const bool atOnce) -> DXMesh 
     if (atOnce && mesh.made) {
       const auto source = FindMeshSource(assetId, PoolKey::NONE);
       ReplaceMesh(mesh, UploadMeshData(*source.mesh, source.name, false), source);
+      DropSource(assetId, mesh);
     } else
       QueueMesh(mesh, assetId, PoolKey::NONE);
   }
@@ -847,11 +868,6 @@ auto DXRenderer::ReleaseAsset(const AssetID assetId) -> void {
   // pass, and are emptied here so that nothing between can follow one.
   poolDraws.clear();
   skinnedDraws.clear();
-  if (const auto *asset = app.GetAsset<MeshAsset>(assetId))
-    probeVolume.Forget(asset->mesh.vertices.data());
-  else if (const auto *model = app.GetAsset<ModelAsset>(assetId))
-    for (const auto &mesh : model->meshes)
-      probeVolume.Forget(mesh.mesh.vertices.data());
   if (const auto it = assetToMesh.find(assetId); it != assetToMesh.end()) {
     RetireMesh(it->second);
     assetToMesh.erase(it);
@@ -3601,23 +3617,19 @@ auto DXRenderer::CollectProbeGeometry(Scene &) -> std::vector<DXProbeGeometry> {
     if (draw.skinned || draw.table->dynamic)
       continue;
     const auto &pool = draw.table->pool;
-    const Mesh *mesh{};
-    uint64_t kind = 0;
-    if (pool.meshIndex == PoolKey::NONE) {
-      if (const auto *meshAsset = app.GetAsset<MeshAsset>(pool.mesh))
-        mesh = &meshAsset->mesh;
-    } else if (const auto *modelAsset = app.GetAsset<ModelAsset>(pool.mesh); modelAsset && pool.meshIndex < modelAsset->meshes.size()) {
-      mesh = &modelAsset->meshes[pool.meshIndex].mesh;
-      kind = 1;
-    }
-    if (!mesh || mesh->vertices.empty())
-      continue;
+    const uint64_t kind = pool.meshIndex == PoolKey::NONE ? 0 : 1;
     auto &cache = poolCache[draw.table->serial];
     // The look is the key `BuildRayScene` made this frame, which runs first. A pool it skipped --
     // a mesh not yet uploaded -- keeps the key it had, and changes it when the mesh arrives.
-    if (cache.probeVersion != draw.table->version || (!cache.probes.empty() && (cache.probes.front().vertices.data() != mesh->vertices.data() || cache.probes.front().look != cache.rayKey))) {
+    if (cache.probeVersion != draw.table->version || (!cache.probes.empty() && (cache.probes.front().mesh != draw.mesh->copy || cache.probes.front().look != cache.rayKey))) {
       cache.probeVersion = draw.table->version;
       cache.probes.clear();
+      // Measured as it was let go of, but for a model's, which is kept, and one that is yet to be.
+      auto *mesh = FindMesh(pool.mesh, pool.meshIndex);
+      if (const auto source = FindMeshSource(pool.mesh, pool.meshIndex); mesh && source.mesh)
+        MeasureMesh(*mesh, *source.mesh);
+      if (!mesh || !mesh->box)
+        continue;
       // Keyed by entity, with the low bit saying which kind of mesh placed it, so an entity moved
       // from a mesh asset to a model's mesh is a placement that changed rather than one that stayed.
       const auto *worlds = draw.table->GetColumn<WorldMatrix>();
@@ -3625,7 +3637,7 @@ auto DXRenderer::CollectProbeGeometry(Scene &) -> std::vector<DXProbeGeometry> {
       // Empty, not merely flat: a floor's box has no height and still holds the floor.
       const auto fits = static_cast<bool>(draw.table->bounds);
       for (size_t row = 0; worlds && row < draw.table->entities.size(); ++row)
-        cache.probes.push_back({.entity = static_cast<uint64_t>(static_cast<long long>(draw.table->entities[row])) << 1 | kind, .vertices = mesh->vertices, .transform = worlds->components[row].matrix, .look = cache.rayKey, .fits = fits});
+        cache.probes.push_back({.entity = static_cast<uint64_t>(static_cast<long long>(draw.table->entities[row])) << 1 | kind, .mesh = mesh->copy, .box = mesh->box, .transform = worlds->components[row].matrix, .look = cache.rayKey, .fits = fits});
     }
     geometry.insert(geometry.end(), cache.probes.begin(), cache.probes.end());
   }
