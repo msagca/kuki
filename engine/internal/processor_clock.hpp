@@ -4,6 +4,19 @@
 namespace kuki {
 /// @brief Now, in milliseconds from some fixed point.
 KUKI_ENGINE_API auto ReadClock() -> double;
+/// @brief The processor's cycles counted so far: by the clock, of every thread of the process, and of
+/// the thread that reads it. Two readings give how many cores' worth of a stretch the process used,
+/// and how much of it the thread was on one.
+///
+/// In cycles, not in the system's time (`GetProcessTimes`), which is charged at its scheduler's tick
+/// to whoever holds the core then: a thread that works in bursts shorter than a tick, as the main
+/// thread does a frame's, came out at a third of what its scopes measured.
+struct KUKI_ENGINE_API CycleCount {
+  uint64_t elapsed{};
+  uint64_t process{};
+  uint64_t thread{};
+};
+KUKI_ENGINE_API auto ReadCycles() -> CycleCount;
 /// @brief Adds up the time the thread that reads it has had a processor for, in milliseconds.
 ///
 /// What a piece of work costs, whatever else the machine was doing: the system taking the thread off

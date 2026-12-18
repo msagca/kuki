@@ -3,6 +3,7 @@
 #include <GLFW/glfw3.h>
 #include <GLFW/glfw3native.h>
 #include <dx_common.hpp>
+#include <profiler.hpp>
 #include <spdlog/spdlog.h>
 #include <string>
 namespace kuki {
@@ -294,6 +295,7 @@ auto DXContext::ReleaseRetiredResources() -> void {
 auto DXContext::WaitForGPU() -> void {
   if (!commandQueue || !fence || !fenceEvent)
     return;
+  Profiler::Get().NoteBlocking("Waiting for the GPU (DXContext::WaitForGPU)");
   const auto signalled = nextFenceValue++;
   if (DXFailed(commandQueue->Signal(fence.Get(), signalled), "CommandQueue::Signal"))
     return;

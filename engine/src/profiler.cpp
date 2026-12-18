@@ -1,11 +1,15 @@
+#include <algorithm>
 #include <chrono>
+#include <frame_budget.hpp>
 #include <processor_clock.hpp>
 #include <profiler.hpp>
+#include <spdlog/spdlog.h>
 #include <string>
 #include <string_view>
 #include <thread>
 #include <utility>
 namespace kuki {
+class RenderingSystem;
 namespace {
   constexpr double NANOS_PER_MILLI = 1000000.;
 }
@@ -15,6 +19,22 @@ Profiler::Profiler() {
 auto Profiler::Get() -> Profiler & {
   static Profiler profiler;
   return profiler;
+}
+auto Profiler::NoteBlocking([[maybe_unused]] const std::string_view what) -> void {
+#ifndef NDEBUG
+  // The frame's first scope is `Ticks` or `Systems` while the systems run, and the next is the
+  // system's own, named as `TypeName` names it.
+  if (!Sampling() || depth < 2)
+    return;
+  const auto &phase = nodes[stack[0].node].name;
+  const auto &system = nodes[stack[1].node].name;
+  if ((phase != "Ticks" && phase != "Systems") || system == TypeName<RenderingSystem>())
+    return;
+  if (std::ranges::find(blockingWarned, what) != blockingWarned.end())
+    return;
+  blockingWarned.emplace_back(what);
+  spdlog::warn("[Profiler] {} blocks the main thread in {}'s {}: no frame may wait for it, so it belongs on a worker or in Start", what, system, phase == "Ticks" ? "Tick" : "Update");
+#endif
 }
 auto Profiler::Sampling() const -> bool {
   return inFrame && std::this_thread::get_id() == owner;
