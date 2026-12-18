@@ -359,8 +359,16 @@ auto EntityManager::UpdateTransforms() -> void {
         // against a parent with no transform.
         const auto parent = transformParent[member];
         const auto *parentWorld = parent >= 0 ? worldCache[parent] : nullptr;
-        if (auto *world = worldCache[member])
-          world->matrix = parentWorld ? parentWorld->matrix * transform->local : transform->local;
+        auto *world = worldCache[member];
+        if (!world)
+          continue;
+        const auto matrix = parentWorld ? parentWorld->matrix * transform->local : transform->local;
+        // Only for one that did move: making any entity works every one out again
+        // (`RebuildTransformCache`), and while a world streams in, with one made every frame, all its
+        // pools would pass for moving and then settle together, in the one frame after the last.
+        if (matrix == world->matrix)
+          continue;
+        world->matrix = matrix;
         ++archetypeRegistry.GetTable(transformTable[member])->version;
       }
     row = last;
