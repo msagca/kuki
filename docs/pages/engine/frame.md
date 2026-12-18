@@ -24,6 +24,10 @@ sequenceDiagram
 
 Nothing in a `Start` or a `PostStart` may use the device, which may not be there yet.
 
+On closing, the work queue is emptied and every system's `Shutdown` runs, in the reverse of the order
+the systems are listed in, then the game's own `Shutdown`. A system may use those listed before it,
+such as the network a game's system ends its match on, so they are still running when it stops.
+
 ## One frame
 
 ```mermaid
