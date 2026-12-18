@@ -260,6 +260,7 @@ public:
   auto HasPicture() const -> bool override;
   auto GetTarget(const std::string &) -> RenderTarget * override;
   auto PrepareAsset(const AssetID) -> bool override;
+  auto ReleaseAsset(const AssetID) -> void override;
   auto LoadAssets(const AssetType) -> void override;
   /// @brief Resolves the scene's pools into this frame's draws (`ResolvePools`), uploading the meshes,
   /// materials and textures they name.
@@ -395,6 +396,15 @@ private:
   };
   /// @brief A mesh by its asset and, for a model's, its index there (`PoolKey::NONE` otherwise).
   auto FindMeshSource(const AssetID, const uint32_t index) -> DXMeshSource;
+  /// @brief The copy of a mesh, uploaded or not, or null for one never asked for.
+  auto FindMesh(const AssetID, const uint32_t index) -> DXMesh *;
+  /// @brief How many uploads have been queued, which numbers them (`DXMesh::upload`).
+  uint64_t meshUploads{};
+  /// @brief Lets go of a mesh's buffers and its ray-tracing structure once the frames reading them
+  /// are done.
+  auto RetireMesh(DXMesh &) -> void;
+  /// @brief Lets go of an upload given up halfway, one of whose buffers the GPU may be copying.
+  auto RetireUpload(DXMeshUpload &) -> void;
   /// @brief Has the work queue upload a mesh, which goes on being drawn as it was until it is done.
   auto QueueMesh(DXMesh &, const AssetID, const uint32_t index) -> void;
   /// @brief Puts an uploaded mesh in the place of the one there, which a frame in flight may be reading.
@@ -539,8 +549,10 @@ private:
   std::vector<glm::mat4> boneWorlds;
   bool skinnedUploaded{};
   /// @brief Per pool, what is worked out from its entities and kept until they change. Keyed by the
-  /// table, which lives as long as its scene does; emptied when the scene drawn is another one.
-  std::unordered_map<const ArchetypeTable *, DXPoolCache> poolCache;
+  /// table's `serial`, and gone through for pools that are no more when some have been removed.
+  std::unordered_map<uint64_t, DXPoolCache> poolCache;
+  /// @brief `EntityManager::GetRemovedPoolCount` when the cache was last gone through.
+  size_t removedPools{};
   const Scene *poolCacheScene{};
   /// @brief The sky as the scene sees it, every direction, which the background is drawn from, the
   /// clouds are lit by and the harmonics are gathered from. See `RenderPass::Sky`.

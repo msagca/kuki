@@ -708,9 +708,19 @@ auto DXRenderer::FindMeshSource(const AssetID assetId, const uint32_t index) -> 
   const auto &mesh = model->meshes[index];
   return {.mesh = &mesh.mesh, .name = mesh.name, .skinned = !mesh.bones.empty(), .bones = mesh.bones};
 }
-auto DXRenderer::ReplaceMesh(DXMesh &mesh, DXMesh made, const DXMeshSource &source) -> void {
-  // The batches are collected each frame after this and find the new copy in the same slot; the old
-  // one may still be read by a frame in flight, and goes the way a spent upload buffer does, once
+auto DXRenderer::FindMesh(const AssetID assetId, const uint32_t index) -> DXMesh * {
+  if (index == PoolKey::NONE) {
+    const auto it = assetToMesh.find(assetId);
+    return it != assetToMesh.end() ? &it->second : nullptr;
+  }
+  const auto model = modelToMeshes.find(assetId);
+  if (model == modelToMeshes.end())
+    return nullptr;
+  const auto it = model->second.find(index);
+  return it != model->second.end() ? &it->second : nullptr;
+}
+auto DXRenderer::RetireMesh(DXMesh &mesh) -> void {
+  // A frame in flight may still be reading it, so it goes the way a spent upload buffer does, once
   // that frame is done.
   if (auto released = rayScene.Forget(&mesh)) {
     RetireUploadBuffer(std::move(released->structure));
@@ -719,7 +729,15 @@ auto DXRenderer::ReplaceMesh(DXMesh &mesh, DXMesh made, const DXMeshSource &sour
   }
   RetireUploadBuffer(std::move(mesh.vertexBuffer));
   RetireUploadBuffer(std::move(mesh.indexBuffer));
-  const auto queued = mesh.queued;
+}
+auto DXRenderer::RetireUpload(DXMeshUpload &upload) -> void {
+  RetireUploadBuffer(std::move(upload.vertices.finished));
+  RetireUploadBuffer(std::move(upload.indices.finished));
+}
+auto DXRenderer::ReplaceMesh(DXMesh &mesh, DXMesh made, const DXMeshSource &source) -> void {
+  // The batches are collected each frame after this and find the new copy in the same slot.
+  RetireMesh(mesh);
+  const auto upload = mesh.upload;
   mesh = std::move(made);
   mesh.revision = source.revision;
   mesh.skinned = source.skinned;
@@ -727,18 +745,25 @@ auto DXRenderer::ReplaceMesh(DXMesh &mesh, DXMesh made, const DXMeshSource &sour
   // every frame.
   mesh.boneReach = source.skinned && source.mesh ? MeasureBoneReach(*source.mesh, source.bones) : std::vector<float>{};
   mesh.made = true;
-  mesh.queued = queued;
+  mesh.upload = upload;
 }
 auto DXRenderer::QueueMesh(DXMesh &mesh, const AssetID assetId, const uint32_t index) -> void {
-  if (mesh.queued)
+  if (mesh.upload)
     return;
-  mesh.queued = true;
-  // The slot by reference: the maps holding them keep an entry where it is, and lose none before
-  // the queue is emptied.
-  app.GetWorkQueue().Add("mesh upload", [this, &mesh, assetId, index, upload = std::optional<DXMeshUpload>{}, revision = uint32_t{}]() mutable {
+  mesh.upload = ++meshUploads;
+  // Looked up again each step, as the asset may be removed between two (`ReleaseAsset`), and another
+  // made under its id.
+  app.GetWorkQueue().Add("mesh upload", [this, number = mesh.upload, assetId, index, upload = std::optional<DXMeshUpload>{}, revision = uint32_t{}]() mutable {
+    auto *slot = FindMesh(assetId, index);
+    if (!slot || slot->upload != number) {
+      if (upload)
+        RetireUpload(*upload);
+      return true;
+    }
+    auto &mesh = *slot;
     const auto source = FindMeshSource(assetId, index);
     if (!source.mesh || (mesh.made && mesh.revision == source.revision)) {
-      mesh.queued = false;
+      mesh.upload = 0;
       return true;
     }
     // Its memory first, and then a page of it at a time; from the start again for one changed
@@ -746,6 +771,8 @@ auto DXRenderer::QueueMesh(DXMesh &mesh, const AssetID assetId, const uint32_t i
     if (!upload || revision != source.revision) {
       // One made again is likely to be made again soon, and would leave holes in the heap the meshes
       // that stay are placed in.
+      if (upload)
+        RetireUpload(*upload);
       upload = BeginMeshUpload(*source.mesh, source.name, !mesh.made);
       revision = source.revision;
       return false;
@@ -754,7 +781,7 @@ auto DXRenderer::QueueMesh(DXMesh &mesh, const AssetID assetId, const uint32_t i
     if (auto page = UPLOAD_PAGE_BYTES; !ContinueMeshUpload(*upload, made, page))
       return false;
     ReplaceMesh(mesh, std::move(made), source);
-    mesh.queued = false;
+    mesh.upload = 0;
     return true;
   });
 }
@@ -803,6 +830,47 @@ auto DXRenderer::PrepareAsset(const AssetID assetId) -> bool {
       }
   }
   return ready;
+}
+auto DXRenderer::ReleaseAsset(const AssetID assetId) -> void {
+  // Last frame's draws name meshes and materials by address. They are gathered again before the next
+  // pass, and are emptied here so that nothing between can follow one.
+  poolDraws.clear();
+  skinnedDraws.clear();
+  if (const auto *asset = app.GetAsset<MeshAsset>(assetId))
+    probeVolume.Forget(asset->mesh.vertices.data());
+  else if (const auto *model = app.GetAsset<ModelAsset>(assetId))
+    for (const auto &mesh : model->meshes)
+      probeVolume.Forget(mesh.mesh.vertices.data());
+  if (const auto it = assetToMesh.find(assetId); it != assetToMesh.end()) {
+    RetireMesh(it->second);
+    assetToMesh.erase(it);
+  }
+  if (const auto it = modelToMeshes.find(assetId); it != modelToMeshes.end()) {
+    for (auto &[index, mesh] : it->second)
+      RetireMesh(mesh);
+    modelToMeshes.erase(it);
+  }
+  if (const auto it = materialTables.find(assetId); it != materialTables.end()) {
+    for (auto &[index, material] : it->second)
+      ReleaseMaterialTable(material);
+    materialTables.erase(it);
+  }
+  if (const auto it = assetToTexture.find(assetId); it != assetToTexture.end()) {
+    // The tables viewing it are built again when next drawn with: a material nobody draws with now
+    // may be by the time another texture has this one's id.
+    for (auto &[id, byIndex] : materialTables)
+      for (auto &[index, material] : byIndex)
+        if (std::ranges::contains(material.tableTextures, assetId))
+          ReleaseMaterialTable(material);
+    RetireDescriptorRange(it->second.srvIndex, 1);
+    RetireUploadBuffer(std::move(it->second.resource));
+    assetToTexture.erase(it);
+  }
+  for (auto &[entity, pool] : particlePools)
+    if (pool.sampledMesh == assetId) {
+      RetireUploadBuffer(std::move(pool.samples));
+      pool.sampledMesh = {};
+    }
 }
 auto DXRenderer::UploadTextureData(const Texture &source, const std::string &name) -> DXTexture {
   DXTexture texture;
@@ -2916,10 +2984,13 @@ auto DXRenderer::ResolvePoolMaterial(const PoolKey &pool) -> const DXMaterial * 
   if (!pool.material)
     return nullptr;
   std::array<const DXTexture *, MATERIAL_TEXTURE_SLOTS> textures{};
-  const auto Place = [&](const DXTexture *texture) {
-    if (texture && *texture)
-      if (const auto slot = static_cast<uint32_t>(texture->content); slot < MATERIAL_TEXTURE_SLOTS)
+  std::array<AssetID, MATERIAL_TEXTURE_SLOTS> textureIds{};
+  const auto Place = [&](const AssetID id) {
+    if (const auto *texture = EnsureTexture(id); texture && *texture)
+      if (const auto slot = static_cast<uint32_t>(texture->content); slot < MATERIAL_TEXTURE_SLOTS) {
         textures[slot] = texture;
+        textureIds[slot] = id;
+      }
   };
   MaterialFallback fallback{};
   MaterialType type{};
@@ -2929,7 +3000,7 @@ auto DXRenderer::ResolvePoolMaterial(const PoolKey &pool) -> const DXMaterial * 
     if (!materialAsset)
       return nullptr;
     for (const auto textureId : materialAsset->textures)
-      Place(EnsureTexture(textureId));
+      Place(textureId);
     fallback = materialAsset->fallback;
     fallback.textureMask = MaskForTextures(textures);
     type = materialAsset->type;
@@ -2942,7 +3013,7 @@ auto DXRenderer::ResolvePoolMaterial(const PoolKey &pool) -> const DXMaterial * 
     const auto &modelMaterial = modelAsset->materials[pool.materialIndex];
     for (const auto textureIndex : modelMaterial.textures)
       if (textureIndex < modelAsset->textures.size())
-        Place(EnsureTexture(modelAsset->textures[textureIndex].id));
+        Place(modelAsset->textures[textureIndex].id);
     fallback = modelMaterial.fallback;
     fallback.textureMask = MaskForTextures(textures);
     type = modelMaterial.type;
@@ -2959,6 +3030,7 @@ auto DXRenderer::ResolvePoolMaterial(const PoolKey &pool) -> const DXMaterial * 
   if (!shared.textureTableGPU) {
     BuildMaterialTable(shared, textures);
     shared.tableMask = fallback.textureMask;
+    shared.tableTextures.assign(textureIds.begin(), textureIds.end());
   }
   return &shared;
 }
@@ -2984,7 +3056,7 @@ auto DXRenderer::ResolvePools(Scene &scene) -> void {
     draw.material = ResolvePoolMaterial(pool);
     // The pool's entities' bounds together, worked out again only when one of them came, went or
     // moved: a pool of trees placed when the map was made is measured once.
-    auto &cache = poolCache[&table];
+    auto &cache = poolCache[table.serial];
     if (cache.boundsVersion != table.version) {
       cache.boundsVersion = table.version;
       cache.bounds = {};
@@ -3026,6 +3098,20 @@ auto DXRenderer::ResolvePools(Scene &scene) -> void {
     }
     poolDraws.push_back(draw);
   });
+  if (const auto removed = scene.Entities().GetRemovedPoolCount(); removed != removedPools) {
+    removedPools = removed;
+    std::unordered_set<uint64_t> drawn;
+    for (const auto &draw : poolDraws)
+      drawn.insert(draw.table->serial);
+    // One that is there and has nothing to draw loses what was kept too, and has it worked out again
+    // when it does.
+    std::erase_if(poolCache, [&](auto &entry) {
+      if (drawn.contains(entry.first))
+        return false;
+      RetireUploadBuffer(std::move(entry.second.resident));
+      return true;
+    });
+  }
   if (camera) {
     const auto &projection = camera->transform.projection;
     levelView.eye = glm::vec3(glm::inverse(camera->transform.view)[3]);
@@ -3274,7 +3360,7 @@ auto DXRenderer::PreparePools() -> std::span<const DXPoolDraw> {
     static_assert(sizeof(Tint) == sizeof(glm::vec4));
     const auto *tints = draw.table->GetColumn<Tint>();
     const auto rows = static_cast<uint32_t>(worlds->components.size());
-    auto &cache = poolCache[draw.table];
+    auto &cache = poolCache[draw.table->serial];
     const auto still = cache.seenVersion == draw.table->version;
     cache.seenVersion = draw.table->version;
     // A pool that moved since the last frame is drawn from upload memory, as it lies, and kept there
@@ -3412,7 +3498,7 @@ auto DXRenderer::BuildRayScene(const Camera &camera, std::span<const DXPoolDraw>
     hash_combine(key, fallback.textureMask.to_ulong());
     hash_combine(key, textures);
     hash_combine(key, unlit ? 1u : 0u);
-    auto &cache = poolCache[draw.table];
+    auto &cache = poolCache[draw.table->serial];
     if (cache.rayVersion != draw.table->version || cache.rayKey != key) {
       cache.rayVersion = draw.table->version;
       cache.rayKey = key;
@@ -3458,7 +3544,7 @@ auto DXRenderer::CollectProbeGeometry(Scene &) -> std::vector<DXProbeGeometry> {
     }
     if (!mesh || mesh->vertices.empty())
       continue;
-    auto &cache = poolCache[draw.table];
+    auto &cache = poolCache[draw.table->serial];
     // The look is the key `BuildRayScene` made this frame, which runs first. A pool it skipped --
     // a mesh not yet uploaded -- keeps the key it had, and changes it when the mesh arrives.
     if (cache.probeVersion != draw.table->version || (!cache.probes.empty() && (cache.probes.front().vertices.data() != mesh->vertices.data() || cache.probes.front().look != cache.rayKey))) {

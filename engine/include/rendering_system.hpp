@@ -61,6 +61,8 @@ public:
   auto LoadAssets(const AssetType) -> void;
   /// @brief See `Application::PrepareAsset`.
   auto PrepareAsset(const AssetID) -> bool;
+  /// @brief See `Renderer::ReleaseAsset`.
+  auto ReleaseAsset(const AssetID) -> void;
   /// @brief Whether the frame just drawn is worth showing the window for. See `Renderer::HasPicture`.
   auto HasPicture() const -> bool;
   /// @brief Which step of the indirect lighting the scene pass draws instead of the finished pixel.

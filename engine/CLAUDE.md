@@ -203,6 +203,13 @@ and swap when it is true, as the duel does its stages and fighters. A mesh in a 
 A `MeshAsset` whose `revision` rises is uploaded again and its ray-tracing structure dropped: that
 cache is keyed by `DXMesh` address, and a stale entry reads freed memory.
 
+`AssetManager::Remove` refuses an asset `FindUse` finds a use of, removes its empty pools, has
+`DXRenderer::ReleaseAsset` let go of every copy, and only then drops the asset. Whatever newly keeps
+something by an asset's id, or by the address of what one holds, lets go of it in `ReleaseAsset`, and
+a component that newly names an asset is looked at in `FindUse`. A pool's place in the registry is
+used again, so what is kept for a pool is kept by `ArchetypeTable::serial`, never by its address. A
+queued upload looks its mesh up again at each step, by its number (`DXMesh::upload`).
+
 ## Procedural generation
 
 The site's `docs/pages/worlds/` tells a game's maker which algorithms these are, a town's in

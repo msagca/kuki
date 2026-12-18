@@ -589,6 +589,10 @@ auto RenderingSystem::LoadAssets(const AssetType type) -> void {
 auto RenderingSystem::PrepareAsset(const AssetID id) -> bool {
   return !activeRenderer || activeRenderer->PrepareAsset(id);
 }
+auto RenderingSystem::ReleaseAsset(const AssetID id) -> void {
+  if (activeRenderer)
+    activeRenderer->ReleaseAsset(id);
+}
 auto RenderingSystem::HasPicture() const -> bool {
   return !activeRenderer || activeRenderer->HasPicture();
 }

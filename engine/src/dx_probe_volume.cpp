@@ -292,6 +292,9 @@ auto DXProbeVolume::TrackGeometry(const std::vector<DXProbeGeometry> &geometry, 
   }
   return any;
 }
+auto DXProbeVolume::Forget(const Vertex *vertices) -> void {
+  meshBounds.erase(vertices);
+}
 auto DXProbeVolume::ReadCounters(DXContext &context) -> void {
   // The frame that last recorded into this slot has finished: `BeginFrame` waited on its fence
   // before the slot was handed out again. So this read costs nothing, and is never the stall a

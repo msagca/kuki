@@ -129,6 +129,24 @@ auto EntityManager::GetPool(const EntityID id) const -> PoolKey {
     return archetypeRegistry.GetTable(it->second.table)->pool;
   return {};
 }
+auto EntityManager::IsDrawnWith(const AssetID asset) const -> bool {
+  auto drawn = false;
+  ForEachPool([&](const ArchetypeTable &table) { drawn = drawn || table.pool.mesh == asset || table.pool.material == asset; });
+  return drawn;
+}
+auto EntityManager::RemoveEmptyPools(const AssetID asset) -> void {
+  // A query holds the tables it is going through.
+  if (forEachDepth > 0)
+    pendingStructuralChanges.push_back([this, asset] { RemoveEmptyPools(asset); });
+  else
+    removedPools += archetypeRegistry.RemoveEmptyPools(asset);
+}
+auto EntityManager::GetRemovedPoolCount() const -> size_t {
+  return removedPools;
+}
+auto EntityManager::GetTableCount() const -> size_t {
+  return archetypeRegistry.GetTableCount();
+}
 auto EntityManager::GetBounds(const EntityID id) const -> BoundingBox {
   if (const auto *bounds = GetComponent<BoundingBox>(id))
     return *bounds;

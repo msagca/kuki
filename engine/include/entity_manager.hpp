@@ -139,6 +139,16 @@ public:
   auto GetPool(const EntityID) const -> PoolKey;
   /// @brief Whether a pool of these components was made here.
   auto HasPool(const ComponentMask &, const PoolKey &) const -> bool;
+  /// @brief Whether any entity is in a pool with this asset as its mesh or its material.
+  auto IsDrawnWith(const AssetID) const -> bool;
+  /// @brief Removes the pools an asset is the mesh or the material of, but those with entities in
+  /// them. Like `Delete`, it waits for a running query to end.
+  auto RemoveEmptyPools(const AssetID) -> void;
+  /// @brief How many pools have been removed: what tells whoever keeps something by a table's
+  /// `serial` that some of it may be for a pool that is gone.
+  auto GetRemovedPoolCount() const -> size_t;
+  /// @brief How many tables there are, one for each archetype and one for each of its pools.
+  auto GetTableCount() const -> size_t;
   /// @brief An entity's bounds around its origin: its own `BoundingBox` if it has one, otherwise
   /// its pool's. Empty for one with neither.
   auto GetBounds(const EntityID) const -> BoundingBox;
@@ -265,6 +275,7 @@ private:
   /// @brief Whether the cache has been built at all since the last thing that invalidated it.
   bool transformCacheValid{};
   size_t structuralGeneration{};
+  size_t removedPools{};
   mutable size_t forEachDepth{};
   mutable std::vector<std::function<void()>> pendingStructuralChanges;
   void DeleteRecords(const EntityID);

@@ -49,11 +49,11 @@ Flags for seeing what a build does:
   with the overlay unless `--capture-ui` says `none` (the picture alone) or `pointer`.
 - `--record <file.mp4>` pipes `--record-frames <n>` (600) frames, one tick each, to an `ffmpeg` on
   the `PATH` and quits; without one the run exits 1. Never linked or shipped.
-- `--stress <load>` (`draws`, `rigs`, `lights`, `particles`, `all`; `--stress-scale`,
-  `--stress-budget`, `--stress-report <file.json>`) ramps a load up in front of the camera with
-  vsync off, logs each step's frame times, costliest scopes and GPU pass times, and exits 1 if the
-  full load's p95 is over budget (`StressSystem`, listed by every game before `RenderingSystem`). A
-  Release game has no console: read the report.
+- `--stress <load>` (`draws`, `rigs`, `lights`, `particles`, `chunks`, `all`;
+  `--stress-scale`, `--stress-budget`, `--stress-report <file.json>`) ramps a load up in front of
+  the camera with vsync off, logs each step's frame times, costliest scopes and GPU pass times, and
+  exits 1 if the full load's p95 is over budget (`StressSystem`, listed by every game before
+  `RenderingSystem`). A Release game has no console: read the report.
 - `--budget-check <frames>` runs that many frames from a cold start with the passes serialized and
   the GPU's clock held, which takes Windows' Developer Mode, and exits 1 if any frame went over the
   budget, or the engine, a system or a pass over its share in a typical frame, or if the systems
@@ -365,10 +365,12 @@ Procedural generation is windowless and deterministic, so a map is shared by its
 An asset's one identity is its `AssetID`, the hash of its name (`MakeAssetID`): a file's name is
 its path beside the executable (`LoadAsset<ModelAsset>("model/pawn.glb")`), and one made in code
 goes in through `Application::AddAsset` under the name it is made with. Finding an asset by name is
-hashing the name; there is no name map. A material is made in code (`MaterialAsset`) or comes in a
-model. A file too large to read within a frame is loaded with `LoadAssetInBackground` and polled
-with `GetAssetState`; a model placed meanwhile is a root with nothing drawn under it until it
-arrives. A scene is never saved: the game's setup and systems build it every time.
+hashing the name; there is no name map. `Application::RemoveAsset` lets go of one, with its empty
+pools and its copy on the GPU, and is refused while the scene uses it: delete its entities first. A
+material is made in code (`MaterialAsset`) or comes in a model. A file too large to read within a
+frame is loaded with `LoadAssetInBackground` and polled with `GetAssetState`; a model placed
+meanwhile is a root with nothing drawn under it until it arrives. A scene is never saved: the game's
+setup and systems build it every time.
 
 `EngineConfig` (`kuki.config.json`) is shared by every game: the graphics settings. `Preferences` are per application, rebound keys included, loaded before `Start` and
 written after shutdown. Both, and the pipeline cache, go under `GetUserDataPath()`:

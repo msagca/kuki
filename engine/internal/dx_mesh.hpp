@@ -30,8 +30,9 @@ struct DXMesh final : public BufferObject {
   uint32_t revision{};
   /// @brief Whether it has been uploaded, if only to find there is nothing in it.
   bool made{};
-  /// @brief Whether a job of the work queue is uploading it.
-  bool queued{};
+  /// @brief Which job of the work queue is uploading it, nought for none. A number, so that a job
+  /// left over from a mesh since removed does not take one made under the same id for its own.
+  uint64_t upload{};
   explicit operator bool() const {
     return vertexBuffer && vertexCount > 0;
   }

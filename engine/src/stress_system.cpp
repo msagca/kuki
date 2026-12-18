@@ -126,6 +126,7 @@ namespace {
     scaled.rigs = Scale(load.rigs);
     scaled.lights = Scale(load.lights);
     scaled.emitters = Scale(load.emitters);
+    scaled.chunks = Scale(load.chunks);
     return scaled;
   }
   auto ParseFloat(const std::optional<std::string> &text, const Flag &flag, const float fallback) -> float {
@@ -167,6 +168,14 @@ auto StressSystem::LoadAssets() -> void {
     rock->mesh = builder.Take();
     app.AddAsset(std::move(rock));
     meshes.push_back(id);
+  }
+  // Nearly four thousand vertices, about what a piece of a world is: enough that one not let go of
+  // is soon seen in the memory used.
+  {
+    MeshBuilder builder;
+    builder.Rock({}, glm::vec3(1.f), .2f, 11, 3);
+    chunkBounds = builder.Bounds();
+    chunkMesh = builder.Take();
   }
   for (auto i = 0u; i < MATERIAL_COUNT; ++i) {
     const auto id = MakeAssetID("stress/material/" + std::to_string(i));
@@ -235,6 +244,8 @@ auto StressSystem::Update(const float deltaTime) -> void {
       app.MarkTransformDirty(id);
     });
   }
+  if (!chunks.empty() && HasRoot())
+    ReplaceChunk(static_cast<uint32_t>(chunksMade % chunks.size()));
   switch (phase) {
   case StressPhase::Idle:
     break;
@@ -272,7 +283,7 @@ auto StressSystem::SetLoad(const StressLoad &requested) -> void {
   load = requested;
   const auto maxPools = static_cast<uint32_t>(meshes.size() * materials.size());
   load.pools = std::clamp(load.pools, 1u, std::max(1u, maxPools));
-  if (load.instances + load.rigs + load.lights + load.emitters == 0)
+  if (load.instances + load.rigs + load.lights + load.emitters + load.chunks == 0)
     return;
   // In a box that grows with the instances so they are as crowded at any count, its near face a
   // step in front of the camera. Not far enough off to be seen whole, which was tried: the editor's
@@ -389,6 +400,32 @@ auto StressSystem::SetLoad(const StressLoad &requested) -> void {
     emitter->startColor = Hue(static_cast<float>(i) / static_cast<float>(std::max(1u, load.emitters)));
     Place(id, Inside());
   }
+  chunks.resize(load.chunks);
+  for (uint32_t i = 0; i < load.chunks; ++i)
+    ReplaceChunk(i);
+}
+auto StressSystem::ReplaceChunk(const uint32_t place) -> void {
+  KUKI_PROFILE_SCOPE("ReplaceChunk");
+  auto &chunk = chunks[place];
+  if (chunk.mesh) {
+    app.DeleteEntity(chunk.entity);
+    app.RemoveAsset(chunk.mesh);
+  }
+  chunk.mesh = MakeAssetID("stress/chunk/" + std::to_string(chunksMade++));
+  auto asset = std::make_unique<MeshAsset>(chunk.mesh);
+  asset->mesh = chunkMesh;
+  asset->bounds = chunkBounds;
+  app.AddAsset(std::move(asset));
+  chunk.entity = EngineWorld::Create<MeshObject>(app, {.mesh = chunk.mesh, .material = materials[place % materials.size()]});
+  app.AddChildEntity(root, chunk.entity);
+  // In a square across the middle of the box, standing up in front of the camera.
+  const auto side = static_cast<uint32_t>(std::ceil(std::sqrt(static_cast<float>(chunks.size()))));
+  constexpr auto SPACING = 1.5f;
+  const auto half = .5f * static_cast<float>(side - 1);
+  auto *transform = app.GetEntityComponent<Transform>(chunk.entity);
+  transform->position = SPACING * glm::vec3(static_cast<float>(place % side) - half, static_cast<float>(place / side) - half, .0f);
+  transform->scale = glm::vec3(.5f);
+  app.MarkTransformDirty(chunk.entity);
 }
 auto StressSystem::GetLoad() const -> const StressLoad & {
   return load;
@@ -396,6 +433,9 @@ auto StressSystem::GetLoad() const -> const StressLoad & {
 auto StressSystem::Clear() -> void {
   if (HasRoot())
     app.DeleteEntity(root);
+  for (const auto &chunk : chunks)
+    app.RemoveAsset(chunk.mesh);
+  chunks.clear();
   root = {};
   load = {};
 }
@@ -466,7 +506,7 @@ auto StressSystem::EndStep() -> void {
 }
 auto StressSystem::LogStep(const StressStep &step) const -> void {
   const auto &l = step.load;
-  spdlog::info("[Stress] Step {}/{}: {} instances in {} pools, {} rigs, {} lights, {} emitters -- {:.2f} ms average, {:.2f} p95, {:.2f} max: {}", steps.size() + 1, STRESS_STEPS, l.instances, l.pools, l.rigs, l.lights, l.emitters, step.averageMillis, step.p95Millis, step.maxMillis, step.withinBudget ? "within budget" : "OVER BUDGET");
+  spdlog::info("[Stress] Step {}/{}: {} instances in {} pools, {} rigs, {} lights, {} emitters, {} chunks -- {:.2f} ms average, {:.2f} p95, {:.2f} max: {}", steps.size() + 1, STRESS_STEPS, l.instances, l.pools, l.rigs, l.lights, l.emitters, l.chunks, step.averageMillis, step.p95Millis, step.maxMillis, step.withinBudget ? "within budget" : "OVER BUDGET");
   for (size_t i = 0; i < step.scopes.size() && i < 6; ++i)
     spdlog::info("[Stress]   {:7.3f} ms  {}", step.scopes[i].millis, step.scopes[i].path);
   if (step.passes.empty())
@@ -537,6 +577,7 @@ auto StressSystem::WriteReport(const std::filesystem::path &path) const -> bool 
     entry["rigs"] = step.load.rigs;
     entry["lights"] = step.load.lights;
     entry["emitters"] = step.load.emitters;
+    entry["chunks"] = step.load.chunks;
     entry["moving"] = step.load.moving;
     entry["frames"] = step.frames;
     entry["averageMillis"] = step.averageMillis;

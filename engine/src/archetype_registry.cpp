@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <archetype_registry.hpp>
 namespace kuki {
 auto ArchetypeRegistry::Declare(const ArchetypeSpec &spec) -> void {
@@ -5,6 +6,7 @@ auto ArchetypeRegistry::Declare(const ArchetypeSpec &spec) -> void {
     return;
   auto table = std::make_unique<ArchetypeTable>();
   table->signature = spec.mask;
+  table->serial = nextSerial++;
   for (size_t index = 0; index < spec.columns.size(); ++index) {
     table->columnIndexById[spec.ids[index]] = static_cast<int>(table->columns.size());
     table->columns.push_back(spec.columns[index]->CloneEmpty());
@@ -36,6 +38,7 @@ auto ArchetypeRegistry::FindOrCreate(const ComponentMask &mask, const PoolKey &p
   const auto &model = *tables[*own];
   auto table = std::make_unique<ArchetypeTable>();
   table->signature = mask;
+  table->serial = nextSerial++;
   table->pool = pool;
   table->bounds = settings.bounds.value_or(BoundingBox{});
   table->dynamic = settings.dynamic;
@@ -45,14 +48,30 @@ auto ArchetypeRegistry::FindOrCreate(const ComponentMask &mask, const PoolKey &p
     table->columns.back()->Reserve(settings.capacity);
   }
   table->entities.reserve(settings.capacity);
-  const auto index = static_cast<uint32_t>(tables.size());
+  if (freePlaces.empty()) {
+    freePlaces.push_back(static_cast<uint32_t>(tables.size()));
+    tables.emplace_back();
+  }
+  const auto index = freePlaces.back();
+  freePlaces.pop_back();
   tableByPool.emplace(PoolOf{mask, pool}, index);
   tablesOfMask[mask].push_back(index);
-  tables.push_back(std::move(table));
+  tables[index] = std::move(table);
   return index;
 }
+auto ArchetypeRegistry::RemoveEmptyPools(const AssetID asset) -> size_t {
+  return std::erase_if(tableByPool, [&](const auto &entry) {
+    const auto &[key, index] = entry;
+    if ((key.pool.mesh != asset && key.pool.material != asset) || !tables[index]->entities.empty())
+      return false;
+    std::erase(tablesOfMask[key.mask], index);
+    tables[index].reset();
+    freePlaces.push_back(index);
+    return true;
+  });
+}
 auto ArchetypeRegistry::GetTableCount() const -> size_t {
-  return tables.size();
+  return tables.size() - freePlaces.size();
 }
 auto ArchetypeRegistry::Append(const uint32_t index, const EntityID id) -> size_t {
   auto &table = *tables[index];
@@ -79,6 +98,8 @@ auto ArchetypeRegistry::Remove(const EntityLocation &location) -> EntityID {
 }
 auto ArchetypeRegistry::ClearRows() -> void {
   for (auto &table : tables) {
+    if (!table)
+      continue;
     for (auto &column : table->columns)
       column->Clear();
     table->entities.clear();

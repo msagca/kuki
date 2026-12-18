@@ -422,6 +422,9 @@ auto Application::SetWindowTitle(const std::string &title) -> void {
 auto Application::AddAsset(std::unique_ptr<Asset> asset) -> bool {
   return assetManager.Add(std::move(asset));
 }
+auto Application::RemoveAsset(const AssetID id) -> bool {
+  return assetManager.Remove(id, *scene);
+}
 auto Application::SetOverlayFont(const std::filesystem::path &path, const int pixelHeight, const std::span<const FontIcon> icons) -> bool {
   if (!overlay.SetFont(path, pixelHeight, icons))
     return false;

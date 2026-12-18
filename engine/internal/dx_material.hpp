@@ -1,7 +1,9 @@
 #pragma once
 #include <cstdint>
+#include <id.hpp>
 #include <material_fallback.hpp>
 #include <material_type.hpp>
+#include <vector>
 namespace kuki {
 /// @brief Scene-side material state for the Direct3D 12 backend.
 ///
@@ -24,5 +26,7 @@ struct DXMaterial {
   /// @brief The textures that were uploaded when the table was built, as `fallback.textureMask` has
   /// them: built again once another has arrived.
   TextureMask tableMask{0};
+  /// @brief The textures the table views, which it is let go of with.
+  std::vector<AssetID> tableTextures;
 };
 } // namespace kuki

@@ -182,6 +182,10 @@ struct ArchetypeTable {
     columnIndexById.fill(-1);
   }
   ComponentMask signature;
+  /// @brief Which table this is of all its registry ever made. What is kept about a pool from one
+  /// frame to the next is kept by this and not by the table's address, which a pool made after this
+  /// one was removed may be given.
+  uint64_t serial{};
   /// @brief What this table's entities are drawn with, if it is a pool; empty for the archetype's
   /// own table, whose entities are not drawn.
   PoolKey pool{};

@@ -535,6 +535,9 @@ public:
   /// @return False when there is no volume to sample: no geometry has ever been seen, or the device
   /// could not create the buffers or the passes.
   auto Update(DXContext &, DXPipelineCache &, const DXAccelerationStructure &, const std::vector<DXProbeGeometry> &) -> bool;
+  /// @brief Forgets how large a mesh is, for one whose vertices are about to go: it is kept by where
+  /// they are, which another mesh's may be next.
+  auto Forget(const Vertex *) -> void;
   /// @brief Samples the lookup grid across the volume once and logs whether it agrees with the tree.
   ///
   /// The three structures are written by separate passes over the same octree, and a mistake in any
