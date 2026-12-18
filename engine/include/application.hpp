@@ -6,9 +6,11 @@
 #include <camera.hpp>
 #include <component_type.hpp>
 #include <concepts.hpp>
+#include <cstddef>
 #include <engine_archetypes.hpp>
 #include <entity_manager.hpp>
 #include <frame_budget.hpp>
+#include <gpu_archetype.hpp>
 #include <graphics_context.hpp>
 #include <id.hpp>
 #include <input_manager.hpp>
@@ -33,6 +35,7 @@
 namespace kuki {
 class Scene;
 class ApplicationInternal;
+class GpuEntities;
 class NetworkSystem;
 class RenderingSystem;
 /// @brief Whether the game is running.
@@ -340,7 +343,7 @@ private:
   /// keeps from a game on purpose, and each the whole of what a settings screen is for.
   friend class SettingsMenu;
   /// @brief For the unchecked creation below, which `World` checks before it calls.
-  template <IsArchetype...>
+  template <IsWorldArchetype...>
   friend struct World;
   GLFWwindow *window{};
   std::unique_ptr<GraphicsContext> graphicsContext;
@@ -355,6 +358,8 @@ private:
   /// again only when `SetArchetypes` names the game's archetypes, before any entity is. After
   /// `archetypes`, which it is made from.
   std::unique_ptr<Scene> scene;
+  /// @brief What is kept here of the entities that live on the GPU.
+  std::unique_ptr<GpuEntities> gpuEntities;
   float deltaTime{};
   TickClock tickClock;
   double tickScale{1.};
@@ -396,6 +401,9 @@ private:
   /// scene loader, which have only a mask, reach these through `ApplicationInternal`.
   auto CreateEntity(const ComponentMask &) -> EntityID;
   auto CreateEntity(const ComponentMask &, const PoolKey &) -> EntityID;
+  /// @brief Adds an entity to a GPU archetype's, given as its kernel and its row's bytes. Whether there
+  /// was room. Unchecked: `World::Create` is the checked route.
+  auto CreateGpuEntity(const GpuKernel &, std::span<const std::byte> row) -> bool;
   /// @brief Makes a pool of a drawn archetype in the scene ahead of its entities. Bounds left
   /// unset are the mesh's. See `PoolSettings`.
   auto CreatePool(const ComponentMask &, const PoolKey &, PoolSettings = {}) -> bool;

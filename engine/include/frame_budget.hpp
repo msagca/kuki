@@ -58,6 +58,7 @@ inline constexpr std::array<float, RENDER_PASS_COUNT> GPU_SHARES = [] {
   Set(RenderPass::DepthOfField, .9f);
   Set(RenderPass::DepthPrepass, .2f);
   Set(RenderPass::Ink, .3f);
+  Set(RenderPass::Kernels, .5f);
   Set(RenderPass::Overlay, .1f);
   Set(RenderPass::Particles, .5f);
   Set(RenderPass::ProbeTrace, 1.2f);

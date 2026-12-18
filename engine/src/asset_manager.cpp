@@ -221,6 +221,12 @@ auto AssetManager::FindUse(const AssetID id, Scene &scene) const -> const char *
     if (emitter->mesh == id)
       use = "a particle emitter spawns on it";
   });
+  for (const auto &table : Internal(app).GetGpuEntities().GetTables()) {
+    const auto *mesh = Get<MeshAsset>(table->look.mesh);
+    const auto *material = Get<MaterialAsset>(table->look.material);
+    if (table->look.mesh == id || table->look.material == id || (mesh && std::ranges::contains(mesh->levels, id, &MeshLevel::mesh)) || (material && std::ranges::contains(material->textures, id)))
+      use = "the entities of a GPU archetype are drawn with it";
+  }
   if (std::ranges::contains(pending, id, &PendingPlacement::asset))
     use = "a model placed while it loaded is still to be given its nodes";
   if (app.GetOverlay().GetAtlasAssetId() == id)

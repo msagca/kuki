@@ -1,5 +1,7 @@
 #pragma once
+#include <crowd_limits.hpp>
 #include <cstdint>
+#include <kernel_limits.hpp>
 #include <light_limits.hpp>
 #include <material_fallback.hpp>
 #include <mesh_asset.hpp>
@@ -56,6 +58,9 @@ inline constexpr ShaderDefinition SHADER_DEFINITIONS[]{
   {"KUKI_PROBE_OCTREE_MAX_DEPTH", PROBE_OCTREE_MAX_DEPTH},
   {"KUKI_PROBE_MEASURE_LINES_PER_THREAD", PROBE_MEASURE_LINES_PER_THREAD},
   {"KUKI_PARTICLE_GROUP_SIZE", PARTICLE_GROUP_SIZE},
+  {"KUKI_KERNEL_GROUP_SIZE", KERNEL_GROUP_SIZE},
+  {"KUKI_CROWD_CELL_SLOTS", CROWD_CELL_SLOTS},
+  {"KUKI_MAX_CROWD_OBSTACLES", MAX_CROWD_OBSTACLES},
   {"KUKI_SKY_VIEW_WIDTH", SKY_VIEW_WIDTH},
   {"KUKI_SKY_VIEW_HEIGHT", SKY_VIEW_HEIGHT},
   // In thousandths, as every value here is a whole number.

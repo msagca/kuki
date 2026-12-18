@@ -23,6 +23,10 @@ names of what they read and write. From that the graph orders them and makes the
 
 ```mermaid
 flowchart TB
+  kernels["Kernels: move what lives on the graphics card"] --> sun
+  kernels --> spots
+  kernels --> depth
+  kernels --> scene
   sky[Sky] --> scene
   sun["Shadow map: the sun"] --> scene
   spots["Shadow maps: spot lights"] --> scene
@@ -52,6 +56,7 @@ Most passes after the first read the depth prepass too, which the diagram leaves
 | Pass | What it makes |
 | --- | --- |
 | Sky | A small table of the sky, and the light it throws, only when it changes. |
+| Kernels | Where the [entities on the graphics card](entities.md#entities-on-the-graphics-card) are now. Nothing in a game with none. |
 | Shadow maps | Depth as the sun sees it, whole or in four cascades, and as each spot light does. |
 | Depth prepass | How far everything solid is. The outlines, the fog and the reflections are found in it. |
 | Scene | Every surface, lit. See [Lighting and materials](lighting.md). |
@@ -80,6 +85,11 @@ tint straight from the pool's columns of world matrices and tints, so the proces
 each one. A pool whose entities stand still is copied into the graphics card's own memory once and
 drawn from there until one of them moves or changes its tint. A pool that moves is handed over as it
 lies each frame, with no copy on top. A pool outside the view is skipped as a whole, by its bounds.
+
+[Entities on the graphics card](entities.md#entities-on-the-graphics-card) are drawn as a pool is, from
+the matrices and tints their kernel wrote, and are always culled one by one as below, since the processor
+does not know where any of them is. They cast shadows and are lit like anything else, are not traced by a
+probe field, and cannot be picked.
 
 A large pool spread wider than the view, such as a forest across a map, is also culled entity by
 entity, on the graphics card. A compute pass tests each entity's bounding sphere against the view's

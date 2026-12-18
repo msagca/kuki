@@ -3,12 +3,16 @@
 #include <application_internal.hpp>
 #include <budget_check.hpp>
 #include <cmath>
+#include <crowd_system.hpp>
+#include <crowd_table.hpp>
+#include <distance_field.hpp>
 #include <engine_archetypes.hpp>
 #include <enum_traits.hpp>
 #include <frame_budget.hpp>
 #include <fstream>
 #include <glm/ext/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
+#include <gpu_entities.hpp>
 #include <gpu_timings.hpp>
 #include <graphics_context.hpp>
 #include <light.hpp>
@@ -55,6 +59,15 @@ namespace {
   /// in the middle of the picture and of those at its corners, so that a run draws both, and some
   /// fading from one to the other.
   constexpr auto CHUNK_FAR_BELOW = .3f;
+  /// The crowd's table is the stress test's own, so that a game's crowd stays as it is. Its streets
+  /// are squares of wall with a street's width between them, and everyone in it has some of one.
+  constexpr auto CROWD_KEY = MakeAssetID("stress/crowd");
+  constexpr auto CROWD_BLOCK = 24;
+  constexpr auto CROWD_STREET = 8;
+  constexpr auto CROWD_WALL_HEIGHT = 2.f;
+  constexpr auto CROWD_GROUND_EACH = 10.f;
+  /// The share of the picture someone in the crowd is drawn as a post below.
+  constexpr auto WALKER_FAR_BELOW = .04f;
   /// @brief The GPU's pass times, or null where nothing times them.
   auto GpuTimingsOf(Application &app) -> const GpuTimings * {
     const auto *rendering = Internal(app).GetRenderingSystem();
@@ -131,6 +144,7 @@ namespace {
     scaled.lights = Scale(load.lights);
     scaled.emitters = Scale(load.emitters);
     scaled.chunks = Scale(load.chunks);
+    scaled.crowd = Scale(load.crowd);
     return scaled;
   }
   auto ParseFloat(const std::optional<std::string> &text, const Flag &flag, const float fallback) -> float {
@@ -182,6 +196,33 @@ auto StressSystem::LoadAssets() -> void {
     chunkMesh = builder.Take();
     builder.Rock({}, glm::vec3(1.f), .2f, 11, 1);
     chunkFarMesh = builder.Take();
+  }
+  // Someone plain, and in the distance hardly more than a post: their front is their -Z.
+  {
+    MeshBuilder builder;
+    builder.SetColor(glm::vec3(.25f));
+    builder.Block({-.1f, .4f, .0f}, {.07f, .4f, .08f}).Block({.1f, .4f, .0f}, {.07f, .4f, .08f});
+    builder.SetColor(glm::vec3(1.f));
+    builder.Frustum({.0f, .75f, .0f}, .2f, .26f, .65f, 6);
+    builder.SetColor(glm::vec3(.9f, .7f, .55f));
+    builder.Block({.0f, 1.58f, .0f}, {.12f, .14f, .13f}).Block({.0f, 1.56f, -.15f}, {.03f, .03f, .03f});
+    walker = MakeAssetID("stress/walker");
+    auto near = std::make_unique<MeshAsset>(walker);
+    near->bounds = builder.Bounds();
+    near->mesh = builder.Take();
+    const auto far = MakeAssetID("stress/walker/far");
+    builder.SetColor(glm::vec3(.85f));
+    builder.Block({.0f, .86f, .0f}, {.17f, .86f, .14f});
+    auto post = std::make_unique<MeshAsset>(far);
+    post->bounds = builder.Bounds();
+    post->mesh = builder.Take();
+    app.AddAsset(std::move(post));
+    near->levels.push_back({.mesh = far, .below = WALKER_FAR_BELOW});
+    app.AddAsset(std::move(near));
+    walkerMaterial = MakeAssetID("stress/walker/material");
+    auto material = std::make_unique<MaterialAsset>(walkerMaterial);
+    material->type = MaterialType::Lit;
+    app.AddAsset(std::move(material));
   }
   for (auto i = 0u; i < MATERIAL_COUNT; ++i) {
     const auto id = MakeAssetID("stress/material/" + std::to_string(i));
@@ -252,6 +293,8 @@ auto StressSystem::Update(const float deltaTime) -> void {
   }
   if (!chunks.empty() && HasRoot())
     ReplaceChunk(static_cast<uint32_t>(chunksMade % chunks.size()));
+  if (auto *crowd = Internal(app).GetGpuEntities().Find(CROWD_KEY.value))
+    StepCrowd(*crowd, deltaTime, {});
   switch (phase) {
   case StressPhase::Idle:
     break;
@@ -289,7 +332,7 @@ auto StressSystem::SetLoad(const StressLoad &requested) -> void {
   load = requested;
   const auto maxPools = static_cast<uint32_t>(meshes.size() * materials.size());
   load.pools = std::clamp(load.pools, 1u, std::max(1u, maxPools));
-  if (load.instances + load.rigs + load.lights + load.emitters + load.chunks == 0)
+  if (load.instances + load.rigs + load.lights + load.emitters + load.chunks + load.crowd == 0)
     return;
   // In a box that grows with the instances so they are as crowded at any count, its near face a
   // step in front of the camera. Not far enough off to be seen whole, which was tried: the editor's
@@ -409,6 +452,69 @@ auto StressSystem::SetLoad(const StressLoad &requested) -> void {
   chunks.resize(load.chunks);
   for (uint32_t i = 0; i < load.chunks; ++i)
     ReplaceChunk(i);
+  if (load.crowd > 0)
+    PlaceCrowd(centre);
+}
+auto StressSystem::PlaceCrowd(const glm::vec3 &centre) -> void {
+  constexpr auto PITCH = CROWD_BLOCK + CROWD_STREET;
+  constexpr auto OPEN = 1.f - static_cast<float>(CROWD_BLOCK * CROWD_BLOCK) / static_cast<float>(PITCH * PITCH);
+  const auto blocks = std::max(2u, static_cast<uint32_t>(std::ceil(std::sqrt(static_cast<float>(load.crowd) * CROWD_GROUND_EACH / OPEN) / PITCH)));
+  // A square of the field a unit, with half a street all round.
+  const auto side = blocks * PITCH;
+  std::vector<uint8_t> solid(static_cast<size_t>(side) * side);
+  const auto InBlock = [](const uint32_t place) {
+    const auto within = static_cast<int>(place % PITCH);
+    return within >= CROWD_STREET / 2 && within < CROWD_STREET / 2 + CROWD_BLOCK;
+  };
+  for (uint32_t z = 0; z < side; ++z)
+    for (uint32_t x = 0; x < side; ++x)
+      solid[static_cast<size_t>(z) * side + x] = InBlock(x) && InBlock(z) ? 1 : 0;
+  const auto length = static_cast<float>(side);
+  const glm::vec2 origin(centre.x - .5f * length, centre.z - .5f * length);
+  CrowdSettings settings{.look = {.mesh = walker, .material = walkerMaterial}, .capacity = load.crowd, .level = centre.y - 2.f};
+  auto field = MakeDistanceField(origin, 1.f, side, side, solid);
+  const auto *mesh = app.GetAsset<MeshAsset>(walker);
+  if (!mesh)
+    return;
+  // The walls, on a ground of their own, hung from an entity between them and the root, whose own
+  // instances are the ones that turn.
+  const auto ground = EngineWorld::Create<EmptyNode>(app);
+  app.AddChildEntity(root, ground);
+  const auto Wall = [&](const size_t material, const glm::vec3 &position, const glm::vec3 &scale) {
+    const auto id = EngineWorld::Create<MeshObject>(app, {.mesh = meshes.front(), .material = materials[material]});
+    app.AddChildEntity(ground, id);
+    auto *transform = app.GetEntityComponent<Transform>(id);
+    transform->position = position;
+    transform->scale = scale;
+    app.MarkTransformDirty(id);
+  };
+  Wall(0, {.0f, -2.05f, .0f}, {length, .1f, length});
+  for (uint32_t z = 0; z < blocks; ++z)
+    for (uint32_t x = 0; x < blocks; ++x) {
+      const auto Middle = [&](const uint32_t block) {
+        return (static_cast<float>(block) + .5f) * PITCH - .5f * length;
+      };
+      Wall(1, {Middle(x), -2.f + .5f * CROWD_WALL_HEIGHT, Middle(z)}, {CROWD_BLOCK, CROWD_WALL_HEIGHT, CROWD_BLOCK});
+    }
+  Random random(SEED);
+  std::vector<Walker> everyone(load.crowd);
+  for (auto &each : everyone) {
+    do
+      each.position = origin + glm::vec2(random.Float(), random.Float()) * length;
+    while (field.Sample(each.position) < settings.girth);
+    const auto angle = random.Range(.0f, 2.f * std::numbers::pi_v<float>);
+    each.heading = {std::cos(angle), std::sin(angle)};
+    each.speed = random.Range(1.f, 1.8f);
+    each.scale = random.Range(.9f, 1.1f);
+    each.tint = PackTint(Hue(random.Float()));
+  }
+  auto &entities = Internal(app).GetGpuEntities();
+  auto table = MakeCrowdTable(CROWD_KEY.value, settings, std::move(field), mesh->bounds);
+  if (!table)
+    return;
+  entities.Open(std::move(*table));
+  for (const auto &each : everyone)
+    entities.Create(CROWD_KEY.value, std::as_bytes(std::span(&each, 1)));
 }
 auto StressSystem::ReplaceChunk(const uint32_t place) -> void {
   KUKI_PROFILE_SCOPE("ReplaceChunk");
@@ -448,6 +554,7 @@ auto StressSystem::GetLoad() const -> const StressLoad & {
 auto StressSystem::Clear() -> void {
   if (HasRoot())
     app.DeleteEntity(root);
+  Internal(app).GetGpuEntities().Close(CROWD_KEY.value);
   for (const auto &chunk : chunks) {
     app.RemoveAsset(chunk.mesh);
     app.RemoveAsset(chunk.farMesh);
@@ -523,7 +630,7 @@ auto StressSystem::EndStep() -> void {
 }
 auto StressSystem::LogStep(const StressStep &step) const -> void {
   const auto &l = step.load;
-  spdlog::info("[Stress] Step {}/{}: {} instances in {} pools, {} rigs, {} lights, {} emitters, {} chunks -- {:.2f} ms average, {:.2f} p95, {:.2f} max: {}", steps.size() + 1, STRESS_STEPS, l.instances, l.pools, l.rigs, l.lights, l.emitters, l.chunks, step.averageMillis, step.p95Millis, step.maxMillis, step.withinBudget ? "within budget" : "OVER BUDGET");
+  spdlog::info("[Stress] Step {}/{}: {} instances in {} pools, {} rigs, {} lights, {} emitters, {} chunks, {} in the crowd -- {:.2f} ms average, {:.2f} p95, {:.2f} max: {}", steps.size() + 1, STRESS_STEPS, l.instances, l.pools, l.rigs, l.lights, l.emitters, l.chunks, l.crowd, step.averageMillis, step.p95Millis, step.maxMillis, step.withinBudget ? "within budget" : "OVER BUDGET");
   for (size_t i = 0; i < step.scopes.size() && i < 6; ++i)
     spdlog::info("[Stress]   {:7.3f} ms  {}", step.scopes[i].millis, step.scopes[i].path);
   if (step.passes.empty())
@@ -595,6 +702,7 @@ auto StressSystem::WriteReport(const std::filesystem::path &path) const -> bool 
     entry["lights"] = step.load.lights;
     entry["emitters"] = step.load.emitters;
     entry["chunks"] = step.load.chunks;
+    entry["crowd"] = step.load.crowd;
     entry["moving"] = step.load.moving;
     entry["frames"] = step.frames;
     entry["averageMillis"] = step.averageMillis;

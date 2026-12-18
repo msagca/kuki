@@ -113,12 +113,18 @@ auto RenderingSystem::Start() -> void {
     .BeginPass(RenderPass::Sky)
     .AddResource("Sky")
     .EndPass();
+  // What lives on the GPU alone, moved before anything draws it. Named by each pass that draws the
+  // pools, the backend keeping the buffers as it does the sky's.
+  if (Has(RenderPass::Kernels))
+    graphBuilder.BeginPass(RenderPass::Kernels).AddResource("Crowds").EndPass();
   if (Has(RenderPass::ShadowMap))
     graphBuilder.BeginPass(RenderPass::ShadowMap)
+      .AddInput("Crowds")
       .AddOutput("ShadowMap", {.format = TargetFormat::DEPTH, .width = SHADOW_MAP_RESOLUTION, .height = SHADOW_MAP_RESOLUTION}, TargetSizing::Fixed)
       .EndPass();
   if (Has(RenderPass::SpotShadowMap))
     graphBuilder.BeginPass(RenderPass::SpotShadowMap)
+      .AddInput("Crowds")
       .AddOutput("SpotShadowMap", {.format = TargetFormat::DEPTH, .type = TargetType::Texture2DArray, .width = SPOT_SHADOW_MAP_RESOLUTION, .height = SPOT_SHADOW_MAP_RESOLUTION, .layers = static_cast<int>(MAX_SPOT_SHADOW_LIGHTS)}, TargetSizing::Fixed)
       .EndPass();
   // Depth alone, before anything is shaded: what the occlusion below is found in,
@@ -126,6 +132,7 @@ auto RenderingSystem::Start() -> void {
   // the early-z the name suggests: the scene pass renders against the depth buffer
   // its own multisampled target carries, not this one.
   graphBuilder.BeginPass(RenderPass::DepthPrepass)
+    .AddInput("Crowds")
     .AddOutput("SceneDepth", {.format = TargetFormat::DEPTH, .width = screenWidth, .height = screenHeight})
     .EndPass();
   // The shade in the creases, from the prepass, ahead of the scene pass that scales
@@ -152,7 +159,8 @@ auto RenderingSystem::Start() -> void {
     .AddInput("ShadowMap")
     .AddInput("SpotShadowMap")
     .AddInput("AmbientOcclusion")
-    .AddInput("Sky");
+    .AddInput("Sky")
+    .AddInput("Crowds");
   if (probeField)
     graphBuilder.AddInput("ProbeField");
   graphBuilder.AddOutput("SceneMulti", {.type = TargetType::Texture2DMulti, .width = screenWidth, .height = screenHeight, .samples = 4, .ownDepth = true})

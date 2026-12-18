@@ -22,6 +22,11 @@ target_include_directories(
 )
 # glfw for `input_trigger_test.cpp`, which writes triggers in GLFW's numbers as saved preferences do.
 target_link_libraries(${PROJECT_NAME} PRIVATE KukiEngineInternal glfw gtest)
+# Direct3D's headers and libraries for `gpu_entities_test.cpp`, which runs a kernel on Windows' software
+# adapter.
+if(TARGET kuki_d3d12)
+  target_link_libraries(${PROJECT_NAME} PRIVATE kuki_d3d12)
+endif()
 # A real face for the font's tests, read where it lies rather than staged beside the executable.
 target_compile_definitions(
   ${PROJECT_NAME}

@@ -19,6 +19,8 @@
 #include <fstream>
 #include <glm/ext/vector_float2.hpp>
 #include <glm/ext/vector_int2.hpp>
+#include <gpu_archetype.hpp>
+#include <gpu_entities.hpp>
 #include <graphics_context.hpp>
 #include <ico.h>
 #include <id.hpp>
@@ -91,7 +93,7 @@ namespace {
   }
 } // namespace
 Application::Application(ApplicationDescription desc)
-  : desc(std::move(desc)), assetManager(*this), inputManager(*this), settingsMenu(*this), archetypes(MakeArchetypeSpecs(EngineArchetypes{})), scene(MakeScene(archetypes)) {
+  : desc(std::move(desc)), assetManager(*this), inputManager(*this), settingsMenu(*this), archetypes(MakeArchetypeSpecs(EngineArchetypes{})), scene(MakeScene(archetypes)), gpuEntities(std::make_unique<GpuEntities>()) {
   // First, so that nothing this constructor goes on to do can log before the level is settled.
   ConfigureLogging();
   this->desc.path = GetExePath();
@@ -372,6 +374,9 @@ auto Application::CreateEntity(const ComponentMask &mask, const PoolKey &pool) -
   if (pool && !scene->Entities().HasPool(mask, pool))
     CreatePool(mask, pool);
   return scene->Entities().Create(mask, pool);
+}
+auto Application::CreateGpuEntity(const GpuKernel &kernel, const std::span<const std::byte> row) -> bool {
+  return gpuEntities->Create(GpuEntities::KeyOf(kernel), row);
 }
 auto Application::CreatePool(const ComponentMask &mask, const PoolKey &pool, PoolSettings settings) -> bool {
   if (!settings.bounds)

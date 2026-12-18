@@ -1,0 +1,91 @@
+#pragma once
+#include <array>
+#include <crowd_limits.hpp>
+#include <cstdint>
+#include <distance_field.hpp>
+#include <fixed_vector.hpp>
+#include <glm/ext/vector_float2.hpp>
+#include <glm/ext/vector_float3.hpp>
+#include <gpu_archetype.hpp>
+#include <kuki_engine_export.h>
+#include <pool.hpp>
+#include <system.hpp>
+namespace kuki {
+class Application;
+/// @brief Someone in a crowd, as they are sent to the GPU, where they live from then on.
+struct Walker {
+  /// @brief Where they are on the ground: the world's x and z.
+  glm::vec2 position{};
+  /// @brief The way they face, of length one. Their model's front is its -Z.
+  glm::vec2 heading{.0f, -1.f};
+  /// @brief How fast they walk when nothing is in the way, in units a second.
+  float speed{1.4f};
+  /// @brief How fast they are walking, which is the kernel's to change.
+  float pace{};
+  float scale{1.f};
+  /// @brief Their tint, as `PackTint` packs it.
+  uint32_t tint{0xffffffffu};
+};
+/// @brief A colour as a `Walker` carries it, opaque.
+KUKI_ENGINE_API auto PackTint(const glm::vec3 &color) -> uint32_t;
+/// @brief The stages of `CROWD_KERNEL`: the cells emptied, everyone sorted into them, and everyone moved.
+inline constexpr std::array CROWD_STAGES{
+  KernelStage{"CSClear", KernelSpan::Cells},
+  KernelStage{"CSBin"},
+  KernelStage{"CSWalk"},
+};
+/// @brief The kernel of `crowd.hlsl`: a count for each cell, and then those in it.
+inline constexpr GpuKernel CROWD_KERNEL{.file = "crowd", .stages = CROWD_STAGES, .cellWords = 1 + CROWD_CELL_SLOTS};
+template <>
+struct GpuRowTraits<Walker> {
+  static constexpr const GpuKernel &KERNEL = CROWD_KERNEL;
+};
+/// @brief The archetype of a crowd, for a `World` to list.
+using Crowd = GpuArchetype<Walker>;
+/// @brief What a crowd looks like and how it walks.
+struct CrowdSettings {
+  /// @brief The mesh and material all of them are drawn with, standing on its origin. A mesh asset, not
+  /// a model's; one with `MeshAsset::levels` is drawn far more cheaply in the distance.
+  PoolKey look;
+  /// @brief The most there will ever be, whose memory is taken at once.
+  uint32_t capacity{100000};
+  /// @brief How high the ground is.
+  float level{};
+  /// @brief How far round them they like to have to themselves, and how far from a wall their middle is
+  /// kept.
+  float room{.9f};
+  float girth{.3f};
+};
+/// @brief Somewhere a crowd keeps out of for a frame: the player, a car going by.
+struct CrowdObstacle {
+  glm::vec2 position{};
+  float radius{1.f};
+};
+/// @brief A crowd walking about, all of it on the GPU: round each other, along walls and not through
+/// them, and out of the way of whoever is pointed out to it.
+///
+/// Its world lists `Crowd`, and it is listed after whatever calls `GiveWay`. `Update` sends the frame's
+/// length and what to keep out of, and waits for nothing; the walking itself is
+/// `RenderPass::Kernels`'s. `World::Create<Crowd>(app, Walker{...})` adds someone.
+///
+/// They give way and never stand in the way: nothing here knows where any of them is.
+class KUKI_ENGINE_API CrowdSystem final : public System {
+public:
+  using Moves = Crowd;
+  /// @brief Its share of the frame's CPU (`FRAME_BUDGET_MS`). A few numbers a frame, however many walk.
+  static constexpr float CPU_SHARE = .1f;
+  explicit CrowdSystem(Application &);
+  auto Update(const float) -> void override;
+  auto Shutdown() -> void override;
+  /// @brief Makes the crowd, with nobody in it, in place of any there was, over the ground it is given,
+  /// which is uploaded once. Before the first `World::Create<Crowd>`.
+  /// @return Whether it could: not over an empty field, or with a look that is not a mesh asset's.
+  auto Configure(const CrowdSettings &, DistanceField ground) -> bool;
+  /// @brief Keeps the crowd out of somewhere for this frame. The first `MAX_CROWD_OBSTACLES` count.
+  auto GiveWay(const CrowdObstacle &) -> void;
+  /// @brief How many have been added.
+  auto GetCount() const -> uint32_t;
+private:
+  FixedVector<CrowdObstacle, MAX_CROWD_OBSTACLES> obstacles;
+};
+} // namespace kuki

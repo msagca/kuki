@@ -1,4 +1,5 @@
 #include <dx_pipeline.hpp>
+#include <kernel_limits.hpp>
 #ifdef KUKI_HAS_DIRECTX
 #include <algorithm>
 #include <compiled_shaders.hpp>
@@ -1003,6 +1004,47 @@ auto DXPipelineCache::GetCullPipeline(ID3D12Device *device) -> const DXPipeline 
   desc.CS = computeShader;
   return Submit(device, key, pipeline, desc, "cull pipeline");
 }
+auto DXPipelineCache::GetKernelRootSignature(ID3D12Device *device) -> ID3D12RootSignature * {
+  if (kernelRootSignature)
+    return kernelRootSignature.Get();
+  CD3DX12_ROOT_PARAMETER parameters[7]{};
+  parameters[0].InitAsConstants(4, 0);
+  parameters[1].InitAsConstants(MAX_KERNEL_SETTINGS / sizeof(uint32_t), 1);
+  parameters[2].InitAsShaderResourceView(0);
+  for (uint32_t view = 0; view < 4; ++view)
+    parameters[3 + view].InitAsUnorderedAccessView(view);
+  CD3DX12_ROOT_SIGNATURE_DESC desc{};
+  desc.Init(_countof(parameters), parameters);
+  ComPtr<ID3DBlob> serialized;
+  ComPtr<ID3DBlob> errors;
+  if (FAILED(D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, &serialized, &errors))) {
+    const auto log = errors ? std::string(static_cast<const char *>(errors->GetBufferPointer()), errors->GetBufferSize()) : std::string("no output");
+    spdlog::error("[DX12] Failed to serialise the kernel root signature: {}", log);
+    return nullptr;
+  }
+  if (DXFailed(device->CreateRootSignature(0, serialized->GetBufferPointer(), serialized->GetBufferSize(), IID_PPV_ARGS(&kernelRootSignature)), "CreateRootSignature"))
+    return nullptr;
+  return kernelRootSignature.Get();
+}
+auto DXPipelineCache::GetKernelPipeline(ID3D12Device *device, const std::string &file, const std::string &entryPoint) -> const DXPipeline * {
+  if (!device)
+    return nullptr;
+  const auto key = std::hash<std::string>{}("kernel:" + file + ":" + entryPoint);
+  if (auto it = pipelines.find(key); it != pipelines.end())
+    return Poll(key, it->second);
+  auto &pipeline = pipelines[key];
+  auto *rootSignature = GetKernelRootSignature(device);
+  if (!rootSignature)
+    return nullptr;
+  pipeline.rootSignature = kernelRootSignature;
+  const auto computeShader = FindShader(file.c_str(), entryPoint.c_str());
+  if (!computeShader.BytecodeLength)
+    return nullptr;
+  D3D12_COMPUTE_PIPELINE_STATE_DESC desc{};
+  desc.pRootSignature = rootSignature;
+  desc.CS = computeShader;
+  return Submit(device, key, pipeline, desc, "kernel " + file + " " + entryPoint);
+}
 auto DXPipelineCache::GetDrawSignature(ID3D12Device *device, const bool indexed) -> ID3D12CommandSignature * {
   auto &signature = indexed ? drawIndexedSignature : drawSignature;
   if (signature || !device)
@@ -1543,6 +1585,7 @@ auto DXPipelineCache::Clear() -> void {
   particleUpdateRootSignature.Reset();
   particleDrawRootSignature.Reset();
   cullRootSignature.Reset();
+  kernelRootSignature.Reset();
   drawSignature.Reset();
   drawIndexedSignature.Reset();
   rayProbeRootSignature.Reset();

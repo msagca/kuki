@@ -49,7 +49,7 @@ Flags for seeing what a build does:
   with the overlay unless `--capture-ui` says `none` (the picture alone) or `pointer`.
 - `--record <file.mp4>` pipes `--record-frames <n>` (600) frames, one tick each, to an `ffmpeg` on
   the `PATH` and quits; without one the run exits 1. Never linked or shipped.
-- `--stress <load>` (`draws`, `rigs`, `lights`, `particles`, `chunks`, `all`;
+- `--stress <load>` (`draws`, `rigs`, `lights`, `particles`, `chunks`, `crowd`, `all`;
   `--stress-scale`, `--stress-budget`, `--stress-report <file.json>`) ramps a load up in front of
   the camera with vsync off, logs each step's frame times, costliest scopes and GPU pass times, and
   exits 1 if the full load's p95 is over budget (`StressSystem`, listed by every game before
@@ -321,7 +321,14 @@ nothing matches and visits only matching archetypes. `Delete` during a query wai
 `Create` does not, so a callback creating in the archetype it visits must not use what it was
 handed afterwards.
 
-**Every drawn entity is in a pool** (`pool.hpp`), one instanced draw culled as a whole.
+What a game wants by the hundred thousand is a `GpuArchetype<Row>` (`gpu_archetype.hpp`), listed in the
+`World` with the rest: its entities live in video memory alone, moved by the `GpuKernel` its row names
+(`GpuRowTraits`) and drawn from there. `World::Create<A>(app, row)` sends one and answers only whether
+there was room; nothing is read back, and a query or `World::Get` of one does not compile. The system
+whose `Moves` it is tells the kernel what it needs in its `Update`, and `SystemApplication` refuses a GPU
+archetype no system moves. The engine's is `Crowd`, moved by `CrowdSystem` over a `DistanceField`.
+
+**Every other drawn entity is in a pool** (`pool.hpp`), one instanced draw culled as a whole.
 `Renderable` is only the tag `Pooled`, which brings a `Tint` (white until written) as a `Transform`
 brings a `WorldMatrix`; the mesh, material and bounds are the pool's, a `PoolKey` (a
 mesh or a model's mesh by index, and a material) with a table of its own. An archetype has one
@@ -367,7 +374,7 @@ Text over the picture is the `Overlay`'s, laid out from one atlas baked when the
 
 Procedural generation is windowless and deterministic, so a map is shared by its seed: `Random`
 (never `<random>`), `noise.hpp`, `IrregularGrid`, `GenerateLandPlan`, `GenerateStreets`,
-`WaveFunctionCollapse`, `NavMesh`, `Flock` and `MeshBuilder` (`engine/CLAUDE.md`).
+`WaveFunctionCollapse`, `NavMesh`, `Flock`, `DistanceField` and `MeshBuilder` (`engine/CLAUDE.md`).
 
 An asset's one identity is its `AssetID`, the hash of its name (`MakeAssetID`): a file's name is
 its path beside the executable (`LoadAsset<ModelAsset>("model/pawn.glb")`), and one made in code

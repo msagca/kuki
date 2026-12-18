@@ -57,6 +57,31 @@ A query that no archetype of the world matches does not compile, since it could 
 
 An entity deleted during a query is removed when the query ends.
 
+## Entities on the graphics card
+
+What a game wants by the hundred thousand, such as a town's people, is a
+[`GpuArchetype`](../api/gpu_archetype.md#gpuarchetype). It is listed in the `World` beside the others, so
+where its entities live is settled when the game is compiled.
+
+```mermaid
+flowchart LR
+  create["World::Create: a row"] --> send["Sent once"]
+  update["The system's Update: a few numbers a frame"] --> kernel
+  send --> rows[("Rows, in video memory")]
+  rows <--> kernel["Kernel: a compute shader"]
+  kernel --> drawn["World matrices and tints"]
+  drawn --> passes(["The passes that draw"])
+```
+
+- Its row is one plain type, which names the kernel that moves it.
+- `World::Create` sends a row and waits for nothing. There is no id, since nothing is kept on this side.
+- A system that names it as its `Moves` tells the kernel what it needs each frame. An application whose
+  world lists a GPU archetype that no system moves does not compile, and neither does a query over one.
+- Its entities need not come out the same on another run or another machine. Whatever the rules decide
+  by is an entity of an ordinary archetype.
+
+The engine has one, the [crowd](../worlds/crowds.md).
+
 ## Where things are
 
 A `Transform` says where an entity is next to its parent. Its `WorldMatrix` says where that is in the

@@ -23,6 +23,8 @@ auto Renderer::ExecutePass(const RenderPass pass, std::span<std::string> inputs,
     return CreateSpotShadowMap(inputs, outputs);
   case RenderPass::ProbeTrace:
     return TraceProbes(inputs, outputs);
+  case RenderPass::Kernels:
+    return RunKernels(inputs, outputs);
   case RenderPass::Sky:
     return UpdateSky(inputs, outputs);
   case RenderPass::VolumetricClouds:
@@ -51,6 +53,9 @@ auto Renderer::BypassPass(const RenderPass pass, std::span<std::string> inputs, 
   // down leaves it exactly where it was -- which is what "off" should mean for a running average:
   // the light stops following the scene, and what it had already gathered stays to be looked at.
   case RenderPass::ProbeTrace:
+    return;
+  // Nothing: what they move stands where it was left.
+  case RenderPass::Kernels:
     return;
   // Nothing, for the same reason: the sky's table and harmonics are the backend's, not targets, and
   // what was last worked out is the sky the scene keeps until the pass runs again.

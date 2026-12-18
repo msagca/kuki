@@ -10,6 +10,7 @@ its own order.
 | --- | --- |
 | This one | The tools, [irregular grids](#an-irregular-grid), and [wave function collapse](#filling-it-in). |
 | [Navigation and flocks](navigation.md) | The navmesh, A\*, the funnel, and flocks. |
+| [Crowds](crowds.md) | People by the hundred thousand on the graphics card, and the distance field they walk by. |
 | [Towns](towns.md) | Land use, streets, curves, surfaces, plots, buildings, shops, landmarks and fields. |
 
 ## The tools
@@ -35,6 +36,8 @@ flowchart TB
 | [`WaveFunctionCollapse`](../api/wave_function_collapse.md) | A kind for every cell, so that only those allowed to meet are neighbours. |
 | [`NavMesh`](navigation.md) | Paths over it. |
 | [`Flock`](navigation.md#flocks) | Birds over it, or fish in it. |
+| [`DistanceField`](crowds.md#the-ground) | How far everywhere is from a wall. |
+| [`CrowdSystem`](crowds.md) | People all over it, moved on the graphics card. |
 | [Towns](towns.md) | Land use, streets, buildings, shops, landmarks and fields. |
 | [`MeshBuilder`](../api/mesh_builder.md#meshbuilder) | A mesh from any of these. |
 
