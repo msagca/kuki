@@ -7,10 +7,14 @@
 #include <frame_budget.hpp>
 #include <gpu_timings.hpp>
 #include <optional>
+#include <processor_clock.hpp>
 #include <profiler.hpp>
 #include <render_pass.hpp>
 #include <rendering_system.hpp>
+#include <span>
 #include <spdlog/spdlog.h>
+#include <string>
+#include <thread>
 namespace kuki {
 namespace {
   /// @brief A root scope's node, or null if the frame did not open it.
@@ -42,8 +46,43 @@ namespace {
   auto CostOf(const ProfileNode *node) -> Cost {
     return node ? Cost{static_cast<float>(node->lastProcessorMillis), static_cast<float>(node->lastMillis)} : Cost{};
   }
+  /// @brief What a scope waited for in the last frame: its time by the clock and not on a processor.
+  auto WaitOf(const ProfileNode &node) -> double {
+    return std::max(node.lastMillis - node.lastProcessorMillis, .0);
+  }
+  /// @brief The scope under `node` that waited longest itself, not in a scope of its own, and its path.
+  auto FindLongestWait(const Profiler &profiler, const ProfileNode &node, const std::string &path, double &longest, std::string &where) -> void {
+    if (node.lastCalls == 0)
+      return;
+    auto own = WaitOf(node);
+    for (const auto child : node.children)
+      own -= WaitOf(profiler.GetNodes()[child]);
+    const auto here = path + "/" + node.name;
+    if (own > longest) {
+      longest = own;
+      where = here;
+    }
+    for (const auto child : node.children)
+      FindLongestWait(profiler, profiler.GetNodes()[child], here, longest, where);
+  }
 } // namespace
-auto BudgetTally::Add(const float took, const std::optional<float> elapsed, const uint64_t frame) -> void {
+auto MeasureWaits(const Profiler &profiler, const std::span<const SystemShare> systems) -> SystemWaits {
+  const auto *ticks = FindRoot(profiler, "Ticks");
+  const auto *updates = FindRoot(profiler, "Systems");
+  SystemWaits waits;
+  double longest{};
+  for (const auto &share : systems) {
+    if (share.name == TypeName<RenderingSystem>())
+      continue;
+    for (const auto *root : {ticks, updates})
+      if (const auto *node = FindChild(profiler, root, share.name); node) {
+        waits.millis += WaitOf(*node);
+        FindLongestWait(profiler, *node, root->name, longest, waits.longest);
+      }
+  }
+  return waits;
+}
+auto BudgetTally::Add(const float took, const std::optional<float> elapsed, const uint64_t frame, const std::string_view where) -> void {
   millis.push_back(took);
   if (took <= share)
     return;
@@ -53,6 +92,7 @@ auto BudgetTally::Add(const float took, const std::optional<float> elapsed, cons
   if (took > worst) {
     worst = took;
     worstElapsed = elapsed;
+    worstWhere = where;
   }
 }
 auto BudgetTally::Typical() const -> float {
@@ -67,8 +107,9 @@ auto BudgetTally::IsOver() const -> bool {
   return everyFrame ? frames > 0 : Typical() > share;
 }
 BudgetCheck::BudgetCheck(Application &app, const uint32_t frames)
-  : app(app), frames(frames) {
+  : app(app), frames(frames), start(ReadCycles()) {
   tallies.reserve(64);
+  frameLengths.reserve(frames);
   Profiler::Get().SetProcessorTiming(true);
 }
 BudgetCheck::~BudgetCheck() {
@@ -80,9 +121,15 @@ auto BudgetCheck::Frame() -> bool {
   if (Profiler::Get().GetFrameIndex() > 0) {
     ++seen;
     CheckCpu();
+    const auto waits = MeasureWaits(Profiler::Get(), Internal(app).GetSystemShares());
+    Note("Waiting", WAIT_LIMIT_MS, true, static_cast<float>(waits.millis), std::nullopt, seen, waits.longest);
+    frameLengths.push_back(Profiler::Get().GetFrameMillis());
   }
   CheckGpu();
-  return seen >= frames;
+  if (seen < frames)
+    return false;
+  end = ReadCycles();
+  return true;
 }
 auto BudgetCheck::CheckCpu() -> void {
   const auto &profiler = Profiler::Get();
@@ -129,18 +176,18 @@ auto BudgetCheck::CheckGpu() -> void {
   }
   gpuSeen = recorded;
 }
-auto BudgetCheck::Note(const std::string_view what, const float share, const bool everyFrame, const float millis, const std::optional<float> elapsed, const uint64_t frame) -> void {
+auto BudgetCheck::Note(const std::string_view what, const float share, const bool everyFrame, const float millis, const std::optional<float> elapsed, const uint64_t frame, const std::string_view where) -> void {
   auto found = std::ranges::find(tallies, what, &BudgetTally::what);
   if (found == tallies.end()) {
     tallies.push_back({.what = std::string(what), .share = share, .everyFrame = everyFrame});
     found = std::prev(tallies.end());
     found->millis.reserve(frames);
   }
-  found->Add(millis, elapsed, frame);
+  found->Add(millis, elapsed, frame, where);
 }
 auto BudgetCheck::Report() const -> bool {
   const auto Describe = [](const BudgetTally &tally) {
-    return std::format("[Budget]   {}: {:.2f} ms in a typical frame, of its {:.2f}; over in {} of {} frames, from frame {} to {}, worst {:.2f} ms{}", tally.what, tally.Typical(), tally.share, tally.frames, tally.millis.size(), tally.first, tally.last, tally.worst, tally.worstElapsed ? std::format(" ({:.2f} by the clock)", *tally.worstElapsed) : "");
+    return std::format("[Budget]   {}: {:.2f} ms in a typical frame, of its {:.2f}; over in {} of {} frames, from frame {} to {}, worst {:.2f} ms{}{}", tally.what, tally.Typical(), tally.share, tally.frames, tally.millis.size(), tally.first, tally.last, tally.worst, tally.worstElapsed ? std::format(" ({:.2f} by the clock)", *tally.worstElapsed) : "", tally.worstWhere.empty() ? "" : std::format(", most of it in {}", tally.worstWhere));
   };
   const auto passed = std::ranges::none_of(tallies, &BudgetTally::IsOver);
   if (passed)
@@ -162,6 +209,23 @@ auto BudgetCheck::Report() const -> bool {
   for (const auto &tally : tallies)
     if (tally.frames == 0)
       spdlog::info("[Budget]   {}: {:.2f} ms in a typical frame, of its {:.2f}", tally.what, tally.Typical(), tally.share);
+  ReportUse();
   return passed;
+}
+auto BudgetCheck::ReportUse() const -> void {
+  const auto elapsed = static_cast<double>(end.elapsed - start.elapsed);
+  if (elapsed <= .0 || frameLengths.empty())
+    return;
+  auto lengths = frameLengths;
+  const auto middle = lengths.begin() + static_cast<std::ptrdiff_t>(lengths.size() / 2);
+  std::ranges::nth_element(lengths, middle);
+  const auto gpu = std::ranges::find(tallies, std::string_view("GPU"), &BudgetTally::what);
+  const auto main = static_cast<double>(end.thread - start.thread) / elapsed;
+  const auto rest = static_cast<double>((end.process - start.process) - (end.thread - start.thread)) / elapsed;
+  const auto cores = std::max(1u, std::thread::hardware_concurrency());
+  // The GPU's busy share is its typical frame over the typical time between frames, which is the
+  // display's at vsync: how much room the frame leaves, not how well each pass uses the GPU.
+  const auto gpuShare = gpu != tallies.end() && *middle > .0f ? std::format("the GPU busy {:.0f}% of a typical {:.2f} ms frame", 100.f * gpu->Typical() / *middle, *middle) : std::string("no GPU timings");
+  spdlog::info("[Budget] Use: {}; over the run, the main thread on a processor {:.0f}% of the time, and the process's other threads {:.2f} cores of the {}", gpuShare, 100. * main, rest, cores);
 }
 } // namespace kuki

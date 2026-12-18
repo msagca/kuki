@@ -1,15 +1,15 @@
 #pragma once
 #include <asset.hpp>
 #include <bounding_box.hpp>
+#include <concepts.hpp>
+#include <concepts>
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
-#include <functional>
-#include <concepts.hpp>
-#include <concepts>
 #include <engine_archetypes.hpp>
 #include <entity_manager.hpp>
 #include <filesystem>
+#include <functional>
 #include <id.hpp>
 #include <kuki_engine_export.h>
 #include <launch_path.hpp>
@@ -20,6 +20,7 @@
 #include <model_asset.hpp>
 #include <mutex>
 #include <pool.hpp>
+#include <profiler.hpp>
 #include <string>
 #include <string_view>
 #include <texture_asset.hpp>
@@ -263,6 +264,7 @@ auto AssetManager::Load(const std::filesystem::path &path) -> AssetID {
   const auto id = MakeAssetID(name);
   if (idToAsset.contains(id) || loading.contains(id))
     return id;
+  Profiler::Get().NoteBlocking("Reading a file (LoadAsset)");
   if (!AddLoaded(Load<T>(id, ResolvePath(path)), name)) {
     failed.insert(id);
     return AssetID::Invalid;

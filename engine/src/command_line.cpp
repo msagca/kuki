@@ -10,7 +10,9 @@ auto kuki::GetCommandLineArguments() -> std::vector<std::string> {
 #ifdef _WIN32
   // The C runtime keeps the process's arguments where any module in it can reach them, which is
   // what a library loaded by an executable that did not pass them on needs.
-  for (auto index = 1; index < __argc; ++index)
+  // Up to the first null too: a `main` that takes arguments out of its `argv` as it reads them, as
+  // GoogleTest's does, moves the rest down and ends the array early without changing `__argc`.
+  for (auto index = 1; index < __argc && __argv[index]; ++index)
     arguments.emplace_back(__argv[index]);
 #else
   // Separated by nulls, the program's name first.
