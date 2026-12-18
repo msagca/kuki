@@ -86,6 +86,19 @@ the viewport moved so the picked pixel falls on it, writing each draw's number a
 (`PSPick`). The texel is copied to a readback placement per frame in flight and read once that
 slot comes round (`DXRenderer::ReadPick`), against the entities the frame drew, which it kept.
 
+The entities of a GPU archetype are kept on this side as a `GpuTable` (`internal/gpu_entities.hpp`, the
+application's `GpuEntities`): what they are drawn with, the kernel's settings, and the rows not yet sent.
+`DXRenderer::ResolveKernels` has the work queue make a table's buffers, one a step, upload its ground and
+write its arrivals to a staging buffer, a page a step, all looked up again by the table's `serial` at
+each. `RunKernels` (`RenderPass::Kernels`, ahead of every pass that draws a pool, each of which names
+"Crowds" among its inputs) records the kernel with `RecordKernel` (`internal/dx_kernel.hpp`), which knows
+nothing of the renderer so that a test can run it. The table is then drawn as one more `DXPoolDraw`, whose
+`table` is null: whatever reads a pool's rows on this side looks at that first. It is always culled on the
+GPU, and is drawn only once the cull's pipeline is made. The buffers hold room for all there may ever be
+and are tracked in no state, as a buffer decays between command lists. A system sets a table up through
+`internal/`, as `CrowdSystem` and the stress test do with `MakeCrowdTable` and `StepCrowd`: a kernel
+belongs to the engine, which alone compiles shaders.
+
 A disabled pass runs a bypass instead of leaving the graph, so nothing reads a stale image. First,
 `Sky` remakes the scene's `Sky` into a small sky-view table and nine spherical harmonics, only on
 a frame the sky (or, for an atmosphere, the sun) changed: the skybox, the clouds and the fog
@@ -228,7 +241,9 @@ standard libraries; `noise.hpp` hashes its lattice. `IrregularGrid` (`irregular_
 `Voronoi`) is a plane of convex cells with point location, sides, and `Footprint` (the cells a shape
 covers at any angle). `WaveFunctionCollapse` runs over any `WaveGraph` with `Restrict` and `Bias`,
 mending contradictions by local repair. `NavMesh` is A* and a funnel over convex polygons with a
-cost each (`FromGrid`: polygon `i` is cell `i`). `Flock` is boids; `MeshBuilder` puts flat-shaded
+cost each (`FromGrid`: polygon `i` is cell `i`). `DistanceField` (`distance_field.hpp`) is an exact signed
+transform of a map of solid squares, read by `crowd.hlsl` as `DistanceField::Sample` reads it: change the
+two together. `Flock` is boids; `MeshBuilder` puts flat-shaded
 meshes together.
 
 `curve.hpp` makes the curves roads and rivers run in: `SmoothLine` through points, `CurveBetween` two

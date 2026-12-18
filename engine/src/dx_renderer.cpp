@@ -3061,6 +3061,139 @@ auto DXRenderer::ResolvePoolMaterial(const PoolKey &pool) -> const DXMaterial * 
   }
   return &shared;
 }
+auto DXRenderer::ResolveLevels(DXPoolDraw &draw, const AssetID mesh, const bool atOnce) -> void {
+  // Its levels, which the cull chooses between, or `ListPoolLevels` for a pool it leaves alone:
+  // all of them once all are uploaded, and the mesh alone until then, so that no entity is drawn
+  // with a level that is not there.
+  const auto *asset = app.GetAsset<MeshAsset>(mesh);
+  if (!asset)
+    return;
+  auto count = 1u;
+  auto ready = true;
+  for (const auto &level : asset->levels) {
+    // Each coarser than the one before, or the bands would cross; the rest are left out.
+    if (count > MAX_MESH_LEVELS || level.below <= .0f || (count > 1 && level.below >= draw.below[count - 2]))
+      break;
+    const auto *each = EnsureMesh(level.mesh, atOnce);
+    ready &= each && *each && each->made && !each->skinned;
+    if (!ready)
+      break;
+    draw.levels[count] = each;
+    draw.below[count - 1] = level.below;
+    ++count;
+  }
+  draw.levelCount = ready ? count : 1;
+}
+auto DXRenderer::RetireKernel(DXKernelBuffers &buffers) -> void {
+  // A frame in flight may still be drawing from them.
+  RetireUploadBuffer(std::move(buffers.rows));
+  RetireUploadBuffer(std::move(buffers.matrices));
+  RetireUploadBuffer(std::move(buffers.tints));
+  RetireUploadBuffer(std::move(buffers.cells));
+  RetireUploadBuffer(std::move(buffers.ground));
+  RetireUploadBuffer(std::move(buffers.staging));
+}
+auto DXRenderer::QueueKernelBuffers(const uint64_t serial) -> void {
+  // The table is looked up again at each step, as the game may have opened another in its place.
+  app.GetWorkQueue().Add("gpu entities", [this, serial, upload = DXBufferUpload{}]() mutable {
+    auto *table = Internal(app).GetGpuEntities().FindSerial(serial);
+    const auto found = kernelBuffers.find(serial);
+    auto *context = GetContext();
+    if (!table || found == kernelBuffers.end() || !context) {
+      RetireUploadBuffer(std::move(upload.staging));
+      RetireUploadBuffer(std::move(upload.resident));
+      return true;
+    }
+    auto &buffers = found->second;
+    if (MakeNextKernelBuffer(context->GetDevice(), *table, buffers))
+      return false;
+    if (!buffers.mapped)
+      return true;
+    if (!upload.source) {
+      upload = BeginBufferUpload(table->ground.data(), table->ground.size() * sizeof(float), "a kernel's ground", true);
+      return !upload.staging;
+    }
+    if (auto page = UPLOAD_PAGE_BYTES; !WriteBufferUpload(upload, page))
+      return false;
+    buffers.ground = std::move(upload.finished);
+    table->ground = {};
+    return true;
+  });
+}
+auto DXRenderer::QueueKernelRows(const uint64_t serial) -> void {
+  app.GetWorkQueue().Add("gpu arrivals", [this, serial] {
+    auto *table = Internal(app).GetGpuEntities().FindSerial(serial);
+    const auto found = kernelBuffers.find(serial);
+    if (!table || found == kernelBuffers.end())
+      return true;
+    found->second.queued = StageKernelRows(*table, found->second, UPLOAD_PAGE_BYTES);
+    return !found->second.queued;
+  });
+}
+auto DXRenderer::ResolveKernels(const Camera *camera) -> void {
+  auto &entities = Internal(app).GetGpuEntities();
+  std::erase_if(kernelBuffers, [&](auto &entry) {
+    if (entities.FindSerial(entry.first))
+      return false;
+    RetireKernel(entry.second);
+    return true;
+  });
+  if (!Internal(app).GetDescription().passes.Has(RenderPass::Kernels))
+    return;
+  auto *context = GetContext();
+  auto *device = context ? context->GetDevice() : nullptr;
+  for (const auto &table : entities.GetTables()) {
+    const auto [entry, added] = kernelBuffers.try_emplace(table->serial);
+    auto &buffers = entry->second;
+    if (added)
+      QueueKernelBuffers(table->serial);
+    // A few at a time arrive within the frame they were made in; a whole crowd is the queue's.
+    if (buffers.mapped && !buffers.queued && StageKernelRows(*table, buffers, ARRIVALS_AT_ONCE)) {
+      buffers.queued = true;
+      QueueKernelRows(table->serial);
+    }
+    // Its cull is asked for here and not once it is drawn, as drawn whole until that was made, a
+    // hundred thousand would each be drawn with every triangle of their mesh.
+    const auto *cull = pipelines.GetCullPipeline(device);
+    DXPoolDraw draw{};
+    draw.count = buffers.placed;
+    draw.mesh = EnsureMesh(table->look.mesh, false);
+    if (draw.count == 0 || !cull || !*cull || !draw.mesh || !*draw.mesh || draw.mesh->skinned)
+      continue;
+    const auto *asset = app.GetAsset<MeshAsset>(table->look.mesh);
+    draw.material = ResolvePoolMaterial(table->look);
+    draw.bounds = table->bounds;
+    draw.visible = !camera || IntersectsFrustum(*camera, draw.bounds);
+    draw.matrices = buffers.matrices->GetGPUVirtualAddress();
+    draw.tints = buffers.tints->GetGPUVirtualAddress();
+    draw.levels[0] = draw.mesh;
+    // Always culled on the GPU, however few: nothing on this side knows where any of them is.
+    draw.cullsInstances = asset && asset->bounds && draw.count < (1u << 24) && !(draw.material && draw.material->fallback.alphaMode == AlphaMode::Blend);
+    if (draw.cullsInstances) {
+      draw.sphere = BoundingSphere(asset->bounds);
+      ResolveLevels(draw, table->look.mesh, false);
+    }
+    poolDraws.push_back(draw);
+  }
+}
+auto DXRenderer::RunKernels(std::span<std::string>, std::span<std::string>) -> void {
+  auto *context = GetContext();
+  auto *commandList = context ? context->GetCommandList() : nullptr;
+  if (!commandList)
+    return;
+  for (const auto &table : Internal(app).GetGpuEntities().GetTables()) {
+    const auto found = kernelBuffers.find(table->serial);
+    if (found == kernelBuffers.end() || !FindKernelPipelines(pipelines, context->GetDevice(), *table->kernel, kernelPipelines))
+      continue;
+    auto &buffers = found->second;
+    RecordKernel(commandList, kernelPipelines, buffers, *table);
+    // Everyone there will ever be is in.
+    if (buffers.staging && buffers.copied == table->capacity) {
+      buffers.mapped = nullptr;
+      RetireUploadBuffer(std::move(buffers.staging));
+    }
+  }
+}
 auto DXRenderer::ResolvePools(Scene &scene) -> void {
   KUKI_PROFILE_SCOPE("ResolvePools");
   poolDraws.clear();
@@ -3105,26 +3238,8 @@ auto DXRenderer::ResolvePools(Scene &scene) -> void {
     draw.cullsInstances = measured && draw.count >= CULL_MIN_INSTANCES && triangles >= CULL_MIN_TRIANGLES;
     draw.sphere = BoundingSphere(table.bounds);
     draw.levels[0] = draw.mesh;
-    // Its levels, which the cull chooses between, or `ListPoolLevels` for a pool it leaves alone:
-    // all of them once all are uploaded, and the mesh alone until then, so that no entity is drawn
-    // with a level that is not there.
-    if (const auto *asset = measured && pool.meshIndex == PoolKey::NONE ? app.GetAsset<MeshAsset>(pool.mesh) : nullptr) {
-      auto count = 1u;
-      auto ready = true;
-      for (const auto &level : asset->levels) {
-        // Each coarser than the one before, or the bands would cross; the rest are left out.
-        if (count > MAX_MESH_LEVELS || level.below <= .0f || (count > 1 && level.below >= draw.below[count - 2]))
-          break;
-        const auto *mesh = EnsureMesh(level.mesh, table.dynamic);
-        ready &= mesh && *mesh && mesh->made && !mesh->skinned;
-        if (!ready)
-          break;
-        draw.levels[count] = mesh;
-        draw.below[count - 1] = level.below;
-        ++count;
-      }
-      draw.levelCount = ready ? count : 1;
-    }
+    if (measured && pool.meshIndex == PoolKey::NONE)
+      ResolveLevels(draw, pool.mesh, table.dynamic);
     poolDraws.push_back(draw);
   });
   if (const auto removed = scene.Entities().GetRemovedPoolCount(); removed != removedPools) {
@@ -3141,6 +3256,7 @@ auto DXRenderer::ResolvePools(Scene &scene) -> void {
       return true;
     });
   }
+  ResolveKernels(camera);
   if (camera) {
     const auto &projection = camera->transform.projection;
     levelView.eye = glm::vec3(glm::inverse(camera->transform.view)[3]);
@@ -3414,7 +3530,7 @@ auto DXRenderer::PreparePools() -> std::span<const DXPoolDraw> {
   // Reserved in one go, so the arena grows once rather than part way through the copies.
   auto required = instanceCursor;
   for (const auto &draw : poolDraws)
-    if (!draw.skinned)
+    if (draw.table && !draw.skinned)
       required += draw.count * (sizeof(glm::mat4) + sizeof(Tint)) + 2 * D3D12_RAW_UAV_SRV_BYTE_ALIGNMENT;
   // The rows of a pool that chooses its levels here: one in a band twice for the camera, and every
   // one once for a shadow.
@@ -3427,7 +3543,7 @@ auto DXRenderer::PreparePools() -> std::span<const DXPoolDraw> {
   auto *commandList = context ? context->GetCommandList() : nullptr;
   residentCopies.clear();
   for (auto &draw : poolDraws) {
-    if (draw.skinned)
+    if (!draw.table || draw.skinned)
       continue;
     // The pool's world matrices are its column, one block in the order of its entities, so a pool
     // is handed over in two copies however many entities it has. `WorldMatrix` is a matrix and
@@ -3567,7 +3683,7 @@ auto DXRenderer::BuildRayScene(const Camera &camera, std::span<const DXPoolDraw>
   for (const auto &draw : pools) {
     // Skinned and dynamic pools are lit by the field but not traced against: see
     // `PoolSettings::dynamic`.
-    if (draw.skinned || draw.table->dynamic || !draw.mesh || !*draw.mesh)
+    if (!draw.table || draw.skinned || draw.table->dynamic || !draw.mesh || !*draw.mesh)
       continue;
     const auto textures = draw.material && draw.material->textureTableGPU ? draw.material->textureTableIndex : DXDescriptorHeap::InvalidIndex;
     const auto fallback = draw.material ? draw.material->fallback : MaterialFallback{};
@@ -3614,7 +3730,7 @@ auto DXRenderer::CollectProbeGeometry(Scene &) -> std::vector<DXProbeGeometry> {
   std::vector<DXProbeGeometry> geometry;
   for (const auto &draw : poolDraws) {
     // As in `BuildRayScene`: what the field is not traced against does not move it either.
-    if (draw.skinned || draw.table->dynamic)
+    if (!draw.table || draw.skinned || draw.table->dynamic)
       continue;
     const auto &pool = draw.table->pool;
     const uint64_t kind = pool.meshIndex == PoolKey::NONE ? 0 : 1;
@@ -4717,7 +4833,8 @@ auto DXRenderer::DrawPick(Scene &scene, const DXRenderTarget &prepass) -> void {
       commandList->DrawInstanced(mesh.vertexCount, instances, 0, 0);
   };
   for (const auto &draw : PreparePools()) {
-    if (draw.skinned || !draw.matrices || !draw.visible)
+    // One of a GPU archetype has no id to answer with, and is picked through.
+    if (!draw.table || draw.skinned || !draw.matrices || !draw.visible)
       continue;
     if (draw.material && draw.material->fallback.alphaMode == AlphaMode::Blend)
       continue;
@@ -5039,6 +5156,7 @@ auto DXRenderer::Clear() -> void {
   ReleaseAllTargets();
   // Each pool's buffer in video memory with it, once the GPU is idle (`ReleaseAllTargets` waits).
   poolCache.clear();
+  kernelBuffers.clear();
   pipelines.Clear();
   targetReadbackBuffer.Reset();
   targetReadbackSize = 0;

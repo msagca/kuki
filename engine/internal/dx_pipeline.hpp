@@ -869,6 +869,9 @@ public:
   auto GetParticleUpdatePipeline(ID3D12Device *) -> const DXPipeline *;
   /// @brief Returns the compute pipeline that culls a pool's entities against a view (`cull.hlsl`).
   auto GetCullPipeline(ID3D12Device *) -> const DXPipeline *;
+  /// @brief Returns the compute pipeline of one stage of a kernel (`GpuKernel`), all of which share
+  /// a root signature: what `kernel.hlsli` declares.
+  auto GetKernelPipeline(ID3D12Device *, const std::string &file, const std::string &entryPoint) -> const DXPipeline *;
   /// @brief Returns the command signature of one indirect draw, indexed or not, of `CULL_ARG_WORDS`
   /// words, made once. It changes nothing in the root, so it needs no root signature.
   auto GetDrawSignature(ID3D12Device *, bool indexed) -> ID3D12CommandSignature *;
@@ -960,6 +963,7 @@ private:
   ComPtr<ID3D12RootSignature> froxelRootSignature;
   ComPtr<ID3D12RootSignature> particleUpdateRootSignature;
   ComPtr<ID3D12RootSignature> cullRootSignature;
+  ComPtr<ID3D12RootSignature> kernelRootSignature;
   ComPtr<ID3D12CommandSignature> drawSignature;
   ComPtr<ID3D12CommandSignature> drawIndexedSignature;
   ComPtr<ID3D12RootSignature> particleDrawRootSignature;
@@ -981,6 +985,7 @@ private:
   auto GetParticleUpdateRootSignature(ID3D12Device *) -> ID3D12RootSignature *;
   /// @brief Root signature for the cull: its constants, the pool's matrices, and the rows and draw
   /// arguments it writes, all by address.
+  auto GetKernelRootSignature(ID3D12Device *) -> ID3D12RootSignature *;
   auto GetCullRootSignature(ID3D12Device *) -> ID3D12RootSignature *;
   /// @brief Root signature for the particle draw: the camera and the look, and the pool to read.
   auto GetParticleDrawRootSignature(ID3D12Device *) -> ID3D12RootSignature *;

@@ -1,5 +1,6 @@
 #pragma once
 #include <application.hpp>
+#include <gpu_entities.hpp>
 #include <kuki_engine_export.h>
 #include <scene.hpp>
 #include <string>
@@ -47,6 +48,9 @@ public:
   /// to work. A game asking how big the picture is has `Application::GetSurfaceSize`.
   auto GetGraphicsContext() const -> GraphicsContext * {
     return app.graphicsContext.get();
+  }
+  auto GetGpuEntities() const -> GpuEntities & {
+    return *app.gpuEntities;
   }
   auto GetSystemShares() const -> std::span<const SystemShare> {
     return app.GetSystemShares();

@@ -10,6 +10,7 @@
 #include <dx_common.hpp>
 #include <dx_compute_texture.hpp>
 #include <dx_context.hpp>
+#include <dx_kernel.hpp>
 #include <dx_material.hpp>
 #include <dx_mesh.hpp>
 #include <dx_pipeline.hpp>
@@ -18,6 +19,7 @@
 #include <dx_texture.hpp>
 #include <glm/ext/matrix_float4x4.hpp>
 #include <glm/ext/vector_uint2.hpp>
+#include <gpu_entities.hpp>
 #include <gpu_timings.hpp>
 #include <id.hpp>
 #include <instance_culling.hpp>
@@ -72,6 +74,7 @@ struct DXLevelRows {
   uint32_t count{};
 };
 struct DXPoolDraw {
+  /// @brief Null for the entities of a GPU archetype, which have no row on this side.
   const ArchetypeTable *table{};
   const DXMesh *mesh{};
   const DXMaterial *material{};
@@ -311,6 +314,7 @@ public:
   /// complaint one level down.
   auto GetCapabilities() const -> RendererCapabilities override;
   auto TraceProbes(std::span<std::string>, std::span<std::string>) -> void override;
+  auto RunKernels(std::span<std::string>, std::span<std::string>) -> void override;
   auto UpdateSky(std::span<std::string>, std::span<std::string>) -> void override;
   auto MarchClouds(std::span<std::string>, std::span<std::string>) -> void override;
   auto ApplyVolumetricFog(std::span<std::string>, std::span<std::string>) -> void override;
@@ -401,6 +405,9 @@ private:
   /// @brief The least of a mesh written at once, the unit its memory is given out in: how many of
   /// them a frame writes is up to the work queue.
   static constexpr size_t UPLOAD_PAGE_BYTES = D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
+  /// @brief How many bytes of a GPU archetype's arrivals go up with the frame they came in, the rest
+  /// waiting for the work queue.
+  static constexpr size_t ARRIVALS_AT_ONCE = 4096;
   /// @brief A mesh to upload: a `MeshAsset`'s, or one of a model's.
   struct DXMeshSource {
     const Mesh *mesh{};
@@ -579,6 +586,10 @@ private:
   /// @brief Per pool, what is worked out from its entities and kept until they change. Keyed by the
   /// table's `serial`, and gone through for pools that are no more when some have been removed.
   std::unordered_map<uint64_t, DXPoolCache> poolCache;
+  /// @brief The GPU archetypes' entities, by their table's `serial`, and the pipelines of the kernel
+  /// being recorded, kept so that a frame allocates none.
+  std::unordered_map<uint64_t, DXKernelBuffers> kernelBuffers;
+  std::vector<const DXPipeline *> kernelPipelines;
   /// @brief `EntityManager::GetRemovedPoolCount` when the cache was last gone through.
   size_t removedPools{};
   const Scene *poolCacheScene{};
@@ -1025,6 +1036,14 @@ private:
   /// spreads over the whole map is now drawn whole whenever any of it is in sight. Culling on the
   /// GPU, per entity, is what would win that back without looking at entities here.
   auto ResolvePools(Scene &) -> void;
+  /// @brief Lists the GPU archetypes' entities to be drawn with the pools, from where their kernel
+  /// left them, and has the work queue make what they need.
+  auto ResolveKernels(const Camera *) -> void;
+  /// @brief Finds the levels a pool's mesh is drawn with, once all are uploaded.
+  auto ResolveLevels(DXPoolDraw &, const AssetID mesh, const bool atOnce) -> void;
+  auto QueueKernelBuffers(const uint64_t serial) -> void;
+  auto QueueKernelRows(const uint64_t serial) -> void;
+  auto RetireKernel(DXKernelBuffers &) -> void;
   /// @brief Puts the frame's pools in the instance arena, the first time a pass asks for them, and
   /// hands back the list every pass draws from.
   auto PreparePools() -> std::span<const DXPoolDraw>;

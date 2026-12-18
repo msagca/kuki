@@ -6,6 +6,7 @@
 #include <concepts.hpp>
 #include <cstdlib>
 #include <frame_budget.hpp>
+#include <gpu_archetype.hpp>
 #include <macros.hpp>
 #include <profiler.hpp>
 #include <rendering_system.hpp>
@@ -13,6 +14,7 @@
 #include <spdlog/spdlog.h>
 #include <system.hpp>
 #include <tuple>
+#include <type_list.hpp>
 #include <type_traits>
 #include <utility>
 #include <world.hpp>
@@ -26,6 +28,27 @@ constexpr auto CpuShareOf() -> float {
   else
     return .0f;
 }
+/// @brief Whether a system moves a GPU archetype of a world's, or none at all.
+template <typename W, typename T>
+constexpr auto MovesOneOf() -> bool {
+  if constexpr (IsKernelSystem<T>)
+    return Contains<typename W::GpuArchetypes, typename T::Moves>;
+  else
+    return true;
+}
+/// @brief Whether a system is the one that moves a GPU archetype.
+template <typename A, typename T>
+constexpr auto IsMovedBy() -> bool {
+  if constexpr (IsKernelSystem<T>)
+    return std::is_same_v<typename T::Moves, A>;
+  else
+    return false;
+}
+/// @brief Whether each of a list of GPU archetypes is moved by one of the systems.
+template <typename List, typename... Systems>
+inline constexpr bool AreMovedBy = true;
+template <typename A, typename... As, typename... Systems>
+inline constexpr bool AreMovedBy<TypeList<A, As...>, Systems...> = (IsMovedBy<A, Systems>() || ...) && AreMovedBy<TypeList<As...>, Systems...>;
 /// @brief An application made of a world and a list of systems, both fixed at compile time.
 ///
 /// `W` is the game's `World`: the archetypes the scene is given, and so everything its entities
@@ -51,6 +74,8 @@ public:
   /// system's.
   static constexpr float CPU_SHARE_TOTAL = (ENGINE_CPU_SHARE + ... + CpuShareOf<Systems>());
   static_assert(CPU_SHARE_TOTAL <= FRAME_BUDGET_MS, "this application's systems' CPU_SHAREs and ENGINE_CPU_SHARE add up to more than FRAME_BUDGET_MS -- take the time from another system's share, or make the system cheaper");
+  static_assert((MovesOneOf<W, Systems>() && ...), "a system moves a GPU archetype this application's world does not declare -- add the system's Moves to the world");
+  static_assert(AreMovedBy<typename W::GpuArchetypes, Systems...>, "this application's world declares a GPU archetype and no system that moves it -- list the system whose Moves it is");
   explicit SystemApplication(ApplicationDescription desc)
     : Application(std::move(desc)), systemsTuple(Systems(*this)...), systems{&std::get<Systems>(systemsTuple)...} {
     SetArchetypes(W::Specs());

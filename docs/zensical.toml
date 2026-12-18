@@ -35,6 +35,7 @@ nav = [
   { "Building worlds" = [
     "worlds/index.md",
     "worlds/navigation.md",
+    "worlds/crowds.md",
     "worlds/towns.md",
   ] },
   { "API reference" = [

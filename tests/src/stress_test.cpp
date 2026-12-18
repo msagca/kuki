@@ -32,6 +32,7 @@ TEST(Stress, AllIsEveryOtherLoadAtOnce) {
     sum.lights += preset.load.lights;
     sum.emitters += preset.load.emitters;
     sum.chunks += preset.load.chunks;
+    sum.crowd += preset.load.crowd;
     if (preset.load.instances > 0)
       sum.pools = preset.load.pools;
   }
@@ -41,6 +42,7 @@ TEST(Stress, AllIsEveryOtherLoadAtOnce) {
   EXPECT_EQ(all->lights, sum.lights);
   EXPECT_EQ(all->emitters, sum.emitters);
   EXPECT_EQ(all->chunks, sum.chunks);
+  EXPECT_EQ(all->crowd, sum.crowd);
 }
 TEST(Stress, PresetsAskForNoMoreThanCanBeMade) {
   for (const auto &preset : STRESS_PRESETS) {

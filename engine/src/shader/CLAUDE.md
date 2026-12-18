@@ -48,6 +48,13 @@ pick writes the row, not the instance. Its tests are `SphereInView`, `ScreenShar
 and `DitherThreshold`, word for word, and `KeptByDither` is kept alike in both shaders: change them
 together.
 
+`kernel.hlsli` is what every kernel of a GPU archetype is given (`GpuKernel`, bound by `RecordKernel`):
+the count and the time to move by, the ground, the world matrices and tints it writes for every entity
+each time it runs, and its cells. The kernel's own file declares its row at `u0` and its settings at `b1`.
+`crowd.hlsl` moves a crowd in three stages. It moves each in place and lets them race, as a crowd need not
+come out the same twice; what it promises, and `CrowdKernel`'s tests hold it to, is that nobody ends a step
+inside a wall. Its `Crowd` constants and `Walker` are `CrowdConstants` and `Walker` in C++, laid out alike.
+
 `scene.hlsl` shades in `Shade`, with what only some frames need folded in or out by literals at its
 entry points, never by a branch on a constant the compiler cannot see through: `PSMain` has neither
 the probe field's lookup nor the debug views, `PSField` has the lookup for a graph that traces a

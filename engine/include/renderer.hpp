@@ -86,6 +86,8 @@ public:
   /// that is worth stating once as a dependency instead of arranging by hand at every call site.
   /// Backends without a probe volume do nothing here.
   virtual auto TraceProbes(std::span<std::string>, std::span<std::string>) -> void = 0;
+  /// @brief Moves the entities that live on the GPU alone. See `RenderPass::Kernels`.
+  virtual auto RunKernels(std::span<std::string>, std::span<std::string>) -> void = 0;
   /// @brief Works out the scene's sky where it has changed: the table the background is drawn from
   /// and the harmonics the scene is lit by. See `RenderPass::Sky`.
   virtual auto UpdateSky(std::span<std::string>, std::span<std::string>) -> void = 0;

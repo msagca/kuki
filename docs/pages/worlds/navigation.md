@@ -45,7 +45,8 @@ It also heads for a goal the game moves about, keeps to a band of height above t
 carried a little by the wind. How fast it can turn is limited, which is why a flock banks round a
 corner rather than turning on the spot.
 
-To find who is near, every member is compared with every other, which suits a few dozen.
+To find who is near, every member is compared with every other, which suits a few dozen. People by the
+thousand are a [crowd](crowds.md).
 
 ## Reading
 

@@ -50,6 +50,9 @@ The [`World`](../api/world.md) names the game's archetypes. The engine's own (`C
 entity with a component its archetype does not have, or querying for an archetype the world does
 not declare, fails to compile.
 
+People by the hundred thousand are listed here too, as a [crowd](../worlds/crowds.md) that lives on the
+graphics card.
+
 ## Systems
 
 Everything that runs is a system. A system overrides the hooks it needs:
@@ -228,6 +231,6 @@ These flags work in every game:
 | `--capture <file.png>` | Saves frame `--capture-frame <n>` (300 by default) and quits. |
 | `--record <file.mp4>` | Records `--record-frames <n>` frames (600 by default) through an `ffmpeg` on the `PATH`, and quits. |
 | `--budget-check <frames>` | Runs that many frames and fails if one went over the budget, or a system or a render pass over its share in a typical one, or if the systems waited for a file or the GPU in any. Needs Windows' Developer Mode, to hold the GPU's clock. |
-| `--stress <load>` | Ramps up a load (`draws`, `rigs`, `lights`, `particles`, `chunks` or `all`) and logs each step's frame times. |
+| `--stress <load>` | Ramps up a load (`draws`, `rigs`, `lights`, `particles`, `chunks`, `crowd` or `all`) and logs each step's frame times. |
 
 `--help` lists every flag the game takes.
