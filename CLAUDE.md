@@ -139,8 +139,8 @@ game shows are in `games/CLAUDE.md`.
   once. What a game of the kind could want by the hundred thousand, such as a city's crowds and
   traffic, is designed for the GPU from the start. Its data then lives there alone: what never changes
   is uploaded once, what does is sent as small commands, and nothing is kept on both sides to be held
-  in step. What rollback replays, or two machines must agree on, stays on the CPU whatever its number,
-  since two GPUs may round the same sum differently.
+  in step. Such a crowd need not come out the same on another run or another GPU. What has to, because
+  rollback replays it or two machines must agree on it, stays on the CPU whatever its number.
 - **Performance before looks.** An effect's cost is measured (`KUKI_PROFILE_SCOPE`) and stated in
   its commit; one that is not cheap is a graphics setting with a `RendererCapabilities` flag, and
   gives way against its share of the budget.
