@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <optional>
 #include <processor_clock.hpp>
+#include <profiler.hpp>
 #include <string_view>
 #include <utility>
 #include <work_queue.hpp>
@@ -18,7 +19,12 @@ auto WorkQueue::Run(const double deadline) -> void {
   for (auto first = true; !jobs.empty() && (first || now + Expected(jobs.front().kind) < deadline); first = false) {
     // A step may add jobs, which a deque takes at its end without moving the one being run.
     auto &job = jobs.front();
-    const auto finished = job.step();
+    bool finished{};
+    {
+      // Each step in a scope of its kind, so a frame the queue made long says which work it was.
+      KUKI_PROFILE_SCOPE(job.kind);
+      finished = job.step();
+    }
     const auto after = clock();
     const auto spentAfter = processorClock();
     Learn(job.kind, after - now, spentAfter - spent);
