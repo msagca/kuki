@@ -33,7 +33,8 @@ constexpr auto CpuShareOf() -> float {
 ///
 /// The systems run in the order listed, in each phase: every `Start`, then the application's own
 /// `Start` (where a game builds its scene), then every `PostStart`; each tick every `Tick`; each
-/// frame every `Update`, every `LateUpdate`, and the drawing.
+/// frame every `Update`, every `LateUpdate`, and the drawing. Every `Shutdown` runs in the reverse
+/// order, so a system is stopped before those listed ahead of it, which it may use, are.
 ///
 /// Each system declares its share of the frame's CPU (`CPU_SHARE`), and the shares and the
 /// engine's own (`ENGINE_CPU_SHARE`) may not add up to more than `FRAME_BUDGET_MS`. Each runs in a
@@ -100,9 +101,11 @@ protected:
   auto GetSystemShares() const -> std::span<const SystemShare> override {
     return SHARES;
   }
+  /// @brief Every system's `Shutdown`, last listed first: a system may use those listed before it
+  /// (a game's system ends `NetworkSystem`'s session as it stops), and they are still running then.
   auto ShutdownSystems() -> void override {
-    for (auto *system : systems)
-      system->Shutdown();
+    for (auto system = systems.rbegin(); system != systems.rend(); ++system)
+      (*system)->Shutdown();
   }
 private:
   /// @brief Where `RenderingSystem` stands in the list, past the end if it is missing (which
