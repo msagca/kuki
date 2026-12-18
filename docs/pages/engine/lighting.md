@@ -50,7 +50,8 @@ thousand the camera sees. A pixel adds only the lights that reach it, so a stree
 each lighting the pool under it, costs little more than the few that light any one place. Each
 light reaches as far as its [`range`](../api/light.md#light-range), where it is faded to nothing,
 or, with none, as far as its falloff gives anything that shows. A short range is what lets a lamp be
-bright and cheap.
+bright and cheap. [`MakeLight`](../api/light.md#makelight) gives a light the falloff a lamp usually
+has, down to a seventh of its brightness over a reach the game names.
 
 The lights are found through a grid, made on the processor each frame. The lights the camera sees
 are sorted by how far ahead of it they are, and the distance from the camera is cut into bins, each

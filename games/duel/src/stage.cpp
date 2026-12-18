@@ -87,14 +87,7 @@ namespace {
     const auto id = DuelWorld::Game(app)
                       .Entity<LightObject>()
                       .At(position)
-                      .With<Light>([&](Light &light) {
-                        light.type = LightType::Point;
-                        light.color = colour;
-                        light.intensity = intensity;
-                        light.constant = 1.f;
-                        light.linear = 2.f / reach;
-                        light.quadratic = 4.f / (reach * reach);
-                      })
+                      .With<Light>(MakeLight(LightType::Point, colour, intensity, reach))
                       .Id();
     stage.entities.push_back(id);
     stage.lights.push_back({id, kind, intensity});
@@ -106,12 +99,7 @@ namespace {
                       .At(position)
                       .Facing(direction)
                       .With<Light>([&](Light &light) {
-                        light.type = LightType::Spot;
-                        light.color = colour;
-                        light.intensity = intensity;
-                        light.constant = 1.f;
-                        light.linear = 2.f / reach;
-                        light.quadratic = 4.f / (reach * reach);
+                        light = MakeLight(LightType::Spot, colour, intensity, reach);
                         light.innerCutoff = std::cos(glm::radians(inner));
                         light.outerCutoff = std::cos(glm::radians(outer));
                       })
