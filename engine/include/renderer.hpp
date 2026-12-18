@@ -67,6 +67,9 @@ public:
   virtual auto GetTarget(const std::string &) -> RenderTarget * = 0;
   /// @brief See `Application::PrepareAsset`.
   virtual auto PrepareAsset(const AssetID) -> bool = 0;
+  /// @brief Lets go of the copies made of an asset, once the frames reading them are done. Called
+  /// before the asset itself goes (`AssetManager::Remove`), and never while a frame is being drawn.
+  virtual auto ReleaseAsset(const AssetID) -> void = 0;
   virtual auto LoadAssets(const AssetType) -> void = 0;
   /// @brief Copies the finished picture through and draws the frame's overlay text onto it.
   ///

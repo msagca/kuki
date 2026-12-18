@@ -174,6 +174,14 @@ public:
   ///
   /// @return Whether it was taken. An asset already known by that id is left alone and refused.
   auto AddAsset(std::unique_ptr<Asset>) -> bool;
+  /// @brief Lets go of an asset, in memory and on the GPU, with its pools: for a world made in pieces
+  /// around the camera, to drop the piece left behind.
+  ///
+  /// Refused, with a warning, while anything in the scene uses it, so delete the entities drawn with
+  /// it first. An asset of the same name may be added at once. See `AssetManager::Remove`.
+  ///
+  /// @return Whether it was held and is gone.
+  auto RemoveAsset(const AssetID) -> bool;
   /// @brief Loads a file by its path relative to the executable (`model/pawn.glb`), which is its
   /// name: `GetAsset("model/pawn.glb")` finds it. See `AssetManager::Load`.
   template <IsAsset T>

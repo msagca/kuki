@@ -1,5 +1,6 @@
 #pragma once
 #include <array>
+#include <bounding_box.hpp>
 #include <command_line.hpp>
 #include <cstddef>
 #include <cstdint>
@@ -7,6 +8,7 @@
 #include <id.hpp>
 #include <kuki_engine_export.h>
 #include <memory>
+#include <mesh.hpp>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -16,7 +18,7 @@ namespace kuki {
 class BudgetCheck;
 /// @brief Ramps a load up in steps, reports each step's frame times and quits -- with 1 if the full
 /// load misses the budget, so a script can tell. Read by `StressSystem`.
-inline constexpr Flag STRESS_FLAG{"--stress", FlagKind::Value, "<load>", "ramp up a load (draws, rigs, lights, particles or all), log each step's frame times and quit: 1 if the full load is over budget"};
+inline constexpr Flag STRESS_FLAG{"--stress", FlagKind::Value, "<load>", "ramp up a load (draws, rigs, lights, particles, chunks or all), log each step's frame times and quit: 1 if the full load is over budget"};
 inline constexpr Flag STRESS_SCALE_FLAG{"--stress-scale", FlagKind::Value, "<factor>", "how many times the --stress load to ramp up to (1)"};
 inline constexpr Flag STRESS_BUDGET_FLAG{"--stress-budget", FlagKind::Value, "<ms>", "the frame time 95 frames in 100 of the full --stress load must keep within (16.7)"};
 inline constexpr Flag BUDGET_CHECK_FLAG{"--budget-check", FlagKind::Value, "<frames>", "run this many frames from the start with the passes one at a time, and quit: 1 if any frame went over the budget or its systems waited, or a system or pass over its share in a typical one"};
@@ -27,14 +29,17 @@ inline constexpr Flag STRESS_REPORT_FLAG{"--stress-report", FlagKind::Value, "<f
 /// scene of that size would: `instances` are mesh objects spread over `pools` pools (the stress
 /// test's meshes times its materials), `rigs` are skinned figures playing a clip, `lights` are
 /// lamps of a short `Light::range` over a floor of their own, point, spot, line and rectangle
-/// lights in turn, laid from the middle out so that fewer are the middle of more, and `emitters`
-/// are particle emitters of the default kind.
+/// lights in turn, laid from the middle out so that fewer are the middle of more, `emitters`
+/// are particle emitters of the default kind, and `chunks` are pieces of a world passed through:
+/// each has a mesh and a pool of its own, and every frame the oldest is let go of
+/// (`Application::RemoveAsset`) and a new one made, under a name never used before.
 struct StressLoad {
   uint32_t instances{};
   uint32_t pools{1};
   uint32_t rigs{};
   uint32_t lights{};
   uint32_t emitters{};
+  uint32_t chunks{};
   /// @brief Whether every instance turns each frame, as a game's moving things do: each is a
   /// transform marked dirty and a world matrix uploaded again, which a still field never pays.
   bool moving{true};
@@ -55,7 +60,8 @@ inline constexpr std::array STRESS_PRESETS{
   StressPreset{"rigs", {.rigs = 128}},
   StressPreset{"lights", {.lights = 256}},
   StressPreset{"particles", {.emitters = 32}},
-  StressPreset{"all", {.instances = 20000, .pools = 16, .rigs = 128, .lights = 256, .emitters = 32}},
+  StressPreset{"chunks", {.chunks = 64}},
+  StressPreset{"all", {.instances = 20000, .pools = 16, .rigs = 128, .lights = 256, .emitters = 32, .chunks = 64}},
 };
 /// @brief The load of a preset by its name, if one has it.
 KUKI_ENGINE_API auto FindStressPreset(std::string_view) -> std::optional<StressLoad>;
@@ -158,6 +164,8 @@ public:
   auto GetRecentOffset() const -> size_t;
 private:
   auto LoadAssets() -> void;
+  /// @brief Puts a new chunk in a place, letting go of the one there.
+  auto ReplaceChunk(const uint32_t place) -> void;
   /// @brief Whether the scene still has the entity a load hangs from, `root`.
   ///
   /// Asked rather than trusted, since the game may have deleted it. The id is enough: an entity's
@@ -173,6 +181,16 @@ private:
   std::vector<AssetID> meshes;
   std::vector<AssetID> materials;
   AssetID figure{};
+  /// @brief What every chunk's mesh is a copy of, and the chunk standing in each place.
+  Mesh chunkMesh;
+  BoundingBox chunkBounds{};
+  struct Chunk {
+    EntityID entity{};
+    AssetID mesh{};
+  };
+  std::vector<Chunk> chunks;
+  /// @brief How many chunks have been made, which names the next and says whose turn it is to go.
+  uint64_t chunksMade{};
   StressPhase phase{StressPhase::Idle};
   uint32_t stepIndex{};
   uint32_t phaseFrames{};

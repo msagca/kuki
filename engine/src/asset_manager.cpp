@@ -2,6 +2,7 @@
 #include <animator.hpp>
 #include <animator_controller.hpp>
 #include <application.hpp>
+#include <application_internal.hpp>
 #include <array>
 #include <asset.hpp>
 #include <asset_manager.hpp>
@@ -35,8 +36,11 @@
 #include <mesh_asset.hpp>
 #include <model_asset.hpp>
 #include <model_import.hpp>
+#include <overlay.hpp>
+#include <particle_emitter.hpp>
 #include <primitive.hpp>
 #include <profiler.hpp>
+#include <rendering_system.hpp>
 #include <scene.hpp>
 #include <skeleton.hpp>
 #include <spdlog/spdlog.h>
@@ -190,6 +194,69 @@ auto AssetManager::Add(std::unique_ptr<Asset> asset) -> bool {
   }
   typeIndexToAssetSet[asset->GetTypeIndex()].insert(id);
   idToAsset.emplace(id, std::move(asset));
+  return true;
+}
+auto AssetManager::FindUse(const AssetID id, Scene &scene) const -> const char * {
+  auto &entities = scene.Entities();
+  if (entities.IsDrawnWith(id))
+    return "an entity is drawn with it";
+  const char *use{};
+  entities.ForEachPool([&](const ArchetypeTable &table) {
+    if (const auto *mesh = Get<MeshAsset>(table.pool.mesh); mesh && std::ranges::contains(mesh->levels, id, &MeshLevel::mesh))
+      use = "an entity is drawn with a mesh it is a level of";
+    if (const auto *material = Get<MaterialAsset>(table.pool.material); material && std::ranges::contains(material->textures, id))
+      use = "an entity is drawn with a material it is a texture of";
+    if (const auto *model = Get<ModelAsset>(table.pool.material); model && std::ranges::contains(model->textures, id, &ModelTexture::id))
+      use = "an entity is drawn with a model it is a texture of";
+  });
+  entities.ForEach<Animator>([&](const EntityID, const Animator *animator) {
+    if (animator->modelAssetId == id || animator->controller == id)
+      use = "an animator plays it";
+    else if (const auto *controller = Get<AnimatorController>(animator->controller))
+      for (const auto &state : controller->states)
+        if (state.source == id || std::ranges::contains(state.blend, id, &BlendClip::source))
+          use = "an animator plays a clip of it";
+  });
+  entities.ForEach<ParticleEmitter>([&](const EntityID, const ParticleEmitter *emitter) {
+    if (emitter->mesh == id)
+      use = "a particle emitter spawns on it";
+  });
+  if (std::ranges::contains(pending, id, &PendingPlacement::asset))
+    use = "a model placed while it loaded is still to be given its nodes";
+  if (app.GetOverlay().GetAtlasAssetId() == id)
+    use = "the overlay writes with it";
+  return use;
+}
+auto AssetManager::Release(const AssetID id) -> void {
+  const auto it = idToAsset.find(id);
+  if (it == idToAsset.end())
+    return;
+  if (auto *rendering = Internal(app).GetRenderingSystem())
+    rendering->ReleaseAsset(id);
+  // Where a controller found a model's clips is kept by the model's id, which another may be given.
+  if (it->second->As<ModelAsset>())
+    ForEach<AnimatorController>([](const Asset *asset) { static_cast<const AnimatorController *>(asset)->Unbind(); });
+  typeIndexToAssetSet[it->second->GetTypeIndex()].erase(id);
+  idToAsset.erase(it);
+}
+auto AssetManager::Remove(const AssetID id, Scene &scene) -> bool {
+  const auto it = idToAsset.find(id);
+  if (it == idToAsset.end())
+    return false;
+  if (const auto *use = IsPrimitive(id) ? "it is the engine's own" : FindUse(id, scene)) {
+    spdlog::warn("[AssetManager] Asset {:016x} was not removed: {}", id.value, use);
+    return false;
+  }
+  std::vector<AssetID> textures;
+  if (const auto *model = it->second->As<ModelAsset>())
+    for (const auto &texture : model->textures)
+      textures.push_back(texture.id);
+  scene.Entities().RemoveEmptyPools(id);
+  Release(id);
+  // After the model, whose own use of them is no reason to keep them.
+  for (const auto texture : textures)
+    if (!FindUse(texture, scene))
+      Release(texture);
   return true;
 }
 auto AssetManager::GetType(const AssetID id) const -> AssetType {

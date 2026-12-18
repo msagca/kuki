@@ -60,6 +60,19 @@ public:
   /// @return Whether it was taken. An id already held is refused and the asset left out: the same
   /// name given twice, or two names that hash alike, which is said in the log.
   auto Add(std::unique_ptr<Asset>) -> bool;
+  /// @brief Lets go of an asset: what is held here, the copy on the GPU once the frames drawing it are
+  /// done, and the pools it is the mesh or the material of. Its id may be used again at once.
+  ///
+  /// Refused, and said in the log, while the scene uses it: an entity is drawn with it, as a mesh, as
+  /// a level of one, as a material or as a texture of one, an animator plays it, an emitter spawns on
+  /// it, or a model placed before it was loaded is still waiting for its nodes. Refused too for the
+  /// overlay's font and the engine's own meshes, which are few and shared. A model takes along the
+  /// textures that came with it, but for one the scene still uses.
+  ///
+  /// Entities deleted during a query are there until it ends, so this is for after it.
+  ///
+  /// @return Whether it was held and is gone.
+  auto Remove(const AssetID, Scene &) -> bool;
   auto ForEach(this auto &, auto &&) -> void;
   auto ForEach(this auto &, const AssetType, auto &&) -> void;
   auto ForEachType(this auto &, auto &&) -> void;
@@ -185,6 +198,10 @@ private:
   auto AddModelTextures(ModelAsset &, const std::string &modelName) -> void;
   template <IsAsset T>
   auto Load(const AssetID, const std::filesystem::path &) -> std::unique_ptr<Asset>;
+  /// @brief What in the scene uses an asset, for the log, or null for one that nothing does.
+  auto FindUse(const AssetID, Scene &) const -> const char *;
+  /// @brief Takes an asset out, the GPU's copy first, which is found by what is held here.
+  auto Release(const AssetID) -> void;
   /// @brief Whether an id is one of the engine's own meshes, one of their levels or their material,
   /// which `MakePrimitive` makes.
   static auto IsPrimitive(const AssetID) -> bool;

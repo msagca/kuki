@@ -45,6 +45,19 @@ first frame.
 To change one thing for another while the game runs, ask for the new one with `PrepareAsset` every
 frame, and swap when it returns true. It is then on the graphics card, and the next frame draws it.
 
+## Letting go
+
+A world made in pieces around the camera drops the pieces it leaves behind. Delete a piece's entities,
+then give each of its meshes, materials, textures or models to `RemoveAsset`:
+
+- It is refused, with a warning in the log, while anything in the scene still uses it.
+- The [pools](entities.md) it was drawn from go with it.
+- The graphics card's copy goes once the frames drawing it are done.
+- Its name is free at once, so a piece come back to is made again under the name it had.
+
+A world whose pieces are all alike can instead keep a fixed number of meshes and fill them again,
+raising each one's `revision` for it to be uploaded again.
+
 ## Models
 
 A model brings its meshes, its skeleton, its clips and its materials. Placing one makes an entity for
