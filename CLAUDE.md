@@ -134,6 +134,13 @@ game shows are in `games/CLAUDE.md`.
 - **Data lives where it is used.** Upload to the GPU when data changes, not every frame; compute on
   the GPU what only the picture needs; copy columns as they lie (a pool's `WorldMatrix`); key cached
   GPU work on a table's `version` or an asset's `revision`. A readback says beside it why.
+- **Where work runs is settled by how far it can grow**, not by what today's scene costs. What has a
+  low ceiling, such as two fighters or a board's pieces, stays on the CPU, where it answers a press at
+  once. What a game of the kind could want by the hundred thousand, such as a city's crowds and
+  traffic, is designed for the GPU from the start. Its data then lives there alone: what never changes
+  is uploaded once, what does is sent as small commands, and nothing is kept on both sides to be held
+  in step. What rollback replays, or two machines must agree on, stays on the CPU whatever its number,
+  since two GPUs may round the same sum differently.
 - **Performance before looks.** An effect's cost is measured (`KUKI_PROFILE_SCOPE`) and stated in
   its commit; one that is not cheap is a graphics setting with a `RendererCapabilities` flag, and
   gives way against its share of the budget.
