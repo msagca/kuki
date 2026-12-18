@@ -687,6 +687,7 @@ auto DXRenderer::ContinueMeshUpload(DXMeshUpload &upload, DXMesh &mesh, size_t &
     mesh.indexBufferView.SizeInBytes = static_cast<UINT>(upload.indices.bytes);
     mesh.indexBufferView.Format = DXGI_FORMAT_R32_UINT;
   }
+  mesh.castingCount = mesh.DrawCount(true);
   spdlog::info("[DXRenderer] Uploaded mesh: {} ({} vertices)", upload.name, mesh.vertexCount);
   return true;
 }
@@ -700,7 +701,7 @@ auto DXRenderer::UploadMeshData(const Mesh &source, const std::string &name, con
 auto DXRenderer::FindMeshSource(const AssetID assetId, const uint32_t index) -> DXMeshSource {
   if (index == PoolKey::NONE) {
     const auto *asset = app.GetAsset<MeshAsset>(assetId);
-    return asset ? DXMeshSource{.mesh = &asset->mesh, .name = std::format("{:016x}", assetId.value), .revision = asset->revision} : DXMeshSource{};
+    return asset ? DXMeshSource{.mesh = &asset->mesh, .name = std::format("{:016x}", assetId.value), .revision = asset->revision, .casting = asset->casting} : DXMeshSource{};
   }
   const auto *model = app.GetAsset<ModelAsset>(assetId);
   if (!model || index >= model->meshes.size())
@@ -741,6 +742,7 @@ auto DXRenderer::ReplaceMesh(DXMesh &mesh, DXMesh made, const DXMeshSource &sour
   mesh = std::move(made);
   mesh.revision = source.revision;
   mesh.skinned = source.skinned;
+  mesh.castingCount = CountCasting(source.casting, mesh.DrawCount(true));
   // Measured once, here, from the vertices the GPU now has: a figure's bounds are worked out from it
   // every frame.
   mesh.boneReach = source.skinned && source.mesh ? MeasureBoneReach(*source.mesh, source.bones) : std::vector<float>{};
@@ -3246,7 +3248,7 @@ auto DXRenderer::CullPools(const std::span<const CullPlanes> views, const std::s
   for (const auto &job : cullJobs)
     for (uint32_t level = 0; level < job.draw->levelCount; ++level) {
       const auto &mesh = *job.draw->levels[level];
-      const uint32_t words[CULL_ARG_WORDS]{mesh.indexCount > 0 ? mesh.indexCount : mesh.vertexCount, 0, 0, 0, 0};
+      const uint32_t words[CULL_ARG_WORDS]{mesh.DrawCount(visibleOnly), 0, 0, 0, 0};
       memcpy(templates + (job.slot.args + level - cullJobs.front().slot.args) * ARG_BYTES, words, ARG_BYTES);
     }
   std::array<D3D12_RESOURCE_BARRIER, 2> barriers{};
@@ -3313,18 +3315,24 @@ auto DXRenderer::DrawPoolInstances(ID3D12GraphicsCommandList *commandList, const
       if (!rows || count == 0)
         continue;
       const auto &each = *draw.levels[level];
+      const auto corners = each.DrawCount(camera);
+      if (corners == 0)
+        continue;
       commandList->SetGraphicsRootShaderResourceView(rowsParameter, rows);
       commandList->IASetVertexBuffers(0, 1, &each.vertexBufferView);
       if (each.indexCount > 0) {
         commandList->IASetIndexBuffer(&each.indexBufferView);
-        commandList->DrawIndexedInstanced(each.indexCount, count, 0, 0, 0);
+        commandList->DrawIndexedInstanced(corners, count, 0, 0, 0);
       } else
-        commandList->DrawInstanced(each.vertexCount, count, 0, 0);
+        commandList->DrawInstanced(corners, count, 0, 0);
     }
     return;
   }
   const auto &mesh = *draw.mesh;
   const auto indexed = mesh.indexCount > 0;
+  const auto corners = mesh.DrawCount(camera);
+  if (corners == 0)
+    return;
   commandList->IASetVertexBuffers(0, 1, &mesh.vertexBufferView);
   if (indexed)
     commandList->IASetIndexBuffer(&mesh.indexBufferView);
@@ -3354,9 +3362,9 @@ auto DXRenderer::DrawPoolInstances(ID3D12GraphicsCommandList *commandList, const
     return;
   commandList->SetGraphicsRootShaderResourceView(rowsParameter, identityRows->GetGPUVirtualAddress());
   if (indexed)
-    commandList->DrawIndexedInstanced(mesh.indexCount, draw.count, 0, 0, 0);
+    commandList->DrawIndexedInstanced(corners, draw.count, 0, 0, 0);
   else
-    commandList->DrawInstanced(mesh.vertexCount, draw.count, 0, 0);
+    commandList->DrawInstanced(corners, draw.count, 0, 0);
 }
 auto DXRenderer::ListPoolLevels(DXPoolDraw &draw, const std::span<const WorldMatrix> worlds) -> void {
   const std::span below{draw.below.data(), draw.levelCount - 1};

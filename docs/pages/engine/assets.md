@@ -33,7 +33,9 @@ it until the file arrives.
 A mesh made in code can bring coarser versions of itself for when it is small in the picture: its
 `levels`, each a mesh added the same way and the share of the picture's height below which it is
 drawn instead. The code that makes the mesh makes them with fewer segments or less detail
-([Rendering](rendering.md#levels-of-detail)).
+([Rendering](rendering.md#levels-of-detail)). It can also leave its last triangles, such as the ground a
+piece of a world stands on, out of every shadow map: its `casting` counts those that stay
+([Lighting](lighting.md#shadows)).
 
 The engine has a few meshes of its own, found by name like any other: `Cube`, `CubeInverted`,
 `Cylinder`, `Frame`, `Plane` and `Sphere`. Each is made the first time something asks for it, by its

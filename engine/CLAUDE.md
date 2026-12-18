@@ -133,7 +133,8 @@ windowless): whole round the scene where that is as fine as its first cascade wo
 otherwise in `MAX_SHADOW_CASCADES` quarters of the one target, each drawn from the pools that
 `CastsInto` it. The scene pass and the fog read a point from the first square it lies in, the scene
 pass `SHADOW_FILTER_REACH` texels inside every square but the last, so its filter never reads a
-neighbour. The squares lead the frame constants, which `scene.hlsl`, `volumetric.hlsl` and
+neighbour. A shadow is drawn from a mesh's first `MeshAsset::casting` triangles (`DXMesh::DrawCount`): flat
+ground fills every texel of every square and shades nothing, so it is left out. The squares lead the frame constants, which `scene.hlsl`, `volumetric.hlsl` and
 `probe_trace.hlsl` each declare alike.
 
 The point, spot, line and rectangle lights are not in the frame constants but in a buffer of

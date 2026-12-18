@@ -102,6 +102,10 @@ last. Each square is the same size whichever way the camera turns and moves only
 shadows do not crawl as the camera moves. A square is drawn only from what can cast into it, which
 includes whatever stands between it and the sun out of the camera's view.
 
+Flat ground shades nothing, yet drawn into the map it fills every texel of every square. A mesh says how
+many of its first triangles cast a shadow (`MeshAsset::casting`), and a piece of a world is built with
+its buildings first and its ground after them, which is then shadowed and casts nothing.
+
 ```mermaid
 flowchart LR
   view["The camera's view, cut into four stretches"] --> fit["A square round each stretch, held to whole texels"]

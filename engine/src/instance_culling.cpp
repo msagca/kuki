@@ -80,6 +80,10 @@ auto ListLevels(const LevelView &view, const glm::vec4 &sphere, const std::span<
     rows[choice.level].push_back(row | weight << 24);
   }
 }
+auto CountCasting(const std::optional<uint32_t> casting, const uint32_t corners) -> uint32_t {
+  // By triangles, not corners: three times a count past the mesh's end may not fit.
+  return casting && *casting < corners / 3 ? *casting * 3 : corners;
+}
 auto DitherThreshold(const uint32_t x, const uint32_t y) -> float {
   constexpr std::array<uint32_t, 16> BAYER{0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
   return (static_cast<float>(BAYER[(y & 3u) * 4 + (x & 3u)]) + .5f) / 16.f;
