@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cmath>
 #include <glm/geometric.hpp>
 #include <glm/gtc/matrix_access.hpp>
 #include <instance_culling.hpp>
@@ -63,6 +64,21 @@ auto ChooseLevel(const float share, const std::span<const float> below, const bo
     break;
   }
   return choice;
+}
+auto ListLevels(const LevelView &view, const glm::vec4 &sphere, const std::span<const float> below, const std::span<const WorldMatrix> worlds, const bool fade, LevelRows &rows) -> void {
+  for (auto &level : rows)
+    level.clear();
+  for (uint32_t row = 0; row < worlds.size(); ++row) {
+    const auto choice = ChooseLevel(ScreenShare(view, sphere, worlds[row].matrix), below, fade);
+    if (!choice.fading) {
+      rows[choice.level].push_back(row);
+      continue;
+    }
+    // Quantized as the shader quantizes it, to 1..127, for nought is no dither at all.
+    const auto weight = std::clamp(static_cast<uint32_t>(std::lround(choice.weight * 128.f)), 1u, 127u);
+    rows[choice.level - 1].push_back(row | (0x80u | weight) << 24);
+    rows[choice.level].push_back(row | weight << 24);
+  }
 }
 auto DitherThreshold(const uint32_t x, const uint32_t y) -> float {
   constexpr std::array<uint32_t, 16> BAYER{0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};

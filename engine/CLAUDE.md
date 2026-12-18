@@ -120,7 +120,9 @@ inside it, for the cull also chooses each entity's level from the camera (`Scree
 and one `ExecuteIndirect` each. In a level's band (`MESH_LEVEL_BAND`) the camera's cull puts the
 entity in both lists, the row's top byte saying which half of a dither each draws (`DitherThreshold`);
 the prepass draws those pools with `PSDither` to match the scene pass, and a shadow's cull takes the
-level the entity is more of. The engine's `Sphere` and `Cylinder` have levels (`MakePrimitive`, which makes each of its own meshes the first time it is asked for). A skinned pool is one draw too (`PrepareSkinned`): every figure's
+level the entity is more of. A smaller pool with levels (a piece of a world is a pool of one)
+chooses them on the CPU by the same rules (`ListLevels`, `ListPoolLevels`) and is drawn with a plain
+draw a level. The engine's `Sphere` and `Cylinder` have levels (`MakePrimitive`, which makes each of its own meshes the first time it is asked for). A skinned pool is one draw too (`PrepareSkinned`): every figure's
 bones in one buffer after their count (`skin.hlsli`), each figure culled by bounds from its bones
 (`PosedBounds`, from the reach `MeasureBoneReach` took when the mesh was uploaded), the seen ones
 first so a pass drawn from the camera draws a prefix and a shadow all of them. The tint is multiplied into the vertex

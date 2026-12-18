@@ -809,9 +809,18 @@ auto DXRenderer::PrepareAsset(const AssetID assetId) -> bool {
   if (Internal(app).Assets().GetState(assetId) == AssetState::Loading)
     return false;
   if (const auto *asset = app.GetAsset<MeshAsset>(assetId)) {
-    EnsureMesh(assetId, false);
-    const auto &mesh = assetToMesh[assetId];
-    return mesh.made && mesh.revision == asset->revision;
+    const auto Prepare = [this](const AssetID id, const MeshAsset &source) {
+      EnsureMesh(id, false);
+      const auto &mesh = assetToMesh[id];
+      return mesh.made && mesh.revision == source.revision;
+    };
+    auto ready = Prepare(assetId, *asset);
+    // Its levels with it: drawn before they are there, something far off would be seen whole and then
+    // snap to its level.
+    for (const auto &level : asset->levels)
+      if (const auto *coarser = app.GetAsset<MeshAsset>(level.mesh))
+        ready &= Prepare(level.mesh, *coarser);
+    return ready;
   }
   if (app.GetAsset<TextureAsset>(assetId)) {
     EnsureTexture(assetId);
@@ -3074,12 +3083,14 @@ auto DXRenderer::ResolvePools(Scene &scene) -> void {
     // GPU reached them, would shuffle from frame to frame.
     const auto triangles = static_cast<uint64_t>(draw.mesh->indexCount > 0 ? draw.mesh->indexCount : draw.mesh->vertexCount) / 3 * draw.count;
     // A row and its dither share a word (`cull.hlsl`), which leaves a pool sixteen million rows.
-    draw.cullsInstances = !draw.skinned && table.bounds && draw.count >= CULL_MIN_INSTANCES && draw.count < (1u << 24) && triangles >= CULL_MIN_TRIANGLES && !(draw.material && draw.material->fallback.alphaMode == AlphaMode::Blend);
+    const auto measured = !draw.skinned && table.bounds && draw.count > 0 && draw.count < (1u << 24) && !(draw.material && draw.material->fallback.alphaMode == AlphaMode::Blend);
+    draw.cullsInstances = measured && draw.count >= CULL_MIN_INSTANCES && triangles >= CULL_MIN_TRIANGLES;
     draw.sphere = BoundingSphere(table.bounds);
     draw.levels[0] = draw.mesh;
-    // Its levels, which the cull chooses between: all of them once all are uploaded, and the mesh
-    // alone until then, so that no entity is drawn with a level that is not there.
-    if (const auto *asset = draw.cullsInstances && pool.meshIndex == PoolKey::NONE ? app.GetAsset<MeshAsset>(pool.mesh) : nullptr) {
+    // Its levels, which the cull chooses between, or `ListPoolLevels` for a pool it leaves alone:
+    // all of them once all are uploaded, and the mesh alone until then, so that no entity is drawn
+    // with a level that is not there.
+    if (const auto *asset = measured && pool.meshIndex == PoolKey::NONE ? app.GetAsset<MeshAsset>(pool.mesh) : nullptr) {
       auto count = 1u;
       auto ready = true;
       for (const auto &level : asset->levels) {
@@ -3295,7 +3306,23 @@ auto DXRenderer::CullCamera(const Camera &camera, const DXPipeline *restore) -> 
   if (auto *commandList = context ? context->GetCommandList() : nullptr; commandList && restore && *restore)
     commandList->SetPipelineState(restore->pipelineState.Get());
 }
-auto DXRenderer::DrawPoolInstances(ID3D12GraphicsCommandList *commandList, const DXPoolDraw &draw, const DXCullSlot &slot, const UINT rowsParameter) -> void {
+auto DXRenderer::DrawPoolInstances(ID3D12GraphicsCommandList *commandList, const DXPoolDraw &draw, const DXCullSlot &slot, const UINT rowsParameter, const bool camera) -> void {
+  if (draw.ChoosesOnCpu()) {
+    for (uint32_t level = 0; level < draw.levelCount; ++level) {
+      const auto &[rows, count] = camera ? draw.seen[level] : draw.cast[level];
+      if (!rows || count == 0)
+        continue;
+      const auto &each = *draw.levels[level];
+      commandList->SetGraphicsRootShaderResourceView(rowsParameter, rows);
+      commandList->IASetVertexBuffers(0, 1, &each.vertexBufferView);
+      if (each.indexCount > 0) {
+        commandList->IASetIndexBuffer(&each.indexBufferView);
+        commandList->DrawIndexedInstanced(each.indexCount, count, 0, 0, 0);
+      } else
+        commandList->DrawInstanced(each.vertexCount, count, 0, 0);
+    }
+    return;
+  }
   const auto &mesh = *draw.mesh;
   const auto indexed = mesh.indexCount > 0;
   commandList->IASetVertexBuffers(0, 1, &mesh.vertexBufferView);
@@ -3331,6 +3358,30 @@ auto DXRenderer::DrawPoolInstances(ID3D12GraphicsCommandList *commandList, const
   else
     commandList->DrawInstanced(mesh.vertexCount, draw.count, 0, 0);
 }
+auto DXRenderer::ListPoolLevels(DXPoolDraw &draw, const std::span<const WorldMatrix> worlds) -> void {
+  const std::span below{draw.below.data(), draw.levelCount - 1};
+  const auto Upload = [&](std::array<DXLevelRows, MAX_MESH_LEVELS + 1> &lists) {
+    for (uint32_t level = 0; level < draw.levelCount; ++level) {
+      const auto &rows = levelRows[level];
+      // All of them at one level, as a pool of one nearly always is: the rows in order, with nothing
+      // to upload.
+      const auto whole = rows.size() == draw.count && !draw.fading && identityRows && identityCount >= draw.count;
+      lists[level] = {.rows = whole ? identityRows->GetGPUVirtualAddress() : AllocateUpload(rows.data(), rows.size() * sizeof(uint32_t)), .count = static_cast<uint32_t>(rows.size())};
+    }
+  };
+  ListLevels(levelView, draw.sphere, below, worlds, true, levelRows);
+  size_t listed = 0;
+  for (const auto &rows : levelRows)
+    listed += rows.size();
+  draw.fading = listed > worlds.size();
+  Upload(draw.seen);
+  if (!draw.fading) {
+    draw.cast = draw.seen;
+    return;
+  }
+  ListLevels(levelView, draw.sphere, below, worlds, false, levelRows);
+  Upload(draw.cast);
+}
 auto DXRenderer::PreparePools() -> std::span<const DXPoolDraw> {
   if (poolsUploaded)
     return poolDraws;
@@ -3341,6 +3392,11 @@ auto DXRenderer::PreparePools() -> std::span<const DXPoolDraw> {
   for (const auto &draw : poolDraws)
     if (!draw.skinned)
       required += draw.count * (sizeof(glm::mat4) + sizeof(Tint)) + 2 * D3D12_RAW_UAV_SRV_BYTE_ALIGNMENT;
+  // The rows of a pool that chooses its levels here: one in a band twice for the camera, and every
+  // one once for a shadow.
+  for (const auto &draw : poolDraws)
+    if (draw.ChoosesOnCpu())
+      required += 3ull * draw.count * sizeof(uint32_t) + 2ull * draw.levels.size() * D3D12_RAW_UAV_SRV_BYTE_ALIGNMENT;
   if (!EnsureInstanceCapacity(required))
     return poolDraws;
   auto context = GetContext();
@@ -3385,6 +3441,10 @@ auto DXRenderer::PreparePools() -> std::span<const DXPoolDraw> {
     draw.matrices = address;
     draw.tints = tints ? address + tintOffset : 0;
   }
+  for (auto &draw : poolDraws)
+    if (draw.ChoosesOnCpu())
+      if (const auto *worlds = draw.table->GetColumn<WorldMatrix>())
+        ListPoolLevels(draw, worlds->components);
   if (residentCopies.empty())
     return poolDraws;
   // Into the copy's state and back, a barrier each way for every pool copied into: one set of
@@ -3463,10 +3523,10 @@ auto DXRenderer::DrawPoolDepth(const bool culled, std::span<const uint8_t> casts
     // The camera's cull for the prepass, a view's own for a shadow, or the whole pool.
     const auto &slot = index < slots.size() ? slots[index] : culled ? draw.camera
                                                                     : DXCullSlot{};
-    const auto dither = canDither && draw.levelCount > 1 && slot.args != DXCullSlot::NONE;
+    const auto dither = canDither && draw.levelCount > 1 && (draw.fading || slot.args != DXCullSlot::NONE);
     if (dither)
       commandList->SetPipelineState(dithered->pipelineState.Get());
-    DrawPoolInstances(commandList, draw, slot, 3);
+    DrawPoolInstances(commandList, draw, slot, 3, culled);
     if (dither)
       commandList->SetPipelineState(plain->pipelineState.Get());
   }
@@ -4400,7 +4460,7 @@ auto DXRenderer::RenderScene(std::span<std::string> inputs, std::span<std::strin
     commandList->SetGraphicsRootShaderResourceView(5, draw.matrices);
     commandList->SetGraphicsRootShaderResourceView(6, draw.matrices);
     commandList->SetGraphicsRootShaderResourceView(12, draw.tints);
-    DrawPoolInstances(commandList, draw, draw.camera, 15);
+    DrawPoolInstances(commandList, draw, draw.camera, 15, true);
     drawnInstances += static_cast<int>(draw.count);
   }
   // The sky after the opaque geometry rather than under it: drawn first with the depth test off, it
@@ -4651,7 +4711,7 @@ auto DXRenderer::DrawPick(Scene &scene, const DXRenderTarget &prepass) -> void {
     commandList->SetGraphicsRoot32BitConstants(0, 4, constants, DXShadowConstants::DRAW_OFFSET);
     commandList->SetGraphicsRootShaderResourceView(1, draw.matrices);
     // The prepass's cull, so what is picked is what the prepass drew; the shader writes the row.
-    DrawPoolInstances(commandList, draw, draw.camera, 3);
+    DrawPoolInstances(commandList, draw, draw.camera, 3, true);
   }
   commandList->SetPipelineState(skinnedPipeline->pipelineState.Get());
   for (const auto &draw : PrepareSkinned(scene)) {

@@ -31,7 +31,8 @@ inline constexpr Flag STRESS_REPORT_FLAG{"--stress-report", FlagKind::Value, "<f
 /// lamps of a short `Light::range` over a floor of their own, point, spot, line and rectangle
 /// lights in turn, laid from the middle out so that fewer are the middle of more, `emitters`
 /// are particle emitters of the default kind, and `chunks` are pieces of a world passed through:
-/// each has a mesh and a pool of its own, and every frame the oldest is let go of
+/// each has a mesh and a pool of its own, with a coarser level of the mesh that the farther of them
+/// are drawn with, and every frame the oldest is let go of
 /// (`Application::RemoveAsset`) and a new one made, under a name never used before.
 struct StressLoad {
   uint32_t instances{};
@@ -181,12 +182,15 @@ private:
   std::vector<AssetID> meshes;
   std::vector<AssetID> materials;
   AssetID figure{};
-  /// @brief What every chunk's mesh is a copy of, and the chunk standing in each place.
+  /// @brief What every chunk's mesh and its coarser level are copies of, and the chunk standing in
+  /// each place.
   Mesh chunkMesh;
+  Mesh chunkFarMesh;
   BoundingBox chunkBounds{};
   struct Chunk {
     EntityID entity{};
     AssetID mesh{};
+    AssetID farMesh{};
   };
   std::vector<Chunk> chunks;
   /// @brief How many chunks have been made, which names the next and says whose turn it is to go.

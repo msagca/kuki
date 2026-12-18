@@ -65,6 +65,11 @@ struct DXCullSlot {
   uint32_t args{NONE};
   uint32_t firstRow{};
 };
+/// @brief A list of a pool's rows and how many are in it.
+struct DXLevelRows {
+  D3D12_GPU_VIRTUAL_ADDRESS rows{};
+  uint32_t count{};
+};
 struct DXPoolDraw {
   const ArchetypeTable *table{};
   const DXMesh *mesh{};
@@ -90,12 +95,22 @@ struct DXPoolDraw {
   /// @brief Its entities the camera may see, for the depth prepass, the scene pass and the pick
   /// alike, so all three draw exactly the same ones (`CullCamera`).
   DXCullSlot camera{};
-  /// @brief The levels of its mesh (`MeshAsset::levels`) the cull chooses between, the mesh itself
+  /// @brief The levels of its mesh (`MeshAsset::levels`) its entities are drawn with, the mesh itself
   /// first, and the share of the picture each coarser one is drawn below. One, the mesh, for a pool
-  /// that is not culled or whose levels are not all uploaded yet.
+  /// that is skinned, see-through or without bounds, or whose levels are not all uploaded yet.
   std::array<const DXMesh *, MAX_MESH_LEVELS + 1> levels{};
   std::array<float, MAX_MESH_LEVELS> below{};
   uint32_t levelCount{1};
+  /// @brief The rows drawn with each level, for a pool with levels that the GPU does not cull, filled
+  /// in by `PreparePools`: what the camera's passes draw, and what a shadow does, which takes one
+  /// level of a band and not a half of both.
+  std::array<DXLevelRows, MAX_MESH_LEVELS + 1> seen{};
+  std::array<DXLevelRows, MAX_MESH_LEVELS + 1> cast{};
+  /// @brief Whether any of its entities is in a band, and so drawn dithered.
+  bool fading{};
+  auto ChoosesOnCpu() const -> bool {
+    return levelCount > 1 && !cullsInstances;
+  }
 };
 /// @brief What is kept of a pool between frames, worked out again only when the pool's version
 /// says its entities came, went or moved.
@@ -520,6 +535,8 @@ private:
   bool cameraCulled{};
   /// @brief Where the camera is and how it projects, which every view's cull chooses levels by.
   LevelView levelView{};
+  /// @brief What `PreparePools` lists a pool's levels into, kept between frames for its memory.
+  LevelRows levelRows;
   /// @brief The slots `CullPools` hands back, a row a view; and what it dispatches. Kept between
   /// frames so they are not allocated again.
   std::vector<DXCullSlot> cullSlots;
@@ -1017,10 +1034,13 @@ private:
   /// @brief Culls the pools against the camera, once a frame, into each one's `DXPoolDraw::camera`,
   /// and sets `restore` again after.
   auto CullCamera(const Camera &, const DXPipeline *restore) -> void;
-  /// @brief Draws a pool's entities: those a cull kept, by an indirect draw a level of its mesh, or
-  /// else every one with the mesh itself, with the list of rows bound at root parameter
-  /// `rowsParameter` either way.
-  auto DrawPoolInstances(ID3D12GraphicsCommandList *, const DXPoolDraw &, const DXCullSlot &, UINT rowsParameter) -> void;
+  /// @brief Uploads the rows a pool that chooses its levels on the CPU draws with each.
+  auto ListPoolLevels(DXPoolDraw &, std::span<const WorldMatrix>) -> void;
+  /// @brief Draws a pool's entities: those a cull kept, by an indirect draw a level of its mesh; those
+  /// of a small pool with levels, by a draw a level; or else every one with the mesh itself. The list
+  /// of rows is bound at root parameter `rowsParameter` in every case. `camera` says it is one of the
+  /// camera's passes and not a shadow's, which fades no level.
+  auto DrawPoolInstances(ID3D12GraphicsCommandList *, const DXPoolDraw &, const DXCullSlot &, UINT rowsParameter, bool camera) -> void;
   /// @brief Makes the cull's buffers large enough for `rows` rows and `slots` draws, and the list
   /// of every row in order long enough for `identity` rows.
   auto EnsureCullCapacity(uint64_t rows, uint64_t slots, uint32_t identity) -> bool;

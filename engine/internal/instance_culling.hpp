@@ -5,7 +5,10 @@
 #include <glm/ext/matrix_float4x4.hpp>
 #include <glm/ext/vector_float3.hpp>
 #include <glm/ext/vector_float4.hpp>
+#include <mesh_asset.hpp>
 #include <span>
+#include <transform.hpp>
+#include <vector>
 namespace kuki {
 /// @brief Pools with fewer entities than this are drawn whole, as they lie, and not culled entity by
 /// entity on the GPU: a cull is a dispatch and an indirect draw for each view, which costs more
@@ -63,6 +66,15 @@ struct LevelChoice {
 /// `below`, finest first. Without `fade`, which a shadow is drawn without, the band goes to whichever
 /// level it is more of.
 auto ChooseLevel(float share, std::span<const float> below, bool fade) -> LevelChoice;
+/// @brief The rows drawn with each level of a mesh, the mesh itself first, each with how it is dithered
+/// in its top byte, as `cull.hlsl` writes them.
+using LevelRows = std::array<std::vector<uint32_t>, MAX_MESH_LEVELS + 1>;
+/// @brief Lists every entity of a pool under the level it is drawn with, or in a band, with `fade`,
+/// under both, as `cull.hlsl` does for a pool it culls. The lists keep their memory.
+///
+/// What chooses for a pool too small to cull: a piece of a world is a pool of one, and asking the GPU
+/// for its level would cost a dispatch and an indirect draw in every view.
+auto ListLevels(const LevelView &, const glm::vec4 &sphere, std::span<const float> below, std::span<const WorldMatrix>, bool fade, LevelRows &) -> void;
 /// @brief The screen-door pattern two levels in a band are drawn with: a level keeps a pixel where
 /// it, a 4x4 ordered dither from nought to one, is under its weight, the other level the rest, so
 /// that the two cover the pixels between them once each. As `scene.hlsl` and `shadow.hlsl` have it.
