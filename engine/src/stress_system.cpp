@@ -329,7 +329,8 @@ auto StressSystem::SetLoad(const StressLoad &requested) -> void {
   // Lamps of short reach over a floor of their own, below the rigs, LAMP_SPACING apart on a grid
   // taken ring by ring from the middle, so that a smaller load is the middle of a larger one: the
   // same lamps where both have them, which is what lets the cost of many be held to the cost of the
-  // nearest few. Point lights just over the floor, and every other lamp a spot above its pool.
+  // nearest few. Every kind in turn: a point light just over the floor, a spot above its pool, a tube
+  // lying along the floor and a panel looking down on it.
   if (load.lights > 0) {
     constexpr auto FLOOR_HEIGHT = -2.5f;
     constexpr auto LAMP_SPACING = 2.f;
@@ -354,15 +355,30 @@ auto StressSystem::SetLoad(const StressLoad &requested) -> void {
       light->color = Hue(static_cast<float>(i) / 16.f);
       light->range = LAMP_RANGE;
       const auto at = glm::vec2(cells[i]) * LAMP_SPACING;
-      if (i % 2 == 0) {
+      switch (i % 4) {
+      case 0:
         light->type = LightType::Point;
         light->intensity = 2.f;
         Place(lamp, {at.x, FLOOR_HEIGHT + .8f, at.y});
-      } else {
+        break;
+      case 1:
         light->type = LightType::Spot;
         light->intensity = 4.f;
         light->farPlane = LAMP_RANGE + 2.f;
         Place(lamp, {at.x, FLOOR_HEIGHT + 2.f, at.y}, LookRotation(glm::vec3(.0f, -1.f, .0f)));
+        break;
+      case 2:
+        light->type = LightType::Line;
+        light->intensity = 2.f;
+        light->size = {LAMP_SPACING * .75f, .0f};
+        Place(lamp, {at.x, FLOOR_HEIGHT + .5f, at.y});
+        break;
+      default:
+        light->type = LightType::Rectangle;
+        light->intensity = 3.f;
+        light->size = glm::vec2(LAMP_SPACING * .5f);
+        Place(lamp, {at.x, FLOOR_HEIGHT + 1.5f, at.y}, LookRotation(glm::vec3(.0f, -1.f, .0f)));
+        break;
       }
     }
   }

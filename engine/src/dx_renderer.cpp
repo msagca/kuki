@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <ambient_occlusion.hpp>
 #include <application.hpp>
+#include <area_lights.hpp>
+#include <bit>
 #include <bounding_box.hpp>
 #include <camera.hpp>
 #include <cctype>
@@ -72,13 +74,24 @@ namespace {
   auto YieldOf(const MaterialFallback &fallback) -> Yield {
     return {std::max(fallback.sway, .0f), std::clamp(fallback.waves, .0f, 1.f), std::max(fallback.swayHeight, .01f)};
   }
+  /// @brief How far a point, spot, line or rectangle light reaches from its source, at a colour times
+  /// its intensity: its `Light::range`, or as far as it gives anything that shows (`LightReach`).
+  auto ReachOf(const Light &light, const glm::vec3 &color) -> float {
+    return light.range > .0f ? light.range : LightReach(light.constant, light.linear, light.quadratic, std::max({color.r, color.g, color.b}));
+  }
   /// @brief Where a lamp's reach into the fog's air ends, as a share of its brightness at the lamp
   /// (or at a unit's distance, for a falloff with no constant term): each `FogQuality` marches the
   /// faint edge of fewer lamps' glow.
-  /// @brief How far a point or spot light reaches, at a colour times its intensity: its `Light::range`,
-  /// or as far as it gives anything that shows (`LightReach`).
-  auto ReachOf(const Light &light, const glm::vec3 &color) -> float {
-    return light.range > .0f ? light.range : LightReach(light.constant, light.linear, light.quadratic, std::max({color.r, color.g, color.b}));
+  /// @brief How many kinds of lamp a frame's few lights are laid out by.
+  constexpr uint32_t LAMP_KINDS = 4;
+  /// @brief The kind of a gathered lamp, in the order the scene pass walks them when it walks them by
+  /// kind: point lights, lines, rectangles, spot lights (`DXFrameConstants::lightKinds`).
+  auto KindOf(const DXLight &lamp) -> uint32_t {
+    if (lamp.coneScale == .0f)
+      return 0;
+    if (lamp.coneScale == -static_cast<float>(LAMP_LINE))
+      return 1;
+    return lamp.coneScale == -static_cast<float>(LAMP_RECTANGLE) ? 2 : 3;
   }
   auto FogLampCutoff(const FogQuality quality) -> float {
     return quality == FogQuality::Low ? 1.f / 8.f : quality == FogQuality::Medium ? 1.f / 16.f
@@ -3513,6 +3526,28 @@ auto DXRenderer::GatherLights(Scene &scene, const bool pictured) -> void {
     }
     auto layer = NO_SHADOW_LAYER;
     auto strength = .0f;
+    // The grid finds a light by a sphere round all of it: a long one reaches as far past its ends as
+    // beside its middle.
+    auto sphere = LightSphere{.centre = position, .reach = target.reach};
+    if (light->type == LightType::Line || light->type == LightType::Rectangle) {
+      const auto source = SourceOf(*light, world->matrix);
+      memcpy(target.direction, glm::value_ptr(source.halfWidth), sizeof(target.direction));
+      const auto rectangle = light->type == LightType::Rectangle;
+      target.coneScale = -static_cast<float>(rectangle ? LAMP_RECTANGLE : LAMP_LINE);
+      // A rectangle's facing, or one over a line's half length squared, which the shaders would
+      // otherwise divide by in every pixel.
+      const auto lengthSquared = glm::dot(source.halfWidth, source.halfWidth);
+      target.coneOffset = .0f;
+      if (rectangle)
+        target.coneOffset = std::bit_cast<float>(PackFacing(source.facing));
+      else if (lengthSquared > 1e-12f)
+        target.coneOffset = 1.f / lengthSquared;
+      target.shadow = NO_SHADOW_LAYER | glm::packHalf1x16(source.halfHeight) << 16;
+      sphere.reach += SourceExtent(source);
+      gatheredLights.push_back(target);
+      lightSpheres.push_back(sphere);
+      return;
+    }
     if (light->type == LightType::Spot) {
       const auto forward = WorldForward(world->matrix);
       memcpy(target.direction, glm::value_ptr(forward), sizeof(target.direction));
@@ -3529,7 +3564,7 @@ auto DXRenderer::GatherLights(Scene &scene, const bool pictured) -> void {
     }
     target.shadow = layer | static_cast<uint32_t>(std::lround(strength * 255.f)) << 8 | glm::packHalf1x16(std::max(.0f, light->sourceRadius)) << 16;
     gatheredLights.push_back(target);
-    lightSpheres.push_back({.centre = position, .reach = target.reach});
+    lightSpheres.push_back(sphere);
   });
 }
 auto DXRenderer::UploadLights(const Camera &camera, const uint32_t width, const uint32_t height, DXFrameConstants &constants) -> std::pair<D3D12_GPU_VIRTUAL_ADDRESS, D3D12_GPU_VIRTUAL_ADDRESS> {
@@ -3545,23 +3580,21 @@ auto DXRenderer::UploadLights(const Camera &camera, const uint32_t width, const 
   const auto [lightData, lightAddress] = ReserveUpload(std::max(1u, count) * sizeof(DXLight), D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT);
   if (!lightData)
     return {};
-  // Few enough to walk them all, the point lights first, which the scene pass shades with nothing to
+  // Few enough to walk them all, by kind, which the scene pass shades a loop a kind with nothing to
   // branch on (`LIGHT_GRID_FLAT_LIGHTS`); otherwise in the grid's order.
   const auto flat = gridded && count <= LIGHT_GRID_FLAT_LIGHTS;
   auto written = 0u;
-  auto points = 0u;
   const auto Write = [&](const uint32_t index) {
     memcpy(lightData + written++ * sizeof(DXLight), &gatheredLights[index], sizeof(DXLight));
   };
   if (flat) {
-    for (const auto index : lightGrid.GetOrder())
-      if (gatheredLights[index].coneScale == .0f) {
-        Write(index);
-        ++points;
-      }
-    for (const auto index : lightGrid.GetOrder())
-      if (gatheredLights[index].coneScale != .0f)
-        Write(index);
+    for (auto kind = 0u; kind < LAMP_KINDS; ++kind) {
+      for (const auto index : lightGrid.GetOrder())
+        if (KindOf(gatheredLights[index]) == kind)
+          Write(index);
+      if (kind + 1 < LAMP_KINDS)
+        constants.lightKinds[kind] = written;
+    }
   } else
     for (uint32_t i = 0; i < count; ++i)
       Write(gridded ? lightGrid.GetOrder()[i] : i);
@@ -3578,22 +3611,35 @@ auto DXRenderer::UploadLights(const Camera &camera, const uint32_t width, const 
     memcpy(gridData + bins.size_bytes(), masks.data(), masks.size_bytes());
   // The fog's lamps: the first of the grid's order, the nearest the camera, that reach into the air,
   // then laid out with the point lights first, which the fog shades with nothing to branch on.
+  //
+  // A line or rectangle lights the air as a point light at its middle. From its nearest place, as it
+  // lights a surface, its glow would run the length of the sign, but finding that place at every step
+  // of every ray cost the alley's four neon lines 0.1 ms more of its 0.89 ms scatter, at 2560x1440 on
+  // an RTX 3070, and lit as points they cost it nothing.
   std::array<uint32_t, MAX_AIR_LAMPS> air{};
   auto airCount = 0u;
   for (const auto index : lightGrid.GetOrder())
     if (airCount < MAX_AIR_LAMPS && index < lightAirReach.size() && lightAirReach[index] > .0f)
       air[airCount++] = index;
-  std::stable_partition(air.begin(), air.begin() + airCount, [&](const uint32_t index) { return gatheredLights[index].coneScale == .0f; });
+  const auto InAir = [&](const uint32_t index) {
+    auto lamp = gatheredLights[index];
+    if (lamp.coneScale < .0f) {
+      lamp.coneScale = .0f;
+      lamp.coneOffset = 1.f;
+      lamp.shadow = NO_SHADOW_LAYER;
+    }
+    lamp.reach = lightAirReach[index];
+    return lamp;
+  };
+  std::stable_partition(air.begin(), air.begin() + airCount, [&](const uint32_t index) { return gatheredLights[index].coneScale <= .0f; });
   for (uint32_t i = 0; i < airCount; ++i) {
-    constants.airLamps[i] = gatheredLights[air[i]];
-    constants.airLamps[i].reach = lightAirReach[air[i]];
-    if (gatheredLights[air[i]].coneScale == .0f)
+    constants.airLamps[i] = InAir(air[i]);
+    if (constants.airLamps[i].coneScale == .0f)
       ++constants.airCounts[1];
   }
   constants.airCounts[0] = airCount;
   constants.lightGrid[0] = lightGrid.GetTilesX();
   constants.lightGrid[2] = flat ? 1u : 0u;
-  constants.lightGrid[3] = points;
   constants.lightGrid[1] = lightGrid.GetWordsPerTile();
   // The near plane as the grid took it, which it keeps off nought.
   constants.lightDepth[0] = std::max(camera.nearPlane, 1e-3f);

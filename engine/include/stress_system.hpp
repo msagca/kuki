@@ -26,9 +26,9 @@ inline constexpr Flag STRESS_REPORT_FLAG{"--stress-report", FlagKind::Value, "<f
 /// Every kind is made of what a game makes its scene of, so that what it costs is what a game's
 /// scene of that size would: `instances` are mesh objects spread over `pools` pools (the stress
 /// test's meshes times its materials), `rigs` are skinned figures playing a clip, `lights` are
-/// lamps of a short `Light::range` over a floor of their own, point and spot lights, half each, laid
-/// from the middle out so that fewer are the middle of more, and `emitters` are particle emitters of
-/// the default kind.
+/// lamps of a short `Light::range` over a floor of their own, point, spot, line and rectangle
+/// lights in turn, laid from the middle out so that fewer are the middle of more, and `emitters`
+/// are particle emitters of the default kind.
 struct StressLoad {
   uint32_t instances{};
   uint32_t pools{1};

@@ -8,7 +8,7 @@ material as much as it asks for.
 ```mermaid
 flowchart TB
   material["Material: albedo, metalness, roughness"] --> direct
-  lights["Sun, point lights, spot lights"] --> shadow[Shadow maps]
+  lights["Sun, point, spot, line and rectangle lights"] --> shadow[Shadow maps]
   shadow --> direct["Direct light"]
   sky["Light from the sky"] --> indirect
   ground["Light off the ground"] --> indirect
@@ -45,13 +45,13 @@ Each light is added by the Cook-Torrance model, the usual one for physically bas
 
 What is not reflected goes into the surface and comes back as its colour. A metal has none of that.
 
-A scene has one sun, and any number of point and spot lights: the picture is shaded by the nearest
-thousand the camera sees. A pixel adds only the lights that reach it, so a street of a hundred lamps,
-each lighting the pool under it, costs little more than the few that light any one place. Each
-light reaches as far as its [`range`](../api/light.md#light-range), where it is faded to nothing,
-or, with none, as far as its falloff gives anything that shows. A short range is what lets a lamp be
-bright and cheap. [`MakeLight`](../api/light.md#makelight) gives a light the falloff a lamp usually
-has, down to a seventh of its brightness over a reach the game names.
+A scene has one sun, and any number of point, spot, line and rectangle lights: the picture is shaded
+by the nearest thousand the camera sees. A pixel adds only the lights that reach it, so a street of
+a hundred lamps, each lighting the pool under it, costs little more than the few that light any one
+place. Each light reaches as far as its [`range`](../api/light.md#light-range), where it is faded to
+nothing, or, with none, as far as its falloff gives anything that shows. A short range is what lets
+a lamp be bright and cheap. [`MakeLight`](../api/light.md#makelight) gives a light the falloff a lamp
+usually has, down to a seventh of its brightness over a reach the game names.
 
 The lights are found through a grid, made on the processor each frame. The lights the camera sees
 are sorted by how far ahead of it they are, and the distance from the camera is cut into bins, each
@@ -62,8 +62,18 @@ together on the GPU walk the lights any of them needs, as one, so a light is rea
 them. A frame with eight lights or fewer, which most scenes of these games are, is shaded by all of
 them without the grid, as the grid has nothing to cull where each light reaches the whole screen.
 
+A [line light](../api/light_type.md#lighttype) is a tube, such as a neon sign or a strip lamp, and a
+rectangle light a panel, such as a lit shop window, of the [size](../api/light.md#light-size) the
+light gives. Neither casts a shadow. Each is cheap rather than exact: a point is lit as if by a point
+light at the place on the source nearest it, so the light runs the length of a sign rather than
+pooling round its middle, and its falloff is measured from there. Its highlight comes from the place
+on the source nearest where the reflected view has travelled as far as the source is, which draws a
+streak of the source's shape on a shiny surface. A rectangle lights only what is in front of its
+face. The grid finds each by a sphere round the whole of it.
+
 The fog is lit by the sixteen lamps nearest the camera that reach into its air, each as far as the
-fog's quality lets it glow. A probe field, which is lit wherever the camera is, walks every light.
+fog's quality lets it glow, a line or rectangle from its middle. A probe field, which is lit wherever
+the camera is, walks every light, a line or rectangle from the place nearest each point it lights.
 
 ```mermaid
 flowchart LR
@@ -74,7 +84,8 @@ flowchart LR
 ```
 
 Reading: Drobot, *Improved Culling for Tiled and Clustered Rendering* (SIGGRAPH 2017), for the bins
-and tiles; Karis, *Real Shading in Unreal Engine 4* (2013), for the fade at a light's reach.
+and tiles; Karis, *Real Shading in Unreal Engine 4* (2013), for the fade at a light's reach and the
+representative point of a line or rectangle.
 
 ## Shadows
 

@@ -573,7 +573,8 @@ public:
   /// Records into the frame's command list and never stalls. Runs every frame.
   ///
   /// @param frameConstants Address of the sun the hit shading reads, in the scene pass's layout.
-  /// @param lights Address of every point and spot light, as `DXLight`s, the count in the constants.
+  /// @param lights Address of every point, spot, line and rectangle light, as `DXLight`s, the count in
+  /// the constants.
   /// @param lightHash What the trace looks at that reaches every probe and the camera does not move:
   /// the lights, the sky, and the reconstruction values the trace samples the field with. A change
   /// winds every probe back. The placements and materials are not in it: they reach the probes near

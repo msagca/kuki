@@ -130,8 +130,9 @@ StructuredBuffer<uint> g_lookup : register(t3);
 /// The sky's radiance as nine spherical harmonic coefficients, the same ones the irradiance map is
 /// convolved from. Read only when the frame says a skybox has been prepared.
 StructuredBuffer<float4> g_skyHarmonics : register(t4);
-// Every point and spot light, in the scene's order, `u_lightCounts.x` of them: a probe is lit by what
-// is round it, wherever the camera is, so it walks them all rather than a grid laid over the view.
+// Every point, spot, line and rectangle light, in the scene's order, `u_lightCounts.x` of them: a
+// probe is lit by what is round it, wherever the camera is, so it walks them all rather than a grid
+// laid over the view.
 #define LAMPS_REGISTER b2
 #include "lamps.hlsli"
 RWStructuredBuffer<Probe> g_probes : register(u0);

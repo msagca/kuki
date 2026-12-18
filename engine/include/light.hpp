@@ -1,4 +1,5 @@
 #pragma once
+#include <glm/ext/vector_float2.hpp>
 #include <glm/ext/vector_float3.hpp>
 #include <light_type.hpp>
 namespace kuki {
@@ -18,7 +19,8 @@ struct Light {
   float constant{1.f};
   float linear{.09f};
   float quadratic{.032f};
-  /// @brief How far a point or spot light reaches, in scene units: its falloff is faded to nothing
+  /// @brief How far a point, spot, line or rectangle light reaches, in scene units, from the nearest
+  /// place on its source: its falloff is faded to nothing
   /// there, by `(1 - (d / range)^4)^2` (Karis, "Real Shading in Unreal Engine 4", 2013), and nothing
   /// further is lit by it or asks after it.
   ///
@@ -58,6 +60,19 @@ struct Light {
   /// Nought is a point, with the fixed-width shadow. Read only by a spot light; a point light casts
   /// no shadow at all.
   float sourceRadius{.05f};
+  /// @brief How large a line or rectangle light is, in scene units: a line's length in `x`, laid along
+  /// its entity's X; a rectangle's width along its X in `x` and its height along its Y in `y`, its face
+  /// lighting what is down its -Z and nothing behind it.
+  ///
+  /// A point on a surface is lit as by a point light at the place on the source nearest it, which is
+  /// what makes the light run the length of a sign rather than pool round its middle, and its
+  /// highlight comes from the place nearest where its view, reflected, has gone as far as that, which
+  /// draws a streak of the source's shape on a shiny surface (after Karis, "Real Shading in Unreal
+  /// Engine 4", 2013). Its falloff and reach are measured from that nearest place, so a long light is
+  /// as bright beside its ends as beside its middle, and gives more light in all than a point light of
+  /// the same `intensity`. The fog is lit by it as by a point light at its middle. Read only by those
+  /// two; neither casts a shadow.
+  glm::vec2 size{1.f};
   /// @brief How far from the camera a directional light's shadows reach, in scene units, where the
   /// scene is too large for its map to cover whole.
   ///

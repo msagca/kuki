@@ -131,7 +131,7 @@ auto DXPipelineCache::GetSceneRootSignature(ID3D12Device *device) -> ID3D12RootS
   parameters[11].InitAsDescriptorTable(1, &occlusionRange, D3D12_SHADER_VISIBILITY_PIXEL);
   // Each entity's `Tint`, as the pool's column lies, read by the vertex stage beside its matrix.
   parameters[12].InitAsShaderResourceView(MATERIAL_TEXTURE_SLOTS + 5, 0, D3D12_SHADER_VISIBILITY_VERTEX);
-  // The frame's point and spot lights in the light grid's order, and the grid (`LightGrid`).
+  // The frame's point, spot, line and rectangle lights in the light grid's order, and the grid (`LightGrid`).
   parameters[13].InitAsConstantBufferView(2, 0, D3D12_SHADER_VISIBILITY_PIXEL);
   parameters[14].InitAsShaderResourceView(MATERIAL_TEXTURE_SLOTS + 13, 0, D3D12_SHADER_VISIBILITY_PIXEL);
   // Which row each instance drawn is: a culled view's list, or every row in order (`g_rows`).
@@ -1150,7 +1150,7 @@ auto DXPipelineCache::GetProbeTraceRootSignature(ID3D12Device *device) -> ID3D12
   parameters[7].InitAsDescriptorTable(1, &meshRange);
   parameters[8].InitAsDescriptorTable(1, &textureRange);
   parameters[9].InitAsShaderResourceView(4);
-  // Every point and spot light, in the scene's order.
+  // Every point, spot, line and rectangle light, in the scene's order.
   parameters[10].InitAsConstantBufferView(2);
   CD3DX12_STATIC_SAMPLER_DESC sampler(0, D3D12_FILTER_MIN_MAG_MIP_LINEAR, D3D12_TEXTURE_ADDRESS_MODE_WRAP, D3D12_TEXTURE_ADDRESS_MODE_WRAP, D3D12_TEXTURE_ADDRESS_MODE_WRAP);
   CD3DX12_ROOT_SIGNATURE_DESC desc{};
