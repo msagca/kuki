@@ -192,8 +192,8 @@ public:
   template <IsAsset T>
   auto LoadAssetInBackground(const std::filesystem::path &) -> AssetID;
   auto GetAssetState(const AssetID) const -> AssetState;
-  /// @brief Asks for a mesh, a texture or a model to be copied to the GPU, and says whether it has
-  /// been: call it each frame until it answers true.
+  /// @brief Asks for a mesh and its levels, a texture or a model to be copied to the GPU, and says
+  /// whether all of it has been: call it each frame until it answers true.
   ///
   /// Whatever is drawn is copied without being asked for, but by the work queue and so a frame or more
   /// after it is first placed, and until then it is not drawn. For changing one thing for another with

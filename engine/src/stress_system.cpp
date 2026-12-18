@@ -51,6 +51,10 @@ namespace {
   /// @brief The share of a step's frame a scope must take to be reported, and how many are.
   constexpr auto SCOPE_THRESHOLD_MILLIS = .05;
   constexpr auto REPORTED_SCOPES = 12u;
+  /// The share of the picture a chunk's coarser level is drawn below: between the share of the chunks
+  /// in the middle of the picture and of those at its corners, so that a run draws both, and some
+  /// fading from one to the other.
+  constexpr auto CHUNK_FAR_BELOW = .3f;
   /// @brief The GPU's pass times, or null where nothing times them.
   auto GpuTimingsOf(Application &app) -> const GpuTimings * {
     const auto *rendering = Internal(app).GetRenderingSystem();
@@ -176,6 +180,8 @@ auto StressSystem::LoadAssets() -> void {
     builder.Rock({}, glm::vec3(1.f), .2f, 11, 3);
     chunkBounds = builder.Bounds();
     chunkMesh = builder.Take();
+    builder.Rock({}, glm::vec3(1.f), .2f, 11, 1);
+    chunkFarMesh = builder.Take();
   }
   for (auto i = 0u; i < MATERIAL_COUNT; ++i) {
     const auto id = MakeAssetID("stress/material/" + std::to_string(i));
@@ -409,12 +415,21 @@ auto StressSystem::ReplaceChunk(const uint32_t place) -> void {
   auto &chunk = chunks[place];
   if (chunk.mesh) {
     app.DeleteEntity(chunk.entity);
+    // The chunk first: its level is in use for as long as it names it.
     app.RemoveAsset(chunk.mesh);
+    app.RemoveAsset(chunk.farMesh);
   }
-  chunk.mesh = MakeAssetID("stress/chunk/" + std::to_string(chunksMade++));
+  const auto name = "stress/chunk/" + std::to_string(chunksMade++);
+  chunk.mesh = MakeAssetID(name);
+  chunk.farMesh = MakeAssetID(name + "/far");
+  auto farAsset = std::make_unique<MeshAsset>(chunk.farMesh);
+  farAsset->mesh = chunkFarMesh;
+  farAsset->bounds = chunkBounds;
+  app.AddAsset(std::move(farAsset));
   auto asset = std::make_unique<MeshAsset>(chunk.mesh);
   asset->mesh = chunkMesh;
   asset->bounds = chunkBounds;
+  asset->levels.push_back({.mesh = chunk.farMesh, .below = CHUNK_FAR_BELOW});
   app.AddAsset(std::move(asset));
   chunk.entity = EngineWorld::Create<MeshObject>(app, {.mesh = chunk.mesh, .material = materials[place % materials.size()]});
   app.AddChildEntity(root, chunk.entity);
@@ -433,8 +448,10 @@ auto StressSystem::GetLoad() const -> const StressLoad & {
 auto StressSystem::Clear() -> void {
   if (HasRoot())
     app.DeleteEntity(root);
-  for (const auto &chunk : chunks)
+  for (const auto &chunk : chunks) {
     app.RemoveAsset(chunk.mesh);
+    app.RemoveAsset(chunk.farMesh);
+  }
   chunks.clear();
   root = {};
   load = {};

@@ -109,14 +109,19 @@ flowchart LR
 
 A mesh can bring coarser versions of itself, its levels (`MeshAsset::levels`). Each level is a mesh
 made by the same code with fewer segments or less detail, and is drawn wherever the mesh covers less
-than a given share of the picture's height. The engine's sphere and cylinder have levels. A pool culled
-entity by entity draws them; any other pool draws the mesh itself.
+than a given share of the picture's height. The engine's sphere and cylinder have levels. Every pool
+with bounds that is neither see-through nor skinned draws them, down to a pool of one, as a piece of a
+world is; any other pool draws the mesh itself.
 
 The cull chooses each entity's level as it tests it:
 
 1. It measures the share of the picture the entity's sphere covers, from the camera.
 2. It puts the entity's row in that level's list.
 3. Each level is drawn by an `ExecuteIndirect` of its own.
+
+A pool too small for the cull has its levels chosen in the same way on the CPU, and each level drawn
+by a plain draw: for the one piece of a world a pool may hold, a dispatch and an indirect draw in
+every view would cost more than the choice.
 
 Where a level's share is crossed, the switch would show as a pop on a flat-shaded mesh. So, for a
 tenth either side of that share, an entity is drawn with both levels, each in half of a screen-door

@@ -31,12 +31,13 @@ struct KUKI_ENGINE_API MeshAsset final : public Asset {
   /// @brief Coarser meshes, from the finest to the coarsest, each with a smaller `below` than the
   /// one before.
   ///
-  /// They are chosen entity by entity on the GPU, in the cull that leaves out what a view does not
-  /// see, so only a pool that cull takes (`CULL_MIN_INSTANCES` entities and `CULL_MIN_TRIANGLES`)
-  /// is drawn with them; the rest, and a see-through or skinned pool, are drawn with the mesh
-  /// itself. The size is measured from the camera for every view, so a shadow takes the level the
-  /// picture shows, without the fade. A pool is drawn with its levels once every one is uploaded,
-  /// and with the mesh alone until then. The mesh's bounds and material are the levels' too.
+  /// They are chosen entity by entity, whatever the pool holds, from a forest to the one piece of a
+  /// world: on the GPU for a pool large enough to be culled there (`CULL_MIN_INSTANCES` entities and
+  /// `CULL_MIN_TRIANGLES`), and on the CPU for a smaller one. A pool that is see-through, skinned or
+  /// without bounds, which its size is measured by, is drawn with the mesh itself. The size is
+  /// measured from the camera for every view, so a shadow takes the level the picture shows, without
+  /// the fade. A pool is drawn with its levels once every one is uploaded, and with the mesh alone
+  /// until then. The mesh's bounds and material are the levels' too.
   std::vector<MeshLevel> levels;
   /// @brief Raised by whoever changes `mesh` after it has been drawn, for the change to be seen.
   ///
