@@ -2,20 +2,19 @@
 //
 // A beam of light is invisible from the side. What is seen when a shaft of sunlight comes through a
 // window is not the light but the dust it is passing through, and every renderer that draws one is
-// drawing the dust. This marches the camera ray through a height fog, asks each light's shadow map
-// at every step whether that light reaches this point, and adds what would scatter towards the
-// camera if it does. The shadow map answers whether the sun reaches a point at the cost of one
-// fetch; what costs is how often it is asked, and asking every lamp as well. In a street with seven
-// point lights and every pixel marched at 32 steps, the lamps were more than half of a 5 ms pass.
+// drawing the dust. This lights a height fog by the sun, through its shadow map, and by every lamp,
+// and adds up what would scatter towards the camera.
 //
-// So it is two entry points. `PSScatter` marches at a fraction of the viewport (`FogQuality`) and
-// writes what the air scatters towards the camera and how much of what is behind it the air hides.
-// A haze has no edges of its own, so a quarter of the pixels is very nearly the same picture; and
-// each lamp is asked only where the ray passes within its reach, past which its falloff is brought
-// to nothing. `PSMain` lays the air over the picture at the viewport's size, in one place and in one
-// order -- cloud behind, then the atmosphere's haze, then the scene's own air in front -- and
-// scales the scatter up against the depth, so a haze in front of a figure does not bleed onto the
-// wall behind it.
+// It does that in a volume (Wronski, "Volumetric fog", SIGGRAPH 2014; Hillaire, "Physically based
+// and unified volumetric rendering in Frostbite", SIGGRAPH 2015): the view cut into cells, a fraction
+// of the screen across and a slice of depth deep (`FogQuality`). `CSFroxelScatter` lights each cell
+// once, from the sun and from every lamp the light grid says reaches it, and `CSFroxelIntegrate` adds
+// each column of cells up from the camera outwards; `PSMain` then reads a pixel's air in one lookup
+// at its own depth, so a haze in front of a figure is never the wall's behind it.
+// Lighting a cell once, and not every step of every pixel's ray, is what affords every lamp.
+//
+// `PSMain` also lays the rest of the air over the picture, in one place and in one order -- cloud
+// behind, then the atmosphere's haze, then the scene's own air in front.
 //
 // Two media, and they do not overlap. `u_density` and the three fields with it describe a scene's
 // own air: a room with dust in it, measured in the scene's units, which is what a sealed box has
@@ -55,8 +54,9 @@ cbuffer VolumetricConstants : register(b0) {
   float u_mieScattering;
   float3 u_extinction;
   float u_mieAnisotropy;
-  uint u_steps;
-  uint u_frame;
+  /// The volume's slices; its cells across and down are `u_volumeSize`.
+  uint u_slices;
+  uint u_padding1;
   uint u_hasAtmosphere;
   uint u_hasClouds;
   float u_kilometresPerUnit;
@@ -65,18 +65,19 @@ cbuffer VolumetricConstants : register(b0) {
   /// Turns a depth-buffer value into a distance from the camera along its view axis: the third and
   /// fourth rows of the inverse projection, reduced to the two terms each that depth reaches.
   float4 u_depthUnproject;
-  /// Whether point, spot, line and rectangle lights are counted in the march at all.
+  /// Whether point, spot, line and rectangle lights light the air at all.
   uint u_lamps;
-  /// Whether the march filled its buffer this frame, read by the composite.
+  /// Whether the volume was built this frame, read by the composite.
   uint u_hasFog;
-  /// The part of the scatter buffer the march covers, in texels.
-  uint2 u_marchSize;
+  /// The volume's cells across and down.
+  uint2 u_volumeSize;
 };
 // The shading pass's own frame constants, redeclared rather than reduced to what is read here --
 // the same arrangement `probe_trace.hlsl` uses, and for the same reason. A cbuffer packs by
 // declaration order, so a pass that skipped a vector another pass declares would shift everything
 // past it and read somebody else's numbers. The unread ones are here to hold the layout.
-// The lamps' record and falloff, for the few the frame constants carry at their end (`u_airLamps`).
+// The lamps' record and falloff, and the frame's light buffer.
+#define LAMPS_REGISTER b2
 #include "lamps.hlsli"
 cbuffer FrameConstants : register(b1) {
   float4x4 u_viewProjection;
@@ -106,18 +107,12 @@ cbuffer FrameConstants : register(b1) {
   float4 u_air;
   float4 u_waves;
   float4 u_ground;
-  // The scene pass's light grid, which the air does not walk. See lamps.hlsli.
+  // The scene pass's light grid, which the volume walks. See lamp_grid.hlsli.
   uint4 u_lightGrid;
   float4 u_lightDepth;
   float4 u_viewForward;
   // Where the scene pass's few lights change kind, which the air does not read.
   uint4 u_lightKinds;
-  // How many lamps the air is lit by, and how many of them, which come first, are point lights: a
-  // line or rectangle among them, as a point at its middle.
-  uint4 u_airCounts;
-  // The lamps, each with its reach into the air in place of its reach on a surface
-  // (`DXFrameConstants::airLamps`).
-  Lamp u_airLamps[MAX_AIR_LAMPS];
 };
 Texture2D g_scene : register(t0);
 Texture2D g_depth : register(t1);
@@ -128,8 +123,15 @@ Texture2D g_clouds : register(t4);
 Texture2D g_sunTransmittance : register(t5);
 /// @brief What it has left after the cloud layer as well, as one texel. See `clouds.hlsl`.
 Texture2D g_cloudSunTransmittance : register(t6);
-/// @brief What `PSScatter` wrote: the light the air scatters, and in alpha how much it hides.
-Texture2D g_fog : register(t7);
+/// @brief What `CSFroxelIntegrate` wrote: the light the air from the camera to the far side of each
+/// cell scatters, and in alpha how much of what is behind it hides.
+Texture3D g_fogVolume : register(t7);
+#define LAMP_GRID_REGISTER t8
+#include "lamp_grid.hlsli"
+/// @brief What the air in each cell gathers, and in alpha how thick it is (`CSFroxelScatter`).
+RWTexture3D<float4> g_froxelScatter : register(u0);
+/// @brief Those added up along depth, as `g_fogVolume` reads them (`CSFroxelIntegrate`).
+RWTexture3D<float4> g_froxelIntegrated : register(u1);
 SamplerState g_sampler : register(s0);
 SamplerState g_pointSampler : register(s1);
 float HenyeyGreenstein(float cosTheta, float g) {
@@ -164,10 +166,9 @@ bool OutsideShadowMap(float3 projected) {
 /// @brief Whether the sun reaches a point in the air, as one unfiltered comparison.
 ///
 /// One tap rather than the shading pass's filtered block, and not to save time. A shaft is an
-/// integral of this along a ray, so the march is already averaging several dozen of these -- the
-/// filtering the surface needs to hide a stair-stepped edge is done here by the integration itself,
-/// and doing it twice would only soften the edge of the shaft, which is the one thing about it that
-/// should stay sharp.
+/// integral of this along a ray, and the volume's filtering between its cells already softens a
+/// stair-stepped edge: filtering here too would only soften the edge of the shaft further, which is
+/// the one thing about it that should stay sharp.
 ///
 /// Read from the first of the map's squares the point lies in, the finest that holds it; one tap
 /// reads nothing beyond its own texel, so the whole square will do. Outside every square counts as
@@ -207,16 +208,6 @@ float SpotVisibility(uint index, float3 position) {
   float mapDepth = g_spotShadowMap.SampleLevel(g_pointSampler, float3(projected.xy, index), 0).r;
   return projected.z - VOLUMETRIC_SHADOW_BIAS > mapDepth ? 0.0 : 1.0;
 }
-/// @brief Interleaved gradient noise, which dithers where each pixel's march begins.
-///
-/// Without it a low step count draws the shaft as a set of concentric shells -- the step boundaries,
-/// which land in the same place for every pixel because every ray starts at the camera. Offsetting
-/// each pixel's first step by a fraction of a step turns those shells into a fine grain, and the
-/// frame in the hash turns the grain over each frame so it reads as film rather than as pattern.
-float Dither(float2 pixel, uint frame) {
-  float3 magic = float3(0.06711056, 0.00583715, 52.9829189);
-  return frac(magic.z * frac(dot(pixel + (float)(frame & 63u) * 5.588238, magic.xy)));
-}
 /// @brief A depth-buffer value as a distance along the camera's view axis.
 ///
 /// Linear, so the upsample below can compare two depths by their ratio: a tenth of the way to a wall
@@ -224,69 +215,6 @@ float Dither(float2 pixel, uint frame) {
 /// (crowded towards the far plane) is not.
 float ViewDepth(float depth) {
   return abs((u_depthUnproject.x * depth + u_depthUnproject.y) / (u_depthUnproject.z * depth + u_depthUnproject.w));
-}
-/// @brief The texel of the full-sized depth a texel of the scatter buffer marched from.
-///
-/// Worked out the same way by both entry points, from integers rather than from an interpolated
-/// coordinate, so the composite compares each scatter texel with exactly the depth it was marched
-/// to: a coordinate landing on a boundary between two depth texels could otherwise round one way in
-/// one pass and the other way in the other.
-uint2 DepthTexel(uint2 texel, uint2 fullSize) {
-  return min(uint2((float2(texel) + 0.5) * float2(fullSize) / float2(max(u_marchSize, uint2(1, 1)))), fullSize - 1);
-}
-/// @brief Whether a ray from `origin` passes within `reach` of a lamp before `span`.
-bool RayNearLamp(float3 lamp, float reach, float3 origin, float3 direction, float span) {
-  float3 toLamp = lamp - origin;
-  float along = dot(toLamp, direction);
-  float across = dot(toLamp, toLamp) - along * along;
-  float reachSquared = reach * reach;
-  if (across > reachSquared)
-    return false;
-  float chord = sqrt(reachSquared - across);
-  return along + chord > 0.0 && along - chord < span;
-}
-/// @brief `LampInAir` for a point light, which has no cone and no shadow.
-float3 PointInAir(Lamp lamp, float reachSquared, float3 position, float3 direction) {
-  float3 offset = lamp.position - position;
-  float distanceSquared = dot(offset, offset);
-  if (distanceSquared >= reachSquared)
-    return float3(0.0, 0.0, 0.0);
-  float distanceToLight = sqrt(distanceSquared);
-  float x = distanceSquared / reachSquared;
-  float window = 1.0 - x * x;
-  float3 a = lamp.attenuation;
-  float falloff = window * window / (a.x + a.y * distanceToLight + a.z * distanceSquared);
-  return lamp.color * falloff * HenyeyGreenstein(dot(direction, offset / max(distanceToLight, EPSILON)), u_anisotropy) * u_lightScale;
-}
-/// @brief What one lamp scatters towards the camera from a point in the air, out to its reach into
-/// the air (its `reach` here), given that reach squared.
-float3 LampInAir(Lamp lamp, float reachSquared, float3 position, float3 direction) {
-  // Most steps of a ray that passes near a lamp are still out of its reach, so that is asked first,
-  // on the squared distance alone.
-  float3 offset = lamp.position - position;
-  float distanceSquared = dot(offset, offset);
-  if (distanceSquared >= reachSquared)
-    return float3(0.0, 0.0, 0.0);
-  float distanceToLight = sqrt(distanceSquared);
-  float3 L = offset / max(distanceToLight, EPSILON);
-  float cone = 1.0;
-  if (lamp.coneScale != 0.0) {
-    cone = saturate(dot(L, -lamp.direction) * lamp.coneScale + lamp.coneOffset);
-    if (cone <= 0.0)
-      return float3(0.0, 0.0, 0.0);
-  }
-  // The window physically based renderers put on an inverse square, so the end of a lamp's glow is
-  // a soft edge rather than the surface of a sphere standing in the air.
-  float x = distanceSquared / reachSquared;
-  float window = 1.0 - x * x;
-  float3 a = lamp.attenuation;
-  float falloff = cone * window * window / (a.x + a.y * distanceToLight + a.z * distanceSquared);
-  // A point light has no shadow map, so it is added unoccluded. A lamp in a room casts a glow
-  // whether or not anything stands in front of it, which is wrong and is a good deal less wrong
-  // than leaving the lamp out of the air entirely.
-  uint layer = LampShadowLayer(lamp);
-  float visibility = layer != NO_SHADOW_LAYER ? lerp(1.0, SpotVisibility(layer, position), LampShadowStrength(lamp)) : 1.0;
-  return visibility * lamp.color * falloff * HenyeyGreenstein(dot(direction, L), u_anisotropy) * u_lightScale;
 }
 struct PSInput {
   float4 position : SV_POSITION;
@@ -301,10 +229,6 @@ PSInput VSMain(uint id : SV_VertexID) {
   output.uv = corner;
   return output;
 }
-/// @brief The scene's own air along one pixel's ray, at a fraction of the viewport.
-///
-/// Writes what the air scatters towards the camera in colour and what it hides in alpha -- one less
-/// its transmittance, so that a buffer nobody wrote is clear air rather than a wall.
 // A pixel's view ray. Through a perspective camera every ray starts at the camera; through an
 // orthographic one each starts where its pixel is on the camera's plane, and all run the same way.
 // The near point taken back along the ray to the camera's plane is both: for a perspective camera it
@@ -316,126 +240,131 @@ void ViewRay(float2 ndc, out float3 origin, out float3 direction) {
   direction = normalize(farPoint.xyz / farPoint.w - nearPosition);
   origin = nearPosition - direction * dot(nearPosition - u_cameraPosition, direction);
 }
-float4 PSScatter(PSInput input) : SV_TARGET {
-  uint2 fullSize;
-  g_depth.GetDimensions(fullSize.x, fullSize.y);
-  uint2 source = DepthTexel(uint2(input.position.xy), fullSize);
-  float depth = g_depth.Load(int3(source, 0)).r;
-  float2 uv = (float2(source) + 0.5) / float2(fullSize);
-  float2 ndc = float2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
-  // The far end of this pixel's view ray, and how far away it is. A depth of one is the clear value,
-  // so nothing was drawn and the ray runs to the sky.
-  float3 origin;
-  float3 direction;
-  ViewRay(ndc, origin, direction);
-  float distanceToSurface = u_maxDistance;
-  if (depth < 1.0) {
-    float4 unprojected = mul(u_inverseViewProjection, float4(ndc, depth, 1.0));
-    float3 surface = unprojected.xyz / unprojected.w;
-    distanceToSurface = length(surface - origin);
+/// @brief Where a slice of the volume begins, as a depth along the camera's view axis: by the square
+/// of its place, so the slices are thin near the camera, where a shaft's edge is large on the screen,
+/// and wide far off, where it is small.
+float FroxelDepth(float slice, float slices) {
+  float share = slice / slices;
+  return u_maxDistance * share * share;
+}
+/// @brief The first and last light, in the grid's order, that reach into any of the bins between two
+/// depths. A slice near the camera spans many bins, and a lamp that reaches only one in the middle is
+/// not in the range of either end.
+uint2 LampRangeBetween(float nearDepth, float farDepth) {
+  float first = nearDepth > u_lightDepth.x ? log(nearDepth / u_lightDepth.x) * u_lightDepth.y : 0.0;
+  float last = farDepth > u_lightDepth.x ? log(farDepth / u_lightDepth.x) * u_lightDepth.y : 0.0;
+  uint2 range = uint2(0xFFFFu, 0u);
+  for (uint bin = min(uint(first), LIGHT_DEPTH_BINS - 1); bin <= min(uint(last), LIGHT_DEPTH_BINS - 1); ++bin) {
+    uint entry = g_lampGrid[bin];
+    range = uint2(min(range.x, entry & 0xFFFFu), max(range.y, entry >> 16));
   }
-  // The sun as the air sees it: through the atmosphere above the scene, and through whatever cloud
-  // is standing in front of it. Both are single texels written by earlier passes -- see the notes on
-  // `CSSunTransmittance` in `atmosphere.hlsl` and in `clouds.hlsl` -- so a cloud drifting across the
-  // sun takes every shaft in the frame with it, at the cost of one fetch.
+  return range;
+}
+/// @brief What one lamp scatters towards the camera from a cell, from its nearest place for a line
+/// or a rectangle, as it lights a surface: so a neon sign's glow runs its length.
+float3 LampInCell(Lamp lamp, float3 position, float3 direction) {
+  float3 L;
+  float distance;
+  float falloff = LampFalloff(lamp, position, L, distance);
+  if (falloff <= 0.0)
+    return float3(0.0, 0.0, 0.0);
+  uint layer = LampShadowLayer(lamp);
+  float visibility = layer != NO_SHADOW_LAYER ? lerp(1.0, SpotVisibility(layer, position), LampShadowStrength(lamp)) : 1.0;
+  return visibility * lamp.color * falloff * HenyeyGreenstein(dot(direction, L), u_anisotropy);
+}
+/// @brief A cell's middle, the way the camera looks through it and how far along that way the
+/// camera's axis runs (its cosine with the axis).
+float3 FroxelPosition(uint3 cell, uint3 size, out float3 direction, out float alongAxis) {
+  float2 uv = (float2(cell.xy) + 0.5) / float2(size.xy);
+  float3 origin;
+  ViewRay(float2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0), origin, direction);
+  alongAxis = max(dot(direction, u_viewForward.xyz), 1.0e-3);
+  float depth = 0.5 * (FroxelDepth(cell.z, size.z) + FroxelDepth(cell.z + 1, size.z));
+  return origin + direction * (depth / alongAxis);
+}
+/// @brief The light each cell of the volume gathers, times the medium's albedo, and how thick its air
+/// is. Eight by eight cells of one slice a group, so a wave's cells are near on the screen and at one
+/// depth, and walk nearly the same lamps.
+[numthreads(8, 8, 1)]
+void CSFroxelScatter(uint3 id : SV_DispatchThreadID) {
+  uint3 size = uint3(max(u_volumeSize, uint2(1, 1)), max(u_slices, 1u));
+  // Clamped rather than sent home, so every lane takes part in the wave's walk of the grid.
+  uint3 cell = min(id, size - 1);
+  float3 direction;
+  float alongAxis;
+  float3 position = FroxelPosition(cell, size, direction, alongAxis);
   float3 sunAttenuation = float3(1.0, 1.0, 1.0);
   if (u_hasAtmosphere != 0)
     sunAttenuation = g_sunTransmittance.SampleLevel(g_pointSampler, float2(0.5, 0.5), 0).rgb;
   if (u_hasClouds != 0)
     sunAttenuation *= g_cloudSunTransmittance.SampleLevel(g_pointSampler, float2(0.5, 0.5), 0).r;
-  float3 sunDirection = normalize(-u_directionalDirection.xyz);
-  float cosSun = dot(direction, sunDirection);
-  float span = min(distanceToSurface, u_maxDistance);
-  // Which lamps this ray comes within reach of, asked once rather than at every step. Unrolled, so
-  // each lamp is read at a place the compiler knows and its reach stays in a register rather than in
-  // an array the hardware would have to index: a lamp found by an index the shader works out, as the
-  // scene pass finds them in its grid, is read again at every step of every ray, and doing that cost
-  // the duel's alley twice the scatter it costs here, every way it was tried.
-  uint lampCount = u_lamps != 0 ? min(u_airCounts.x, MAX_AIR_LAMPS) : 0;
-  float lampReach[MAX_AIR_LAMPS];
-  uint lampMask = 0;
-  [unroll] for (uint l = 0; l < MAX_AIR_LAMPS; ++l) {
-    lampReach[l] = u_airLamps[l].reach;
-    if (l < lampCount && RayNearLamp(u_airLamps[l].position, lampReach[l], origin, direction, span))
-      lampMask |= 1u << l;
-    lampReach[l] *= lampReach[l];
+  float3 gathered = u_ambient;
+  if (u_counts.z != 0) {
+    float phase = HenyeyGreenstein(dot(direction, normalize(-u_directionalDirection.xyz)), u_anisotropy);
+    gathered += DirectionalVisibility(position) * u_directionalColor.rgb * u_directionalIntensity.x * sunAttenuation * phase * u_lightScale;
   }
-  float3 scattering = float3(0.0, 0.0, 0.0);
-  // Grey, because the scene's medium removes light without preferring a wavelength -- what colour
-  // it has is in what it scatters back, which is `u_albedo`. The atmosphere's extinction in the
-  // composite is a `float3` precisely because that one does prefer a wavelength, and is why the sky
-  // is blue.
-  float transmittance = 1.0;
-  uint steps = max(4u, u_steps);
-  float stepLength = span / (float)steps;
-  float offset = Dither(input.position.xy, u_frame);
-  float phase = HenyeyGreenstein(cosSun, u_anisotropy);
-  float3 albedo = saturate(u_albedo);
-  for (uint index = 0; index < steps; ++index) {
-    float3 position = origin + direction * (stepLength * ((float)index + offset));
-    float density = FogDensity(position.y);
-    if (density <= 0.0)
-      continue;
-    // Light arriving here from everywhere at once, which is what keeps the air outside a beam
-    // from being black -- a room with one lamp in it should be a bright cone standing in air
-    // rather than a bright cone standing in a void. Gathered with no phase term, which is what
-    // "from everywhere" means: the isotropic phase integrates to one over the sphere.
-    float3 gathered = u_ambient;
-    if (u_counts.z != 0) {
-      float visibility = DirectionalVisibility(position);
-      gathered += visibility * u_directionalColor.rgb * u_directionalIntensity.x * sunAttenuation * phase * u_lightScale;
+  float3 lamps = float3(0.0, 0.0, 0.0);
+  if (u_lamps != 0) {
+    if (u_lightGrid.z != 0) {
+      // A frame with few lights has no grid, and every cell asks every lamp.
+      for (uint index = 0; index < u_counts.x; ++index)
+        lamps += LampInCell(g_lamps[index], position, direction);
+    } else {
+      // The lamps whose reach takes in the cell's tile of the screen and any bin of its depth, walked
+      // for the wave as the scene pass walks them (`lamp_grid.hlsli`).
+      uint2 fullSize;
+      g_depth.GetDimensions(fullSize.x, fullSize.y);
+      float2 uv = (float2(cell.xy) + 0.5) / float2(size.xy);
+      uint tile = LampTile(min(uint2(uv * float2(fullSize)), fullSize - 1));
+      uint2 range = LampRangeBetween(FroxelDepth(cell.z, size.z), FroxelDepth(cell.z + 1, size.z));
+      uint firstLamp = WaveActiveMin(range.x);
+      uint lastLamp = WaveActiveMax(range.y);
+      if (firstLamp <= lastLamp)
+        [loop] for (uint word = firstLamp / 32u; word <= lastLamp / 32u; ++word) {
+          uint bits = WaveActiveBitOr(LampWord(tile, word, range));
+          [loop] while (bits != 0u) {
+            uint index = word * 32u + firstbitlow(bits);
+            bits &= bits - 1u;
+            lamps += LampInCell(g_lamps[index], position, direction);
+          }
+        }
     }
-    // The point lights first, which have no cone and no shadow, and so nothing to branch on: shaded
-    // as one with the spots, a branch for each one's cone and shadow, the duel's alley cost 0.1 ms
-    // more of its scatter.
-    [unroll] for (uint l = 0; l < MAX_AIR_LAMPS; ++l)
-      if ((lampMask & (1u << l)) != 0)
-        gathered += l < u_airCounts.y ? PointInAir(u_airLamps[l], lampReach[l], position, direction) : LampInAir(u_airLamps[l], lampReach[l], position, direction);
-    // Integrated across the step rather than sampled at its middle, so that a thick medium does
-    // not change brightness with the step count. The albedo is what separates this from the cloud
-    // march: a droplet scatters nearly everything it removes and a hazy room does not, so the
-    // ratio of scattering to extinction stays in the expression here where it cancelled there.
-    float stepTransmittance = exp(-density * stepLength);
-    scattering += transmittance * gathered * albedo * (1.0 - stepTransmittance);
-    transmittance *= stepTransmittance;
   }
-  return float4(scattering, 1.0 - transmittance);
+  gathered += lamps * u_lightScale;
+  if (all(id < size))
+    g_froxelScatter[cell] = float4(gathered * saturate(u_albedo), FogDensity(position.y));
 }
-/// @brief How far apart two depths may be, as a fraction of the nearer, and still share their air.
-static const float FOG_DEPTH_TOLERANCE = 0.1;
-/// @brief The scatter buffer brought up to one pixel of the viewport.
-///
-/// A bilinear tap of the four scatter texels around the pixel, each weighted down by how far its own
-/// depth is from the pixel's, so that across a silhouette the haze is taken from the texels on the
-/// pixel's own side of it -- without that, a figure in front of a lit haze wears a fringe of the
-/// haze behind it. Where all four are on the far side of an edge, which a thin thing like a pole
-/// can manage, the nearest in depth is taken whole.
-float4 UpsampleFog(float2 uv, float depth) {
-  uint2 fullSize;
-  g_depth.GetDimensions(fullSize.x, fullSize.y);
-  float2 position = uv * float2(u_marchSize) - 0.5;
-  float2 base = floor(position);
-  float2 fraction = position - base;
-  float centre = ViewDepth(depth);
-  float4 sum = float4(0.0, 0.0, 0.0, 0.0);
-  float total = 0.0;
-  float4 nearest = float4(0.0, 0.0, 0.0, 0.0);
-  float nearestGap = 1.0e30;
-  [unroll] for (uint i = 0; i < 4; ++i) {
-    float2 corner = float2(i & 1u, i >> 1);
-    uint2 texel = (uint2)clamp(base + corner, float2(0.0, 0.0), float2(u_marchSize) - 1.0);
-    float gap = abs(ViewDepth(g_depth.Load(int3(DepthTexel(texel, fullSize), 0)).r) - centre);
-    float4 fog = g_fog.Load(int3(texel, 0));
-    float2 bilinear = lerp(1.0 - fraction, fraction, corner);
-    float weight = bilinear.x * bilinear.y * saturate(1.0 - gap / (FOG_DEPTH_TOLERANCE * centre + EPSILON));
-    sum += fog * weight;
-    total += weight;
-    if (gap < nearestGap) {
-      nearestGap = gap;
-      nearest = fog;
-    }
+/// @brief Each column of cells added up from the camera outwards, a cell a step: what
+/// the air from the camera to the far side of each cell scatters towards it, and in alpha how much of
+/// what is behind it hides.
+[numthreads(8, 8, 1)]
+void CSFroxelIntegrate(uint3 id : SV_DispatchThreadID) {
+  uint3 size = uint3(max(u_volumeSize, uint2(1, 1)), max(u_slices, 1u));
+  if (any(id.xy >= size.xy))
+    return;
+  float3 direction;
+  float alongAxis;
+  FroxelPosition(uint3(id.xy, 0), size, direction, alongAxis);
+  float3 scattering = float3(0.0, 0.0, 0.0);
+  float transmittance = 1.0;
+  for (uint slice = 0; slice < size.z; ++slice) {
+    float4 cell = g_froxelScatter[uint3(id.xy, slice)];
+    float length = (FroxelDepth(slice + 1, size.z) - FroxelDepth(slice, size.z)) / alongAxis;
+    float stepTransmittance = exp(-cell.a * length);
+    scattering += transmittance * cell.rgb * (1.0 - stepTransmittance);
+    transmittance *= stepTransmittance;
+    g_froxelIntegrated[uint3(id.xy, slice)] = float4(scattering, 1.0 - transmittance);
   }
-  return total > 1.0e-4 ? sum / total : nearest;
+}
+/// @brief The volume's air in front of a pixel, read at its own depth: a texel holds the air to its
+/// cell's far side, so the depth is found between two of them, and in the first cell, which has no
+/// texel nearer, scaled down towards the camera.
+float4 FroxelFog(float2 uv, float depth) {
+  uint3 size;
+  g_fogVolume.GetDimensions(size.x, size.y, size.z);
+  float viewDepth = depth >= 1.0 ? u_maxDistance : min(ViewDepth(depth), u_maxDistance);
+  float slice = sqrt(viewDepth / u_maxDistance) * float(size.z);
+  return g_fogVolume.SampleLevel(g_sampler, float3(uv, (slice - 0.5) / float(size.z)), 0) * saturate(slice);
 }
 float4 PSMain(PSInput input) : SV_TARGET {
   float3 sceneColor = g_scene.SampleLevel(g_pointSampler, input.uv, 0).rgb;
@@ -469,7 +398,7 @@ float4 PSMain(PSInput input) : SV_TARGET {
   // height is eight kilometres, so the medium does not measurably change between the near plane and
   // the far one -- which makes the integral through it one that can be written down: constant
   // coefficients give `sunRadiance * scattering / extinction * (1 - exp(-extinction * d))`, exactly.
-  // What is approximated is the shadowing, which this does not have and the march does; a shaft is
+  // What is approximated is the shadowing, which this does not have and the volume does; a shaft is
   // the scene's own medium's job and the haze is this one's.
   //
   // Surfaces only. A sky pixel is looking at a sky that was marched through this very medium
@@ -493,6 +422,6 @@ float4 PSMain(PSInput input) : SV_TARGET {
   }
   if (u_hasFog == 0)
     return float4(background, 1.0);
-  float4 fog = UpsampleFog(input.uv, depth);
+  float4 fog = FroxelFog(input.uv, depth);
   return float4(fog.rgb + (1.0 - fog.a) * background, 1.0);
 }

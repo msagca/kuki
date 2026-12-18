@@ -45,7 +45,6 @@ struct ShaderDefinition {
 /// so that any language a later backend brings is given a form it accepts.
 inline constexpr ShaderDefinition SHADER_DEFINITIONS[]{
   {"KUKI_MAX_LIGHTS", MAX_LIGHTS},
-  {"KUKI_MAX_AIR_LAMPS", MAX_AIR_LAMPS},
   {"KUKI_LIGHT_GRID_FLAT_LIGHTS", LIGHT_GRID_FLAT_LIGHTS},
   {"KUKI_LIGHT_TILE_SIZE", LIGHT_TILE_SIZE},
   {"KUKI_LIGHT_DEPTH_BINS", LIGHT_DEPTH_BINS},

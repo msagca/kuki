@@ -17,16 +17,6 @@ inline constexpr uint32_t MAX_LIGHTS = 1024;
 inline constexpr uint32_t LAMP_LINE = 1;
 /// @brief How a rectangle light's record is told from the other kinds, as `LAMP_LINE` is.
 inline constexpr uint32_t LAMP_RECTANGLE = 2;
-/// @brief How many lamps light the fog's air: the nearest this many the camera sees that reach into
-/// it (`DXFrameConstants::airLamps`).
-///
-/// Few and in the frame constants, where the march reads each at a place it knows. It marches every
-/// pixel of a fraction of the picture a few dozen steps, and a lamp it found by an index it worked
-/// out, as the scene pass finds its lights in the grid, was read again at every step: the duel's
-/// alley, eight lamps all of which reach every ray, cost its fog scatter 1.4 to 1.9 ms that way
-/// against 0.9 with them in place, however the walk was laid out. Sixteen, the eight point and eight
-/// spot lights the fog had before, is more than the air of any stage shows apart.
-inline constexpr uint32_t MAX_AIR_LAMPS = 16;
 /// @brief How many lights the camera may see for the scene pass to shade every point by all of them,
 /// unrolled, rather than by the light grid.
 ///

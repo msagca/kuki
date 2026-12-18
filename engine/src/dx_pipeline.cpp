@@ -787,6 +787,57 @@ auto DXPipelineCache::GetVolumetricRootSignature(ID3D12Device *device) -> ID3D12
     return nullptr;
   return volumetricRootSignature.Get();
 }
+auto DXPipelineCache::GetFroxelRootSignature(ID3D12Device *device) -> ID3D12RootSignature * {
+  if (froxelRootSignature)
+    return froxelRootSignature.Get();
+  CD3DX12_DESCRIPTOR_RANGE srvRange{};
+  srvRange.Init(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, VOLUMETRIC_SRV_SLOTS, 0);
+  CD3DX12_DESCRIPTOR_RANGE uavRange{};
+  uavRange.Init(D3D12_DESCRIPTOR_RANGE_TYPE_UAV, FROXEL_UAV_SLOTS, 0);
+  // The fog's constants, sixty-four dwords in all with the rest: the frame constants, the lights and
+  // the grid as root descriptors, as the scene pass binds them, and the two tables.
+  CD3DX12_ROOT_PARAMETER parameters[6]{};
+  parameters[FROXEL_CONSTANTS_PARAMETER].InitAsConstants(sizeof(DXVolumetricConstants) / sizeof(uint32_t), 0);
+  parameters[FROXEL_FRAME_PARAMETER].InitAsConstantBufferView(1);
+  parameters[FROXEL_LAMPS_PARAMETER].InitAsConstantBufferView(2);
+  parameters[FROXEL_GRID_PARAMETER].InitAsShaderResourceView(VOLUMETRIC_SRV_SLOTS);
+  parameters[FROXEL_SRV_PARAMETER].InitAsDescriptorTable(1, &srvRange);
+  parameters[FROXEL_UAV_PARAMETER].InitAsDescriptorTable(1, &uavRange);
+  CD3DX12_STATIC_SAMPLER_DESC samplers[2]{};
+  samplers[0] = CD3DX12_STATIC_SAMPLER_DESC(0, D3D12_FILTER_MIN_MAG_MIP_LINEAR, D3D12_TEXTURE_ADDRESS_MODE_CLAMP, D3D12_TEXTURE_ADDRESS_MODE_CLAMP, D3D12_TEXTURE_ADDRESS_MODE_CLAMP);
+  samplers[1] = CD3DX12_STATIC_SAMPLER_DESC(1, D3D12_FILTER_MIN_MAG_MIP_POINT, D3D12_TEXTURE_ADDRESS_MODE_CLAMP, D3D12_TEXTURE_ADDRESS_MODE_CLAMP, D3D12_TEXTURE_ADDRESS_MODE_CLAMP);
+  CD3DX12_ROOT_SIGNATURE_DESC desc{};
+  desc.Init(6, parameters, 2, samplers);
+  ComPtr<ID3DBlob> serialized;
+  ComPtr<ID3DBlob> errors;
+  if (FAILED(D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, &serialized, &errors))) {
+    const auto log = errors ? std::string(static_cast<const char *>(errors->GetBufferPointer()), errors->GetBufferSize()) : std::string("no output");
+    spdlog::error("[DX12] Failed to serialise the fog volume's root signature: {}", log);
+    return nullptr;
+  }
+  if (DXFailed(device->CreateRootSignature(0, serialized->GetBufferPointer(), serialized->GetBufferSize(), IID_PPV_ARGS(&froxelRootSignature)), "CreateRootSignature"))
+    return nullptr;
+  return froxelRootSignature.Get();
+}
+auto DXPipelineCache::GetFroxelPipeline(ID3D12Device *device, const char *entryPoint) -> const DXPipeline * {
+  if (!device || !entryPoint)
+    return nullptr;
+  const auto key = std::hash<std::string>{}(std::string("froxel:") + entryPoint);
+  if (auto it = pipelines.find(key); it != pipelines.end())
+    return Poll(key, it->second);
+  auto &pipeline = pipelines[key];
+  auto *rootSignature = GetFroxelRootSignature(device);
+  if (!rootSignature)
+    return nullptr;
+  pipeline.rootSignature = froxelRootSignature;
+  const auto computeShader = FindShader("volumetric", entryPoint);
+  if (!computeShader.BytecodeLength)
+    return nullptr;
+  D3D12_COMPUTE_PIPELINE_STATE_DESC desc{};
+  desc.pRootSignature = rootSignature;
+  desc.CS = computeShader;
+  return Submit(device, key, pipeline, desc, std::format("fog volume pipeline: {}", entryPoint));
+}
 auto DXPipelineCache::GetCloudComputePipeline(ID3D12Device *device, const char *entryPoint) -> const DXPipeline * {
   if (!device || !entryPoint)
     return nullptr;
@@ -1488,6 +1539,7 @@ auto DXPipelineCache::Clear() -> void {
   atmosphereRootSignature.Reset();
   cloudRootSignature.Reset();
   volumetricRootSignature.Reset();
+  froxelRootSignature.Reset();
   particleUpdateRootSignature.Reset();
   particleDrawRootSignature.Reset();
   cullRootSignature.Reset();

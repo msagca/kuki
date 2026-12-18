@@ -101,7 +101,10 @@ public:
   /// the finished scene colour and returns it with the haze and the shafts already in it. The
   /// alternative would be a fourth full-screen target to hold a term that has exactly one consumer.
   virtual auto ApplyVolumetricFog(std::span<std::string>, std::span<std::string>) -> void = 0;
-  virtual auto MarchFog(std::span<std::string>, std::span<std::string>) -> void = 0;
+  /// @brief Lights the scene's own air, a volume of cells over the view, for `ApplyVolumetricFog` to
+  /// lay over the picture. Its inputs are the scene's picture (read for its order only), its depth,
+  /// the sun's shadow map and the spot lights', in that order.
+  virtual auto ScatterFog(std::span<std::string>, std::span<std::string>) -> void = 0;
   /// @brief Steps every particle emitter in the scene and draws the result over the picture.
   ///
   /// Simulation and drawing in one pass rather than two, because nothing else reads the particles:
@@ -245,7 +248,7 @@ public:
   /// `Low` is `RenderingSystem::SetLightingQuality`'s, since passes are switched there.
   auto GetLightingQuality() const -> LightingQuality { return lightingQuality; }
   auto SetLightingQuality(const LightingQuality quality) -> void { lightingQuality = quality; }
-  /// @brief How finely the fog is marched. See `FogQuality`.
+  /// @brief How large the fog's cells are. See `FogQuality`.
   auto GetFogQuality() const -> FogQuality {
     return fogQuality;
   }
@@ -255,7 +258,7 @@ public:
   /// @brief Whether point, spot, line and rectangle lights scatter into the fog, or only the sun does.
   ///
   /// Apart from `FogQuality` because it is the one part of the fog's cost that a scene, not the
-  /// screen, decides: a street of lamps costs the march most of its time, a sunlit field nothing.
+  /// screen, decides: every lamp is worked out in each cell it reaches, and a sunlit field has none.
   auto GetFogLamps() const -> bool {
     return fogLamps;
   }

@@ -297,7 +297,7 @@ public:
   auto UpdateSky(std::span<std::string>, std::span<std::string>) -> void override;
   auto MarchClouds(std::span<std::string>, std::span<std::string>) -> void override;
   auto ApplyVolumetricFog(std::span<std::string>, std::span<std::string>) -> void override;
-  auto MarchFog(std::span<std::string>, std::span<std::string>) -> void override;
+  auto ScatterFog(std::span<std::string>, std::span<std::string>) -> void override;
   auto DrawParticles(std::span<std::string>, std::span<std::string>) -> void override;
   auto ApplyInk(std::span<std::string>, std::span<std::string>) -> void override;
   auto ApplyPlanarReflection(std::span<std::string>, std::span<std::string>) -> void override;
@@ -585,13 +585,19 @@ private:
   /// cloud pass may be stood down, or may have failed to build its pipeline, and in either case the
   /// scene still holds the component that says there are clouds.
   bool cloudsReady{};
-  /// @brief Whether the fog's march filled its buffer this frame, and over how much of it.
+  /// @brief Whether the fog's volume was built this frame.
   ///
-  /// Consumed by the fog pass, for the reason `cloudsReady` is: the march is stood down with the
-  /// rest of the fog, skipped in a scene with no air of its own, and may be waiting on its pipeline,
-  /// and in none of those should the composite lay an old buffer over the picture.
-  bool fogScattered{};
-  glm::uvec2 fogMarchSize{1, 1};
+  /// Consumed by the fog pass, for the reason `cloudsReady` is: the volume is stood down with the
+  /// rest of the fog, skipped in a scene with no air of its own, and may be waiting on its pipelines
+  /// or its textures, and in none of those should the composite lay an old volume over the picture.
+  bool fogVolumeBuilt{};
+  /// @brief The fog's volume: each cell's light, and those added up along depth, which the composite
+  /// reads (`volumetric.hlsl`). Made by the work queue at the size the viewport and `FogQuality` ask
+  /// for, and made again when that changes.
+  DXComputeTexture fogVolumeScatter;
+  DXComputeTexture fogVolume;
+  glm::uvec3 fogVolumeSize{};
+  bool fogVolumeQueued{};
   /// @brief How far the cloud layer has drifted, in kilometres, since the renderer came up.
   ///
   /// Accumulated rather than multiplied out of a running clock, so that changing the wind changes
@@ -600,9 +606,9 @@ private:
   /// a float stops resolving a metre after about a day, and this is the one place that can be
   /// noticed before it reaches a shader.
   glm::dvec3 cloudWindOffset{};
-  /// @brief Frames the renderer has drawn, which is what turns the marches' dither over.
+  /// @brief Frames the renderer has drawn, which is what turns the cloud march's dither over.
   ///
-  /// Both volumetric passes offset each pixel's first step by a hash of its coordinates, and a hash
+  /// The clouds' pass offsets each pixel's first step by a hash of its coordinates, and a hash
   /// that did not move would draw the same grain in the same places every frame -- which reads as a
   /// pattern laid over the picture rather than as noise. Wrapped into the low bits in the shader, so
   /// the width here only has to outlast a session.
@@ -654,6 +660,10 @@ private:
   /// it means a fog pass that runs without a scene pass ahead of it finds nothing and passes the
   /// picture through, rather than shading the air by last frame's lights.
   D3D12_GPU_VIRTUAL_ADDRESS sceneFrameConstantAddress{};
+  /// @brief The scene pass's lights and light grid, for the fog's volume, kept and consumed with
+  /// `sceneFrameConstantAddress`.
+  D3D12_GPU_VIRTUAL_ADDRESS sceneLampAddress{};
+  D3D12_GPU_VIRTUAL_ADDRESS sceneLampGridAddress{};
   /// @brief A one-texel table standing in wherever a dispatch or a draw binds nothing.
   ///
   /// A descriptor a shader could reach must resolve to a resource even when that shader never reads
@@ -746,8 +756,6 @@ private:
   /// the same room.
   std::vector<DXLight> gatheredLights;
   std::vector<LightSphere> lightSpheres;
-  /// @brief How far each gathered light reaches into the fog's air, for the picture's gathering only.
-  std::vector<float> lightAirReach;
   /// @brief Which lights reach which part of the picture, built by the scene pass (`LightGrid`).
   LightGrid lightGrid;
   /// @brief Where `ReadTarget` copies a target to, kept between calls so that reading every frame
@@ -1120,12 +1128,20 @@ private:
   ///
   /// What the clouds and the fog ask before they read the transmittance tables.
   auto SceneAtmosphere() const -> const Atmosphere *;
-  /// @brief Creates a three-dimensional compute texture, which only the cloud noise wants.
+  /// @brief Creates a three-dimensional compute texture: the cloud noise, and the fog's volume.
   ///
   /// Separate from `CreateComputeTable` rather than a flag on it, because a volume differs in the
   /// resource description, the view dimension for both the view and the write, and the dispatch
-  /// shape -- which between them is the whole of what that function does.
-  auto CreateComputeVolume(DXComputeTexture &, const DXGI_FORMAT, const uint32_t, const std::string &) -> bool;
+  /// shape -- which between them is the whole of what that function does. One that held a resource
+  /// already gives it up to the frames that may still read it (`DXContext::RetireResource`).
+  auto CreateComputeVolume(DXComputeTexture &, const DXGI_FORMAT, const glm::uvec3 &size, const std::string &) -> bool;
+  /// @brief Builds the fog's volume: lights its cells and adds them up along depth. False where it
+  /// could not yet.
+  auto BuildFogVolume(const DXVolumetricConstants &, const std::array<DXRenderTarget *, VOLUMETRIC_SRV_SLOTS> &sources) -> bool;
+  /// @brief Writes the fog's table of views for one draw or dispatch, its inputs by
+  /// `VOLUMETRIC_*_SLOT`; a slot left null is filled with the stand-in texture. The first of the range
+  /// in the shader-visible heap, or `DXDescriptorHeap::InvalidIndex`.
+  auto WriteVolumetricTable(const DXVolumetricConstants &, const std::array<DXRenderTarget *, VOLUMETRIC_SRV_SLOTS> &sources) -> uint32_t;
   /// @brief Points the cloud root signature's two tables at one dispatch's or draw's resources.
   ///
   /// @param graphics Whether to bind through the graphics root or the compute one. The signature is

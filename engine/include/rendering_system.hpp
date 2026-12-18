@@ -108,7 +108,7 @@ public:
   /// stands the probe trace down at `Low`.
   auto GetLightingQuality() const -> LightingQuality;
   auto SetLightingQuality(const LightingQuality) -> void;
-  /// @brief How finely the fog is marched and whether lamps light it, kept here for the reason the
+  /// @brief How large the fog's cells are and whether lamps light it, kept here for the reason the
   /// lighting quality is. See `FogQuality`.
   auto SetFogQuality(const FogQuality) -> void;
   auto SetFogLamps(const bool) -> void;

@@ -79,9 +79,6 @@ namespace {
   auto ReachOf(const Light &light, const glm::vec3 &color) -> float {
     return light.range > .0f ? light.range : LightReach(light.constant, light.linear, light.quadratic, std::max({color.r, color.g, color.b}));
   }
-  /// @brief Where a lamp's reach into the fog's air ends, as a share of its brightness at the lamp
-  /// (or at a unit's distance, for a falloff with no constant term): each `FogQuality` marches the
-  /// faint edge of fewer lamps' glow.
   /// @brief How many kinds of lamp a frame's few lights are laid out by.
   constexpr uint32_t LAMP_KINDS = 4;
   /// @brief The kind of a gathered lamp, in the order the scene pass walks them when it walks them by
@@ -92,10 +89,6 @@ namespace {
     if (lamp.coneScale == -static_cast<float>(LAMP_LINE))
       return 1;
     return lamp.coneScale == -static_cast<float>(LAMP_RECTANGLE) ? 2 : 3;
-  }
-  auto FogLampCutoff(const FogQuality quality) -> float {
-    return quality == FogQuality::Low ? 1.f / 8.f : quality == FogQuality::Medium ? 1.f / 16.f
-                                                                                  : 1.f / 64.f;
   }
 } // namespace
 namespace {
@@ -1220,19 +1213,21 @@ auto DXRenderer::CreateComputeTable(DXComputeTexture &texture, const DXGI_FORMAT
   spdlog::debug("[DXRenderer] Created compute table: {} ({}x{})", name, width, height);
   return true;
 }
-auto DXRenderer::CreateComputeVolume(DXComputeTexture &texture, const DXGI_FORMAT format, const uint32_t size, const std::string &name) -> bool {
+auto DXRenderer::CreateComputeVolume(DXComputeTexture &texture, const DXGI_FORMAT format, const glm::uvec3 &size, const std::string &name) -> bool {
   auto context = GetContext();
   if (!context || !context->GetDevice())
     return false;
+  if (texture.resource)
+    context->RetireResource(std::move(texture.resource));
   ReleaseComputeTexture(texture);
   auto *device = context->GetDevice();
-  auto resourceDesc = CD3DX12_RESOURCE_DESC::Tex3D(format, size, size, static_cast<UINT16>(size), 1, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+  auto resourceDesc = CD3DX12_RESOURCE_DESC::Tex3D(format, size.x, size.y, static_cast<UINT16>(size.z), 1, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
   const auto heapProperties = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_DEFAULT);
   if (DXFailed(device->CreateCommittedResource(&heapProperties, D3D12_HEAP_FLAG_NONE, &resourceDesc, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr, IID_PPV_ARGS(&texture.resource)), "CreateCommittedResource for " + name))
     return false;
   texture.state = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
-  texture.size = size;
-  texture.depth = size;
+  texture.size = size.x;
+  texture.depth = size.z;
   texture.mipLevels = 1;
   texture.arraySize = 1;
   texture.srvIndex = computeStagingHeap.Allocate();
@@ -1252,10 +1247,10 @@ auto DXRenderer::CreateComputeVolume(DXComputeTexture &texture, const DXGI_FORMA
   uavDesc.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE3D;
   // Every slice, which is the whole point of the resource. Left at zero this writes one slice and
   // the other hundred and twenty-seven stay at whatever the allocation left behind.
-  uavDesc.Texture3D.WSize = size;
+  uavDesc.Texture3D.WSize = size.z;
   device->CreateUnorderedAccessView(texture.resource.Get(), nullptr, &uavDesc, computeStagingHeap.GetCPUHandle(uavIndex));
   texture.mipUavIndices.push_back(uavIndex);
-  spdlog::debug("[DXRenderer] Created compute volume: {} ({}^3)", name, size);
+  spdlog::debug("[DXRenderer] Created compute volume: {} ({}x{}x{})", name, size.x, size.y, size.z);
   return true;
 }
 auto DXRenderer::BindCloudResources(const std::array<uint32_t, CLOUD_SRV_SLOTS> &sources, ID3D12Resource *depth, const std::array<uint32_t, CLOUD_UAV_SLOTS> &targets, const bool graphics) -> bool {
@@ -1329,10 +1324,10 @@ auto DXRenderer::EnsureCloudNoise() -> bool {
     app.GetWorkQueue().Add("pass resource", [this] {
       if (!cloudShapeNoise) {
         // Given up on if it cannot be made, and the sky left without clouds.
-        return !CreateComputeVolume(cloudShapeNoise, DXGI_FORMAT_R8G8B8A8_UNORM, CLOUD_SHAPE_NOISE_SIZE, "CloudShapeNoise");
+        return !CreateComputeVolume(cloudShapeNoise, DXGI_FORMAT_R8G8B8A8_UNORM, glm::uvec3(CLOUD_SHAPE_NOISE_SIZE), "CloudShapeNoise");
       }
       if (!cloudDetailNoise)
-        return !CreateComputeVolume(cloudDetailNoise, DXGI_FORMAT_R8G8B8A8_UNORM, CLOUD_DETAIL_NOISE_SIZE, "CloudDetailNoise");
+        return !CreateComputeVolume(cloudDetailNoise, DXGI_FORMAT_R8G8B8A8_UNORM, glm::uvec3(CLOUD_DETAIL_NOISE_SIZE), "CloudDetailNoise");
       CreateComputeTable(cloudSunTransmittanceLUT, DXGI_FORMAT_R16G16B16A16_FLOAT, 1, 1, "CloudSunTransmittanceLUT");
       return true;
     });
@@ -1553,7 +1548,6 @@ auto DXRenderer::FillVolumetricConstants(const VolumetricFog &fog, const Camera 
   constants.baseHeight = fog.baseHeight;
   constants.heightFalloff = std::max(.0f, fog.heightFalloff);
   constants.aerialPerspective = hasAtmosphere ? std::max(.0f, fog.aerialPerspective) : .0f;
-  constants.frame = volumetricFrame;
   constants.hasAtmosphere = hasAtmosphere ? 1u : 0u;
   constants.hasClouds = hasClouds ? 1u : 0u;
   constants.kilometresPerUnit = std::max(.0f, fog.kilometresPerUnit);
@@ -1586,21 +1580,16 @@ auto DXRenderer::FillVolumetricConstants(const VolumetricFog &fog, const Camera 
     constants.sunIntensity = air->sunIntensity;
   }
 }
-auto DXRenderer::DrawVolumetric(const DXPipeline &pipeline, const DXVolumetricConstants &constants, const D3D12_GPU_VIRTUAL_ADDRESS frameConstantAddress, DXRenderTarget &destination, const std::array<DXRenderTarget *, VOLUMETRIC_SRV_SLOTS> &sources, const uint32_t width, const uint32_t height) -> bool {
+auto DXRenderer::WriteVolumetricTable(const DXVolumetricConstants &constants, const std::array<DXRenderTarget *, VOLUMETRIC_SRV_SLOTS> &sources) -> uint32_t {
   auto context = GetContext();
-  auto *commandList = context ? context->GetCommandList() : nullptr;
   auto *device = context ? context->GetDevice() : nullptr;
   auto fallbackTexture = EnsureDummyTexture();
-  if (!commandList || !device || !fallbackTexture)
-    return false;
-  for (auto *source : sources)
-    if (source)
-      Transition(*source, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-  Transition(destination, D3D12_RESOURCE_STATE_RENDER_TARGET);
+  if (!device || !fallbackTexture)
+    return DXDescriptorHeap::InvalidIndex;
   auto &srvHeap = context->GetSRVHeap();
   const auto block = srvHeap.AllocateRange(VOLUMETRIC_SRV_SLOTS);
   if (block == DXDescriptorHeap::InvalidIndex)
-    return false;
+    return block;
   // Built directly into the table rather than copied into it. Most of these are render targets,
   // whose own descriptors already live in the shader-visible heap -- and a shader-visible heap
   // cannot be a copy source, so there is nothing to copy from. See `DXTexture::format` for the same
@@ -1615,6 +1604,15 @@ auto DXRenderer::DrawVolumetric(const DXPipeline &pipeline, const DXVolumetricCo
     const auto *source = sources[slot];
     ID3D12Resource *resource = fallbackTexture->resource.Get();
     desc.Format = fallbackTexture->format;
+    if (slot == VOLUMETRIC_FOG_VOLUME_SLOT) {
+      // A volume, or where the composite reads none, a view of nothing of a volume's shape: the
+      // stand-in texture is flat, and a view must match its resource.
+      desc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+      desc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE3D;
+      desc.Texture3D.MipLevels = 1;
+      device->CreateShaderResourceView(constants.hasFog != 0 && fogVolume ? fogVolume.resource.Get() : nullptr, &desc, srvHeap.GetCPUHandle(block + slot));
+      continue;
+    }
     if (slot == VOLUMETRIC_SUN_SLOT || slot == VOLUMETRIC_CLOUD_SUN_SLOT) {
       // The two single-texel look-ups the earlier passes keep, rather than targets.
       const auto &lut = slot == VOLUMETRIC_SUN_SLOT ? sunTransmittanceLUT : cloudSunTransmittanceLUT;
@@ -1637,6 +1635,22 @@ auto DXRenderer::DrawVolumetric(const DXPipeline &pipeline, const DXVolumetricCo
     }
     device->CreateShaderResourceView(resource, &desc, srvHeap.GetCPUHandle(block + slot));
   }
+  RetireDescriptorRange(block, VOLUMETRIC_SRV_SLOTS);
+  return block;
+}
+auto DXRenderer::DrawVolumetric(const DXPipeline &pipeline, const DXVolumetricConstants &constants, const D3D12_GPU_VIRTUAL_ADDRESS frameConstantAddress, DXRenderTarget &destination, const std::array<DXRenderTarget *, VOLUMETRIC_SRV_SLOTS> &sources, const uint32_t width, const uint32_t height) -> bool {
+  auto context = GetContext();
+  auto *commandList = context ? context->GetCommandList() : nullptr;
+  if (!commandList)
+    return false;
+  for (auto *source : sources)
+    if (source)
+      Transition(*source, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+  Transition(destination, D3D12_RESOURCE_STATE_RENDER_TARGET);
+  const auto block = WriteVolumetricTable(constants, sources);
+  if (block == DXDescriptorHeap::InvalidIndex)
+    return false;
+  auto &srvHeap = context->GetSRVHeap();
   ID3D12DescriptorHeap *heaps[]{srvHeap.Get()};
   commandList->SetDescriptorHeaps(1, heaps);
   const auto rtv = context->GetRTVHeap().GetCPUHandle(destination.rtvIndex);
@@ -1653,71 +1667,119 @@ auto DXRenderer::DrawVolumetric(const DXPipeline &pipeline, const DXVolumetricCo
   commandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
   commandList->IASetVertexBuffers(0, 0, nullptr);
   commandList->DrawInstanced(3, 1, 0, 0);
-  RetireDescriptorRange(block, VOLUMETRIC_SRV_SLOTS);
   return true;
 }
-auto DXRenderer::MarchFog(std::span<std::string> inputs, std::span<std::string> outputs) -> void {
-  // Said first, so that every early return below leaves the fog pass laying no scatter over the
-  // picture rather than whatever this buffer was holding from an earlier frame.
-  fogScattered = false;
-  auto context = GetContext();
+auto DXRenderer::ScatterFog(std::span<std::string> inputs, std::span<std::string>) -> void {
+  // Said first, so that every early return below leaves the fog pass laying no air over the picture
+  // rather than whatever the volume was holding from an earlier frame.
+  fogVolumeBuilt = false;
   auto scene = Internal(app).GetScene();
   const auto *fog = scene ? scene->Entities().GetAny<VolumetricFog>() : nullptr;
-  auto *device = context ? context->GetDevice() : nullptr;
   // A scene with no air of its own -- the common case outdoors, where the atmosphere's haze is the
-  // air and is laid on by the composite without a march -- costs nothing here at all.
-  if (!device || !fog || fog->density <= .0f || !sceneFrameConstantAddress || outputs.empty())
+  // air and is laid on by the composite without a volume -- costs nothing here at all.
+  if (!fog || fog->density <= .0f || !sceneFrameConstantAddress)
     return;
   auto camera = scene->GetActiveCamera();
-  auto destinationIt = nameToTarget.find(outputs[0]);
-  if (!camera || destinationIt == nameToTarget.end() || !destinationIt->second.resource || destinationIt->second.rtvIndex == DXDescriptorHeap::InvalidIndex)
+  if (!camera)
     return;
-  auto &destination = destinationIt->second;
-  // The spot lights' maps are the one array. The other two are told apart by size, as the composite
-  // tells them apart: this buffer is half the viewport, rounded down, so the scene's depth is twice
-  // its size or one texel more, where the sun's map is a fixed size chosen for how much world a
-  // texel covers and matches only by an accident nobody has arranged.
-  DXRenderTarget *depthSource{};
-  DXRenderTarget *shadowSource{};
-  DXRenderTarget *spotShadowSource{};
-  const auto IsViewportSized = [&](const DXRenderTarget &target) {
-    return std::abs(target.desc.width - destination.desc.width * 2) <= 1 && std::abs(target.desc.height - destination.desc.height * 2) <= 1;
+  // Taken by where each stands in the graph's list: the picture, the depth, the sun's map and the
+  // spot lights'. A name with no target behind it is a map the frame does not draw.
+  const auto Input = [&](const size_t index) -> DXRenderTarget * {
+    if (index >= inputs.size())
+      return nullptr;
+    auto it = nameToTarget.find(inputs[index]);
+    return it == nameToTarget.end() || !it->second.resource || !IsDepthFormat(it->second.desc.format) ? nullptr : &it->second;
   };
-  for (const auto &name : inputs) {
-    auto it = nameToTarget.find(name);
-    if (it == nameToTarget.end() || !it->second.resource || !IsDepthFormat(it->second.desc.format))
-      continue;
-    auto &target = it->second;
-    if (target.desc.type == TargetType::Texture2DArray)
-      spotShadowSource = &target;
-    else if (!depthSource && IsViewportSized(target))
-      depthSource = &target;
-    else if (!shadowSource)
-      shadowSource = &target;
-  }
-  if (!depthSource)
-    return;
-  const auto pipeline = pipelines.GetVolumetricPipeline(device, TargetFormatToRTVDXGI(destination.desc.format), "PSScatter");
-  if (!pipeline || !*pipeline)
+  std::array<DXRenderTarget *, VOLUMETRIC_SRV_SLOTS> sources{};
+  sources[VOLUMETRIC_DEPTH_SLOT] = Input(1);
+  sources[VOLUMETRIC_SHADOW_SLOT] = Input(2);
+  sources[VOLUMETRIC_SPOT_SHADOW_SLOT] = Input(3);
+  if (!sources[VOLUMETRIC_DEPTH_SLOT])
     return;
   DXVolumetricConstants constants{};
   FillVolumetricConstants(*fog, *camera, SceneAtmosphere(), cloudsReady, constants);
-  // What each level trades, in the order `FogQuality` lists them: the share of the buffer marched,
-  // the share of the scene's steps, and where a lamp's reach ends.
-  const auto quality = GetFogQuality();
-  const auto scale = quality == FogQuality::Low ? 2u : 1u;
-  const auto stepShare = quality == FogQuality::Low ? 4u : quality == FogQuality::Medium ? 2u
-                                                                                         : 1u;
-  constants.steps = std::max(4u, fog->steps / stepShare);
   constants.lamps = GetFogLamps() ? 1u : 0u;
-  constants.marchSize[0] = std::max(1u, static_cast<uint32_t>(destination.desc.width) / scale);
-  constants.marchSize[1] = std::max(1u, static_cast<uint32_t>(destination.desc.height) / scale);
-  std::array<DXRenderTarget *, VOLUMETRIC_SRV_SLOTS> sources{};
-  sources[VOLUMETRIC_DEPTH_SLOT] = depthSource;
-  sources[VOLUMETRIC_SHADOW_SLOT] = shadowSource;
-  sources[VOLUMETRIC_SPOT_SHADOW_SLOT] = spotShadowSource;
-  fogScattered = DrawVolumetric(*pipeline, constants, sceneFrameConstantAddress, destination, sources, constants.marchSize[0], constants.marchSize[1]);
-  fogMarchSize = {constants.marchSize[0], constants.marchSize[1]};
+  fogVolumeBuilt = BuildFogVolume(constants, sources);
+}
+auto DXRenderer::BuildFogVolume(const DXVolumetricConstants &fogConstants, const std::array<DXRenderTarget *, VOLUMETRIC_SRV_SLOTS> &sources) -> bool {
+  KUKI_PROFILE_SCOPE("BuildFogVolume");
+  auto context = GetContext();
+  auto *commandList = context ? context->GetCommandList() : nullptr;
+  auto *device = context ? context->GetDevice() : nullptr;
+  const auto *depth = sources[VOLUMETRIC_DEPTH_SLOT];
+  if (!commandList || !device || !depth || !sceneLampAddress || !sceneLampGridAddress || !EnsureComputeFallbacks())
+    return false;
+  // Both asked for before either is checked, so they are made at once.
+  const auto *scatter = pipelines.GetFroxelPipeline(device, "CSFroxelScatter");
+  const auto *integrate = pipelines.GetFroxelPipeline(device, "CSFroxelIntegrate");
+  if (!scatter || !*scatter || !integrate || !*integrate)
+    return false;
+  // What each level trades, in the order `FogQuality` lists them: the cell's side on the screen, in
+  // pixels, and the slices of depth.
+  const auto quality = GetFogQuality();
+  const auto cell = quality == FogQuality::Low ? 32u : quality == FogQuality::Medium ? 16u
+                                                                                     : 8u;
+  const auto slices = quality == FogQuality::Low ? 32u : 64u;
+  const glm::uvec3 size{(static_cast<uint32_t>(depth->desc.width) + cell - 1) / cell, (static_cast<uint32_t>(depth->desc.height) + cell - 1) / cell, slices};
+  if (size != fogVolumeSize && !fogVolumeQueued) {
+    fogVolumeQueued = true;
+    // A volume a step, each a resource the driver makes; given up on, and the air drawn without the
+    // scene's fog, where one cannot be made.
+    app.GetWorkQueue().Add("pass resource", [this, size, made = 0u]() mutable {
+      auto &volume = made == 0 ? fogVolumeScatter : fogVolume;
+      if (!CreateComputeVolume(volume, DXGI_FORMAT_R16G16B16A16_FLOAT, size, made == 0 ? "FogVolumeScatter" : "FogVolume"))
+        return true;
+      if (++made < 2)
+        return false;
+      fogVolumeSize = size;
+      fogVolumeQueued = false;
+      return true;
+    });
+  }
+  if (size != fogVolumeSize || !fogVolume || !fogVolumeScatter)
+    return false;
+  constexpr auto READ = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+  for (auto *source : sources)
+    if (source)
+      Transition(*source, READ);
+  if (fogVolume.state != D3D12_RESOURCE_STATE_UNORDERED_ACCESS) {
+    const auto barrier = CD3DX12_RESOURCE_BARRIER::Transition(fogVolume.resource.Get(), fogVolume.state, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    commandList->ResourceBarrier(1, &barrier);
+    fogVolume.state = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+  }
+  auto constants = fogConstants;
+  constants.volumeSize[0] = size.x;
+  constants.volumeSize[1] = size.y;
+  constants.slices = size.z;
+  const auto table = WriteVolumetricTable(constants, sources);
+  auto &srvHeap = context->GetSRVHeap();
+  const auto targets = srvHeap.AllocateRange(FROXEL_UAV_SLOTS);
+  if (table == DXDescriptorHeap::InvalidIndex || targets == DXDescriptorHeap::InvalidIndex)
+    return false;
+  device->CopyDescriptorsSimple(1, srvHeap.GetCPUHandle(targets), computeStagingHeap.GetCPUHandle(fogVolumeScatter.mipUavIndices.front()), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+  device->CopyDescriptorsSimple(1, srvHeap.GetCPUHandle(targets + 1), computeStagingHeap.GetCPUHandle(fogVolume.mipUavIndices.front()), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+  RetireDescriptorRange(targets, FROXEL_UAV_SLOTS);
+  ID3D12DescriptorHeap *heaps[]{srvHeap.Get()};
+  commandList->SetDescriptorHeaps(1, heaps);
+  commandList->SetComputeRootSignature(scatter->rootSignature.Get());
+  commandList->SetComputeRoot32BitConstants(FROXEL_CONSTANTS_PARAMETER, sizeof(DXVolumetricConstants) / sizeof(uint32_t), &constants, 0);
+  commandList->SetComputeRootConstantBufferView(FROXEL_FRAME_PARAMETER, sceneFrameConstantAddress);
+  commandList->SetComputeRootConstantBufferView(FROXEL_LAMPS_PARAMETER, sceneLampAddress);
+  commandList->SetComputeRootShaderResourceView(FROXEL_GRID_PARAMETER, sceneLampGridAddress);
+  commandList->SetComputeRootDescriptorTable(FROXEL_SRV_PARAMETER, srvHeap.GetGPUHandle(table));
+  commandList->SetComputeRootDescriptorTable(FROXEL_UAV_PARAMETER, srvHeap.GetGPUHandle(targets));
+  const auto groupsX = (size.x + 7) / 8;
+  const auto groupsY = (size.y + 7) / 8;
+  commandList->SetPipelineState(scatter->pipelineState.Get());
+  commandList->Dispatch(groupsX, groupsY, size.z);
+  const auto written = CD3DX12_RESOURCE_BARRIER::UAV(fogVolumeScatter.resource.Get());
+  commandList->ResourceBarrier(1, &written);
+  commandList->SetPipelineState(integrate->pipelineState.Get());
+  commandList->Dispatch(groupsX, groupsY, 1);
+  const auto readable = CD3DX12_RESOURCE_BARRIER::Transition(fogVolume.resource.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+  commandList->ResourceBarrier(1, &readable);
+  fogVolume.state = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+  return true;
 }
 auto DXRenderer::ApplyVolumetricFog(std::span<std::string> inputs, std::span<std::string> outputs) -> void {
   // Consumed as it is read. The upload ring is reused within a frame, so an address left over from
@@ -1725,7 +1787,9 @@ auto DXRenderer::ApplyVolumetricFog(std::span<std::string> inputs, std::span<std
   // that runs without a scene pass ahead of it finds nothing rather than shading the air by last
   // frame's lights. The scatter's flag is consumed for the same reason.
   const auto frameConstantAddress = std::exchange(sceneFrameConstantAddress, D3D12_GPU_VIRTUAL_ADDRESS{});
-  const auto scattered = std::exchange(fogScattered, false);
+  sceneLampAddress = {};
+  sceneLampGridAddress = {};
+  const auto volume = std::exchange(fogVolumeBuilt, false);
   auto context = GetContext();
   auto scene = Internal(app).GetScene();
   const auto *fog = scene ? scene->Entities().GetAny<VolumetricFog>() : nullptr;
@@ -1743,10 +1807,10 @@ auto DXRenderer::ApplyVolumetricFog(std::span<std::string> inputs, std::span<std
     return;
   }
   auto &destination = destinationIt->second;
-  // Taken by where each stands in the graph's list rather than by name: the picture, the depth, the
-  // clouds and the scatter. The clouds and the scatter are named there even where the game's graph
-  // holds neither of their passes, so that with one left out the other is still taken for what it
-  // is; a name with no target behind it is a pass that is not there.
+  // Taken by where each stands in the graph's list rather than by name: the picture, the depth and the
+  // clouds. The clouds are named there even where the game's graph does not hold their pass; a name
+  // with no target behind it is a pass that is not there. The volume is the scatter pass's own, and
+  // whether it was built this frame is `fogVolumeBuilt`.
   const auto Input = [&](const size_t index) -> DXRenderTarget * {
     if (index >= inputs.size())
       return nullptr;
@@ -1756,7 +1820,6 @@ auto DXRenderer::ApplyVolumetricFog(std::span<std::string> inputs, std::span<std
   auto *colorSource = Input(0);
   auto *depthSource = Input(1);
   auto *cloudSource = Input(2);
-  auto *fogSource = Input(3);
   if (colorSource && (IsDepthFormat(colorSource->desc.format) || colorSource->desc.samples > 1))
     colorSource = nullptr;
   if (depthSource && !IsDepthFormat(depthSource->desc.format))
@@ -1773,14 +1836,11 @@ auto DXRenderer::ApplyVolumetricFog(std::span<std::string> inputs, std::span<std
   const auto hasClouds = cloudsReady && cloudSource;
   DXVolumetricConstants constants{};
   FillVolumetricConstants(*fog, *camera, SceneAtmosphere(), hasClouds, constants);
-  constants.hasFog = scattered && fogSource ? 1u : 0u;
-  constants.marchSize[0] = fogMarchSize.x;
-  constants.marchSize[1] = fogMarchSize.y;
+  constants.hasFog = volume && fogVolume ? 1u : 0u;
   std::array<DXRenderTarget *, VOLUMETRIC_SRV_SLOTS> sources{};
   sources[VOLUMETRIC_SCENE_SLOT] = colorSource;
   sources[VOLUMETRIC_DEPTH_SLOT] = depthSource;
   sources[VOLUMETRIC_CLOUD_SLOT] = cloudSource;
-  sources[VOLUMETRIC_FOG_SLOT] = constants.hasFog ? fogSource : nullptr;
   if (!DrawVolumetric(*pipeline, constants, frameConstantAddress, destination, sources, static_cast<uint32_t>(destination.desc.width), static_cast<uint32_t>(destination.desc.height)))
     BypassCopy(inputs, outputs);
 }
@@ -3502,9 +3562,7 @@ auto DXRenderer::UploadFrameConstants(const DXFrameConstants &constants) -> D3D1
 auto DXRenderer::GatherLights(Scene &scene, const bool pictured) -> void {
   gatheredLights.clear();
   lightSpheres.clear();
-  lightAirReach.clear();
   const auto pulsed = pictured;
-  const auto airCutoff = FogLampCutoff(GetFogQuality());
   scene.Entities().ForEach<Light, WorldMatrix>([&](const EntityID id, const Light *light, const WorldMatrix *world) {
     if (light->type == LightType::Directional)
       return;
@@ -3518,12 +3576,6 @@ auto DXRenderer::GatherLights(Scene &scene, const bool pictured) -> void {
     target.attenuation[2] = light->quadratic;
     // As far as its range says, or as it gives anything that shows: all the grid needs to know of it.
     target.reach = ReachOf(*light, color);
-    // Only the picture's fog reads it, and kept apart from what the trace hashes: a change of the
-    // fog's quality must not wind back a probe field.
-    if (pictured) {
-      const auto reference = light->constant > 1e-6f ? light->constant : light->constant + light->linear + light->quadratic;
-      lightAirReach.push_back(std::min(target.reach, FalloffReach(light->constant, light->linear, light->quadratic, reference / airCutoff)));
-    }
     auto layer = NO_SHADOW_LAYER;
     auto strength = .0f;
     // The grid finds a light by a sphere round all of it: a long one reaches as far past its ends as
@@ -3609,35 +3661,6 @@ auto DXRenderer::UploadLights(const Camera &camera, const uint32_t width, const 
   memcpy(gridData, bins.data(), bins.size_bytes());
   if (!masks.empty())
     memcpy(gridData + bins.size_bytes(), masks.data(), masks.size_bytes());
-  // The fog's lamps: the first of the grid's order, the nearest the camera, that reach into the air,
-  // then laid out with the point lights first, which the fog shades with nothing to branch on.
-  //
-  // A line or rectangle lights the air as a point light at its middle. From its nearest place, as it
-  // lights a surface, its glow would run the length of the sign, but finding that place at every step
-  // of every ray cost the alley's four neon lines 0.1 ms more of its 0.89 ms scatter, at 2560x1440 on
-  // an RTX 3070, and lit as points they cost it nothing.
-  std::array<uint32_t, MAX_AIR_LAMPS> air{};
-  auto airCount = 0u;
-  for (const auto index : lightGrid.GetOrder())
-    if (airCount < MAX_AIR_LAMPS && index < lightAirReach.size() && lightAirReach[index] > .0f)
-      air[airCount++] = index;
-  const auto InAir = [&](const uint32_t index) {
-    auto lamp = gatheredLights[index];
-    if (lamp.coneScale < .0f) {
-      lamp.coneScale = .0f;
-      lamp.coneOffset = 1.f;
-      lamp.shadow = NO_SHADOW_LAYER;
-    }
-    lamp.reach = lightAirReach[index];
-    return lamp;
-  };
-  std::stable_partition(air.begin(), air.begin() + airCount, [&](const uint32_t index) { return gatheredLights[index].coneScale <= .0f; });
-  for (uint32_t i = 0; i < airCount; ++i) {
-    constants.airLamps[i] = InAir(air[i]);
-    if (constants.airLamps[i].coneScale == .0f)
-      ++constants.airCounts[1];
-  }
-  constants.airCounts[0] = airCount;
   constants.lightGrid[0] = lightGrid.GetTilesX();
   constants.lightGrid[2] = flat ? 1u : 0u;
   constants.lightGrid[1] = lightGrid.GetWordsPerTile();
@@ -4160,9 +4183,11 @@ auto DXRenderer::RenderScene(std::span<std::string> inputs, std::span<std::strin
     return;
   // Left behind for the fog pass, which shades the air by the same lights this shades the surfaces
   // by and would otherwise have to gather the scene a second time. Also the frame counter's one
-  // tick: both volumetric marches dither against it, and the scene pass is the one thing in the
-  // graph that runs exactly once a frame.
+  // tick: the clouds' march dithers against it, and the scene pass is the one thing in the graph
+  // that runs exactly once a frame.
   sceneFrameConstantAddress = frameConstantAddress;
+  sceneLampAddress = lightAddress;
+  sceneLampGridAddress = lightGridAddress;
   ++volumetricFrame;
   Transition(target, D3D12_RESOURCE_STATE_RENDER_TARGET);
   const auto dsv = context->GetDSVHeap().GetCPUHandle(target.depthDsvIndex);
@@ -4896,6 +4921,9 @@ auto DXRenderer::Clear() -> void {
   ReleaseComputeTexture(transmittanceLUT);
   ReleaseComputeTexture(multiscatterLUT);
   ReleaseComputeTexture(sunTransmittanceLUT);
+  ReleaseComputeTexture(fogVolumeScatter);
+  ReleaseComputeTexture(fogVolume);
+  fogVolumeSize = {};
   ReleaseComputeTexture(dummyTable);
   // A heap of its own rather than a share of the visible one, so resetting it releases every
   // descriptor in it at once and the compute textures above need no individual accounting.

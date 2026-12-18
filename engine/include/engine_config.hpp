@@ -30,10 +30,11 @@ struct KUKI_ENGINE_API EngineConfig {
   bool ambientOcclusion{true};
   bool depthOfField{true};
   LightingQuality lighting{LightingQuality::High};
-  /// @brief How finely the fog is marched, and whether lamps light it. See `FogQuality`.
+  /// @brief How large the fog's cells are, and whether lamps light it. See `FogQuality`.
   ///
-  /// `Medium` by default rather than `High`: a haze marched at half the steps is hard to tell from
-  /// one at all of them, and the difference is a millisecond or more of the GPU's frame.
+  /// `Medium` is where a machine starts, and not where one with room to spare stays: its first start
+  /// raises the fog to `High` where the GPU's frame leaves it half the budget or more, for the sharper
+  /// edge of a shaft, which costs 0.2 to 0.5 ms on an RTX 3070 at 2560x1440.
   FogQuality fog{FogQuality::Medium};
   bool fogLamps{true};
   /// @brief Whether spring chains swing (`SpringChain`): hair, scarves and belts trailing after the

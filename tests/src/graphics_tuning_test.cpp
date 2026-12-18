@@ -86,7 +86,7 @@ TEST(GraphicsTuning, KeepsTheShadowsToTheLast) {
   EXPECT_EQ(config.lighting, kuki::LightingQuality::Low);
   EXPECT_FALSE(config.volumetrics);
 }
-// With room to spare, the fog is marched at all its steps, which its default halves.
+// With room to spare, the fog goes to its smallest cells, above its default.
 TEST(GraphicsTuning, RaisesTheFogWithRoomToSpare) {
   const auto step = NextTuningStep({}, 5.f, Costly(), Everything());
   ASSERT_TRUE(step);

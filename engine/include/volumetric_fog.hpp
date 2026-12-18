@@ -8,8 +8,8 @@ namespace kuki {
 /// something in the way to scatter it, and until this existed there was nothing in the way. Every
 /// light in this engine arrived at a surface, lit it, and left the space between untouched.
 ///
-/// Marched from the camera through the scene's own depth, sampling each light's shadow map at every
-/// step, so a shaft is shaped by exactly what the shadow pass already worked out. That is the whole
+/// Lit in a volume of cells over the view, each asking the shadow maps whether the light reaches it,
+/// so a shaft is shaped by exactly what the shadow pass already worked out. That is the whole
 /// trick and it is why this costs so little: the expensive question -- what can this light see --
 /// was answered before the frame started shading anything.
 ///
@@ -61,12 +61,11 @@ struct VolumetricFog {
   /// the physically right shaft is often a faint one, and a scene that wants the beam to be the
   /// subject needs to be able to say so without lying about the density.
   float lightScale{1.f};
-  /// @brief How far from the camera the march goes, in scene units.
+  /// @brief How far from the camera the fog's volume reaches, in scene units.
   ///
-  /// Beyond this the medium is taken to continue unchanged, so a distant surface still fogs rather
-  /// than snapping clear -- what is lost past here is the shadowing, not the haze. Kept short
-  /// because the step count is fixed: doubling the distance halves the resolution of every shaft in
-  /// the frame.
+  /// A surface beyond it is seen through the air as far as here. Kept short because the volume's
+  /// slices are a fixed number (`FogQuality`): doubling the distance doubles the depth of every slice,
+  /// and softens every shaft in the frame along the view.
   float maxDistance{60.f};
   /// @brief How much of the atmosphere's own distance haze is applied, where a scene has one.
   ///
@@ -93,19 +92,6 @@ struct VolumetricFog {
   /// raise it for a scene meant to read as a landscape, where a hillside at the far plane should be
   /// kilometres off and hazed accordingly.
   float kilometresPerUnit{.0035f};
-  /// @brief Steps the view march takes between the camera and the scene, at the highest
-  /// `FogQuality`; the lower levels take a share of them.
-  ///
-  /// Per marched pixel per frame, and each one samples a shadow map and asks the lamps the ray
-  /// passes near, so this and the resolution are the cost of the march almost entirely. Marched at
-  /// half the viewport or less, as the clouds are, and scaled back up against the depth, so a shaft
-  /// cutting across a silhouette keeps to its own side of it: at the viewport's own resolution the
-  /// duel's alley spent 5.2 ms of a 16 ms frame on the march alone.
-  ///
-  /// The starting offset is dithered per pixel, so what too few steps costs is a fine grain rather
-  /// than visible bands. Thirty-two is where that grain stops being noticeable on a shaft seen from
-  /// the side, which is the hardest case.
-  uint32_t steps{32};
   auto operator==(const VolumetricFog &) const -> bool = default;
 };
 } // namespace kuki

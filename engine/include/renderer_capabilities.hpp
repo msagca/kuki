@@ -38,7 +38,7 @@ struct RendererCapabilities {
   /// backend as the field above, and it is asked as its own question because the answer will not
   /// always be the same one.
   bool lightingDebugViews{};
-  /// @brief Whether the backend marches the air: the cloud layer, the shafts and the distance haze.
+  /// @brief Whether the backend draws the air: the cloud layer, the shafts and the distance haze.
   ///
   /// One flag for the cloud pass and the fog's two rather than one each, because they are one piece of
   /// work seen from either end -- the fog pass reads the cloud pass's buffer so that a shaft is broken by the cloud in
