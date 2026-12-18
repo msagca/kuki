@@ -113,15 +113,6 @@ public:
   auto SetFogQuality(const FogQuality) -> void;
   auto SetFogLamps(const bool) -> void;
   auto SetAntiAliasingOverride(const std::optional<AntiAliasingMode>) -> void;
-  /// @brief Bytes of texture staging the active backend keeps in flight before it waits.
-  ///
-  /// Zero on a backend that does not stage uploads itself -- one whose driver takes pixels and does
-  /// its own staging and pipelining, as OpenGL's did, leaves no buffer whose lifetime the engine
-  /// manages and nothing a budget here could bound. Callers should read zero as "this backend has no
-  /// such knob" and offer no control at all, rather than showing one that silently does nothing.
-  auto GetUploadBudget() const -> size_t;
-  /// @brief Resizes the active backend's upload batch. Ignored where the concept does not apply.
-  auto SetUploadBudget(const size_t) -> void;
   /// @brief What the active backend can do, or none of it when there is no renderer yet.
   auto GetCapabilities() const -> RendererCapabilities;
   /// @brief What each render pass cost the GPU, or null where there is no renderer or it cannot

@@ -86,15 +86,8 @@ public:
   auto RetireResource(ComPtr<ID3D12Resource>) -> void;
   /// @brief Releases every retired resource whose frame the GPU has finished with.
   ///
-  /// Runs on its own at the top of each frame. Callers that need the memory back sooner, such as
-  /// one that has just flushed to stay inside an upload budget, can ask for the sweep directly.
+  /// Runs on its own at the top of each frame, after the wait for the frame's slot.
   auto ReleaseRetiredResources() -> void;
-  /// @brief How many bytes of system-memory heap DXGI says this adapter can use before it evicts.
-  ///
-  /// Upload heaps are allocated out of the non-local segment on a discrete adapter, so this is the
-  /// ceiling an upload budget has to stay under. Zero when the adapter predates `IDXGIAdapter3` or
-  /// refuses the query, which the caller should read as "no information", not as "no memory".
-  auto GetUploadHeapBudget() const -> uint64_t;
 private:
   static constexpr DXGI_FORMAT BACK_BUFFER_FORMAT = DXGI_FORMAT_R8G8B8A8_UNORM;
   ComPtr<IDXGIFactory6> factory;

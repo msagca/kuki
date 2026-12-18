@@ -19,7 +19,7 @@ class BudgetCheck;
 inline constexpr Flag STRESS_FLAG{"--stress", FlagKind::Value, "<load>", "ramp up a load (draws, rigs, lights, particles or all), log each step's frame times and quit: 1 if the full load is over budget"};
 inline constexpr Flag STRESS_SCALE_FLAG{"--stress-scale", FlagKind::Value, "<factor>", "how many times the --stress load to ramp up to (1)"};
 inline constexpr Flag STRESS_BUDGET_FLAG{"--stress-budget", FlagKind::Value, "<ms>", "the frame time 95 frames in 100 of the full --stress load must keep within (16.7)"};
-inline constexpr Flag BUDGET_CHECK_FLAG{"--budget-check", FlagKind::Value, "<frames>", "run this many frames from the start with the passes one at a time, and quit: 1 if any frame went over the budget, or a system or pass over its share in a typical one"};
+inline constexpr Flag BUDGET_CHECK_FLAG{"--budget-check", FlagKind::Value, "<frames>", "run this many frames from the start with the passes one at a time, and quit: 1 if any frame went over the budget or its systems waited, or a system or pass over its share in a typical one"};
 inline constexpr Flag STRESS_REPORT_FLAG{"--stress-report", FlagKind::Value, "<file.json>", "also write the --stress steps to this file"};
 /// @brief What a stress test puts into the scene, all of it under one entity of its own.
 ///

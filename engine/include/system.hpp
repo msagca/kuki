@@ -36,6 +36,8 @@ public:
   /// For what has to see the frame as the others have left it: where a game's systems have put
   /// things, especially, which is where the animation system's goals are reached for.
   virtual auto LateUpdate(const float) -> void {};
+  /// @brief As the application closes, before its own `Shutdown`. Called for every system in the
+  /// reverse of the order they are listed in, so those listed before this one are still running.
   virtual auto Shutdown() -> void {};
 protected:
   template <typename T>

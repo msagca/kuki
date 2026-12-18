@@ -26,6 +26,15 @@ namespace {
 #endif
   }
 } // namespace
+auto ReadCycles() -> CycleCount {
+#ifdef _WIN32
+  ULONG64 process{};
+  QueryProcessCycleTime(GetCurrentProcess(), &process);
+  return {.elapsed = ReadAllCycles(), .process = process, .thread = ReadThreadCycles()};
+#else
+  return {};
+#endif
+}
 auto ReadClock() -> double {
   return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }

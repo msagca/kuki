@@ -109,9 +109,11 @@ auto DXAccelerationStructure::EnsureCapacity(const uint32_t count) -> bool {
     return true;
   auto *device = owner->GetDevice();
   const auto grown = count + count / 2 + 16;
-  owner->WaitForGPU();
-  instanceDescs.Reset();
-  geometryInfo.Reset();
+  // Frames still in flight read the old buffers, so they are retired, kept until the GPU is past
+  // this frame, rather than dropped after waiting for it: the structures grow as the scene does,
+  // which is while the game is played.
+  owner->RetireResource(std::move(instanceDescs));
+  owner->RetireResource(std::move(geometryInfo));
   instanceDescData = nullptr;
   geometryInfoData = nullptr;
   capacity = 0;
@@ -129,7 +131,7 @@ auto DXAccelerationStructure::EnsureCapacity(const uint32_t count) -> bool {
     return false;
   }
   capacity = grown;
-  topLevel.Reset();
+  owner->RetireResource(std::move(topLevel));
   topLevelBytes = 0;
   return true;
 }
@@ -138,8 +140,8 @@ auto DXAccelerationStructure::EnsureScratch(const uint64_t bytes) -> bool {
     return false;
   if (scratch && scratchBytes >= bytes)
     return true;
-  owner->WaitForGPU();
-  scratch.Reset();
+  // Retired, not waited for, as in `EnsureCapacity`.
+  owner->RetireResource(std::move(scratch));
   scratchBytes = 0;
   scratch = CreateBuffer(owner->GetDevice(), bytes, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, "CreateCommittedResource for acceleration structure scratch");
   if (!scratch)
@@ -152,8 +154,8 @@ auto DXAccelerationStructure::EnsureTopLevel(const uint64_t bytes) -> bool {
     return false;
   if (topLevel && topLevelBytes >= bytes)
     return true;
-  owner->WaitForGPU();
-  topLevel.Reset();
+  // Retired, not waited for, as in `EnsureCapacity`.
+  owner->RetireResource(std::move(topLevel));
   topLevelBytes = 0;
   topLevel = CreateBuffer(owner->GetDevice(), bytes, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, "CreateCommittedResource for the top-level acceleration structure");
   if (!topLevel)
@@ -278,6 +280,15 @@ auto DXAccelerationStructure::EnsureValidationBuffers() -> bool {
   return false;
 }
 auto DXAccelerationStructure::Validate(DXContext &context, DXPipelineCache &pipelines, const float *inverseViewProjection, const float *position) -> void {
+  if (validationPending) {
+    if (validationWait > 0)
+      --validationWait;
+    if (validationWait == 0 && context.GetFrameIndex() % DX_FRAME_COUNT == validationSlot) {
+      validationPending = false;
+      ReadValidation();
+    }
+    return;
+  }
   if (validated || !ready || !inverseViewProjection || !position)
     return;
   auto *commandList = context.GetCommandList();
@@ -312,9 +323,16 @@ auto DXAccelerationStructure::Validate(DXContext &context, DXPipelineCache &pipe
   commandList->CopyBufferRegion(validationReadback.Get(), 0, validationResult.Get(), 0, sizeof(seed));
   auto toSeed = CD3DX12_RESOURCE_BARRIER::Transition(validationResult.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COPY_DEST);
   commandList->ResourceBarrier(1, &toSeed);
-  context.FlushCommandList();
+  // Read once this frame's slot comes round again, rather than flushed and waited for here, which
+  // stalled the first frame the scene was traced in.
+  validationPending = true;
+  validationSlot = context.GetFrameIndex() % DX_FRAME_COUNT;
+  validationWait = DX_FRAME_COUNT;
+}
+auto DXAccelerationStructure::ReadValidation() -> void {
+  constexpr auto BYTES = VALIDATION_SLOTS * sizeof(uint32_t);
   uint32_t *mapped{};
-  const CD3DX12_RANGE readRange(0, sizeof(seed));
+  const CD3DX12_RANGE readRange(0, BYTES);
   if (DXFailed(validationReadback->Map(0, &readRange, reinterpret_cast<void **>(&mapped)), "Map the raytracing validation readback"))
     return;
   uint32_t result[VALIDATION_SLOTS]{};
@@ -380,6 +398,7 @@ auto DXAccelerationStructure::Clear() -> void {
   instanceCount = 0;
   ready = false;
   validated = false;
+  validationPending = false;
 }
 } // namespace kuki
 #endif

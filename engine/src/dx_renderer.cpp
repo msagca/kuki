@@ -654,7 +654,7 @@ auto DXRenderer::WriteBufferUpload(DXBufferUpload &upload, size_t &budget) -> bo
   constexpr auto READ = D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER | D3D12_RESOURCE_STATE_INDEX_BUFFER | D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE;
   const auto toRead = CD3DX12_RESOURCE_BARRIER::Transition(upload.resident.Get(), D3D12_RESOURCE_STATE_COPY_DEST, READ);
   commandList->ResourceBarrier(1, &toRead);
-  RetireStaging(std::move(upload.staging), upload.bytes);
+  RetireStaging(std::move(upload.staging));
   upload.finished = std::move(upload.resident);
   return true;
 }
@@ -845,7 +845,7 @@ auto DXRenderer::UploadTextureData(const Texture &source, const std::string &nam
   UpdateSubresources<1>(commandList, texture.resource.Get(), staging.Get(), 0, 0, 1, &subresource);
   const auto toShaderResource = CD3DX12_RESOURCE_BARRIER::Transition(texture.resource.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
   commandList->ResourceBarrier(1, &toShaderResource);
-  RetireStaging(std::move(staging), static_cast<size_t>(uploadSize));
+  RetireStaging(std::move(staging));
   auto &srvHeap = context->GetSRVHeap();
   texture.srvIndex = srvHeap.Allocate();
   if (texture.srvIndex == DXDescriptorHeap::InvalidIndex) {
@@ -927,7 +927,7 @@ auto DXRenderer::UploadCompressedTextureData(const Texture &source, const std::s
   UpdateSubresources(commandList, texture.resource.Get(), staging.Get(), 0, 0, mipLevels, subresources.data());
   const auto toShaderResource = CD3DX12_RESOURCE_BARRIER::Transition(texture.resource.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
   commandList->ResourceBarrier(1, &toShaderResource);
-  RetireStaging(std::move(staging), static_cast<size_t>(uploadSize));
+  RetireStaging(std::move(staging));
   auto &srvHeap = context->GetSRVHeap();
   texture.srvIndex = srvHeap.Allocate();
   if (texture.srvIndex == DXDescriptorHeap::InvalidIndex) {
@@ -947,63 +947,18 @@ auto DXRenderer::UploadCompressedTextureData(const Texture &source, const std::s
   spdlog::info("[DXRenderer] Uploaded compressed texture: {} ({}x{}, {} levels, {} KB)", name, source.width, source.height, mipLevels, source.data.size() / 1024);
   return texture;
 }
-auto DXRenderer::EnsureUploadBudget() -> void {
-  if (uploadBudgetChecked)
-    return;
-  uploadBudgetChecked = true;
-  auto context = GetContext();
-  if (!context)
-    return;
-  const auto heapBudget = context->GetUploadHeapBudget();
-  if (!heapBudget)
-    return;
-  const auto share = static_cast<size_t>(heapBudget / UPLOAD_BUDGET_SHARE);
-  const auto adjusted = std::max(MIN_UPLOAD_BUDGET, std::min(uploadBudgetBytes, share));
-  if (adjusted == uploadBudgetBytes)
-    return;
-  spdlog::info("[DXRenderer] Upload batch narrowed to {} MB, adapter reports {} MB of shared memory", adjusted / (1024 * 1024), heapBudget / (1024 * 1024));
-  uploadBudgetBytes = adjusted;
+auto DXRenderer::RetireStaging(ComPtr<ID3D12Resource> staging) -> void {
+  // Kept until this frame's fence passes, not waited for. A budget once flushed the GPU and waited
+  // once a frame's staging passed it, from when a scene's textures were all uploaded at once as it
+  // loaded; uploads have since been the work queue's, a step at a time, which bounds the staging
+  // alive by what a frame uploads, and the wait only stalled the frames that loaded the most.
+  if (auto *context = GetContext(); context)
+    context->RetireResource(std::move(staging));
 }
-auto DXRenderer::RetireStaging(ComPtr<ID3D12Resource> staging, const size_t bytes) -> void {
-  EnsureUploadBudget();
-  pendingStaging.push_back(std::move(staging));
-  pendingStagingBytes += bytes;
-  if (pendingStagingBytes >= uploadBudgetBytes)
-    FlushPendingUploads();
-}
-auto DXRenderer::FlushPendingUploads() -> void {
-  if (pendingStaging.empty())
-    return;
-  KUKI_PROFILE_SCOPE("FlushPendingUploads");
-  auto context = GetContext();
-  if (!context)
-    return;
-  context->FlushCommandList();
-  spdlog::info("[DXRenderer] Uploaded a batch of {} textures and meshes ({} MB of staging)", pendingStaging.size(), pendingStagingBytes / (1024 * 1024));
-  pendingStaging.clear();
-  pendingStagingBytes = 0;
-  context->ReleaseRetiredResources();
-}
-auto DXRenderer::DrainPendingUploads() -> void {
+auto DXRenderer::ReleaseStagingPage() -> void {
   // The last frame's page: what was copied from it holds it until the GPU is done.
   stagingPage.Reset();
   stagingPageMapped = nullptr;
-  if (pendingStaging.empty())
-    return;
-  auto context = GetContext();
-  if (!context)
-    return;
-  for (auto &staging : pendingStaging)
-    context->RetireResource(std::move(staging));
-  pendingStaging.clear();
-  pendingStagingBytes = 0;
-}
-auto DXRenderer::GetUploadBudget() const -> size_t {
-  return uploadBudgetBytes;
-}
-auto DXRenderer::SetUploadBudget(const size_t bytes) -> void {
-  uploadBudgetChecked = true;
-  uploadBudgetBytes = std::max(MIN_UPLOAD_BUDGET, bytes);
 }
 auto DXRenderer::EnsureTexture(const AssetID assetId) -> DXTexture * {
   if (auto it = assetToTexture.find(assetId); it != assetToTexture.end())
@@ -5021,7 +4976,7 @@ auto DXRenderer::Clear() -> void {
 auto DXRenderer::LoadAssets(const AssetType) -> void {}
 auto DXRenderer::EnsureSceneResources(Scene &scene) -> void {
   KUKI_PROFILE_SCOPE("EnsureSceneResources");
-  DrainPendingUploads();
+  ReleaseStagingPage();
   if (!fallbacksQueued) {
     fallbacksQueued = true;
     app.GetWorkQueue().Add("fallbacks", [this, step = 0]() mutable {

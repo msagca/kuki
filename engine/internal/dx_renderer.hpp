@@ -284,13 +284,6 @@ public:
   auto GetPick() const -> Pick override;
   auto ReadTarget(const std::string &, std::vector<uint8_t> &, int &, int &) -> bool override;
   auto Reset() -> void override;
-  /// @brief Bytes of upload staging allowed in flight before the upload path stops and waits.
-  auto GetUploadBudget() const -> size_t;
-  /// @brief Resizes the upload batch. Safe at any time; takes effect at the next texture.
-  ///
-  /// Lowering it below what is already staged does not cancel anything: the open batch runs to its
-  /// end and the new, smaller budget bounds the batch after it.
-  auto SetUploadBudget(const size_t) -> void;
   auto SetResolution(const int = 1920, const int = 1080) -> void override;
   /// @brief What this backend can do on this machine, which is not the same question.
   ///
@@ -821,38 +814,10 @@ private:
   /// @brief Reads the pick this frame's slot drew when it last came round, if it drew one.
   auto ReadPick() -> void;
   auto ReleasePick() -> void;
-  /// @brief Staging buffers whose copies are recorded into the open command list but not yet run.
-  std::vector<ComPtr<ID3D12Resource>> pendingStaging;
-  /// @brief Upload-heap bytes those buffers hold. The quantity the budget actually bounds.
-  ///
-  /// An overestimate whenever unrelated work flushes the command list mid-batch, which costs one
-  /// redundant flush and nothing else. Erring high is the safe direction: it can only make the
-  /// batch end early, never make it outlive the memory it is meant to bound.
-  size_t pendingStagingBytes{};
-  /// @brief Current batch size in bytes. See `DEFAULT_UPLOAD_BUDGET` for how the default is picked.
-  size_t uploadBudgetBytes{DEFAULT_UPLOAD_BUDGET};
-  bool uploadBudgetChecked{};
   DXMesh probeMesh;
   int screenWidth{DesktopWidth()};
   int screenHeight{DesktopHeight()};
   /// @brief The context downcast from the application, or null when running on another backend.
-  /// @brief Default bytes of texture staging to keep in flight before flushing.
-  ///
-  /// Sized against what a flush costs rather than against any texture count. A flush is a full
-  /// pipeline drain — submit, signal, block until idle — whose fixed cost is roughly a fraction of
-  /// a millisecond regardless of how much was submitted. Copies run at PCIe speed, call it 10 GB/s
-  /// on an older link, so 128 MB is on the order of 10 ms of real work per drain and the fixed
-  /// cost disappears into the noise. Doubling it again would halve an overhead that is already
-  /// negligible while doubling a memory cost that is not, which is where the curve flattens.
-  ///
-  /// Narrowed at startup to a fraction of what DXGI reports for the non-local segment, since a
-  /// budget the adapter cannot hold trades a stall for eviction, which is strictly worse.
-  static constexpr size_t DEFAULT_UPLOAD_BUDGET = 128ull * 1024 * 1024;
-  /// @brief Floor for `SetUploadBudget`. Below one 4K mip chain the batch degenerates to one
-  /// texture per flush, which is the behaviour batching exists to remove.
-  static constexpr size_t MIN_UPLOAD_BUDGET = 16ull * 1024 * 1024;
-  /// @brief Share of the adapter's non-local budget the upload batch may occupy.
-  static constexpr uint64_t UPLOAD_BUDGET_SHARE = 8;
   auto GetContext() const -> DXContext *;
   /// @brief Creates the resource and views for a target, releasing anything it previously held.
   ///
@@ -922,35 +887,26 @@ private:
   auto UploadMeshData(const Mesh &, const std::string &, const bool lasting) -> DXMesh;
   /// @brief Creates a texture resource and shader resource view for a texture's four-byte texels.
   ///
-  /// The staging buffer outlives this call: it goes into the open upload batch, which either the
-  /// budget or the end of the frame closes. Because closing a batch flushes, this must not run
-  /// once a pass has bound pipeline state.
+  /// The staging buffer outlives this call, retired to the frame's fence (`RetireStaging`). Its copy
+  /// is recorded on the frame's command list, so this must not run once a pass has bound pipeline
+  /// state.
   auto UploadTextureData(const Texture &, const std::string &) -> DXTexture;
   /// @brief Uploads a block-compressed mip chain as one resource of a subresource a level.
   auto UploadCompressedTextureData(const Texture &, const std::string &) -> DXTexture;
-  /// @brief Adds a staging buffer to the open batch, ending the batch if it no longer fits.
+  /// @brief Hands a staging buffer whose copy is recorded to the frame's fence, which keeps it until
+  /// the GPU is past this frame (`DXContext::RetireResource`).
   ///
-  /// The batch is measured in bytes rather than in textures because bytes are what it costs. A
-  /// budget of "eight textures" is anywhere between eight one-pixel icons and half a gigabyte of
-  /// 4K staging, so a count bounds nothing that actually matters.
-  auto RetireStaging(ComPtr<ID3D12Resource>, const size_t) -> void;
-  /// @brief Executes the open batch and waits, reclaiming its staging memory immediately.
-  ///
-  /// Only reached when the batch has outgrown the budget, which is the one case where the wait
-  /// earns its cost: the point of waiting is to get the upload heap back before allocating more.
-  auto FlushPendingUploads() -> void;
-  /// @brief Hands the tail of the open batch to the frame fence and stops tracking it.
-  ///
-  /// Costs nothing. The copies are already recorded ahead of every draw that samples them on the
-  /// same command list, so the GPU orders them correctly without help; all that is left is keeping
-  /// the staging alive until the frame retires, which is what `DXContext::RetireResource` does.
-  auto DrainPendingUploads() -> void;
-  /// @brief Narrows the upload budget to what this adapter can actually hold. Runs once.
-  auto EnsureUploadBudget() -> void;
+  /// Never waited for. The copies are recorded ahead of every draw that reads what they fill, on the
+  /// same command list, so the GPU orders them without help. How much staging is alive at once is
+  /// bounded by how much the work queue uploads a frame, times the frames in flight: uploads are its
+  /// steps, a page of a mesh or a texture each.
+  auto RetireStaging(ComPtr<ID3D12Resource>) -> void;
+  /// @brief Lets go of the last frame's staging page, which the copies made from it still hold
+  /// until the GPU is done with them.
+  auto ReleaseStagingPage() -> void;
   /// @brief Uploads every mesh and texture the scene references, before any state is bound.
   ///
-  /// Also closes whatever upload batch was left open, wherever it came from. Runs every frame, so
-  /// no staging buffer is tracked by hand for longer than a frame regardless of which path staged it.
+  /// Also lets go of the last frame's staging page. Runs every frame.
   auto EnsureSceneResources(Scene &) -> void;
   /// @brief Creates the ring of constant buffers the scene pass writes its per-frame lights into.
   ///
