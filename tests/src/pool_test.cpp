@@ -113,6 +113,14 @@ TEST(Pool, RaisesItsVersionWhenAnEntityMoves) {
   EXPECT_EQ(Version(PoolOf("still")), stillBefore) << "a pool none of whose entities moved is as it was";
   EXPECT_GT(Version(PoolOf("moving")), movingBefore);
   EXPECT_FLOAT_EQ(manager.GetComponent<WorldMatrix>(moving)->matrix[3].x, 5.f);
+  // Nor is it moved by another entity coming or going, though every matrix is worked out again.
+  const auto movedTo = Version(PoolOf("moving"));
+  const auto passing = manager.Create<MeshObject>(PoolOf("passing"));
+  manager.UpdateComponents<Transform>();
+  manager.Delete(passing);
+  manager.UpdateComponents<Transform>();
+  EXPECT_EQ(Version(PoolOf("still")), stillBefore);
+  EXPECT_EQ(Version(PoolOf("moving")), movedTo);
   (void)still;
 }
 TEST(Pool, IsVisitedByAQueryOverItsArchetype) {
