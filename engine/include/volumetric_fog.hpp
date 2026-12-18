@@ -8,8 +8,8 @@ namespace kuki {
 /// something in the way to scatter it, and until this existed there was nothing in the way. Every
 /// light in this engine arrived at a surface, lit it, and left the space between untouched.
 ///
-/// Marched from the camera through the scene's own depth, sampling each light's shadow map at every
-/// step, so a shaft is shaped by exactly what the shadow pass already worked out. That is the whole
+/// Lit in a volume of cells over the view, each asking the shadow maps whether the light reaches it,
+/// so a shaft is shaped by exactly what the shadow pass already worked out. That is the whole
 /// trick and it is why this costs so little: the expensive question -- what can this light see --
 /// was answered before the frame started shading anything.
 ///

@@ -10,10 +10,8 @@
 // of the screen across and a slice of depth deep (`FogQuality`). `CSFroxelScatter` lights each cell
 // once, from the sun and from every lamp the light grid says reaches it, and `CSFroxelIntegrate` adds
 // each column of cells up from the camera outwards; `PSMain` then reads a pixel's air in one lookup
-// at its own depth, so a haze in front of a figure is never the wall's behind it. A ray march, which
-// this replaced, asked each lamp at every step of every ray, so it could afford only the sixteen
-// nearest the camera, and cost the duel's alley 0.89 ms where the volume costs it 0.17 at
-// 2560x1440 on an RTX 3070.
+// at its own depth, so a haze in front of a figure is never the wall's behind it.
+// Lighting a cell once, and not every step of every pixel's ray, is what affords every lamp.
 //
 // `PSMain` also lays the rest of the air over the picture, in one place and in one order -- cloud
 // behind, then the atmosphere's haze, then the scene's own air in front.

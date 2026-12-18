@@ -23,7 +23,7 @@ namespace kuki {
 /// rather than a photograph of one. So they are marched from the camera, and what the scene loses
 /// -- ambient light that responds to cloud cover -- is bought back by `shadowStrength` below.
 ///
-/// @see `VolumetricFog`, which marches the air between the camera and the scene, and reads this
+/// @see `VolumetricFog`, which lights the air between the camera and the scene, and reads this
 /// layer's shadow so that a shaft is broken by the cloud that should have broken it.
 struct VolumetricClouds {
   /// @brief Altitude of the cloud base above the ground, in kilometres.

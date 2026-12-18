@@ -40,8 +40,8 @@ namespace {
     Rung{"anti-aliasing off", [](const EngineConfig &c, const RendererCapabilities &) { return c.antiAliasing == AntiAliasingMode::MSAA2x; }, [](EngineConfig &c) { c.antiAliasing = AntiAliasingMode::None; }, {RenderPass::Scene}, 1},
     Rung{"shadows off", [](const EngineConfig &c, const RendererCapabilities &) { return c.shadows; }, [](EngineConfig &c) { c.shadows = false; }, {RenderPass::ShadowMap, RenderPass::SpotShadowMap}, 2},
   };
-  /// @brief Up, where a setting's default is below its highest: the fog, at the steps the default
-  /// halves. The rest default to their highest already.
+  /// @brief Up, where a setting's default is below its highest: the fog, whose cells are then half
+  /// as wide. The rest default to their highest already.
   const std::array UP{
     Rung{"fog to high", [](const EngineConfig &c, const RendererCapabilities &r) { return r.volumetrics && c.volumetrics && c.fog == FogQuality::Medium; }, [](EngineConfig &c) { c.fog = FogQuality::High; }, {RenderPass::VolumetricScatter}, 1},
   };

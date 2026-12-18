@@ -26,7 +26,7 @@ struct TuningStep {
 /// or none once they fit.
 ///
 /// Over `TUNING_TARGET_MS`, one setting is turned down a level: the first on a fixed ladder whose
-/// passes cost something, from what the eye misses least -- the depth of field, the fog's steps --
+/// passes cost something, from what the eye misses least -- the depth of field, the fog's cells --
 /// to what the style leans on most, the shadows last. A ladder rather than the costliest pass
 /// first, because what a setting costs is not what it is worth: the anti-aliasing is the costliest
 /// thing in many frames, and the jagged edges of a low-poly scene are what the eye sees first.

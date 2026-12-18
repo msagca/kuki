@@ -12,7 +12,7 @@ namespace kuki {
 /// - `Medium` into cells of 16 pixels and 64 slices.
 /// - `High` into cells of 8 pixels and 64 slices.
 ///
-/// On the duel's stages, at 2560x1440 on an RTX 3070, that is 0.05, 0.15 and 0.4 to 0.6 ms.
+/// On the duel's stages, at 2560x1440 on an RTX 3070, that is 0.05, 0.15 to 0.2 and 0.4 to 0.7 ms.
 ///
 /// Off is the "Fog and clouds" setting, and the lamps can be left out of the air altogether by
 /// `Renderer::SetFogLamps` whatever the level.

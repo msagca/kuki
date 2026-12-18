@@ -145,19 +145,20 @@ of it (`SourceExtent`), with `LIGHT_DEPTH_BINS` bins of the first and last light
 and a bitmask of lights a `LIGHT_TILE_SIZE` tile of the screen, uploaded beside them; or, with no
 more than `LIGHT_GRID_FLAT_LIGHTS`, by kind (`DXFrameConstants::lightKinds`) and every pixel shaded
 by all. The fog's volume walks the same buffer and grid, each cell the lamps of its tile and of the
-bins its slice spans, a line or rectangle from its place nearest the cell. The probe trace reads every light, in the scene's order, and hashes them
-into what winds its probes back. A light reaches as far as its `Light::range`, or `LightReach`, from
-its nearest place. The `MAX_SPOT_SHADOW_LIGHTS` spot lights that show most in the
-picture have a shadow layer (`SpotShadowLayers`, `internal/shadow_selection.hpp`, tested
-windowless), fading in and out as they gain and give one up; a light's record says which layer and
-how far its shadow has faded in. The probe trace's records name no layer, so a fade winds nothing
-back.
+bins its slice spans, a line or rectangle from its place nearest the cell. The probe trace reads
+every light, in the scene's order, and hashes them into what winds its probes back. A light reaches
+as far as its `Light::range`, or `LightReach`, from its nearest place. The `MAX_SPOT_SHADOW_LIGHTS`
+spot lights that show most in the picture have a shadow layer (`SpotShadowLayers`,
+`internal/shadow_selection.hpp`, tested windowless), fading in and out as they gain and give one up;
+a light's record says which layer and how far its shadow has faded in. The probe trace's records name
+no layer, so a fade winds nothing back.
 
 With no `kuki.config.json`, the settings menu chooses the graphics while the game is played
 (`SettingsMenu::BeginTuning`): once the scene is in and the work queue empty, each change is given
 frames to take and then measured on the GPU's timestamps, and `NextTuningStep`
 (`internal/graphics_tuning.hpp`, tested windowless) turns down the next setting on a fixed ladder
-until the frame fits `TUNING_TARGET_MS`. A `--capture`, `--record`, `--stress` or `--budget-check`
+until the frame fits `TUNING_TARGET_MS`, or, under `TUNING_ROOM_MS`, raises what defaults below its
+highest: the fog, to `FogQuality::High`. A `--capture`, `--record`, `--stress` or `--budget-check`
 run does not, so what it draws is the defaults.
 
 A new pass follows the `add-render-pass` skill, and a new graphics setting the

@@ -1768,8 +1768,8 @@ auto DXRenderer::BuildFogVolume(const DXVolumetricConstants &fogConstants, const
   const glm::uvec3 size{(static_cast<uint32_t>(depth->desc.width) + cell - 1) / cell, (static_cast<uint32_t>(depth->desc.height) + cell - 1) / cell, slices};
   if (size != fogVolumeSize && !fogVolumeQueued) {
     fogVolumeQueued = true;
-    // A volume a step, each a resource the driver makes; given up on, and the march left to draw the
-    // air, where one cannot be made.
+    // A volume a step, each a resource the driver makes; given up on, and the air drawn without the
+    // scene's fog, where one cannot be made.
     app.GetWorkQueue().Add("pass resource", [this, size, made = 0u]() mutable {
       auto &volume = made == 0 ? fogVolumeScatter : fogVolume;
       if (!CreateComputeVolume(volume, DXGI_FORMAT_R16G16B16A16_FLOAT, size, made == 0 ? "FogVolumeScatter" : "FogVolume"))

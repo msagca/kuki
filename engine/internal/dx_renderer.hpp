@@ -613,9 +613,9 @@ private:
   /// a float stops resolving a metre after about a day, and this is the one place that can be
   /// noticed before it reaches a shader.
   glm::dvec3 cloudWindOffset{};
-  /// @brief Frames the renderer has drawn, which is what turns the marches' dither over.
+  /// @brief Frames the renderer has drawn, which is what turns the cloud march's dither over.
   ///
-  /// Both volumetric passes offset each pixel's first step by a hash of its coordinates, and a hash
+  /// The clouds' pass offsets each pixel's first step by a hash of its coordinates, and a hash
   /// that did not move would draw the same grain in the same places every frame -- which reads as a
   /// pattern laid over the picture rather than as noise. Wrapped into the low bits in the shader, so
   /// the width here only has to outlast a session.
