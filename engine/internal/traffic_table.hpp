@@ -5,6 +5,7 @@
 #include <kernel_limits.hpp>
 #include <kuki_engine_export.h>
 #include <optional>
+#include <span>
 #include <street_lanes.hpp>
 #include <traffic_system.hpp>
 namespace kuki {
@@ -51,8 +52,11 @@ struct TrafficConstants {
   /// @brief The share of drivers who bend the rules, and how long before it gets somewhere a car marks it.
   float unruly{};
   float warning{2.f};
+  /// @brief Where somebody stands whom cars stop for, and how wide round: nought where nobody does.
+  float obstacles[MAX_TRAFFIC_OBSTACLES][2]{};
+  float radii[MAX_TRAFFIC_OBSTACLES]{};
 };
-static_assert(sizeof(TrafficConstants) == 136, "TrafficConstants must stay eight float4 rows and a half to match Traffic in traffic.hlsl");
+static_assert(sizeof(TrafficConstants) == 160, "TrafficConstants must stay ten float4 rows to match Traffic in traffic.hlsl");
 static_assert(sizeof(TrafficConstants) <= MAX_KERNEL_SETTINGS);
 static_assert(sizeof(Car) == 64, "Car must stay sixteen words to match Car in traffic.hlsl");
 /// @brief The words a junction has among the kernel's cells: who is crossing, who asks to, and who has
@@ -76,6 +80,6 @@ inline constexpr float CROSSING_WARNING = 4.f;
 KUKI_ENGINE_API auto LetSeeEachOther(GpuTable &traffic, GpuTable &crowd) -> void;
 /// @brief The clock the lights of a table go by.
 KUKI_ENGINE_API auto GetTrafficClock(const GpuTable &) -> float;
-/// @brief Has the cars drive for `deltaTime` the next time their kernel runs.
-KUKI_ENGINE_API auto StepTraffic(GpuTable &, const float deltaTime) -> void;
+/// @brief Has the cars drive for `deltaTime` the next time their kernel runs, and stop for the obstacles.
+KUKI_ENGINE_API auto StepTraffic(GpuTable &, const float deltaTime, std::span<const CrowdObstacle> obstacles = {}) -> void;
 } // namespace kuki

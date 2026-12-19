@@ -182,6 +182,13 @@ Each kernel reads what the other left:
   junction creeps on at half a unit a second, and they make way. Otherwise a steady stream of them would keep it
   there.
 
+The player is in no crowd, so the game says each frame where they are. Cars stop for them for as long as they
+stand there, and drive round them on a street without lanes:
+
+```cpp
+traffic->GiveWay({.position = player, .radius = .5f});
+```
+
 Give the two their own parts of the street: a lane nearer the middle, and people nearer the edge
 (`Walker::side`). On a street 8 wide with lanes at `.4`, people at `.8` and more are clear of them.
 

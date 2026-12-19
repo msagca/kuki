@@ -116,11 +116,17 @@ auto LetSeeEachOther(GpuTable &traffic, GpuTable &crowd) -> void {
   traffic.sees = crowd.key;
   crowd.sees = traffic.key;
 }
-auto StepTraffic(GpuTable &table, const float deltaTime) -> void {
+auto StepTraffic(GpuTable &table, const float deltaTime, const std::span<const CrowdObstacle> obstacles) -> void {
   table.step = std::clamp(deltaTime, .0f, MAX_STEP);
   TrafficConstants constants;
   memcpy(&constants, table.settings.data(), sizeof(constants));
   constants.clock += table.step;
+  for (uint32_t i = 0; i < MAX_TRAFFIC_OBSTACLES; ++i) {
+    const auto obstacle = i < obstacles.size() ? obstacles[i] : CrowdObstacle{.radius = .0f};
+    constants.obstacles[i][0] = obstacle.position.x;
+    constants.obstacles[i][1] = obstacle.position.y;
+    constants.radii[i] = obstacle.radius;
+  }
   memcpy(table.settings.data(), &constants, sizeof(constants));
 }
 auto GetTrafficClock(const GpuTable &table) -> float {
@@ -133,13 +139,18 @@ TrafficSystem::TrafficSystem(Application &app)
 auto TrafficSystem::Update(const float deltaTime) -> void {
   auto &entities = Internal(app).GetGpuEntities();
   auto *table = entities.Find(GpuEntities::KeyOf(TRAFFIC_KERNEL));
+  if (table)
+    // They stand still while the settings menu pauses the game, as everything the rules move does.
+    StepTraffic(*table, app.GetPlayState() == PlayState::Paused ? .0f : deltaTime, {obstacles.begin(), obstacles.end()});
+  obstacles.clear();
   if (!table)
     return;
-  // They stand still while the settings menu pauses the game, as everything the rules move does.
-  StepTraffic(*table, app.GetPlayState() == PlayState::Paused ? .0f : deltaTime);
   // Either may have been set up again since the last frame, which takes a few words to allow for.
   if (auto *crowd = entities.Find(GpuEntities::KeyOf(CROWD_KERNEL)))
     LetSeeEachOther(*table, *crowd);
+}
+auto TrafficSystem::GiveWay(const CrowdObstacle &obstacle) -> void {
+  obstacles.push_back(obstacle);
 }
 auto TrafficSystem::Shutdown() -> void {
   Internal(app).GetGpuEntities().Close(GpuEntities::KeyOf(TRAFFIC_KERNEL));
