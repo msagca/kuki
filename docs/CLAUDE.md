@@ -43,6 +43,7 @@ are Kuki's icon, which `make_api.py` copies in from `assets/icon/` to the pages'
 - A page about how something works has a diagram: a block diagram for what it is made of, a flow chart
   for what it does in which order, a sequence diagram for two sides that talk. They are Mermaid
   blocks, so they are text in a diff, and GitHub draws them too. Labels with punctuation are quoted.
+  No node is named `end`, a word of Mermaid's own: the build passes and the page shows an error.
 - The change that alters how a part works, or an algorithm, alters its page.
 - Every page is listed in its folder's `index.md`, with what is on it, and in the root `INDEX.md`, with
   the code it is about. A new page, or a new header a game would look for, gets its row in the same
