@@ -106,7 +106,8 @@ for (const auto &signal : traffic->GetSignals())
 Where an application has both systems, people and cars look out for each other with nothing more to set up.
 Each kernel reads what the other left:
 
-- **Cars mark the ground** they stand on and will be on within two seconds. Someone beside that waits for the
+- **Cars mark the ground** they stand on and will be on within two seconds, or four where some people are
+  unruly and look for a gap. Someone beside that waits for the
   car to pass, or walks round it if it stands. Someone already in its way gets out of it.
 - **Cars look for people** in the crowd's cells, along their own way for as far as they need to stop, and
   brake for them as for a car that stands still.
@@ -114,10 +115,30 @@ Each kernel reads what the other left:
 Give the two their own parts of the street: a lane nearer the middle, and people nearer the edge
 (`Walker::side`). On a street 8 wide with lanes at `.4`, people at `.8` and more are clear of them.
 
+## Those who bend the rules
+
+`TrafficSettings::unruly` is the share of drivers who do not keep to the rules, from nought to one, and
+[`CrowdSettings::unruly`](crowds.md#those-who-cross-anywhere) that of people. Both are nought unless a game
+says otherwise. Each unruly driver bends the rules by a measure of their own, which stays theirs:
+
+- **They follow closer** and stop nearer to the one in front, drive faster than the street allows, and take
+  bends quicker.
+- **They go on yellow**, and up to a second and a half after it.
+- **They cross on red** now and then, once they have come to a stand. Whoever has green and asks for the way
+  goes first.
+- **They give up sooner** on a street that is full.
+
+They only look dangerous. An unruly driver still asks for the way across a junction and goes when nobody is in
+it, and still never moves further than up to the car in front. So there are no accidents.
+
+What a driver is like is worked out from which car it is, so nothing is kept for it. That some run red lights
+for a while after they change, and that a driver who waits becomes impatient, are as the SUMO simulator has
+them.
+
 ## What it costs
 
-On the reference machine, in an unplanned town, the kernels of both together take this much of the graphics
-card's frame:
+On the reference machine, in an unplanned town where 30% of people and drivers are unruly, the kernels of both
+together take this much of the graphics card's frame:
 
 | People | Cars | Time |
 | --- | --- | --- |
@@ -139,5 +160,8 @@ The processor's part is the same few numbers a frame for any of them. Cars are d
 - K. Dresner and P. Stone,
   ["A Multiagent Approach to Autonomous Intersection Management"](https://doi.org/10.1613/jair.2502), 2008: cars that ask
   for the way across a junction.
+- German Aerospace Center, SUMO's manual,
+  ["Definition of Vehicles, Vehicle Types, and Routes"](https://sumo.dlr.de/docs/Definition_of_Vehicles%2C_Vehicle_Types%2C_and_Routes.html):
+  drivers who run a red light, and impatience.
 - E. Dijkstra, ["A Note on Two Problems in Connexion with Graphs"](https://doi.org/10.1007/BF01386390), 1959: the ways through
   the streets.

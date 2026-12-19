@@ -78,6 +78,22 @@ The table takes a number for every junction and destination. In a small town eve
 destination. In a large one, give `MakeStreetRoutes` a few hundred of them, spread over the map. It is
 work for a worker, as the ground is.
 
+## Those who cross anywhere
+
+Where a crowd walks among [cars](traffic.md#people-and-cars), everyone crosses at the junctions and waits for
+the light there. `CrowdSettings::unruly` is the share who do not, from nought to one:
+
+- **They cross between the junctions** when they turn left at the end of the street, which saves them crossing
+  there, or now and then for no reason. Once over they walk on along the other side.
+- **They cross on red** now and then.
+
+Either way they wait for a gap. Every few steps someone who wants to cross looks at each place on the way
+over: when they would be there, and when the next car will, by the marks cars leave on the ground. They go if
+they would be gone from each with time to spare, or the car will have passed long before. The boldest leave
+themselves 0.3 s and the most careful 1.5 s, and all of them hurry.
+
+Judging a gap by the time it leaves is how pedestrians are found to choose one (Khaki and Mohammadnazar).
+
 ## What moves them
 
 The system's `Update` sends the frame's length and the places to keep out of. The rest is a kernel, a
@@ -128,6 +144,9 @@ They are drawn as any large [pool](../engine/rendering.md#drawing-many-things) i
 - C. Reynolds,
   ["Steering Behaviors For Autonomous Characters"](https://www.red3d.com/cwr/steer/gdc99/), 1999: how each
   person turns towards and away from things.
+- A. Khaki and A. Mohammadnazar,
+  ["A probabilistic model for pedestrian gap acceptance behavior at uncontrolled midblock crosswalks"](https://arxiv.org/abs/2101.10903),
+  2021: crossing between junctions by the gap cars leave.
 - E. Dijkstra, ["A Note on Two Problems in Connexion with Graphs"](https://doi.org/10.1007/BF01386390), 1959: the ways through
   the streets.
 - S. Green,

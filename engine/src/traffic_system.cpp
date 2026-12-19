@@ -72,6 +72,7 @@ auto MakeTrafficTable(const uint64_t key, const TrafficSettings &settings, Stree
     .yellow = lanes.settings.yellow,
     .pause = lanes.settings.pause,
     .lights = static_cast<uint32_t>(cells) - ways,
+    .unruly = std::clamp(settings.unruly, .0f, 1.f),
   };
   const auto tall = mesh ? std::max(std::abs(mesh.min.y), std::abs(mesh.max.y)) : 2.f;
   GpuTable table;
@@ -100,6 +101,7 @@ auto LetSeeEachOther(GpuTable &traffic, GpuTable &crowd) -> void {
   cars.crowdOrigin[1] = people.origin[1];
   cars.crowdAcross = people.cellsAcross;
   cars.crowdDown = people.cellsDown;
+  cars.warning = people.unruly > .0f ? CROSSING_WARNING : TrafficConstants{}.warning;
   people.trafficOrigin[0] = cars.gridOrigin[0];
   people.trafficOrigin[1] = cars.gridOrigin[1];
   people.trafficSquare = cars.gridSquare;

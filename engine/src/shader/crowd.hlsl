@@ -34,6 +34,7 @@ cbuffer Crowd : register(b1) {
   uint u_trafficDown;
   float u_trafficHalfWidth;
   uint u_lanes;
+  float u_unruly;
 };
 // How quickly someone turns, in radians a second, and comes to another pace, as the share of the way a
 // second.
@@ -55,6 +56,14 @@ cbuffer Crowd : register(b1) {
 // How far in front of them they look for a car, and how fast one that stands on them moves them off.
 #define CAR_SIGHT 1.0
 #define PUSHED_OFF 4.0
+// How much quicker than they walk someone crosses a street, and how far from their side of it they are
+// crossing.
+#define HURRY 1.3
+#define ASTRAY 1.0
+// How long after a car gets to where they are going to be, in seconds, they count on it having passed.
+#define PASSED 2.0
+// How far they are from the ends of a street at least when they cross it between them.
+#define CLEAR_OF_ENDS 10.0
 // The counts of every cell come first, so that clearing them is one run of words.
 uint SlotOf(uint cell, uint slot) {
   return u_cells + cell * SLOTS + slot;
@@ -182,9 +191,10 @@ void Advance(uint index, inout Walker me) {
   street = StreetOf(me.street);
   me.at = (me.street & 1u) != 0u ? street.first + 1u : street.last - 1u;
 }
-// The way along their street, on their own side of it.
-float2 Along(uint index, inout Walker me) {
+// The way along their street, on their own side of it, and how far off that side they are.
+float2 Along(uint index, inout Walker me, out float astray) {
   float2 way = me.heading;
+  astray = 0.0;
   // A bend is many short pieces, of which a step may pass a few.
   for (uint passed = 0; passed < 4u; ++passed) {
     Street street = StreetOf(me.street);
@@ -198,8 +208,9 @@ float2 Along(uint index, inout Walker me) {
       float gone = dot(me.position - from, ahead);
       // Round a corner as soon as they are level with their side of the next street.
       bool ends = me.at == (forward ? street.last : street.first);
-      float reach = min(ends ? max(lane, STREET_REACH) : STREET_REACH, span * 0.5);
+      float reach = min(ends ? max(abs(lane), STREET_REACH) : STREET_REACH, span * 0.5);
       if (span - gone > reach) {
+        astray = abs(dot(me.position - from, float2(-ahead.y, ahead.x)) - lane);
         float2 aim = from + ahead * clamp(gone + STREET_SIGHT, 0.0, span) + float2(-ahead.y, ahead.x) * lane;
         return Towards(aim - me.position, length(aim - me.position), ahead);
       }
@@ -211,9 +222,10 @@ float2 Along(uint index, inout Walker me) {
 }
 // Whether someone has come to the edge of a junction whose light keeps them from crossing. People go with the
 // cars that come by the street they do; those who only turn the corner on their own side cross nothing.
-// `ahead` is the way they would cross.
-bool WaitsForLight(Walker me, out float2 ahead) {
+// `ahead` is the way they would cross, and `far` how far it is.
+bool WaitsForLight(Walker me, out float2 ahead, out float far) {
   ahead = 0.0;
+  far = 0.0;
   if (u_sees == 0u || me.street >= u_lanes)
     return false;
   uint light = g_seenCells[u_lights + me.street];
@@ -225,7 +237,8 @@ bool WaitsForLight(Walker me, out float2 ahead) {
     return false;
   float2 to = PointOf(me.at);
   ahead = normalize(to - PointOf(forward ? me.at - 1u : me.at + 1u));
-  float left = dot(to - me.position, ahead) - (light >> 2u) * 0.01;
+  far = (light >> 2u) * 0.02;
+  float left = dot(to - me.position, ahead) - 0.5 * far;
   if (left > 0.3 || left < -1.0)
     return false;
   uint turn = TurnAt(forward ? street.to : street.from, me.destination);
@@ -234,7 +247,7 @@ bool WaitsForLight(Walker me, out float2 ahead) {
   Street next = StreetOf(turn);
   bool onwards = (turn & 1u) != 0u;
   float2 way = normalize(PointOf(onwards ? next.first + 1u : next.last - 1u) - PointOf(onwards ? next.first : next.last));
-  return ahead.x * way.y - ahead.y * way.x < 0.5;
+  return (ahead.x * way.y - ahead.y * way.x) * (me.side < 0.0 ? -1.0 : 1.0) < 0.5;
 }
 // A car near a place, or about to be: which way leads off the line it drives along, and how far outside of its
 // way the place is, below nought in it.
@@ -242,12 +255,14 @@ struct NearCar {
   float2 off;
   float clear;
   bool here;
+  float seconds;
 };
 NearCar CarAt(float2 position) {
   NearCar car;
   car.off = 0.0;
   car.clear = 1e6;
   car.here = false;
+  car.seconds = 1e6;
   int2 at = (int2)floor((position - u_trafficOrigin) / u_trafficSquare);
   if (u_sees == 0u || any(at < 0) || any(at >= int2(u_trafficAcross, u_trafficDown)))
     return car;
@@ -260,15 +275,78 @@ NearCar CarAt(float2 position) {
   car.off = float2(-mark.way.y, mark.way.x) * (beside < 0.0 ? -1.0 : 1.0);
   car.clear = abs(beside) - u_trafficHalfWidth - u_girth;
   car.here = mark.soon == MARK_HERE;
+  car.seconds = SecondsTo(mark.soon, u_unruly > 0.0 ? CROSSING_WARNING : WARNING);
   return car;
+}
+// A car they have to mind now: not one that is marked only for those who look for a gap.
+NearCar CarSoonAt(float2 position) {
+  NearCar car = CarAt(position);
+  if (car.seconds > WARNING)
+    car.clear = 1e6;
+  return car;
+}
+// Whether the cars leave someone a gap to cross `far` units in: none of them gets to any place on the way
+// within `margin` seconds of when they would leave it. One there well before them will have passed.
+bool HasGap(Walker me, float2 ahead, float far, float margin) {
+  float pace = max(me.speed * HURRY, 0.1);
+  for (float gone = 0.0; gone < far; gone += 1.5) {
+    NearCar car = CarAt(me.position + ahead * gone);
+    float due = gone / pace;
+    if (car.clear < 0.0 && (car.here || (car.seconds < due + margin && car.seconds > due - PASSED)))
+      return false;
+  }
+  return true;
+}
+// The bolder, the less they leave between themselves and a car.
+float MarginOf(float bold) {
+  return lerp(1.5, 0.3, bold);
+}
+// Has someone bold cross the street they walk along as soon as there is a gap: to its left where they turn
+// left at its end, which saves them crossing there, and otherwise back to their right. Now and then one
+// crosses for no reason anybody sees.
+void Jaywalk(uint index, inout Walker me, float bold) {
+  // A look every few steps is enough.
+  if (((u_run + Hash(index)) & 15u) != 0u)
+    return;
+  Street street = StreetOf(me.street);
+  bool forward = (me.street & 1u) != 0u;
+  float2 to = PointOf(me.at);
+  float2 from = PointOf(forward ? me.at - 1u : me.at + 1u);
+  float2 ahead = normalize(to - from);
+  if (me.at == (forward ? street.last : street.first) && dot(to - me.position, ahead) < CLEAR_OF_ENDS)
+    return;
+  if (me.at == (forward ? street.first + 1u : street.last - 1u) && dot(me.position - from, ahead) < CLEAR_OF_ENDS)
+    return;
+  uint turn = TurnAt(forward ? street.to : street.from, me.destination);
+  if (turn == NO_TURN)
+    return;
+  Street next = StreetOf(turn);
+  bool onwards = (turn & 1u) != 0u;
+  float2 end = normalize(PointOf(forward ? street.last : street.first) - PointOf(forward ? street.last - 1u : street.first + 1u));
+  float2 way = normalize(PointOf(onwards ? next.first + 1u : next.last - 1u) - PointOf(onwards ? next.first : next.last));
+  bool left = end.x * way.y - end.y * way.x < -0.5;
+  if (Hash01(index * 31u + (u_run + (Hash(index) & 2047u)) / 2048u) < 0.2 * bold)
+    left = !left;
+  if (left == (me.side < 0.0))
+    return;
+  float2 over = float2(-ahead.y, ahead.x) * (left ? -1.0 : 1.0);
+  if (HasGap(me, over, 2.0 * abs(me.side) * street.halfWidth, MarginOf(bold)))
+    me.side = -me.side;
 }
 void Walk(uint index, inout Walker me) {
   // On the way they were going, but for a wander that changes its mind every second or so.
   float wander = Hash01(index * 31u + (u_run + (Hash(index) & 63u)) / 64u) * 2.0 - 1.0;
   float2 wanted;
-  if (u_destinations > 0u && me.street != NO_TURN)
-    wanted = Turned(Along(index, me), wander * STRAY);
-  else
+  float bold = BoldnessOf(index, u_unruly);
+  float hurry = 1.0;
+  if (u_destinations > 0u && me.street != NO_TURN) {
+    float astray;
+    wanted = Turned(Along(index, me, astray), wander * STRAY);
+    if (bold > 0.0) {
+      hurry = astray > ASTRAY ? HURRY : 1.0;
+      Jaywalk(index, me, bold);
+    }
+  } else
     wanted = Turned(me.heading, wander * WANDER_RATE * u_step);
   float2 push = Neighbours(index, me.position);
   // Along a wall rather than into it.
@@ -292,13 +370,13 @@ void Walk(uint index, inout Walker me) {
   // Off the street where a car is coming, sooner than go on along it. From beside its way they wait for it
   // to pass, or walk round it where it stands.
   bool waits = false;
-  NearCar car = CarAt(me.position);
+  NearCar car = CarSoonAt(me.position);
   bool inTheWay = car.clear < 0.0;
   if (inTheWay)
     push += car.off * (car.here ? 3.0 : 1.5);
   else {
     float far = length(wanted);
-    car = CarAt(me.position + (far > 1e-3 ? wanted / far : me.heading) * CAR_SIGHT);
+    car = CarSoonAt(me.position + (far > 1e-3 ? wanted / far : me.heading) * CAR_SIGHT);
     if (car.clear < 0.0) {
       waits = !car.here;
       wanted -= car.off * min(dot(wanted, car.off), 0.0);
@@ -306,13 +384,15 @@ void Walk(uint index, inout Walker me) {
   }
   // Never in front of a car, whatever the light shows.
   float2 over;
-  if (!inTheWay && me.street != NO_TURN && WaitsForLight(me, over)) {
+  float across;
+  // But for one who chances it on red, where the cars leave a gap.
+  if (!inTheWay && me.street != NO_TURN && WaitsForLight(me, over, across) && !(Hash01(index * 31u + u_run / 512u) < 0.5 * bold && HasGap(me, over, across, MarginOf(bold)))) {
     waits = true;
     // Nor do those who come up behind push them over the edge: once over it they would walk on.
     push -= over * max(dot(push, over), 0.0);
   }
   float ahead = length(wanted);
-  float2 velocity = ((ahead > 1e-3 ? wanted / ahead : me.heading) * (waits ? 0.0 : 1.0) + push * 2.0) * me.speed;
+  float2 velocity = ((ahead > 1e-3 ? wanted / ahead : me.heading) * (waits ? 0.0 : hurry) + push * 2.0) * me.speed;
   float fast = length(velocity);
   float2 way = fast > 1e-3 ? velocity / fast : me.heading;
   me.pace = lerp(me.pace, min(fast, me.speed * 2.0), saturate(PACE_RATE * u_step));
@@ -327,7 +407,7 @@ void Walk(uint index, inout Walker me) {
     if (away < u_obstacles[j].z)
       position = u_obstacles[j].xy + Towards(apart, away, me.heading) * u_obstacles[j].z;
   }
-  car = CarAt(position);
+  car = CarSoonAt(position);
   if (car.here && car.clear < 0.0)
     position += car.off * min(-car.clear, PUSHED_OFF * u_step);
   float depth = u_girth - Distance(position);

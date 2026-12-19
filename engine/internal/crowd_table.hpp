@@ -39,8 +39,10 @@ struct CrowdConstants {
   uint32_t trafficDown{};
   float trafficHalfWidth{};
   uint32_t lanes{};
+  /// @brief The share of people who bend the rules.
+  float unruly{};
 };
-static_assert(sizeof(CrowdConstants) == 160, "CrowdConstants must stay ten float4 rows to match Crowd in crowd.hlsl");
+static_assert(sizeof(CrowdConstants) == 164, "CrowdConstants must stay ten float4 rows and a float to match Crowd in crowd.hlsl");
 static_assert(sizeof(CrowdConstants) <= MAX_KERNEL_SETTINGS);
 static_assert(sizeof(Walker) == 48, "Walker must stay three float4 rows to match Walker in crowd.hlsl");
 /// @brief A crowd's table, ready to be opened, or nothing for an empty ground.

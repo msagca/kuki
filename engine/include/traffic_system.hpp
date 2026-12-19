@@ -91,6 +91,10 @@ struct TrafficSettings {
   /// @brief About how long one waits for a full street before it takes another that has room, or turns
   /// round, in seconds. Without an end to it, a ring of full streets would stand still for good.
   float patience{8.f};
+  /// @brief The share of drivers who bend the rules, from nought to one, each by a measure of their own:
+  /// they follow closer, drive faster and wait less, go on yellow and just after it, and now and then on
+  /// red where nobody is coming. They still cross a junction only when the way is free.
+  float unruly{};
 };
 /// @brief Cars driving about the streets, all of it on the GPU: along their lane to wherever each is
 /// going, behind the one in front, and across junctions one after another.

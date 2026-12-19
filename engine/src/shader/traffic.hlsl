@@ -52,6 +52,8 @@ cbuffer Traffic : register(b1) {
   float u_yellow;
   float u_pause;
   uint u_lights;
+  float u_unruly;
+  float u_warning;
 };
 // `StreetRoutes::NO_TURN`, and `StreetLanes`' sizes.
 #define NO_TURN 0xffffffffu
@@ -71,8 +73,10 @@ cbuffer Traffic : register(b1) {
 #define SLOWEST_BEND 2.0
 // How much more than `u_gap` cars are counted on leaving when they stand in line.
 #define SLACK 0.5
-// How long before it gets somewhere a car has people keep out of its way, in seconds.
-#define WARNING 2.0
+// How long after yellow the boldest still set out, in seconds, and how often one standing at a red light
+// where nobody is coming does not wait for it.
+#define LATE 1.5
+#define SNEAKS 0.2
 // How far apart along its way it marks the ground.
 #define MARK_EVERY 1.5
 // `StreetLane`.
@@ -255,14 +259,23 @@ Ahead AheadOf(Car me, Lane lane, Lane next, float sight) {
 float StoppingDistance(float speed) {
   return speed * speed / (2.0 * u_braking);
 }
+// How long one round of a junction's lights takes.
+float RoundOf(Lane lane) {
+  return (u_green + u_yellow + u_pause) * lane.phases;
+}
 // `LightOf`, in C++.
 uint LightOf(Lane lane) {
   if (lane.phases == 0u)
     return LIGHT_NONE;
   float turn = u_green + u_yellow + u_pause;
-  float within = fmod(u_clock + lane.lightOffset, turn * lane.phases) - turn * lane.phase;
+  float within = fmod(u_clock + lane.lightOffset, RoundOf(lane)) - turn * lane.phase;
   uint shows = within < 0.0 || within >= u_green + u_yellow ? LIGHT_RED : within < u_green ? LIGHT_GREEN : LIGHT_YELLOW;
   return (uint)((lane.length - lane.exit) * 100.0) << 2u | shows;
+}
+// How long ago a light that is not green was.
+float SinceGreen(Lane lane) {
+  float turn = u_green + u_yellow + u_pause;
+  return fmod(u_clock + lane.lightOffset + RoundOf(lane) - turn * lane.phase, RoundOf(lane)) - u_green;
 }
 // Empties everything but the lights, which are set to what they show.
 [numthreads(KUKI_KERNEL_GROUP_SIZE, 1, 1)]
@@ -347,15 +360,24 @@ void CSAsk(uint3 id : SV_DispatchThreadID) {
   uint was = me.crossing;
   bool changed = false;
   me.crossing = NONE;
-  // Nobody sets out but on green, or where there is no light. Those on their way across go on.
-  if ((g_cells[u_lights + me.street] & 3u) <= LIGHT_GREEN && toLine < StoppingDistance(me.speed) + me.speed * 0.5 + 2.0) {
+  // Nobody sets out but on green, or where there is no light. Those on their way across go on. The bold go
+  // for a little longer, and one who has come to stand may chance it, once a round.
+  bool may = (g_cells[u_lights + me.street] & 3u) <= LIGHT_GREEN;
+  bool sneaks = false;
+  float bold = BoldnessOf(id.x, u_unruly);
+  if (!may && bold > 0.0) {
+    may = SinceGreen(lane) < u_yellow + LATE * bold;
+    sneaks = !may && me.speed < 0.5 && Hash01(id.x * 31u + (uint)((u_clock + lane.lightOffset) / RoundOf(lane))) < SNEAKS * bold;
+  }
+  if ((may || sneaks) && toLine < StoppingDistance(me.speed) + me.speed * 0.5 + 2.0) {
     // Not from behind another that has yet to cross, nor without a place kept for it beyond: then whoever
     // is in a junction can always leave it, and no two can ever wait for each other there.
     bool first = AheadOf(me, lane, next, toLine).away > toLine;
     bool room = HasRoom(me.next);
     if (first && room) {
       me.crossing = ASKING;
-      me.waited += u_step;
+      // One on red has waited for nothing: whoever has green goes before it.
+      me.waited = sneaks ? 0.0 : me.waited + u_step;
       me.blocked = 0.0;
       uint cells = JunctionCells(lane.node);
       InterlockedOr(g_cells[cells + 1u], 1u << BitOf(lane, next));
@@ -363,7 +385,7 @@ void CSAsk(uint3 id : SV_DispatchThreadID) {
     } else if (first) {
       me.blocked += u_step;
       // Not all at once, or a line of them would give up together and fill the next street.
-      if (me.blocked > u_patience * (0.5 + Hash01(id.x))) {
+      if (me.blocked > u_patience * (0.5 + Hash01(id.x)) * (1.0 - 0.6 * bold)) {
         me.blocked = 0.0;
         GiveUp(id.x, me, lane.node);
         changed = true;
@@ -420,7 +442,7 @@ void MarkWay(Car me, Lane lane) {
   Lane next = lane;
   if (me.next != NO_TURN)
     next = LaneOf(me.next);
-  float reach = me.speed * WARNING;
+  float reach = me.speed * u_warning;
   if (me.crossing != GOING)
     reach = min(reach, max(lane.exit - 0.5 * u_length - me.along, 0.0));
   uint marks = (uint)ceil((u_length + reach) / MARK_EVERY);
@@ -433,7 +455,7 @@ void MarkWay(Car me, Lane lane) {
     // One that stands is here and nowhere soon, its front included: whoever took it to be coming would wait
     // for it while it waits for them.
     float soon = me.speed < 0.1 ? 0.0 : (ahead - 0.5 * u_length) / me.speed - 0.01;
-    mark.soon = soon <= 0.0 ? MARK_HERE : 1u + (uint)(saturate(1.0 - soon / WARNING) * 250.0);
+    mark.soon = PackSoon(soon, u_warning);
     for (int side = -1; side <= 1; ++side) {
       float2 place = pose.position + float2(-pose.way.y, pose.way.x) * side * (0.5 * u_width + u_girth);
       int2 at = (int2)floor((place - u_gridOrigin) / u_gridSquare);
@@ -443,12 +465,16 @@ void MarkWay(Car me, Lane lane) {
   }
 }
 // How hard to speed up or brake behind something `room` away at some speed: the intelligent driver model.
-float Behind(Car me, float room, float speed) {
-  float wanted = u_gap + max(0.0, me.speed * u_headway + me.speed * (me.speed - speed) / (2.0 * sqrt(u_acceleration * u_braking)));
+// The bold leave less room, standing and driving.
+float GapOf(float bold) {
+  return u_gap * (1.0 - 0.5 * bold);
+}
+float Behind(Car me, float room, float speed, float bold) {
+  float wanted = GapOf(bold) + max(0.0, me.speed * u_headway * (1.0 - 0.75 * bold) + me.speed * (me.speed - speed) / (2.0 * sqrt(u_acceleration * u_braking)));
   float share = wanted / max(room, 0.1);
   return -u_acceleration * share * share;
 }
-void Drive(inout Car me) {
+void Drive(inout Car me, float bold) {
   Lane lane = LaneOf(me.street);
   Lane next = LaneOf(me.next);
   Crossing crossing = CrossingOf(lane, next);
@@ -462,21 +488,21 @@ void Drive(inout Car me) {
       me.crossing = GOING;
   }
   bool going = me.crossing == GOING;
-  float bend = max(sqrt(u_cornering * crossing.radius), SLOWEST_BEND);
+  float bend = max(sqrt(u_cornering * (1.0 + 0.5 * bold) * crossing.radius), SLOWEST_BEND);
   // Slow enough by the bend, braking gently.
-  float fastest = min(me.limit, sqrt(bend * bend + u_braking * max(lane.exit - me.along, 0.0)));
+  float fastest = min(me.limit * (1.0 + 0.3 * bold), sqrt(bend * bend + u_braking * max(lane.exit - me.along, 0.0)));
   float share = me.speed / max(fastest, 0.1);
   float open = max(u_acceleration * (1.0 - share * share * share * share), -u_braking);
   Ahead ahead = AheadOf(me, lane, next, u_length + u_gap + 2.0 * me.speed * u_headway + 2.0 * StoppingDistance(me.speed));
-  float change = open + Behind(me, ahead.away - u_length, ahead.speed);
+  float change = open + Behind(me, ahead.away - u_length, ahead.speed, bold);
   float toLine = lane.exit - 0.5 * u_length - me.along;
   if (!going)
-    change = min(change, open + Behind(me, toLine + u_gap, 0.0));
+    change = min(change, open + Behind(me, toLine + GapOf(bold), 0.0, bold));
   float someone = 1e6;
   if (u_sees != 0u) {
     float sight = StoppingDistance(me.speed) + me.speed * u_headway + u_gap + 1.0;
     someone = SomeoneAhead(me, lane, next, going ? sight : min(sight, max(toLine, 0.0)));
-    change = min(change, open + Behind(me, someone, 0.0));
+    change = min(change, open + Behind(me, someone, 0.0, 0.0));
   }
   // Never faster than it may go, but for what it takes to brake to that.
   float most = max(fastest, me.speed - u_braking * u_step);
@@ -508,7 +534,7 @@ void CSDrive(uint3 id : SV_DispatchThreadID) {
     return;
   }
   if (u_step > 0.0)
-    Drive(me);
+    Drive(me, BoldnessOf(id.x, u_unruly));
   Lane lane = LaneOf(me.street);
   Pose pose;
   if (me.along > lane.exit && me.next != NO_TURN) {
