@@ -62,6 +62,8 @@ struct GpuRowTraits<Walker> {
 };
 /// @brief The archetype of a crowd, for a `World` to list.
 using Crowd = GpuArchetype<Walker>;
+// What a row has to be is checked once its archetype is whole, which only a game that creates one needs it to be.
+static_assert(sizeof(Crowd) > 0);
 /// @brief What a crowd looks like and how it walks.
 struct CrowdSettings {
   /// @brief The mesh and material all of them are drawn with, standing on its origin. A mesh asset, not

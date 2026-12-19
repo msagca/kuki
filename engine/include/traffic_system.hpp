@@ -48,6 +48,8 @@ struct Car {
   /// moves over to that side, which are the kernel's to change.
   float across{};
   float sway{};
+  /// @brief Nothing: a row is a whole number of float4s (`GpuArchetype`).
+  glm::vec2 unused{};
 };
 /// @brief A car on a street, ready to drive along it and from there to wherever it is going. On a link
 /// that cannot be driven, a car on no street.
@@ -72,6 +74,8 @@ struct GpuRowTraits<Car> {
 };
 /// @brief The archetype of cars, for a `World` to list.
 using Traffic = GpuArchetype<Car>;
+// What a row has to be is checked once its archetype is whole, which only a game that creates one needs it to be.
+static_assert(sizeof(Traffic) > 0);
 /// @brief What cars look like and how they are driven.
 struct TrafficSettings {
   /// @brief The mesh and material all of them are drawn with, as long and wide as the lanes were made

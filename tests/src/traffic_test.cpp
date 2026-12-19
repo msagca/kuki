@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <application_description.hpp>
 #include <array>
 #include <bounding_box.hpp>
 #include <cmath>
@@ -14,9 +15,15 @@
 #include <gpu_archetype.hpp>
 #include <gpu_entities.hpp>
 #include <gtest/gtest.h>
+#include <id.hpp>
 #include <iostream>
 #include <kernel_limits.hpp>
 #include <kernel_test.hpp>
+#include <key.hpp>
+#include <material_asset.hpp>
+#include <memory>
+#include <mesh_asset.hpp>
+#include <pool.hpp>
 #include <random.hpp>
 #include <rendering_system.hpp>
 #include <sstream>
@@ -89,6 +96,22 @@ TEST(Traffic, NeedsLanesAndRoomForACar) {
   EXPECT_EQ(table->cells, lanes.bins + 9 * kuki::JUNCTION_CELL_WORDS + 48 + 58 * 58);
   EXPECT_FALSE(kuki::MakeTrafficTable(KEY, {}, {}, {}));
   EXPECT_FALSE(kuki::MakeTrafficTable(KEY, {.capacity = 0}, lanes, {}));
+}
+TEST(Traffic, TakesTheCarsAGameAdds) {
+  BusyGame game{kuki::ApplicationDescription{.settingsKey = kuki::Key::Escape}};
+  const kuki::PoolKey look{.mesh = kuki::MakeAssetID("car"), .material = kuki::MakeAssetID("paint")};
+  auto mesh = std::make_unique<kuki::MeshAsset>(look.mesh);
+  mesh->bounds = {.min = glm::vec3(-.9f, .0f, -2.2f), .max = glm::vec3(.9f, 1.5f, 2.2f)};
+  game.AddAsset(std::move(mesh));
+  game.AddAsset(std::make_unique<kuki::MaterialAsset>(look.material));
+  auto *traffic = game.GetSystem<kuki::TrafficSystem>();
+  const auto lanes = kuki::MakeStreetLanes(MakeGrid(3), {});
+  const auto car = kuki::DriveOnStreet(lanes, 0, 20.f, true);
+  EXPECT_FALSE(BusyWorld::Create<kuki::Traffic>(game, car));
+  ASSERT_TRUE(traffic->Configure({.look = look, .capacity = 1}, lanes));
+  EXPECT_TRUE(BusyWorld::Create<kuki::Traffic>(game, car));
+  EXPECT_FALSE(BusyWorld::Create<kuki::Traffic>(game, car));
+  EXPECT_EQ(traffic->GetCount(), 1u);
 }
 #ifdef KUKI_HAS_DIRECTX
 namespace {
