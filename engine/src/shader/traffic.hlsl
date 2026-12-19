@@ -57,6 +57,10 @@ cbuffer Traffic : register(b1) {
   uint u_lights;
   float u_unruly;
   float u_warning;
+  // Where somebody stands whom cars stop for, and how wide round: nought where nobody does.
+  float2 u_firstObstacle;
+  float2 u_secondObstacle;
+  float2 u_radii;
 };
 // `StreetRoutes::NO_TURN`, and `StreetLanes`' sizes.
 #define NO_TURN 0xffffffffu
@@ -106,6 +110,9 @@ cbuffer Traffic : register(b1) {
 // has to be than where it is, both in units a second each second.
 #define STRAYING 0.15
 #define WORTH_IT 0.4
+// What a car leaves to either side of somebody the game has it stop for, and what it would rather.
+#define SPARED 0.15
+#define SPARED_PASSING 0.5
 // How near the junction cars begin to fall in line for it.
 #define FALL_IN 25.0
 // A hole or a bump is crossed at this over its height in units a second, and none slower than the second. One of
@@ -558,6 +565,28 @@ float SomeoneAhead(Car me, Lane lane, Lane next, float sight) {
   }
   return 1e6;
 }
+// The same for those the game has it stop for (`TrafficSystem::GiveWay`), whom no crowd's cells hold.
+float ObstacleAhead(Car me, Lane lane, Lane next, float sight) {
+  const float stride = 1.0;
+  float nearest = 1e6;
+  for (uint i = 0u; i < 2u; ++i) {
+    float2 place = i == 0u ? u_firstObstacle : u_secondObstacle;
+    float radius = u_radii[i];
+    if (radius <= 0.0 || distance(me.position, place) > sight + u_length + radius)
+      continue;
+    for (float ahead = 0.5 * stride; ahead < sight + radius; ahead += stride) {
+      Pose pose = OnItsWay(me, lane, next, me.along + 0.5 * u_length + ahead);
+      float2 apart = place - pose.position;
+      float along = dot(apart, pose.way);
+      float beside = pose.way.x * apart.y - pose.way.y * apart.x;
+      if (abs(along) <= 0.5 * stride + 0.01 && abs(beside) < 0.5 * u_width + radius + SPARED) {
+        nearest = min(nearest, max(ahead + along - radius, 0.0));
+        break;
+      }
+    }
+  }
+  return nearest;
+}
 // Marks the ground the car stands on, and that it will be on before long if nothing stops it.
 void MarkWay(Car me, Lane lane) {
   Lane next = lane;
@@ -836,6 +865,34 @@ Round LookRound(uint index, Car me, Lane lane, float open, float sight, float bo
       if (IsHit(flaw, at < CHOICES ? lerp(low, high, at / (CHOICES - 1.0)) : own.across))
         worth[at] = min(worth[at], held);
   }
+  // Somebody to stop for is one more to go round, or to wait behind.
+  Pose here = Along(lane, forward, me.along, own.across);
+  for (uint who = 0u; who < 2u; ++who) {
+    float radius = u_radii[who];
+    if (radius <= 0.0)
+      continue;
+    float2 apart = (who == 0u ? u_firstObstacle : u_secondObstacle) - here.position;
+    float away = dot(apart, here.way);
+    float over = here.way.x * apart.y - here.way.y * apart.x;
+    float room = away - 0.5 * u_length - radius;
+    if (room > sight || away < -0.5 * u_length - radius)
+      continue;
+    float held = open + Behind(me, room, 0.0, bold);
+    for (uint at = 0; at <= CHOICES; ++at) {
+      float off = over + own.across - (at < CHOICES ? lerp(low, high, at / (CHOICES - 1.0)) : own.across);
+      bool meets = abs(off) < 0.5 * u_width + radius + (at < CHOICES ? SPARED_PASSING : SPARED);
+      if (room > 0.0 && meets)
+        worth[at] = min(worth[at], held);
+      else if (room <= 0.0 && at < CHOICES && (meets || off * over < 0.0))
+        worth[at] = -100.0;
+    }
+    // Level with somebody it comes no nearer to them.
+    float clear = max(abs(over) - 0.5 * u_width - radius - SPARED, 0.0);
+    if (room <= 0.0 && over > 0.0)
+      seen.rightwards = min(seen.rightwards, clear);
+    else if (room <= 0.0)
+      seen.leftwards = min(seen.leftwards, clear);
+  }
   seen.to = home;
   float best = -1e6;
   // Where it is has the better of a place that is hardly better.
@@ -907,6 +964,10 @@ void Drive(uint index, inout Car me, float bold) {
     if (someone >= 1e6 && going)
       me.blocked = 0.0;
   }
+  // Whoever the game has it stop for may never make way, so it waits for as long as they stand there.
+  float sightOfThem = StoppingDistance(me.speed) + me.speed * u_headway + u_gap + 1.0;
+  float them = ObstacleAhead(me, lane, next, going ? sightOfThem : min(sightOfThem, max(toLine, 0.0)));
+  change = min(change, open + Behind(me, them, 0.0, 0.0));
   // Never faster than it may go, but for what it takes to brake to that.
   float most = max(fastest, me.speed - u_braking * u_step);
   me.speed = clamp(me.speed + clamp(change, -HARDEST, u_acceleration) * u_step, 0.0, max(most, 0.0));
@@ -914,7 +975,7 @@ void Drive(uint index, inout Car me, float bold) {
   float gone = min(me.speed * u_step, max(ahead.away - u_length, 0.0));
   if (!going)
     gone = min(gone, max(toLine, 0.0));
-  gone = min(gone, max(someone - 0.3, 0.0));
+  gone = min(gone, max(min(someone, them) - 0.3, 0.0));
   if (loose) {
     // No further on than it is back in line for, when it nears the junction.
     float astray = abs(me.across - lane.offset);

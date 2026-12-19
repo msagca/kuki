@@ -1,6 +1,8 @@
 #pragma once
 #include <array>
+#include <crowd_system.hpp>
 #include <cstdint>
+#include <fixed_vector.hpp>
 #include <glm/ext/vector_float2.hpp>
 #include <gpu_archetype.hpp>
 #include <kuki_engine_export.h>
@@ -106,6 +108,8 @@ struct TrafficSettings {
   /// way is free.
   float unruly{};
 };
+/// @brief The most places cars are kept out of at once, for as many players as share a machine.
+inline constexpr uint32_t MAX_TRAFFIC_OBSTACLES = 2;
 /// @brief Cars driving about the streets, all of it on the GPU: along their lane to wherever each is
 /// going, behind the one in front, and across junctions one after another. On a street without lanes
 /// (`StreetLink::marked`) they drive wherever there is room, and past each other. They slow down for a rough
@@ -127,6 +131,9 @@ public:
   /// which are uploaded once. Before the first `World::Create<Traffic>`.
   /// @return Whether it could: not without lanes, or with a look that is not a mesh asset's.
   auto Configure(const TrafficSettings &, StreetLanes) -> bool;
+  /// @brief Has cars stop for somebody for this frame, such as the player, or drive round them on a street
+  /// without lanes. They see the people of a crowd by themselves. The first `MAX_TRAFFIC_OBSTACLES` count.
+  auto GiveWay(const CrowdObstacle &) -> void;
   /// @brief How many have been added.
   auto GetCount() const -> uint32_t;
   /// @brief The lights of the streets, for a game to put its posts by: the engine draws none.
@@ -134,6 +141,7 @@ public:
   /// @brief What one of them shows now, which the cars and people on the GPU go by too.
   auto GetLight(const StreetSignal &) const -> TrafficLight;
 private:
+  FixedVector<CrowdObstacle, MAX_TRAFFIC_OBSTACLES> obstacles;
   std::vector<StreetSignal> signals;
   LaneSettings laneSettings;
 };
