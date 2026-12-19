@@ -50,6 +50,12 @@ thousand are a [crowd](crowds.md).
 
 ## Reading
 
-- P. Hart, N. Nilsson and B. Raphael, "A Formal Basis for the Heuristic Determination of Minimum Cost
-  Paths", 1968: A*.
-- C. Reynolds, "Flocks, Herds, and Schools: A Distributed Behavioral Model", 1987.
+- P. Hart, N. Nilsson and B. Raphael,
+  ["A Formal Basis for the Heuristic Determination of Minimum Cost Paths"](https://doi.org/10.1109/TSSC.1968.300136),
+  1968: A*.
+- M. Mononen,
+  ["Simple Stupid Funnel Algorithm"](https://digestingduck.blogspot.com/2010/03/simple-stupid-funnel-algorithm.html),
+  2010: the funnel.
+- C. Reynolds,
+  ["Flocks, Herds, and Schools: A Distributed Behavioral Model"](https://www.red3d.com/cwr/boids/), 1987: the
+  three rules of a flock.

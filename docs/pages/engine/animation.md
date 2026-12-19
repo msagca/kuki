@@ -97,4 +97,6 @@ bones are put back where the clips have them.
 
 ## Reading
 
-- T. Jakobsen, "Advanced Character Physics", 2001: Verlet integration and constraints by projection.
+- T. Jakobsen,
+  ["Advanced Character Physics"](https://www.cs.cmu.edu/afs/cs/academic/class/15462-s13/www/lec_slides/Jakobsen.pdf),
+  2001: Verlet integration and constraints by projection.

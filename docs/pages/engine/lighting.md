@@ -83,10 +83,6 @@ flowchart LR
   tiles --> walk
 ```
 
-Reading: Drobot, *Improved Culling for Tiled and Clustered Rendering* (SIGGRAPH 2017), for the bins
-and tiles; Karis, *Real Shading in Unreal Engine 4* (2013), for the fade at a light's reach and the
-representative point of a line or rectangle.
-
 ## Shadows
 
 The sun and the spot lights cast shadows, from depth maps drawn from where they are. Edges are soft as
@@ -121,10 +117,6 @@ gains a shadow fades it in over a quarter of a second, and one that loses its pl
 before another takes the layer, so lamps do not snap as the camera turns. A light must show a quarter
 more than one that holds a shadow to take its place, or two lamps of about the same size would trade
 it back and forth.
-
-Reading: Zhang et al., *Parallel-Split Shadow Maps for Large-scale Virtual Environments* (2006), for the
-split of the view; Valient, *Stable Rendering of Cascaded Shadow Maps* (ShaderX6, 2008), for the
-squares that do not crawl.
 
 ## Indirect light
 
@@ -162,6 +154,59 @@ A figure can be cel shaded in front of a painted background, as each material ch
 
 ## Reading
 
-- B. Karis, "Physically Based Shading on Mobile", 2014: the sky's reflection.
-- E. Bruneton and F. Neyret, "Precomputed Atmospheric Scattering", 2008.
-- S. Hillaire, "A Scalable and Production Ready Sky and Atmosphere Rendering Technique", 2020.
+Materials and lights:
+
+- B. Walter, S. Marschner, H. Li and K. Torrance,
+  ["Microfacet Models for Refraction through Rough Surfaces"](https://www.cs.cornell.edu/~srm/publications/EGSR07-btdf.html),
+  2007: the GGX distribution and its shadowing.
+- C. Schlick, ["An Inexpensive BRDF Model for Physically-based Rendering"](https://doi.org/10.1111/1467-8659.1330233),
+  1994: his fits to the shadowing and to Fresnel's reflection.
+- B. Karis,
+  ["Real Shading in Unreal Engine 4"](https://blog.selfshadow.com/publications/s2013-shading-course/),
+  SIGGRAPH 2013: the fade at a light's reach, and the representative point of a line or rectangle.
+- M. Drobot,
+  ["Improved Culling for Tiled and Clustered Rendering"](https://advances.realtimerendering.com/s2017/index.html),
+  SIGGRAPH 2017: the bins and tiles the lights are found through.
+- Q. Meyer et al., ["On Floating-Point Normal Vectors"](https://doi.org/10.1111/j.1467-8659.2010.01737.x), 2010: how a
+  light's direction is packed.
+
+Shadows:
+
+- F. Zhang et al.,
+  ["Parallel-Split Shadow Maps for Large-scale Virtual Environments"](https://doi.org/10.1145/1128923.1128975), 2006:
+  the split of the view.
+- M. Valient, "Stable Rendering of Cascaded Shadow Maps", in
+  [*ShaderX6*](https://openlibrary.org/works/OL7124415W), 2008: the squares that do not crawl.
+- R. Fernando,
+  ["Percentage-Closer Soft Shadows"](https://developer.download.nvidia.com/shaderlibrary/docs/shadow_PCSS.pdf),
+  2005: the blur that widens with the distance to what casts the shadow.
+- J. Jimenez,
+  ["Next Generation Post Processing in Call of Duty: Advanced Warfare"](https://www.iryoku.com/next-generation-post-processing-in-call-of-duty-advanced-warfare/),
+  SIGGRAPH 2014: interleaved gradient noise, which turns each pixel's samples.
+
+Indirect light:
+
+- R. Ramamoorthi and P. Hanrahan,
+  ["An Efficient Representation for Irradiance Environment Maps"](https://doi.org/10.1145/383259.383317), 2001: the
+  sky's light as nine numbers.
+- B. Karis,
+  ["Physically Based Shading on Mobile"](https://www.unrealengine.com/en-US/blog/physically-based-shading-on-mobile),
+  2014: the sky's reflection.
+- Z. Majercik et al.,
+  ["Dynamic Diffuse Global Illumination with Ray-Traced Irradiance Fields"](https://jcgt.org/published/0008/02/01/),
+  2019: the probe field, and how a point tells which probes can see it.
+- P. Fjellstedt and M. Antoniev,
+  ["Improving Probe and Surfel Placement for Dynamic Diffuse Global Illumination"](https://lup.lub.lu.se/student-papers/record/9168568),
+  2024: where the probes are placed.
+- K. Shoemake, ["Uniform Random Rotations"](https://doi.org/10.1016/B978-0-08-050755-2.50036-1), 1992: how a probe's
+  rays are turned from one frame to the next.
+
+The sky:
+
+- E. Bruneton and F. Neyret,
+  ["Precomputed Atmospheric Scattering"](https://doi.org/10.1111/j.1467-8659.2008.01245.x), 2008, and Bruneton's
+  [implementation](https://ebruneton.github.io/precomputed_atmospheric_scattering/) of 2017: the air, and
+  the table of how much light comes through it.
+- S. Hillaire,
+  ["A Scalable and Production Ready Sky and Atmosphere Rendering Technique"](https://doi.org/10.1111/cgf.14050), 2020:
+  how it is worked out each frame.

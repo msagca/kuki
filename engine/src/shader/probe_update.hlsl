@@ -1,9 +1,9 @@
 // Keeps the probe octree on the GPU, one small pass at a time, instead of rebuilding it on the CPU.
 //
-// The structure follows Fjellstedt and Antoniev, "Probe Placement for Dynamic Diffuse Global
-// Illumination" (2024): the tree lives in a GPU buffer, rays cast through each leaf decide whether it
-// is holding enough of the scene to split, and the only nodes ever revisited are the ones a change in
-// the geometry touched. What it replaced was a rebuild of the whole volume on the CPU whenever any
+// The structure follows Fjellstedt and Antoniev, "Improving Probe and Surfel Placement for Dynamic
+// Diffuse Global Illumination" (2024): the tree lives in a GPU buffer, rays cast through each leaf
+// decide whether it is holding enough of the scene to split, and the only nodes ever revisited are the
+// ones a change in the geometry touched. What it replaced was a rebuild of the whole volume on the CPU whenever any
 // mesh moved -- 550 ms on the chess scene, every time the clock's digits changed.
 //
 // Three departures from the thesis, each for a reason specific to this volume:

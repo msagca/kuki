@@ -82,3 +82,9 @@ runs a little slower until the other has caught up.
 
 A game with [`NetworkSystem`](../api/network_system.md#networksystem) takes `--host` and `--join`. With
 `--lag`, `--jitter` and `--loss`, one PC can stand in for the internet.
+
+## Reading
+
+- D. Jefferson, ["Virtual Time"](https://doi.org/10.1145/3916.3988), 1985: machines that run ahead on a guess, and roll
+  back when a message proves it wrong.
+- T. Cannon, [*GGPO*](https://www.ggpo.net/): the library that brought rollback to fighting games.

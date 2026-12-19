@@ -133,8 +133,11 @@ The processor's part is the same few numbers a frame for any of them. Cars are d
 
 ## Reading
 
-- M. Treiber, A. Hennecke and D. Helbing, "Congested Traffic States in Empirical Observations and
-  Microscopic Simulations", 2000: the intelligent driver model.
-- K. Dresner and P. Stone, "A Multiagent Approach to Autonomous Intersection Management", 2008: cars that ask
+- M. Treiber, A. Hennecke and D. Helbing,
+  ["Congested Traffic States in Empirical Observations and Microscopic Simulations"](https://doi.org/10.1103/PhysRevE.62.1805),
+  2000: the intelligent driver model.
+- K. Dresner and P. Stone,
+  ["A Multiagent Approach to Autonomous Intersection Management"](https://doi.org/10.1613/jair.2502), 2008: cars that ask
   for the way across a junction.
-- E. Dijkstra, "A Note on Two Problems in Connexion with Graphs", 1959: the ways through the streets.
+- E. Dijkstra, ["A Note on Two Problems in Connexion with Graphs"](https://doi.org/10.1007/BF01386390), 1959: the ways through
+  the streets.

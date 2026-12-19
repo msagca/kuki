@@ -88,3 +88,9 @@ the budget raises what defaults below its highest. When the frame fits, the sett
 setting the player changes meanwhile stops it. "Choose for this machine" on the graphics page does it
 again from the defaults, for a new graphics card or display. See
 [`EngineConfig`](../api/engine_config.md#engineconfig).
+
+## Reading
+
+- G. Fowler, L. Noll, K. Vo et al.,
+  ["The FNV Non-Cryptographic Hash Algorithm"](https://www.rfc-editor.org/rfc/rfc9923.html), RFC 9923, 2026:
+  the hash that makes a name an id.

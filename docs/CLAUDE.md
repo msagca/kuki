@@ -50,7 +50,8 @@ are Kuki's icon, which `make_api.py` copies in from `assets/icon/` to the pages'
 - A page names an algorithm by the name it is known by, and credits what it comes from under a Reading
   heading, where a visitor to the site sees it: a paper, a talk, a book, a project or a dataset, with
   its authors, title and year, what was taken from it, and a link, opened to check it is the right one,
-  to a page its authors or publisher keep. A credit in a comment or a commit does not stand in for it.
+  to a page its authors or publisher keep, or to a library's where there is none. A credit in a comment
+  or a commit does not stand in for it.
 - The rules Claude follows, and what only matters to someone changing the engine, stay in the
   `CLAUDE.md` files.
 - A page says what the code does now, in plain words, for a reader who has not seen the
