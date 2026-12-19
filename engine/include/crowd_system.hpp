@@ -36,7 +36,8 @@ struct Walker {
   /// as they do each time they arrive.
   uint32_t destination{StreetRoutes::NO_TURN};
   /// @brief How far to the right of the street's middle they keep, from nought there to one at its
-  /// edge: so those coming the other way pass them by.
+  /// edge: so those coming the other way pass them by. Below nought it is the left, where the kernel
+  /// puts one who has crossed the street between its junctions.
   float side{.6f};
 };
 /// @brief Someone standing on a street, ready to walk along it and from there to wherever they are going.
@@ -74,6 +75,10 @@ struct CrowdSettings {
   /// kept.
   float room{.9f};
   float girth{.3f};
+  /// @brief The share of people who bend the rules, from nought to one, each by a measure of their own:
+  /// they cross a street between its junctions, to the side they turn off to, as soon as the cars leave
+  /// them a gap, and now and then cross on red.
+  float unruly{};
 };
 /// @brief Somewhere a crowd keeps out of for a frame: the player, a car going by.
 struct CrowdObstacle {

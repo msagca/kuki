@@ -86,6 +86,8 @@ namespace {
   constexpr std::array LIGHT_COLORS{glm::vec4(1.f), glm::vec4(.1f, .9f, .3f, 1.f), glm::vec4(1.f, .75f, .1f, 1.f), glm::vec4(.95f, .12f, .1f, 1.f)};
   /// How far apart cars are at least when they set out.
   constexpr auto CARS_APART = 9.f;
+  /// The share of its people and drivers who bend the rules.
+  constexpr auto TOWN_UNRULY = .3f;
   /// The share of the picture a car is drawn as a block below.
   constexpr auto CAR_FAR_BELOW = .03f;
   /// The share of the picture someone in the crowd is drawn as a post below.
@@ -633,7 +635,7 @@ auto StressSystem::PlaceTown(const glm::vec3 &centre) -> void {
   }
   if (load.crowd > 0)
     // On either edge of their street, with the cars between them.
-    SendCrowd({.look = {.mesh = walker, .material = walkerMaterial}, .capacity = load.crowd, .level = level}, MakeDistanceField(corner, 1.f, squares, squares, solid), network, {.82f, .92f});
+    SendCrowd({.look = {.mesh = walker, .material = walkerMaterial}, .capacity = load.crowd, .level = level, .unruly = TOWN_UNRULY}, MakeDistanceField(corner, 1.f, squares, squares, solid), network, {.82f, .92f});
   const auto lanes = MakeStreetLanes(network, {.side = .4f}, SpreadOver(network));
   this->lanes = lanes.settings;
   EngineWorld::CreatePool<MeshObject>(app, {.mesh = post, .material = walkerMaterial}, {.capacity = lanes.signals.size()});
@@ -648,7 +650,7 @@ auto StressSystem::PlaceTown(const glm::vec3 &centre) -> void {
     posts.push_back({.entity = id, .signal = signal});
   }
   const auto *mesh = app.GetAsset<MeshAsset>(car);
-  auto table = mesh ? MakeTrafficTable(TRAFFIC_KEY.value, {.look = {.mesh = car, .material = walkerMaterial}, .capacity = load.cars, .level = level}, lanes, mesh->bounds) : std::nullopt;
+  auto table = mesh ? MakeTrafficTable(TRAFFIC_KEY.value, {.look = {.mesh = car, .material = walkerMaterial}, .capacity = load.cars, .level = level, .unruly = TOWN_UNRULY}, lanes, mesh->bounds) : std::nullopt;
   if (!table)
     return;
   Random random(SEED + 1);

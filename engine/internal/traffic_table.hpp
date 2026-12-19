@@ -48,8 +48,11 @@ struct TrafficConstants {
   float yellow{};
   float pause{};
   uint32_t lights{};
+  /// @brief The share of drivers who bend the rules, and how long before it gets somewhere a car marks it.
+  float unruly{};
+  float warning{2.f};
 };
-static_assert(sizeof(TrafficConstants) == 128, "TrafficConstants must stay eight float4 rows to match Traffic in traffic.hlsl");
+static_assert(sizeof(TrafficConstants) == 136, "TrafficConstants must stay eight float4 rows and a half to match Traffic in traffic.hlsl");
 static_assert(sizeof(TrafficConstants) <= MAX_KERNEL_SETTINGS);
 static_assert(sizeof(Car) == 48, "Car must stay three float4 rows to match Car in traffic.hlsl");
 /// @brief The words a junction has among the kernel's cells: who is crossing, who asks to, and who has
@@ -65,6 +68,9 @@ KUKI_ENGINE_API auto MakeTrafficTable(const uint64_t key, const TrafficSettings 
 /// @brief The side of a square of ground as cars mark it, in units: doubled on a ground so large that it
 /// would take more than one dispatch clears.
 inline constexpr float TRAFFIC_SQUARE = 2.f;
+/// @brief How long before they get somewhere cars mark it where people look for a gap to cross in, in
+/// seconds, as `traffic_grid.hlsli` has it. It takes a car twice the marks that keeping people off does.
+inline constexpr float CROSSING_WARNING = 4.f;
 /// @brief Has the traffic look out for the people of a crowd, and the crowd for its cars, for as long as
 /// both are open.
 KUKI_ENGINE_API auto LetSeeEachOther(GpuTable &traffic, GpuTable &crowd) -> void;

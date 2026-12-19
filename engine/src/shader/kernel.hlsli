@@ -38,6 +38,11 @@ uint Hash(uint value) {
 float Hash01(uint value) {
   return (Hash(value) >> 8u) * (1.0 / 16777216.0);
 }
+// How far someone bends the rules, where `share` of everybody does: nought for the rest, and for those from a
+// quarter to one. Worked out from who they are, so it stays theirs and nothing is kept for it.
+float BoldnessOf(uint index, float share) {
+  return Hash01(index ^ 0x5bd1e995u) < share ? 0.25 + 0.75 * Hash01(index ^ 0x2545f491u) : 0.0;
+}
 // Something standing at `position`, its front turned along `heading`, of length one on the ground.
 float4x4 Standing(float3 position, float2 heading, float scale) {
   float3 right = float3(-heading.y, 0.0, heading.x) * scale;

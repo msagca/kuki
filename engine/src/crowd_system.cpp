@@ -63,7 +63,7 @@ auto MakeCrowdTable(const uint64_t key, const CrowdSettings &settings, DistanceF
   if (!ground || settings.capacity == 0)
     return std::nullopt;
   const auto extent = ground.Extent();
-  CrowdConstants constants{.origin = {ground.origin.x, ground.origin.y}, .spacing = ground.spacing, .width = ground.width, .height = ground.height, .level = settings.level, .room = std::max(settings.room, .01f), .girth = std::max(settings.girth, .0f), .destinations = routes.destinations, .links = routes.links, .points = routes.points};
+  CrowdConstants constants{.origin = {ground.origin.x, ground.origin.y}, .spacing = ground.spacing, .width = ground.width, .height = ground.height, .level = settings.level, .room = std::max(settings.room, .01f), .girth = std::max(settings.girth, .0f), .destinations = routes.destinations, .links = routes.links, .points = routes.points, .unruly = std::clamp(settings.unruly, .0f, 1.f)};
   // Nobody looks further than the cells round their own, so a cell is no smaller than what they look
   // for; larger on a ground so large that it would take more cells than one dispatch covers.
   constants.cellSize = std::max(constants.room, MIN_CELL);

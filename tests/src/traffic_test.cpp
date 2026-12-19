@@ -268,9 +268,9 @@ protected:
         solid[static_cast<size_t>(z) * side + x] = InStreet(x) || InStreet(z) ? 0 : 1;
     return kuki::MakeDistanceField({-10.f, -10.f}, 1.f, side, side, solid);
   }
-  auto AddPeople(const uint32_t across, const std::vector<kuki::Walker> &walkers, kuki::StreetRoutes routes) -> void {
+  auto AddPeople(const uint32_t across, const std::vector<kuki::Walker> &walkers, kuki::StreetRoutes routes, const float unruly = .0f) -> void {
     Find(kuki::CROWD_KERNEL, peoplePipelines);
-    Fill(*kuki::MakeCrowdTable(KEY + 1, {.capacity = 2000}, MakeGround(across), {}, std::move(routes)), walkers, peopleBuffers, people);
+    Fill(*kuki::MakeCrowdTable(KEY + 1, {.capacity = 2000, .unruly = unruly}, MakeGround(across), {}, std::move(routes)), walkers, peopleBuffers, people);
     // Opening one may have moved the other.
     table = entities.Find(KEY);
   }
@@ -484,5 +484,164 @@ TEST_F(TrafficAndCrowd, PeopleWaitForTheirLight) {
   EXPECT_GT(onGreen, 40);
   // One who stepped out as it turned is a stride further by the time it shows.
   EXPECT_LE(otherwise, 4);
+}
+TEST_F(TrafficKernel, UnrulyDriversFollowCloserAndRunRedsButNeverCrash) {
+  const auto network = MakeGrid(4, kuki::StreetKind::Main);
+  const auto lanes = kuki::MakeStreetLanes(network, {});
+  std::vector<const kuki::StreetSignal *> lights(network.GetLinks().size() * 2);
+  for (const auto &signal : lanes.signals)
+    lights[signal.turn] = &signal;
+  struct Seen {
+    int green{};
+    int yellow{};
+    int red{};
+    float headway{};
+    float speed{};
+  };
+  const auto cars = Spread(network, lanes, 25.f);
+  const auto Watch = [&](const float unruly) {
+    Fill(MakeTable({.capacity = 500, .unruly = unruly}, lanes), cars);
+    auto before = cars;
+    Seen seen;
+    auto followed = 0;
+    for (auto step = 1; step <= 3600; ++step) {
+      Step(.05f);
+      const auto rows = Read<Car>(buffers.rows);
+      for (size_t i = 0; i < rows.size(); ++i)
+        if (const auto *light = lights[rows[i].street]; light && rows[i].crossing == kuki::CarCrossing::Going && before[i].crossing != kuki::CarCrossing::Going) {
+          const auto shows = kuki::LightOf(*light, lanes.settings, kuki::GetTrafficClock(*table));
+          ++(shows == kuki::TrafficLight::Green ? seen.green : shows == kuki::TrafficLight::Yellow ? seen.yellow
+                                                                                                   : seen.red);
+        }
+      before = rows;
+      if (step % 10 != 0)
+        continue;
+      for (const auto &car : rows) {
+        seen.speed += car.speed / static_cast<float>(rows.size() * 360);
+        // How many seconds behind the one in front, of those who follow one at any speed.
+        auto gap = 1e6f;
+        for (const auto &other : rows)
+          if (other.street == car.street && other.along > car.along)
+            gap = std::min(gap, other.along - car.along - lanes.settings.length);
+        if (car.speed > 4.f && gap < 3.f * car.speed) {
+          seen.headway += gap / car.speed;
+          ++followed;
+        }
+      }
+      const auto nearest = FindNearest(Read<glm::mat4>(buffers.matrices), lanes.settings);
+      EXPECT_GT(nearest.room, .0f) << "at step " << step << ":\n"
+                                   << Describe(rows[nearest.first], lanes) << Describe(rows[nearest.second], lanes);
+      if (nearest.room <= .0f)
+        break;
+    }
+    seen.headway /= static_cast<float>(std::max(followed, 1));
+    std::cout << cars.size() << " cars, " << unruly * 100.f << "% unruly: set out " << seen.green << " times on green, " << seen.yellow << " on yellow, " << seen.red << " on red; " << seen.headway << " s behind one another, speed " << seen.speed << '\n';
+    return seen;
+  };
+  const auto tame = Watch(.0f);
+  const auto some = Watch(.3f);
+  const auto all = Watch(1.f);
+  EXPECT_EQ(tame.yellow + tame.red, 0);
+  EXPECT_GT(some.yellow + some.red, 0);
+  EXPECT_GT(all.yellow + all.red, some.yellow + some.red);
+  // Still the exception.
+  EXPECT_GT(some.green, 10 * some.red);
+  EXPECT_LT(all.headway, .8f * tame.headway);
+  EXPECT_GT(all.speed, tame.speed);
+}
+TEST_F(TrafficAndCrowd, TheUnrulyCrossBetweenJunctionsWhereThereIsAGap) {
+  const auto network = MakeGrid(3);
+  const auto lanes = kuki::MakeStreetLanes(network, {.side = .4f});
+  const auto cars = Spread(network, lanes, 25.f);
+  kuki::Random random(6);
+  std::vector<kuki::Walker> walkers(300);
+  for (auto &each : walkers) {
+    const auto link = random.Below(static_cast<uint32_t>(network.GetLinks().size()));
+    each = kuki::StandOnStreet(network, link, random.Float() * 50.f, random.Chance(.5f), random.Range(.8f, .9f));
+  }
+  struct Seen {
+    int crossed{};
+    float under{};
+    float speed{};
+    float pace{};
+    /// How long after each set out the first car came by where they stepped onto its lane, if one did.
+    std::vector<float> gaps;
+  };
+  const auto Watch = [&](const float unruly) {
+    Fill(MakeTable({.capacity = 500}, lanes), cars);
+    AddPeople(3, walkers, kuki::MakeStreetRoutes(network, StreetUse::Walk), unruly);
+    auto before = walkers;
+    Seen seen;
+    struct Waited {
+      glm::vec2 place;
+      float since{};
+    };
+    std::vector<Waited> waited;
+    constexpr auto STEPS = 2400;
+    for (auto step = 1; step <= STEPS; ++step) {
+      StepBoth(.05f, true);
+      const auto persons = Read<kuki::Walker>(peopleBuffers.rows, walkers.size());
+      const auto matrices = Read<glm::mat4>(buffers.matrices);
+      for (size_t i = 0; i < persons.size(); ++i) {
+        if (persons[i].side * before[i].side < .0f) {
+          ++seen.crossed;
+          const auto &shape = network.GetShape(persons[i].street >> 1u);
+          // Which way they go, and the first lane's middle on that way.
+          const auto way = glm::normalize(shape.back() - shape.front()) * ((persons[i].street & 1u) != 0u ? 1.f : -1.f);
+          const auto over = glm::vec2(-way.y, way.x) * std::copysign(1.f, persons[i].side);
+          const auto beside = glm::dot(persons[i].position - shape.front(), over);
+          // Those who have just come round a corner may stand there already, and cross nothing.
+          if (beside < .4f)
+            waited.push_back({persons[i].position + over * ((beside < -1.6f ? -1.6f : 1.6f) - beside), .0f});
+        }
+      }
+      before = persons;
+      for (size_t i = 0; i < waited.size();) {
+        waited[i].since += .05f;
+        const auto came = std::ranges::any_of(matrices, [&](const glm::mat4 &car) {
+          const auto apart = waited[i].place - glm::vec2(car[3].x, car[3].z);
+          return std::abs(glm::dot(apart, glm::vec2(car[0].x, car[0].z))) < .9f && std::abs(glm::dot(apart, glm::vec2(car[2].x, car[2].z))) < 2.2f;
+        });
+        if (came)
+          seen.gaps.push_back(waited[i].since);
+        if (came || waited[i].since > 6.f) {
+          waited[i] = waited.back();
+          waited.pop_back();
+        } else
+          ++i;
+      }
+      if (step % 10 != 0)
+        continue;
+      for (const auto &row : Read<Car>(buffers.rows))
+        seen.speed += row.speed / static_cast<float>(cars.size() * STEPS / 10);
+      for (const auto &person : persons) {
+        seen.pace += person.pace / static_cast<float>(persons.size() * STEPS / 10);
+        seen.under += std::ranges::any_of(matrices, [&](const glm::mat4 &car) {
+          const auto apart = person.position - glm::vec2(car[3].x, car[3].z);
+          return std::abs(glm::dot(apart, glm::vec2(car[0].x, car[0].z))) < .9f && std::abs(glm::dot(apart, glm::vec2(car[2].x, car[2].z))) < 2.2f;
+        })
+                        ? 1.f / static_cast<float>(persons.size() * STEPS / 10)
+                        : .0f;
+      }
+    }
+    std::ranges::sort(seen.gaps);
+    std::cout << walkers.size() << " people, " << unruly * 100.f << "% unruly: crossed " << seen.crossed << " times, " << seen.gaps.size() << " of them within 6 s of a car";
+    if (!seen.gaps.empty())
+      std::cout << " (the shortest " << seen.gaps.front() << " s, half under " << seen.gaps[seen.gaps.size() / 2] << ")";
+    std::cout << "; " << seen.under * 100.f << "% under a car, cars at " << seen.speed << ", people at " << seen.pace << '\n';
+    return seen;
+  };
+  const auto tame = Watch(.0f);
+  const auto some = Watch(.3f);
+  const auto all = Watch(1.f);
+  EXPECT_EQ(tame.crossed, 0);
+  EXPECT_GT(some.crossed, 20);
+  EXPECT_GT(all.crossed, some.crossed);
+  // None of them in front of a car that could not but run into them.
+  EXPECT_GT(some.gaps.empty() ? 6.f : some.gaps.front(), .5f);
+  EXPECT_GT(all.gaps.empty() ? 6.f : all.gaps.front(), .5f);
+  EXPECT_LT(some.under, .001f);
+  EXPECT_LT(all.under, .002f);
+  EXPECT_GT(some.speed, .7f * tame.speed);
 }
 #endif
