@@ -14,6 +14,7 @@
 #include <memory>
 #include <mesh.hpp>
 #include <optional>
+#include <street_lanes.hpp>
 #include <street_network.hpp>
 #include <string>
 #include <string_view>
@@ -136,7 +137,7 @@ enum class StressPhase : uint8_t {
 ///
 /// List it before `RenderingSystem`, and after `AnimationSystem` for its figures to move. Every
 /// application that lists it is given its flags, and its assets: four meshes, eight materials, the
-/// figure, and someone of the crowd and a car with their coarser levels, each under the id of its name (`MakeAssetID`).
+/// figure, a post for traffic lights, and someone of the crowd and a car with their coarser levels, each under the id of its name (`MakeAssetID`).
 class KUKI_ENGINE_API StressSystem final : public System {
 public:
   /// @brief Its share of the frame's CPU (`FRAME_BUDGET_MS`). Nothing while no load runs; a load's own cost is what it measures.
@@ -205,6 +206,15 @@ private:
   AssetID walker{};
   AssetID walkerMaterial{};
   AssetID car{};
+  /// @brief The town's lights, with what each last showed, and the post they are drawn as.
+  struct Post {
+    EntityID entity{};
+    StreetSignal signal;
+    TrafficLight shows{TrafficLight::None};
+  };
+  std::vector<Post> posts;
+  LaneSettings lanes;
+  AssetID post{};
   /// @brief The surface of the town's streets, made for each load, and how many have been made.
   AssetID streets{};
   uint64_t townsMade{};

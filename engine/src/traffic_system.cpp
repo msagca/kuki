@@ -13,6 +13,7 @@
 #include <optional>
 #include <pool.hpp>
 #include <render_pass.hpp>
+#include <span>
 #include <spdlog/spdlog.h>
 #include <street_lanes.hpp>
 #include <street_routes.hpp>
@@ -36,7 +37,7 @@ auto MakeTrafficTable(const uint64_t key, const TrafficSettings &settings, Stree
   if (!lanes || settings.capacity == 0)
     return std::nullopt;
   const auto ways = (lanes.junctions - lanes.lanes) / StreetLanes::LANE_WORDS;
-  const auto cells = static_cast<uint64_t>(lanes.bins) + static_cast<uint64_t>(lanes.nodes) * JUNCTION_CELL_WORDS + ways;
+  const auto cells = static_cast<uint64_t>(lanes.bins) + static_cast<uint64_t>(lanes.nodes) * JUNCTION_CELL_WORDS + static_cast<uint64_t>(ways) * 2;
   if (ways >= MAX_STREET_LANES || cells >= MAX_KERNEL_SPAN)
     return std::nullopt;
   const auto extent = lanes.high - lanes.low;
@@ -67,6 +68,10 @@ auto MakeTrafficTable(const uint64_t key, const TrafficSettings &settings, Stree
     .grid = static_cast<uint32_t>(cells),
     .gridAcross = Across(extent.x),
     .gridDown = Across(extent.y),
+    .green = lanes.settings.green,
+    .yellow = lanes.settings.yellow,
+    .pause = lanes.settings.pause,
+    .lights = static_cast<uint32_t>(cells) - ways,
   };
   const auto tall = mesh ? std::max(std::abs(mesh.min.y), std::abs(mesh.max.y)) : 2.f;
   GpuTable table;
@@ -102,6 +107,8 @@ auto LetSeeEachOther(GpuTable &traffic, GpuTable &crowd) -> void {
   people.trafficAcross = cars.gridAcross;
   people.trafficDown = cars.gridDown;
   people.trafficHalfWidth = .5f * cars.width;
+  people.lights = cars.lights;
+  people.lanes = (cars.junctions - cars.lanes) / StreetLanes::LANE_WORDS;
   memcpy(traffic.settings.data(), &cars, sizeof(cars));
   memcpy(crowd.settings.data(), &people, sizeof(people));
   traffic.sees = crowd.key;
@@ -109,6 +116,15 @@ auto LetSeeEachOther(GpuTable &traffic, GpuTable &crowd) -> void {
 }
 auto StepTraffic(GpuTable &table, const float deltaTime) -> void {
   table.step = std::clamp(deltaTime, .0f, MAX_STEP);
+  TrafficConstants constants;
+  memcpy(&constants, table.settings.data(), sizeof(constants));
+  constants.clock += table.step;
+  memcpy(table.settings.data(), &constants, sizeof(constants));
+}
+auto GetTrafficClock(const GpuTable &table) -> float {
+  TrafficConstants constants;
+  memcpy(&constants, table.settings.data(), sizeof(constants));
+  return constants.clock;
 }
 TrafficSystem::TrafficSystem(Application &app)
   : System(std::in_place_type<TrafficSystem>, app) {}
@@ -132,6 +148,8 @@ auto TrafficSystem::Configure(const TrafficSettings &settings, StreetLanes lanes
     spdlog::error("[TrafficSystem] The cars' look names a mesh asset that has been added, and not a model's mesh");
     return false;
   }
+  auto lights = std::move(lanes.signals);
+  const auto size = lanes.settings;
   auto table = MakeTrafficTable(GpuEntities::KeyOf(TRAFFIC_KERNEL), settings, std::move(lanes), mesh->bounds);
   if (!table) {
     spdlog::error("[TrafficSystem] Traffic needs lanes to drive along, no more than a kernel can look through, and room for a car");
@@ -140,7 +158,16 @@ auto TrafficSystem::Configure(const TrafficSettings &settings, StreetLanes lanes
   if (!Internal(app).GetDescription().passes.Has(RenderPass::Kernels))
     spdlog::warn("[TrafficSystem] This game's passes leave out RenderPass::Kernels, so its cars are neither driven nor drawn");
   Internal(app).GetGpuEntities().Open(std::move(*table));
+  signals = std::move(lights);
+  laneSettings = size;
   return true;
+}
+auto TrafficSystem::GetSignals() const -> std::span<const StreetSignal> {
+  return signals;
+}
+auto TrafficSystem::GetLight(const StreetSignal &signal) const -> TrafficLight {
+  const auto *table = Internal(app).GetGpuEntities().Find(GpuEntities::KeyOf(TRAFFIC_KERNEL));
+  return table ? LightOf(signal, laneSettings, GetTrafficClock(*table)) : TrafficLight::None;
 }
 auto TrafficSystem::GetCount() const -> uint32_t {
   const auto *table = Internal(app).GetGpuEntities().Find(GpuEntities::KeyOf(TRAFFIC_KERNEL));

@@ -44,7 +44,7 @@ static_assert(BusyGame::CPU_SHARE_TOTAL > .0f, "a world with traffic and the sys
 constexpr uint64_t KEY = 9;
 constexpr auto BOTH = StreetUse::Walk | StreetUse::Drive;
 /// A grid of streets 8 wide and 50 apart, `across` junctions to a side.
-auto MakeGrid(const uint32_t across) -> StreetNetwork {
+auto MakeGrid(const uint32_t across, const kuki::StreetKind kind = kuki::StreetKind::Street) -> StreetNetwork {
   std::vector<kuki::StreetNode> nodes;
   std::vector<kuki::StreetLink> links;
   for (uint32_t z = 0; z < across; ++z)
@@ -52,9 +52,9 @@ auto MakeGrid(const uint32_t across) -> StreetNetwork {
       const auto node = z * across + x;
       nodes.push_back({.position = 50.f * glm::vec2(x, z), .key = node});
       if (x > 0)
-        links.push_back({.from = node - 1, .to = node, .width = 8.f, .uses = BOTH});
+        links.push_back({.from = node - 1, .to = node, .width = 8.f, .uses = BOTH, .kind = kind});
       if (z > 0)
-        links.push_back({.from = node - across, .to = node, .width = 8.f, .uses = BOTH});
+        links.push_back({.from = node - across, .to = node, .width = 8.f, .uses = BOTH, .kind = kind});
     }
   return {std::move(nodes), std::move(links), {}};
 }
@@ -84,9 +84,9 @@ TEST(Traffic, NeedsLanesAndRoomForACar) {
   const auto lanes = kuki::MakeStreetLanes(MakeGrid(3), {});
   const auto table = kuki::MakeTrafficTable(KEY, {.capacity = 5}, lanes, {});
   ASSERT_TRUE(table);
-  // The bins, the junctions, a count for each way along each of the 12 streets, and the ground in squares
+  // The bins, the junctions, a count and a light for each way along each of the 12 streets, and the ground in squares
   // of two units: 100 across, with a street's width all round it.
-  EXPECT_EQ(table->cells, lanes.bins + 9 * kuki::JUNCTION_CELL_WORDS + 24 + 58 * 58);
+  EXPECT_EQ(table->cells, lanes.bins + 9 * kuki::JUNCTION_CELL_WORDS + 48 + 58 * 58);
   EXPECT_FALSE(kuki::MakeTrafficTable(KEY, {}, {}, {}));
   EXPECT_FALSE(kuki::MakeTrafficTable(KEY, {.capacity = 0}, lanes, {}));
 }
@@ -361,5 +361,93 @@ TEST_F(TrafficAndCrowd, KeepOutOfEachOthersWayAndBothGetAlong) {
   EXPECT_LT(seeing.under, .001f);
   EXPECT_GT(seeing.speed, .4f * blind.speed);
   EXPECT_GT(seeing.pace, .7f * blind.pace);
+}
+TEST_F(TrafficKernel, SetsOutOnlyOnGreen) {
+  const auto network = MakeGrid(4, kuki::StreetKind::Main);
+  const auto lanes = kuki::MakeStreetLanes(network, {});
+  // All but the four corners, where only two streets meet.
+  ASSERT_EQ(lanes.signals.size(), 4u * 4u + 8u * 3u);
+  std::vector<const kuki::StreetSignal *> lights(network.GetLinks().size() * 2);
+  for (const auto &signal : lanes.signals)
+    lights[signal.turn] = &signal;
+  const auto cars = Spread(network, lanes, 25.f);
+  Fill(MakeTable({.capacity = 500}, lanes), cars);
+  auto before = cars;
+  std::vector<float> still(cars.size());
+  auto longest = .0f;
+  auto speed = .0f;
+  auto setOut = 0;
+  constexpr auto STEPS = 3600;
+  for (auto step = 1; step <= STEPS; ++step) {
+    Step(.05f);
+    const auto rows = Read<Car>(buffers.rows);
+    for (size_t i = 0; i < rows.size(); ++i) {
+      if (rows[i].crossing == kuki::CarCrossing::Going && before[i].crossing != kuki::CarCrossing::Going)
+        if (const auto *light = lights[rows[i].street]) {
+          ASSERT_EQ(kuki::LightOf(*light, lanes.settings, kuki::GetTrafficClock(*table)), kuki::TrafficLight::Green) << Describe(rows[i], lanes);
+          ++setOut;
+        }
+      still[i] = rows[i].speed < .1f ? still[i] + .05f : .0f;
+      longest = std::max(longest, still[i]);
+      speed += rows[i].speed / static_cast<float>(rows.size() * STEPS);
+    }
+    before = rows;
+    if (step % 10 != 0)
+      continue;
+    const auto nearest = FindNearest(Read<glm::mat4>(buffers.matrices), lanes.settings);
+    ASSERT_GT(nearest.room, .0f) << "at step " << step << ":\n"
+                                 << Describe(rows[nearest.first], lanes) << Describe(rows[nearest.second], lanes);
+  }
+  std::cout << cars.size() << " cars with lights: mean speed " << speed << ", set out " << setOut << " times, longest still " << longest << " s\n";
+  EXPECT_GT(setOut, 200);
+  // No longer than a few rounds of the lights.
+  EXPECT_LT(longest, 150.f);
+  EXPECT_GT(speed, 1.f);
+}
+TEST_F(TrafficAndCrowd, PeopleWaitForTheirLight) {
+  const auto network = MakeGrid(3, kuki::StreetKind::Main);
+  const auto lanes = kuki::MakeStreetLanes(network, {.side = .4f});
+  std::vector<const kuki::StreetSignal *> lights(network.GetLinks().size() * 2);
+  for (const auto &signal : lanes.signals)
+    lights[signal.turn] = &signal;
+  // Straight across the middle, from each of its sides to the one opposite.
+  std::vector<kuki::Walker> walkers;
+  const auto routes = kuki::MakeStreetRoutes(network, StreetUse::Walk);
+  for (const auto &end : network.GetEnds(4)) {
+    const auto side = end.node;
+    for (auto i = 0; i < 12; ++i) {
+      auto walker = kuki::StandOnStreet(network, end.link, end.forward ? 45.f - 3.f * static_cast<float>(i) : 5.f + 3.f * static_cast<float>(i), !end.forward, .85f);
+      for (uint32_t goal = 0; goal < routes.destinations; ++goal)
+        if (routes.GetDestination(goal) == 8 - side)
+          walker.destination = goal;
+      walkers.push_back(walker);
+    }
+  }
+  // One car, so that there is traffic to see and the streets are as good as empty of it.
+  Fill(MakeTable({.capacity = 1}, lanes), std::vector{kuki::DriveOnStreet(lanes, 0, 10.f, true)});
+  AddPeople(3, walkers, routes);
+  std::vector<float> last(walkers.size(), 1e6f);
+  auto onGreen = 0;
+  auto otherwise = 0;
+  for (auto step = 0; step < 1800; ++step) {
+    StepBoth(.05f, true);
+    const auto rows = Read<kuki::Walker>(peopleBuffers.rows, walkers.size());
+    for (size_t i = 0; i < rows.size(); ++i) {
+      // Only those still on the street they began on: the first time they cross.
+      if (rows[i].street != walkers[i].street) {
+        last[i] = -1e6f;
+        continue;
+      }
+      const auto lane = lanes.GetLane({.link = rows[i].street >> 1u, .forward = (rows[i].street & 1u) != 0u});
+      const auto left = glm::distance(rows[i].position, glm::vec2(50.f, 50.f)) - (lane.length - lane.exit);
+      if (last[i] > -1.f && left <= -1.f)
+        (kuki::LightOf(*lights[rows[i].street], lanes.settings, kuki::GetTrafficClock(*table)) == kuki::TrafficLight::Green ? onGreen : otherwise) += 1;
+      last[i] = left;
+    }
+  }
+  std::cout << onGreen << " people stepped out on green and " << otherwise << " otherwise\n";
+  EXPECT_GT(onGreen, 40);
+  // One who stepped out as it turned is a stride further by the time it shows.
+  EXPECT_LE(otherwise, 4);
 }
 #endif

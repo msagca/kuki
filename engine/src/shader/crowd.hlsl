@@ -24,7 +24,7 @@ cbuffer Crowd : register(b1) {
   uint u_destinations;
   uint u_links;
   uint u_points;
-  uint u_padding;
+  uint u_lights;
   // The squares cars mark (`traffic_grid.hlsli`), where there is traffic to see: where they are among its
   // cells, and half a car's width.
   float2 u_trafficOrigin;
@@ -33,7 +33,7 @@ cbuffer Crowd : register(b1) {
   uint u_trafficAcross;
   uint u_trafficDown;
   float u_trafficHalfWidth;
-  float u_padding2;
+  uint u_lanes;
 };
 // How quickly someone turns, in radians a second, and comes to another pace, as the share of the way a
 // second.
@@ -209,6 +209,33 @@ float2 Along(uint index, inout Walker me) {
   }
   return way;
 }
+// Whether someone has come to the edge of a junction whose light keeps them from crossing. People go with the
+// cars that come by the street they do; those who only turn the corner on their own side cross nothing.
+// `ahead` is the way they would cross.
+bool WaitsForLight(Walker me, out float2 ahead) {
+  ahead = 0.0;
+  if (u_sees == 0u || me.street >= u_lanes)
+    return false;
+  uint light = g_seenCells[u_lights + me.street];
+  if ((light & 3u) <= LIGHT_GREEN)
+    return false;
+  Street street = StreetOf(me.street);
+  bool forward = (me.street & 1u) != 0u;
+  if (me.at != (forward ? street.last : street.first))
+    return false;
+  float2 to = PointOf(me.at);
+  ahead = normalize(to - PointOf(forward ? me.at - 1u : me.at + 1u));
+  float left = dot(to - me.position, ahead) - (light >> 2u) * 0.01;
+  if (left > 0.3 || left < -1.0)
+    return false;
+  uint turn = TurnAt(forward ? street.to : street.from, me.destination);
+  if (turn == NO_TURN)
+    return false;
+  Street next = StreetOf(turn);
+  bool onwards = (turn & 1u) != 0u;
+  float2 way = normalize(PointOf(onwards ? next.first + 1u : next.last - 1u) - PointOf(onwards ? next.first : next.last));
+  return ahead.x * way.y - ahead.y * way.x < 0.5;
+}
 // A car near a place, or about to be: which way leads off the line it drives along, and how far outside of its
 // way the place is, below nought in it.
 struct NearCar {
@@ -266,7 +293,8 @@ void Walk(uint index, inout Walker me) {
   // to pass, or walk round it where it stands.
   bool waits = false;
   NearCar car = CarAt(me.position);
-  if (car.clear < 0.0)
+  bool inTheWay = car.clear < 0.0;
+  if (inTheWay)
     push += car.off * (car.here ? 3.0 : 1.5);
   else {
     float far = length(wanted);
@@ -275,6 +303,13 @@ void Walk(uint index, inout Walker me) {
       waits = !car.here;
       wanted -= car.off * min(dot(wanted, car.off), 0.0);
     }
+  }
+  // Never in front of a car, whatever the light shows.
+  float2 over;
+  if (!inTheWay && me.street != NO_TURN && WaitsForLight(me, over)) {
+    waits = true;
+    // Nor do those who come up behind push them over the edge: once over it they would walk on.
+    push -= over * max(dot(push, over), 0.0);
   }
   float ahead = length(wanted);
   float2 velocity = ((ahead > 1e-3 ? wanted / ahead : me.heading) * (waits ? 0.0 : 1.0) + push * 2.0) * me.speed;

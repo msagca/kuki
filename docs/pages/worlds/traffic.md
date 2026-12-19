@@ -82,6 +82,25 @@ A car that is in a junction can therefore always leave it, and no two ever wait 
 all round a block can still fill up, which is why a car that waits too long goes another way
 (`TrafficSettings::patience`).
 
+## Traffic lights
+
+Where three or more ways of main road meet (`StreetKind::Main`), `MakeStreetLanes` puts a light at the end of
+each lane. Streets that face each other are green together, and the rest in turn, with all of them red for a
+moment in between. `LaneSettings` says for how long, and with no `green` there are no lights.
+
+A light only says who may ask for the way across. Everything else about a junction is as it is without one, so
+a car that turns across those coming the other way still lets them pass. People who would cross wait for the
+light of the street they come by.
+
+The lights go by one clock, which runs as long as the cars do, so there is nothing to send for any of them.
+The engine draws none. A game puts up its own posts and asks what each shows:
+
+```cpp
+auto *traffic = GetSystem<kuki::TrafficSystem>();
+for (const auto &signal : traffic->GetSignals())
+  PlacePost(signal.position, signal.way, traffic->GetLight(signal));
+```
+
 ## People and cars
 
 Where an application has both systems, people and cars look out for each other with nothing more to set up.
@@ -104,7 +123,7 @@ card's frame:
 | --- | --- | --- |
 | 50,000 | 2,500 | 0.3 ms |
 | 100,000 | 5,000 | 0.6 ms |
-| 200,000 | 10,000 | 1.3 ms |
+| 200,000 | 10,000 | 1.4 ms |
 
 The processor's part is the same few numbers a frame for any of them. Cars are drawn as any large
 [pool](../engine/rendering.md#drawing-many-things) is, so a mesh with

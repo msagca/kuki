@@ -11,7 +11,7 @@ its own order.
 | This one | The tools, [irregular grids](#an-irregular-grid), and [wave function collapse](#filling-it-in). |
 | [Navigation and flocks](navigation.md) | The navmesh, A\*, the funnel, and flocks. |
 | [Crowds](crowds.md) | People by the hundred thousand on the graphics card, and the distance field they walk by. |
-| [Traffic](traffic.md) | Cars by the thousand on the graphics card: lanes, junctions, and keeping clear of people. |
+| [Traffic](traffic.md) | Cars by the thousand on the graphics card: lanes, junctions, traffic lights, and keeping clear of people. |
 | [Towns](towns.md) | Land use, streets, curves, surfaces, plots, buildings, shops, landmarks and fields. |
 
 ## The tools
