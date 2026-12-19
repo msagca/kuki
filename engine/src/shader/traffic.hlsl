@@ -512,6 +512,7 @@ void CSAsk(uint3 id : SV_DispatchThreadID) {
   float toLine = lane.exit - 0.5 * u_length - me.along;
   uint was = me.crossing;
   bool changed = false;
+  bool waits = false;
   me.crossing = NONE;
   // Nobody sets out but on green, or where there is no light. Those on their way across go on. The bold go
   // for a little longer, and one who has come to stand may chance it, once a seen.
@@ -536,6 +537,9 @@ void CSAsk(uint3 id : SV_DispatchThreadID) {
       InterlockedOr(g_cells[cells + 1u], 1u << BitOf(lane, next));
       InterlockedMax(g_cells[cells + 2u], min((uint)(me.waited * 16.0) + 1u, 4095u) << 20u | me.street);
     } else if (first) {
+      // It keeps its turn while there is no room, or those who come later would take every place that falls free.
+      waits = true;
+      me.waited = sneaks ? 0.0 : me.waited + u_step;
       me.blocked += u_step;
       // Not all at once, or a line of them would give up together and fill the next street.
       if (me.blocked > u_patience * (0.5 + Hash01(id.x)) * (1.0 - 0.6 * bold)) {
@@ -545,7 +549,7 @@ void CSAsk(uint3 id : SV_DispatchThreadID) {
       }
     }
   }
-  if (me.crossing == NONE)
+  if (me.crossing == NONE && !waits)
     me.waited = 0.0;
   // Nothing has changed for a car on its way between two junctions.
   if (was != me.crossing || me.crossing == ASKING || me.blocked > 0.0 || changed)

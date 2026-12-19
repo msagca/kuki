@@ -144,7 +144,8 @@ flowchart TB
 ```
 
 A car asks while it can still stop, so it need not slow down for a junction that is free. Whoever has waited
-longest goes first, so nobody waits for ever.
+longest goes first, so nobody waits for ever. Waiting for room in a full street counts too, or whoever came last
+would take each place that falls free.
 
 It asks only when there is a place for it on the street beyond, counting the cars already on their way there.
 A car that is in a junction can therefore always leave it, and no two ever wait for each other in one. Streets

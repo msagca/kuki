@@ -39,7 +39,7 @@ struct Car {
   /// @brief How fast it is going, which is the kernel's to change, and the fastest it ever goes.
   float speed{};
   float limit{10.f};
-  /// @brief How long it has been asking for the way across a junction, in seconds.
+  /// @brief How long it has been asking for the way across a junction, or for room beyond it, in seconds.
   float waited{};
   /// @brief Where it is on the ground, worked out by the kernel from the rest.
   glm::vec2 position{};
