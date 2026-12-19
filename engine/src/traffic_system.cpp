@@ -31,7 +31,7 @@ auto DriveOnStreet(const StreetLanes &lanes, const uint32_t link, const float al
   const StreetTurn turn{.link = link, .forward = forward};
   const auto lane = lanes.GetLane(turn);
   // With its front short of the junction ahead: past there, it would be in it without having the way.
-  return {.street = PackTurn(turn), .along = std::clamp(along, lane.entry, std::max(lane.entry, lane.exit - .5f * lanes.settings.length))};
+  return {.street = PackTurn(turn), .along = std::clamp(along, lane.entry, std::max(lane.entry, lane.exit - .5f * lanes.settings.length)), .across = lane.offset};
 }
 auto MakeTrafficTable(const uint64_t key, const TrafficSettings &settings, StreetLanes lanes, const BoundingBox &mesh) -> std::optional<GpuTable> {
   if (!lanes || settings.capacity == 0)

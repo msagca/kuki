@@ -51,6 +51,9 @@ struct StreetLink {
   StreetUse uses{StreetUse::Walk};
   StreetKind kind{StreetKind::Street};
   uint64_t key{};
+  /// @brief Whether it has lanes for cars to keep to. On one without, they drive wherever there is room:
+  /// beside each other, and past a slower one down the middle.
+  bool marked{true};
 };
 /// @brief One link as seen from a node it meets.
 struct StreetEnd {

@@ -17,6 +17,9 @@ struct LaneSettings {
   /// edge. Two cars pass each other where that leaves them room: at a half, on streets wider than twice
   /// a car. On a narrower one they pass through each other.
   float side{.5f};
+  /// @brief How far to either side of its middle cars use a street without lanes (`StreetLink::marked`),
+  /// from nought to one at its edge. What is beyond is left to people.
+  float kerb{.75f};
   /// @brief How long a light stays green and then yellow, and how long all of a junction's are red before the
   /// next turns green, in seconds. With no green there are no lights.
   float green{12.f};
@@ -54,7 +57,7 @@ KUKI_ENGINE_API auto LightOf(const StreetSignal &, const LaneSettings &, const f
 /// A place on it is a distance from the start of the street, at the node behind. `MakeStreetLanes` keeps
 /// these as a kernel reads them, word for word.
 struct StreetLane {
-  /// @brief Its bins: a piece of lane as long as a car, each of which holds one at most.
+  /// @brief Its bins: a piece of lane as long as a car, each of which holds `slots` at most.
   uint32_t firstBin{};
   uint32_t bins{};
   /// @brief The first and last point of the street's shape, from the link's `from` to its `to`.
@@ -80,6 +83,13 @@ struct StreetLane {
   glm::vec2 entryWay{};
   glm::vec2 exitPoint{};
   glm::vec2 exitWay{};
+  /// @brief How many cars there can be side by side: one in a lane, and more on a street without any.
+  uint32_t slots{1};
+  /// @brief How far to the right of the street's middle a car's own may be, from the least, which is below
+  /// nought where it may drive to the left of it, to the most. Whatever the cars of one way do, they leave
+  /// room for one that comes the other way.
+  float least{};
+  float most{};
 };
 /// @brief The way across a junction, from one lane to another: a curve that leaves the one and meets
 /// the other the way they run.
@@ -104,7 +114,7 @@ struct KUKI_ENGINE_API StreetLanes {
   LaneSettings settings;
   uint32_t nodes{};
   uint32_t destinations{};
-  /// @brief How many bins all the lanes have together.
+  /// @brief How many cars the bins of all the lanes hold together.
   uint32_t bins{};
   /// @brief Where each part begins in `words`.
   uint32_t lanes{};
@@ -121,12 +131,16 @@ struct KUKI_ENGINE_API StreetLanes {
   /// and how many ends it has; the conflicts; and for each point its place, how far along the link it is
   /// and the way the link runs there.
   std::vector<uint32_t> words;
-  static constexpr uint32_t LANE_WORDS = 22;
+  static constexpr uint32_t LANE_WORDS = 25;
   static constexpr uint32_t JUNCTION_WORDS = 2;
   static constexpr uint32_t POINT_WORDS = 5;
   /// @brief The most ends of a junction whose ways across are told apart, each having a bit. At a larger
   /// one, those coming from one street cross at a time.
   static constexpr uint32_t MAX_ENDS = 5;
+  /// @brief What two cars beside each other on a street without lanes are kept apart, and the most of one
+  /// way there are side by side.
+  static constexpr float BESIDE = .3f;
+  static constexpr uint32_t MAX_SLOTS = 4;
   auto GetLane(const StreetTurn &) const -> StreetLane;
   /// @brief Whether a link can be driven.
   auto IsDriven(const uint32_t link) const -> bool;
