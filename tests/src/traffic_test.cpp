@@ -1036,4 +1036,31 @@ TEST_F(TrafficKernel, RunsIntoTheOneInFrontOnlyWhereDriversLookAway) {
     EXPECT_GT(speed, 1.f);
   }
 }
+TEST_F(TrafficKernel, NeverWaitsForGoodForOneBesideItWithoutLanes) {
+  // Who is bold and where each is going comes of their order, so each shuffle is another town. Three in which two side
+  // by side once waited for each other for as long as it ran.
+  const auto network = MakeGrid(4, kuki::StreetKind::Street, false, 100.f);
+  const auto lanes = kuki::MakeStreetLanes(network, {.side = .4f});
+  for (const auto seed : {100u, 102u, 106u}) {
+    auto cars = Spread(network, lanes, 25.f);
+    kuki::Random random(seed);
+    for (auto i = cars.size(); i > 1; --i)
+      std::swap(cars[i - 1], cars[random.Below(static_cast<uint32_t>(i))]);
+    Fill(MakeTable({.capacity = 500, .unruly = 1.f}, lanes), cars);
+    std::vector<float> still(cars.size());
+    auto longest = .0f;
+    for (auto step = 1; step <= 16000; ++step) {
+      Step(.05f);
+      if (step % 20 != 0)
+        continue;
+      const auto rows = Read<Car>(buffers.rows);
+      for (size_t i = 0; i < rows.size(); ++i) {
+        still[i] = rows[i].speed < .1f ? still[i] + 1.f : .0f;
+        longest = std::max(longest, still[i]);
+      }
+    }
+    std::cout << "shuffle " << seed << ": longest still " << longest << " s\n";
+    EXPECT_LT(longest, 120.f);
+  }
+}
 #endif

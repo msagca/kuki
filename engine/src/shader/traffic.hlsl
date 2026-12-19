@@ -866,9 +866,10 @@ Round LookRound(uint index, Car me, Lane lane, float open, float sight, float bo
         float speed = way == 0u ? other.speed : -other.speed;
         float behind = open + Behind(me, room, speed, bold);
         // In line for the junction everyone in front counts, wherever they are, and in any other line for all
-        // but the bold, who go past it. A wreck is no line, and is passed where there is room. So does one who has come to a stop out in the middle, for whom a place
-        // is left to come back in.
-        bool all = way == 0u && leads && !other.wreck && (falling || (bold < 0.5 && other.speed < 3.0) || (other.speed < 2.0 && other.across < lane.offset - 0.75 * u_width && along < 2.0 * u_length));
+        // but the bold, who go past it. One who has come to a stop out in the middle counts too, and is left a
+        // place to come back in. A wreck is no line, and is passed where there is room. But away from the junction
+        // nobody waits for one they are level with: it has no place to come back to until they are gone.
+        bool all = way == 0u && leads && !other.wreck && (falling || (room > 0.0 && ((bold < 0.5 && other.speed < 3.0) || (other.speed < 2.0 && other.across < lane.offset - 0.75 * u_width && along < 2.0 * u_length))));
         for (uint i = 0; i <= CHOICES; ++i) {
           float place = i < CHOICES ? lerp(low, high, i / (CHOICES - 1.0)) : own.across;
           float off = own.across + over - place;
@@ -1068,10 +1069,13 @@ void Drive(uint index, inout Car me, float bold) {
     gone = min(gone, max(toLine, 0.0));
   gone = min(gone, max(min(someone, them) - 0.3, 0.0));
   if (loose) {
-    // No further on than it is back in line for, when it nears the junction.
+    // No further on than it is back in line for, when it nears the junction. But where the nose of one behind is
+    // in its way back it goes on until it is clear of that, or they would wait for each other for good.
     float astray = abs(me.across - lane.offset);
-    if (astray > 0.02)
-      gone = min(gone, max(lane.exit - 1.5 * u_length - astray / STRAIGHTEN - me.along, 0.0));
+    if (astray > 0.02) {
+      bool held = (me.across < lane.offset ? seen.rightwards : seen.leftwards) < min(0.05, astray);
+      gone = min(gone, max((held ? toLine - 0.1 : lane.exit - 1.5 * u_length - astray / STRAIGHTEN - me.along), 0.0));
+    }
     gone = min(gone, max(seen.onwards, 0.0));
     float fastestOver = min(SLANT * gone / u_step + EDGING, FASTEST_OVER);
     float over = clamp(seen.to - me.across, -fastestOver, fastestOver) * u_step;

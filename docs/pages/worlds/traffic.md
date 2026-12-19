@@ -65,7 +65,8 @@ in a step than up to where the one in front was, so they never run into each oth
 Not every street has lanes. Where `StreetLink::marked` is off, cars drive wherever there is room. They wander
 across the street, drive beside each other where it is wide enough, and pass a slower one down the middle, or
 on the other side while nobody comes. They keep to the right when someone does, or when one behind wants to
-pass, and fall in line again for the junction.
+pass, and fall in line again for the junction. Two side by side never wait for each other there: the one in front goes on
+until it has room to come over.
 
 ```cpp
 for (auto &link : links)
