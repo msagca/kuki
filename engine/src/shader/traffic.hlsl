@@ -19,6 +19,7 @@ struct Car {
   float blocked;
   float across;
   float sway;
+  float2 unused;
 };
 RWStructuredBuffer<Car> g_entities : register(u0);
 // The people of the crowd it sees, whose cells are laid out as `crowd.hlsl` says.

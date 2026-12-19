@@ -54,7 +54,7 @@ struct TrafficConstants {
 };
 static_assert(sizeof(TrafficConstants) == 136, "TrafficConstants must stay eight float4 rows and a half to match Traffic in traffic.hlsl");
 static_assert(sizeof(TrafficConstants) <= MAX_KERNEL_SETTINGS);
-static_assert(sizeof(Car) == 56, "Car must stay fourteen words to match Car in traffic.hlsl");
+static_assert(sizeof(Car) == 64, "Car must stay sixteen words to match Car in traffic.hlsl");
 /// @brief The words a junction has among the kernel's cells: who is crossing, who asks to, and who has
 /// waited longest.
 inline constexpr uint32_t JUNCTION_CELL_WORDS = 3;
