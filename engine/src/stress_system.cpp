@@ -82,6 +82,8 @@ namespace {
   constexpr auto CARS_TO_A_CELL = 12.f;
   constexpr auto TOWN_BELOW = 160.f;
   constexpr auto TOWN_SEEN = 1000.f;
+  /// @brief What a post is tinted for each `TrafficLight`.
+  constexpr std::array LIGHT_COLORS{glm::vec4(1.f), glm::vec4(.1f, .9f, .3f, 1.f), glm::vec4(1.f, .75f, .1f, 1.f), glm::vec4(.95f, .12f, .1f, 1.f)};
   /// How far apart cars are at least when they set out.
   constexpr auto CARS_APART = 9.f;
   /// The share of the picture a car is drawn as a block below.
@@ -254,6 +256,19 @@ auto StressSystem::LoadAssets() -> void {
     material->type = MaterialType::Lit;
     app.AddAsset(std::move(material));
   }
+  // A light on its post, its front towards its -Z: the whole of it takes the colour it shows.
+  {
+    MeshBuilder builder;
+    builder.SetColor(glm::vec3(.2f));
+    builder.Block({.0f, 1.6f, .0f}, {.07f, 1.6f, .07f});
+    builder.SetColor(glm::vec3(1.f));
+    builder.Block({.0f, 3.6f, .0f}, {.28f, .5f, .2f});
+    post = MakeAssetID("stress/light");
+    auto asset = std::make_unique<MeshAsset>(post);
+    asset->bounds = builder.Bounds();
+    asset->mesh = builder.Take();
+    app.AddAsset(std::move(asset));
+  }
   // A car, as long and wide as `LaneSettings` has one, and in the distance a block.
   {
     constexpr LaneSettings SIZE;
@@ -367,6 +382,13 @@ auto StressSystem::Update(const float deltaTime) -> void {
     StepCrowd(*crowd, deltaTime, {});
   if (auto *traffic = Internal(app).GetGpuEntities().Find(TRAFFIC_KEY.value)) {
     StepTraffic(*traffic, deltaTime);
+    const auto clock = GetTrafficClock(*traffic);
+    for (auto &each : posts)
+      if (const auto shows = LightOf(each.signal, lanes, clock); shows != each.shows) {
+        each.shows = shows;
+        if (auto *tint = app.GetEntityComponent<Tint>(each.entity))
+          tint->color = LIGHT_COLORS[static_cast<size_t>(shows)];
+      }
     if (crowd)
       LetSeeEachOther(*traffic, *crowd);
   }
@@ -613,6 +635,18 @@ auto StressSystem::PlaceTown(const glm::vec3 &centre) -> void {
     // On either edge of their street, with the cars between them.
     SendCrowd({.look = {.mesh = walker, .material = walkerMaterial}, .capacity = load.crowd, .level = level}, MakeDistanceField(corner, 1.f, squares, squares, solid), network, {.82f, .92f});
   const auto lanes = MakeStreetLanes(network, {.side = .4f}, SpreadOver(network));
+  this->lanes = lanes.settings;
+  EngineWorld::CreatePool<MeshObject>(app, {.mesh = post, .material = walkerMaterial}, {.capacity = lanes.signals.size()});
+  for (const auto &signal : lanes.signals) {
+    const auto id = EngineWorld::Create<MeshObject>(app, {.mesh = post, .material = walkerMaterial});
+    app.AddChildEntity(ground, id);
+    auto *transform = app.GetEntityComponent<Transform>(id);
+    transform->position = {signal.position.x - centre.x, -TOWN_BELOW, signal.position.y - centre.z};
+    // Towards those who come.
+    transform->rotation = LookRotation(glm::vec3(-signal.way.x, .0f, -signal.way.y));
+    app.MarkTransformDirty(id);
+    posts.push_back({.entity = id, .signal = signal});
+  }
   const auto *mesh = app.GetAsset<MeshAsset>(car);
   auto table = mesh ? MakeTrafficTable(TRAFFIC_KEY.value, {.look = {.mesh = car, .material = walkerMaterial}, .capacity = load.cars, .level = level}, lanes, mesh->bounds) : std::nullopt;
   if (!table)
@@ -766,6 +800,7 @@ auto StressSystem::Clear() -> void {
     app.DeleteEntity(root);
   Internal(app).GetGpuEntities().Close(CROWD_KEY.value);
   Internal(app).GetGpuEntities().Close(TRAFFIC_KEY.value);
+  posts.clear();
   if (streets)
     app.RemoveAsset(streets);
   streets = {};

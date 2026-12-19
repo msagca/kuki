@@ -5,9 +5,11 @@
 #include <gpu_archetype.hpp>
 #include <kuki_engine_export.h>
 #include <pool.hpp>
+#include <span>
 #include <street_lanes.hpp>
 #include <street_routes.hpp>
 #include <system.hpp>
+#include <vector>
 namespace kuki {
 class Application;
 /// @brief What a car is doing about the junction in front of it.
@@ -111,5 +113,12 @@ public:
   auto Configure(const TrafficSettings &, StreetLanes) -> bool;
   /// @brief How many have been added.
   auto GetCount() const -> uint32_t;
+  /// @brief The lights of the streets, for a game to put its posts by: the engine draws none.
+  auto GetSignals() const -> std::span<const StreetSignal>;
+  /// @brief What one of them shows now, which the cars and people on the GPU go by too.
+  auto GetLight(const StreetSignal &) const -> TrafficLight;
+private:
+  std::vector<StreetSignal> signals;
+  LaneSettings laneSettings;
 };
 } // namespace kuki

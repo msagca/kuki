@@ -17,7 +17,37 @@ struct LaneSettings {
   /// edge. Two cars pass each other where that leaves them room: at a half, on streets wider than twice
   /// a car. On a narrower one they pass through each other.
   float side{.5f};
+  /// @brief How long a light stays green and then yellow, and how long all of a junction's are red before the
+  /// next turns green, in seconds. With no green there are no lights.
+  float green{12.f};
+  float yellow{2.f};
+  float pause{2.f};
 };
+/// @brief What a light shows to those coming up to it.
+enum class TrafficLight : uint32_t {
+  /// @brief There is none: whoever has waited longest goes first.
+  None,
+  Green,
+  /// @brief Nobody sets out any more, and those already crossing go on.
+  Yellow,
+  Red
+};
+/// @brief A light at the end of a lane, for a game to put a post by.
+struct StreetSignal {
+  /// @brief The lane it is for, as `PackTurn` packs it, and the node it stands at.
+  uint32_t turn{};
+  uint32_t node{};
+  /// @brief Which of the junction's phases it is green in, of how many, and how far into them the junction
+  /// starts, in seconds, so that a town's lights do not all change at once.
+  uint32_t phase{};
+  uint32_t phases{};
+  float offset{};
+  /// @brief The right edge of the street where cars stop for it, and the way they come.
+  glm::vec2 position{};
+  glm::vec2 way{};
+};
+/// @brief What a light shows when the traffic's clock stands at `clock`.
+KUKI_ENGINE_API auto LightOf(const StreetSignal &, const LaneSettings &, const float clock) -> TrafficLight;
 /// @brief One way along a street, as a car drives it: from where it leaves the junction behind to where
 /// it enters the one in front, and on across that.
 ///
@@ -41,6 +71,10 @@ struct StreetLane {
   float exit{};
   /// @brief How far to the right of the street's middle it is.
   float offset{};
+  /// @brief Its light, as a `StreetSignal` has it: no phases for a lane without one.
+  uint32_t phase{};
+  uint32_t phases{};
+  float lightOffset{};
   /// @brief The places at `entry` and `exit`, and the way the lane runs there.
   glm::vec2 entryPoint{};
   glm::vec2 entryWay{};
@@ -77,6 +111,8 @@ struct KUKI_ENGINE_API StreetLanes {
   uint32_t junctions{};
   uint32_t conflicts{};
   uint32_t points{};
+  /// @brief The lights, where three or more ways of main road meet.
+  std::vector<StreetSignal> signals;
   /// @brief The ground they cover.
   glm::vec2 low{};
   glm::vec2 high{};
@@ -85,7 +121,7 @@ struct KUKI_ENGINE_API StreetLanes {
   /// and how many ends it has; the conflicts; and for each point its place, how far along the link it is
   /// and the way the link runs there.
   std::vector<uint32_t> words;
-  static constexpr uint32_t LANE_WORDS = 19;
+  static constexpr uint32_t LANE_WORDS = 22;
   static constexpr uint32_t JUNCTION_WORDS = 2;
   static constexpr uint32_t POINT_WORDS = 5;
   /// @brief The most ends of a junction whose ways across are told apart, each having a bit. At a larger

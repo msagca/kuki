@@ -16,13 +16,13 @@ using namespace kuki;
 namespace {
 constexpr auto BOTH = StreetUse::Walk | StreetUse::Drive;
 /// Streets out from one junction, 8 wide and 40 long, evenly round it and all leaving it.
-auto MakeStar(const uint32_t arms) -> StreetNetwork {
+auto MakeStar(const uint32_t arms, const StreetKind kind = StreetKind::Street) -> StreetNetwork {
   std::vector<StreetNode> nodes{{}};
   std::vector<StreetLink> links;
   for (uint32_t i = 0; i < arms; ++i) {
     const auto angle = 2.f * std::numbers::pi_v<float> * static_cast<float>(i) / static_cast<float>(arms);
     nodes.push_back({.position = 40.f * glm::vec2(std::cos(angle), std::sin(angle)), .key = i + 1});
-    links.push_back({.from = 0, .to = i + 1, .width = 8.f, .uses = BOTH, .key = i});
+    links.push_back({.from = 0, .to = i + 1, .width = 8.f, .uses = BOTH, .kind = kind, .key = i});
   }
   return {std::move(nodes), std::move(links), {}};
 }
@@ -84,6 +84,39 @@ TEST(StreetLanes, LetsOneStreetCrossAtATimeWhereManyMeet) {
   for (uint32_t a = 0; a < 7; ++a)
     for (uint32_t b = 0; b < 7; ++b)
       EXPECT_EQ(lanes.Conflict(In(a), Out(b), In(b), Out(a)), a != b);
+}
+TEST(StreetLanes, HaveLightsOnlyWhereMainRoadsMeet) {
+  EXPECT_TRUE(MakeStreetLanes(MakeStar(4), {}).signals.empty());
+  EXPECT_TRUE(MakeStreetLanes(MakeStar(2, StreetKind::Main), {}).signals.empty());
+  EXPECT_TRUE(MakeStreetLanes(MakeStar(4, StreetKind::Main), {.green = .0f}).signals.empty());
+  // Opposite sides together at a crossing, and each in turn where none is opposite.
+  const auto crossing = MakeStreetLanes(MakeStar(4, StreetKind::Main), {});
+  ASSERT_EQ(crossing.signals.size(), 4u);
+  for (const auto &signal : crossing.signals)
+    EXPECT_EQ(signal.phases, 2u);
+  const auto fork = MakeStreetLanes(MakeStar(3, StreetKind::Main), {});
+  ASSERT_EQ(fork.signals.size(), 3u);
+  for (const auto &signal : fork.signals)
+    EXPECT_EQ(signal.phases, 3u);
+}
+TEST(StreetLanes, AreNeverGreenForTwoPhasesAtOnce) {
+  for (const auto arms : {3u, 4u, 5u}) {
+    const auto lanes = MakeStreetLanes(MakeStar(arms, StreetKind::Main), {});
+    std::vector<int> green(arms);
+    for (auto clock = .0f; clock < 400.f; clock += .25f) {
+      auto phase = StreetNetwork::NONE;
+      for (size_t i = 0; i < lanes.signals.size(); ++i) {
+        const auto shows = LightOf(lanes.signals[i], lanes.settings, clock);
+        ASSERT_NE(shows, TrafficLight::None);
+        if (shows == TrafficLight::Red)
+          continue;
+        green[i] += shows == TrafficLight::Green ? 1 : 0;
+        ASSERT_TRUE(phase == StreetNetwork::NONE || phase == lanes.signals[i].phase);
+        phase = lanes.signals[i].phase;
+      }
+    }
+    EXPECT_GT(std::ranges::min(green), 100);
+  }
 }
 TEST(StreetLanes, AreOnlyWhereWheelsMayGo) {
   const StreetNetwork network({{{0.f, 0.f}}, {{40.f, 0.f}}, {{0.f, 40.f}}}, {{.from = 0, .to = 1, .width = 8.f, .uses = BOTH}, {.from = 0, .to = 2, .width = 8.f, .uses = StreetUse::Walk}}, {});

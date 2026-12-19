@@ -4,6 +4,12 @@
 // (`traffic.hlsl` writes them and `crowd.hlsl` reads them). A mark is a point on the line the car drives
 // along, the way it goes there, and how soon: a sooner one is a larger number, for `InterlockedMax` to keep.
 #define MARK_HERE 255u
+// What the light at the end of each lane shows, written by the one and read by the other (`TrafficLight`): in
+// the lowest two bits, with how far from the junction's middle one stops for it above them, in hundredths.
+#define LIGHT_NONE 0u
+#define LIGHT_GREEN 1u
+#define LIGHT_YELLOW 2u
+#define LIGHT_RED 3u
 struct Mark {
   float2 place;
   float2 way;

@@ -29,7 +29,8 @@ struct CrowdConstants {
   uint32_t destinations{};
   uint32_t links{};
   uint32_t points{};
-  uint32_t padding{};
+  /// @brief Where what each lane's light shows begins among the traffic's cells, and of how many lanes.
+  uint32_t lights{};
   /// @brief The traffic's squares, where there is any to see (`LetSeeEachOther`).
   float trafficOrigin[2]{};
   float trafficSquare{1.f};
@@ -37,7 +38,7 @@ struct CrowdConstants {
   uint32_t trafficAcross{};
   uint32_t trafficDown{};
   float trafficHalfWidth{};
-  float padding2{};
+  uint32_t lanes{};
 };
 static_assert(sizeof(CrowdConstants) == 160, "CrowdConstants must stay ten float4 rows to match Crowd in crowd.hlsl");
 static_assert(sizeof(CrowdConstants) <= MAX_KERNEL_SETTINGS);

@@ -27,7 +27,8 @@ struct TrafficConstants {
   float cornering{};
   float patience{};
   uint32_t nodes{};
-  float padding{};
+  /// @brief How long the cars have been driven, in seconds, which the lights go by.
+  float clock{};
   /// @brief The squares of ground cars mark for people to see, and where they begin among the cells.
   float gridOrigin[2]{};
   float gridSquare{};
@@ -41,8 +42,14 @@ struct TrafficConstants {
   float crowdOrigin[2]{};
   uint32_t crowdAcross{};
   uint32_t crowdDown{};
+  /// @brief How long a light is green and yellow and all are red, and where what each lane's shows begins
+  /// among the cells.
+  float green{};
+  float yellow{};
+  float pause{};
+  uint32_t lights{};
 };
-static_assert(sizeof(TrafficConstants) == 112, "TrafficConstants must stay seven float4 rows to match Traffic in traffic.hlsl");
+static_assert(sizeof(TrafficConstants) == 128, "TrafficConstants must stay eight float4 rows to match Traffic in traffic.hlsl");
 static_assert(sizeof(TrafficConstants) <= MAX_KERNEL_SETTINGS);
 static_assert(sizeof(Car) == 48, "Car must stay three float4 rows to match Car in traffic.hlsl");
 /// @brief The words a junction has among the kernel's cells: who is crossing, who asks to, and who has
@@ -61,6 +68,8 @@ inline constexpr float TRAFFIC_SQUARE = 2.f;
 /// @brief Has the traffic look out for the people of a crowd, and the crowd for its cars, for as long as
 /// both are open.
 KUKI_ENGINE_API auto LetSeeEachOther(GpuTable &traffic, GpuTable &crowd) -> void;
+/// @brief The clock the lights of a table go by.
+KUKI_ENGINE_API auto GetTrafficClock(const GpuTable &) -> float;
 /// @brief Has the cars drive for `deltaTime` the next time their kernel runs.
 KUKI_ENGINE_API auto StepTraffic(GpuTable &, const float deltaTime) -> void;
 } // namespace kuki

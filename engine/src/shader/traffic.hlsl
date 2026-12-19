@@ -37,7 +37,7 @@ cbuffer Traffic : register(b1) {
   float u_cornering;
   float u_patience;
   uint u_nodes;
-  float u_padding;
+  float u_clock;
   float2 u_gridOrigin;
   float u_gridSquare;
   uint u_grid;
@@ -48,10 +48,14 @@ cbuffer Traffic : register(b1) {
   float2 u_crowdOrigin;
   uint u_crowdAcross;
   uint u_crowdDown;
+  float u_green;
+  float u_yellow;
+  float u_pause;
+  uint u_lights;
 };
 // `StreetRoutes::NO_TURN`, and `StreetLanes`' sizes.
 #define NO_TURN 0xffffffffu
-#define LANE_WORDS 19u
+#define LANE_WORDS 22u
 #define JUNCTION_WORDS 2u
 #define POINT_WORDS 5u
 #define MAX_ENDS 5u
@@ -84,6 +88,9 @@ struct Lane {
   float entry;
   float exit;
   float offset;
+  uint phase;
+  uint phases;
+  float lightOffset;
   float2 entryPoint;
   float2 entryWay;
   float2 exitPoint;
@@ -106,10 +113,13 @@ Lane LaneOf(uint turn) {
   lane.entry = asfloat(g_routes[word + 8u]);
   lane.exit = asfloat(g_routes[word + 9u]);
   lane.offset = asfloat(g_routes[word + 10u]);
-  lane.entryPoint = PairAt(word + 11u);
-  lane.entryWay = PairAt(word + 13u);
-  lane.exitPoint = PairAt(word + 15u);
-  lane.exitWay = PairAt(word + 17u);
+  lane.phase = g_routes[word + 11u];
+  lane.phases = g_routes[word + 12u];
+  lane.lightOffset = asfloat(g_routes[word + 13u]);
+  lane.entryPoint = PairAt(word + 14u);
+  lane.entryWay = PairAt(word + 16u);
+  lane.exitPoint = PairAt(word + 18u);
+  lane.exitWay = PairAt(word + 20u);
   return lane;
 }
 // `StreetLanes::FindTurn`.
@@ -245,10 +255,24 @@ Ahead AheadOf(Car me, Lane lane, Lane next, float sight) {
 float StoppingDistance(float speed) {
   return speed * speed / (2.0 * u_braking);
 }
+// `LightOf`, in C++.
+uint LightOf(Lane lane) {
+  if (lane.phases == 0u)
+    return LIGHT_NONE;
+  float turn = u_green + u_yellow + u_pause;
+  float within = fmod(u_clock + lane.lightOffset, turn * lane.phases) - turn * lane.phase;
+  uint shows = within < 0.0 || within >= u_green + u_yellow ? LIGHT_RED : within < u_green ? LIGHT_GREEN : LIGHT_YELLOW;
+  return (uint)((lane.length - lane.exit) * 100.0) << 2u | shows;
+}
+// Empties everything but the lights, which are set to what they show.
 [numthreads(KUKI_KERNEL_GROUP_SIZE, 1, 1)]
 void CSClear(uint3 id : SV_DispatchThreadID) {
-  if (id.x < u_cells)
-    g_cells[id.x] = 0;
+  if (id.x >= u_cells)
+    return;
+  uint held = 0u;
+  if (id.x >= u_lights && id.x < u_grid)
+    held = LightOf(LaneOf(id.x - u_lights));
+  g_cells[id.x] = held;
 }
 // The street to take at the end of this one. A car already going there goes somewhere else, and one that
 // has to turn round only does where no other way leads on.
@@ -323,7 +347,8 @@ void CSAsk(uint3 id : SV_DispatchThreadID) {
   uint was = me.crossing;
   bool changed = false;
   me.crossing = NONE;
-  if (toLine < StoppingDistance(me.speed) + me.speed * 0.5 + 2.0) {
+  // Nobody sets out but on green, or where there is no light. Those on their way across go on.
+  if ((g_cells[u_lights + me.street] & 3u) <= LIGHT_GREEN && toLine < StoppingDistance(me.speed) + me.speed * 0.5 + 2.0) {
     // Not from behind another that has yet to cross, nor without a place kept for it beyond: then whoever
     // is in a junction can always leave it, and no two can ever wait for each other there.
     bool first = AheadOf(me, lane, next, toLine).away > toLine;

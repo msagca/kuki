@@ -72,6 +72,15 @@ namespace {
     return clear;
   }
 } // namespace
+auto LightOf(const StreetSignal &signal, const LaneSettings &settings, const float clock) -> TrafficLight {
+  if (signal.phases == 0)
+    return TrafficLight::None;
+  const auto turn = settings.green + settings.yellow + settings.pause;
+  const auto within = std::fmod(clock + signal.offset, turn * static_cast<float>(signal.phases)) - turn * static_cast<float>(signal.phase);
+  if (within < .0f || within >= settings.green + settings.yellow)
+    return TrafficLight::Red;
+  return within < settings.green ? TrafficLight::Green : TrafficLight::Yellow;
+}
 auto StreetCrossing::At(const float share) const -> StreetPoint {
   // A cubic whose handles make it an arc of a circle, as nearly as a cubic can be, where one would fit.
   const auto straight = std::sqrt(.5f * (1.f + std::clamp(glm::dot(fromWay, toWay), -1.f, 1.f)));
@@ -302,6 +311,45 @@ auto MakeStreetLanes(const StreetNetwork &network, const LaneSettings &settings,
           conflicts[first + a] |= 1u << b;
           conflicts[first + b] |= 1u << a;
         }
+  }
+  // Lights, where main roads meet: those from opposite sides together, whose ways straight on are clear of
+  // each other, and everyone else in turn.
+  for (uint32_t node = 0; node < nodes.size() && settings.green > .0f; ++node) {
+    const auto &ends = driven[node];
+    if (std::ranges::count_if(ends, [&](const StreetEnd &end) { return links[end.link].kind == StreetKind::Main; }) < 3)
+      continue;
+    const auto Coming = [&](const size_t end) -> StreetLane & {
+      return lanes[PackTurn({.link = ends[end].link, .forward = !ends[end].forward})];
+    };
+    constexpr auto UNSET = std::numeric_limits<uint32_t>::max();
+    std::vector<uint32_t> phase(ends.size(), UNSET);
+    uint32_t phases{};
+    for (size_t end = 0; end < ends.size(); ++end) {
+      if (phase[end] != UNSET)
+        continue;
+      phase[end] = phases;
+      // As nearly opposite as any left, and no further off than an eighth of a turn.
+      auto facing = ends.size();
+      auto most = -.7f;
+      for (auto other = end + 1; other < ends.size(); ++other)
+        if (const auto way = glm::dot(Coming(end).exitWay, Coming(other).exitWay); phase[other] == UNSET && way < most) {
+          most = way;
+          facing = other;
+        }
+      if (facing < ends.size())
+        phase[facing] = phases;
+      ++phases;
+    }
+    const auto cycle = static_cast<float>(phases) * (settings.green + settings.yellow + settings.pause);
+    const auto offset = cycle * static_cast<float>(nodes[node].key * 2654435761u % 1000u) / 1000.f;
+    for (size_t end = 0; end < ends.size(); ++end) {
+      auto &lane = Coming(end);
+      lane.phase = phase[end];
+      lane.phases = phases;
+      lane.lightOffset = offset;
+      const auto half = .5f * links[ends[end].link].width;
+      made.signals.push_back({.turn = PackTurn({.link = ends[end].link, .forward = !ends[end].forward}), .node = node, .phase = phase[end], .phases = phases, .offset = offset, .position = lane.exitPoint + RightOf(lane.exitWay) * (half - lane.offset), .way = lane.exitWay});
+    }
   }
   const auto Append = [&](const void *data, const size_t bytes) {
     const auto at = made.words.size();
