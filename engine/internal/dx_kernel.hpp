@@ -21,6 +21,9 @@ struct DXKernelBuffers {
   ComPtr<ID3D12Resource> cells;
   /// @brief What never changes of the table (`GpuTable::ground`), put here by whoever uploads it.
   ComPtr<ID3D12Resource> ground;
+  /// @brief `GpuTable::routes`, if the table has any, put here before the ground is: once the ground is
+  /// there, so are they.
+  ComPtr<ID3D12Resource> routes;
   /// @brief What a row is written to on its way to `rows`, at the place it will have there, so that
   /// none is ever written twice and no frame in flight has to be waited for. Let go of by whoever
   /// holds the buffers once everyone there will ever be is in.
@@ -34,7 +37,7 @@ struct DXKernelBuffers {
   /// @brief Whether the work queue is writing arrivals to `staging`.
   bool queued{};
 };
-/// @brief Makes the next buffer a table has not got yet, the ground aside.
+/// @brief Makes the next buffer a table has not got yet, the ground and routes aside.
 ///
 /// One at a time, so that a frame need not make all of them.
 /// @return Whether there was one to make and it was made. False too once all are there.

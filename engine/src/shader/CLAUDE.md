@@ -49,11 +49,14 @@ and `DitherThreshold`, word for word, and `KeptByDither` is kept alike in both s
 together.
 
 `kernel.hlsli` is what every kernel of a GPU archetype is given (`GpuKernel`, bound by `RecordKernel`):
-the count and the time to move by, the ground, the world matrices and tints it writes for every entity
+the count and the time to move by, the ground, the ways through it (`StreetRoutes::words`, not to be read
+by a kernel whose table has none), the world matrices and tints it writes for every entity
 each time it runs, and its cells. The kernel's own file declares its row at `u0` and its settings at `b1`.
 `crowd.hlsl` moves a crowd in three stages. It moves each in place and lets them race, as a crowd need not
 come out the same twice; what it promises, and `CrowdKernel`'s tests hold it to, is that nobody ends a step
-inside a wall. Its `Crowd` constants and `Walker` are `CrowdConstants` and `Walker` in C++, laid out alike.
+inside a wall. Someone on a street (`Along`) aims a little ahead on their own side of it and looks the
+next one up at its end (`Advance`, `TurnAt` as `StreetRoutes::FindTurn`). Its
+`Crowd` constants and `Walker` are `CrowdConstants` and `Walker` in C++, laid out alike.
 
 `scene.hlsl` shades in `Shade`, with what only some frames need folded in or out by literals at its
 entry points, never by a branch on a constant the compiler cannot see through: `PSMain` has neither

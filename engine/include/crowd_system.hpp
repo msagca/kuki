@@ -9,6 +9,8 @@
 #include <gpu_archetype.hpp>
 #include <kuki_engine_export.h>
 #include <pool.hpp>
+#include <street_network.hpp>
+#include <street_routes.hpp>
 #include <system.hpp>
 namespace kuki {
 class Application;
@@ -25,7 +27,24 @@ struct Walker {
   float scale{1.f};
   /// @brief Their tint, as `PackTint` packs it.
   uint32_t tint{0xffffffffu};
+  /// @brief The street they are on and which way they go along it, as `PackTurn` packs it, and which
+  /// point of the streets' shapes they are coming to; `StandOnStreet` fills both in. Someone on no
+  /// street wanders wherever there is room.
+  uint32_t street{StreetRoutes::NO_TURN};
+  uint32_t point{};
+  /// @brief Which of the routes' destinations they are going to. One there is not has them pick one,
+  /// as they do each time they arrive.
+  uint32_t destination{StreetRoutes::NO_TURN};
+  /// @brief How far to the right of the street's middle they keep, from nought there to one at its
+  /// edge: so those coming the other way pass them by.
+  float side{.6f};
 };
+/// @brief Someone standing on a street, ready to walk along it and from there to wherever they are going.
+///
+/// @param distance How far along the link from its `from`.
+/// @param forward Whether they set out towards its `to`.
+/// @param side See `Walker::side`.
+KUKI_ENGINE_API auto StandOnStreet(const StreetNetwork &, const uint32_t link, const float distance, const bool forward, const float side = .6f) -> Walker;
 /// @brief A colour as a `Walker` carries it, opaque.
 KUKI_ENGINE_API auto PackTint(const glm::vec3 &color) -> uint32_t;
 /// @brief The stages of `CROWD_KERNEL`: the cells emptied, everyone sorted into them, and everyone moved.
@@ -61,8 +80,8 @@ struct CrowdObstacle {
   glm::vec2 position{};
   float radius{1.f};
 };
-/// @brief A crowd walking about, all of it on the GPU: round each other, along walls and not through
-/// them, and out of the way of whoever is pointed out to it.
+/// @brief A crowd walking about, all of it on the GPU: along the streets to wherever each is going, round
+/// each other, along walls and not through them, and out of the way of whoever is pointed out to it.
 ///
 /// Its world lists `Crowd`, and it is listed after whatever calls `GiveWay`. `Update` sends the frame's
 /// length and what to keep out of, and waits for nothing; the walking itself is
@@ -79,8 +98,10 @@ public:
   auto Shutdown() -> void override;
   /// @brief Makes the crowd, with nobody in it, in place of any there was, over the ground it is given,
   /// which is uploaded once. Before the first `World::Create<Crowd>`.
+  /// @param routes The ways through the streets of a `StreetNetwork`, the one `StandOnStreet` is given.
+  /// Without them everyone wanders.
   /// @return Whether it could: not over an empty field, or with a look that is not a mesh asset's.
-  auto Configure(const CrowdSettings &, DistanceField ground) -> bool;
+  auto Configure(const CrowdSettings &, DistanceField ground, StreetRoutes routes = {}) -> bool;
   /// @brief Keeps the crowd out of somewhere for this frame. The first `MAX_CROWD_OBSTACLES` count.
   auto GiveWay(const CrowdObstacle &) -> void;
   /// @brief How many have been added.

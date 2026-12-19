@@ -8,6 +8,7 @@
 #include <kuki_engine_export.h>
 #include <optional>
 #include <span>
+#include <street_routes.hpp>
 namespace kuki {
 /// @brief A crowd's settings as its kernel reads them, `Crowd` in `crowd.hlsl`.
 struct CrowdConstants {
@@ -24,14 +25,19 @@ struct CrowdConstants {
   uint32_t obstacleCount{};
   /// @brief Each `xy` the place and `z` the radius.
   float obstacles[MAX_CROWD_OBSTACLES][4]{};
+  /// @brief `StreetRoutes`' counts and places: no destinations for a crowd that only wanders.
+  uint32_t destinations{};
+  uint32_t links{};
+  uint32_t points{};
+  uint32_t padding{};
 };
-static_assert(sizeof(CrowdConstants) == 112, "CrowdConstants must stay seven float4 rows to match Crowd in crowd.hlsl");
+static_assert(sizeof(CrowdConstants) == 128, "CrowdConstants must stay eight float4 rows to match Crowd in crowd.hlsl");
 static_assert(sizeof(CrowdConstants) <= MAX_KERNEL_SETTINGS);
-static_assert(sizeof(Walker) == 32, "Walker must stay two float4 rows to match Walker in crowd.hlsl");
+static_assert(sizeof(Walker) == 48, "Walker must stay three float4 rows to match Walker in crowd.hlsl");
 /// @brief A crowd's table, ready to be opened, or nothing for an empty ground.
 ///
 /// @param mesh The bounds of the mesh they are drawn with.
-KUKI_ENGINE_API auto MakeCrowdTable(const uint64_t key, const CrowdSettings &, DistanceField ground, const BoundingBox &mesh) -> std::optional<GpuTable>;
+KUKI_ENGINE_API auto MakeCrowdTable(const uint64_t key, const CrowdSettings &, DistanceField ground, const BoundingBox &mesh, StreetRoutes routes = {}) -> std::optional<GpuTable>;
 /// @brief Has the crowd walk for `deltaTime` the next time its kernel runs.
 KUKI_ENGINE_API auto StepCrowd(GpuTable &, const float deltaTime, std::span<const CrowdObstacle>) -> void;
 } // namespace kuki

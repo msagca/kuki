@@ -3091,6 +3091,7 @@ auto DXRenderer::RetireKernel(DXKernelBuffers &buffers) -> void {
   RetireUploadBuffer(std::move(buffers.tints));
   RetireUploadBuffer(std::move(buffers.cells));
   RetireUploadBuffer(std::move(buffers.ground));
+  RetireUploadBuffer(std::move(buffers.routes));
   RetireUploadBuffer(std::move(buffers.staging));
 }
 auto DXRenderer::QueueKernelBuffers(const uint64_t serial) -> void {
@@ -3109,12 +3110,20 @@ auto DXRenderer::QueueKernelBuffers(const uint64_t serial) -> void {
       return false;
     if (!buffers.mapped)
       return true;
+    // The routes first, as the ground is what says that everything is there.
+    const auto routes = !table->routes.empty();
     if (!upload.source) {
-      upload = BeginBufferUpload(table->ground.data(), table->ground.size() * sizeof(float), "a kernel's ground", true);
+      upload = routes ? BeginBufferUpload(table->routes.data(), table->routes.size() * sizeof(uint32_t), "a kernel's routes", true) : BeginBufferUpload(table->ground.data(), table->ground.size() * sizeof(float), "a kernel's ground", true);
       return !upload.staging;
     }
     if (auto page = UPLOAD_PAGE_BYTES; !WriteBufferUpload(upload, page))
       return false;
+    if (routes) {
+      buffers.routes = std::move(upload.finished);
+      table->routes = {};
+      upload = {};
+      return false;
+    }
     buffers.ground = std::move(upload.finished);
     table->ground = {};
     return true;

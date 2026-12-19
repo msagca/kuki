@@ -11,7 +11,9 @@
 #include <cstring>
 #include <distance_field.hpp>
 #include <glm/common.hpp>
+#include <glm/ext/vector_float2.hpp>
 #include <glm/ext/vector_float3.hpp>
+#include <glm/geometric.hpp>
 #include <gpu_entities.hpp>
 #include <mesh_asset.hpp>
 #include <optional>
@@ -19,6 +21,8 @@
 #include <render_pass.hpp>
 #include <span>
 #include <spdlog/spdlog.h>
+#include <street_network.hpp>
+#include <street_routes.hpp>
 #include <utility>
 namespace kuki {
 namespace {
@@ -34,11 +38,32 @@ auto PackTint(const glm::vec3 &color) -> uint32_t {
   const auto bytes = glm::clamp(color, glm::vec3(.0f), glm::vec3(1.f)) * 255.f + .5f;
   return static_cast<uint32_t>(bytes.r) | static_cast<uint32_t>(bytes.g) << 8u | static_cast<uint32_t>(bytes.b) << 16u | 0xff000000u;
 }
-auto MakeCrowdTable(const uint64_t key, const CrowdSettings &settings, DistanceField ground, const BoundingBox &mesh) -> std::optional<GpuTable> {
+auto StandOnStreet(const StreetNetwork &network, const uint32_t link, const float distance, const bool forward, const float side) -> Walker {
+  const auto shape = network.GetShape(link);
+  const auto place = network.At(link, distance);
+  const auto heading = forward ? place.direction : -place.direction;
+  // The piece of the street the place is on, by the point it ends at.
+  uint32_t end = 1;
+  for (auto left = distance; end + 1 < shape.size(); ++end) {
+    left -= glm::distance(shape[end - 1], shape[end]);
+    if (left <= .0f)
+      break;
+  }
+  // The links' shapes lie one after the other, as the routes keep them.
+  const auto first = static_cast<uint32_t>(shape.data() - network.GetShape(0).data());
+  return {
+    .position = place.position + glm::vec2(-heading.y, heading.x) * (.5f * side * network.GetLinks()[link].width),
+    .heading = heading,
+    .street = PackTurn({.link = link, .forward = forward}),
+    .point = first + (forward ? end : end - 1),
+    .side = side,
+  };
+}
+auto MakeCrowdTable(const uint64_t key, const CrowdSettings &settings, DistanceField ground, const BoundingBox &mesh, StreetRoutes routes) -> std::optional<GpuTable> {
   if (!ground || settings.capacity == 0)
     return std::nullopt;
   const auto extent = ground.Extent();
-  CrowdConstants constants{.origin = {ground.origin.x, ground.origin.y}, .spacing = ground.spacing, .width = ground.width, .height = ground.height, .level = settings.level, .room = std::max(settings.room, .01f), .girth = std::max(settings.girth, .0f)};
+  CrowdConstants constants{.origin = {ground.origin.x, ground.origin.y}, .spacing = ground.spacing, .width = ground.width, .height = ground.height, .level = settings.level, .room = std::max(settings.room, .01f), .girth = std::max(settings.girth, .0f), .destinations = routes.destinations, .links = routes.links, .points = routes.points};
   // Nobody looks further than the cells round their own, so a cell is no smaller than what they look
   // for; larger on a ground so large that it would take more cells than one dispatch covers.
   constants.cellSize = std::max(constants.room, MIN_CELL);
@@ -60,6 +85,7 @@ auto MakeCrowdTable(const uint64_t key, const CrowdSettings &settings, DistanceF
   table.bounds.min = {ground.origin.x, settings.level - tall, ground.origin.y};
   table.bounds.max = {ground.origin.x + extent.x, settings.level + tall, ground.origin.y + extent.y};
   table.ground = std::move(ground.values);
+  table.routes = std::move(routes.words);
   memcpy(table.settings.data(), &constants, sizeof(constants));
   return table;
 }
@@ -86,13 +112,13 @@ auto CrowdSystem::Update(const float deltaTime) -> void {
 auto CrowdSystem::Shutdown() -> void {
   Internal(app).GetGpuEntities().Close(GpuEntities::KeyOf(CROWD_KERNEL));
 }
-auto CrowdSystem::Configure(const CrowdSettings &settings, DistanceField ground) -> bool {
+auto CrowdSystem::Configure(const CrowdSettings &settings, DistanceField ground, StreetRoutes routes) -> bool {
   const auto *mesh = settings.look.meshIndex == PoolKey::NONE ? app.GetAsset<MeshAsset>(settings.look.mesh) : nullptr;
   if (!mesh) {
     spdlog::error("[CrowdSystem] A crowd's look names a mesh asset that has been added, and not a model's mesh");
     return false;
   }
-  auto table = MakeCrowdTable(GpuEntities::KeyOf(CROWD_KERNEL), settings, std::move(ground), mesh->bounds);
+  auto table = MakeCrowdTable(GpuEntities::KeyOf(CROWD_KERNEL), settings, std::move(ground), mesh->bounds, std::move(routes));
   if (!table) {
     spdlog::error("[CrowdSystem] A crowd needs a ground to walk on and room for somebody");
     return false;

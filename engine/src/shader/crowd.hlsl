@@ -1,5 +1,5 @@
-// A crowd walking about (`CrowdSystem`): everyone is sorted into cells, then each steers round those in
-// the cells near theirs, along the walls the ground's distance field tells of, and out of the way of the
+// A crowd walking about (`CrowdSystem`): everyone is sorted into cells, then each steers along the streets
+// to where they are going, round those in the cells near theirs, along the walls the ground's distance field tells of, and out of the way of the
 // obstacles. Nothing here has to come out the same twice: everyone is moved where they lie, so one may
 // see a neighbour before or after they took their step, and who gets a cell's slots is whoever came first.
 #include "kernel.hlsli"
@@ -10,6 +10,10 @@ struct Walker {
   float pace;
   float scale;
   uint tint;
+  uint street;
+  uint at;
+  uint destination;
+  float side;
 };
 RWStructuredBuffer<Walker> g_entities : register(u0);
 #define SLOTS KUKI_CROWD_CELL_SLOTS
@@ -27,6 +31,10 @@ cbuffer Crowd : register(b1) {
   float u_girth;
   uint u_obstacleCount;
   float4 u_obstacles[MAX_OBSTACLES];
+  uint u_destinations;
+  uint u_links;
+  uint u_points;
+  uint u_padding;
 };
 // How quickly someone turns, in radians a second, and comes to another pace, as the share of the way a
 // second.
@@ -34,8 +42,17 @@ cbuffer Crowd : register(b1) {
 #define PACE_RATE 4.0
 // The widest they wander off their way, in radians a second.
 #define WANDER_RATE 0.8
+// The widest they stray from the way along a street, in radians.
+#define STRAY 0.25
 // How far from a wall they begin to turn along it.
 #define WALL_SIGHT 1.2
+// `StreetRoutes::NO_TURN` and `LINK_WORDS`.
+#define NO_TURN 0xffffffffu
+#define LINK_WORDS 5u
+// How far ahead along their street they aim, which is how gently they come over to their side of it.
+#define STREET_SIGHT 3.0
+// How near a point of the street they count as having come to it.
+#define STREET_REACH 0.5
 // The counts of every cell come first, so that clearing them is one run of words.
 uint SlotOf(uint cell, uint slot) {
   return u_cells + cell * SLOTS + slot;
@@ -115,10 +132,89 @@ float2 Neighbours(uint index, float2 position) {
     }
   return push;
 }
+struct Street {
+  uint first;
+  uint last;
+  uint from;
+  uint to;
+  float halfWidth;
+};
+Street StreetOf(uint turn) {
+  uint word = u_links + (turn >> 1u) * LINK_WORDS;
+  Street street;
+  street.first = g_routes[word];
+  street.last = g_routes[word + 1u];
+  street.from = g_routes[word + 2u];
+  street.to = g_routes[word + 3u];
+  street.halfWidth = asfloat(g_routes[word + 4u]);
+  return street;
+}
+float2 PointOf(uint at) {
+  uint word = u_points + at * 2u;
+  return float2(asfloat(g_routes[word]), asfloat(g_routes[word + 1u]));
+}
+// `StreetRoutes::FindTurn`.
+uint TurnAt(uint node, uint destination) {
+  if (destination >= u_destinations)
+    return NO_TURN;
+  return g_routes[u_destinations + node * u_destinations + destination];
+}
+// On from the point they have come to: the next of the same street, or at its end, the first of the street
+// that leads to where they are going. Whoever is there already goes somewhere else.
+void Advance(uint index, inout Walker me) {
+  Street street = StreetOf(me.street);
+  bool forward = (me.street & 1u) != 0u;
+  if (me.at != (forward ? street.last : street.first)) {
+    me.at = forward ? me.at + 1u : me.at - 1u;
+    return;
+  }
+  uint node = forward ? street.to : street.from;
+  uint turn = TurnAt(node, me.destination);
+  // The place they are at, or one no street leads to, may be what is drawn: so more than once, and if
+  // none will do they turn back.
+  for (uint tries = 0; tries < 4u && turn == NO_TURN; ++tries) {
+    me.destination = Hash(index * 31u + u_run * 4u + tries) % u_destinations;
+    turn = TurnAt(node, me.destination);
+  }
+  me.street = turn == NO_TURN ? me.street ^ 1u : turn;
+  street = StreetOf(me.street);
+  me.at = (me.street & 1u) != 0u ? street.first + 1u : street.last - 1u;
+}
+// The way along their street, on their own side of it.
+float2 Along(uint index, inout Walker me) {
+  float2 way = me.heading;
+  // A bend is many short pieces, of which a step may pass a few.
+  for (uint passed = 0; passed < 4u; ++passed) {
+    Street street = StreetOf(me.street);
+    bool forward = (me.street & 1u) != 0u;
+    float2 to = PointOf(me.at);
+    float2 from = PointOf(forward ? me.at - 1u : me.at + 1u);
+    float span = length(to - from);
+    if (span > 1e-3) {
+      float2 ahead = (to - from) / span;
+      float lane = me.side * street.halfWidth;
+      float gone = dot(me.position - from, ahead);
+      // Round a corner as soon as they are level with their side of the next street.
+      bool ends = me.at == (forward ? street.last : street.first);
+      float reach = min(ends ? max(lane, STREET_REACH) : STREET_REACH, span * 0.5);
+      if (span - gone > reach) {
+        float2 aim = from + ahead * clamp(gone + STREET_SIGHT, 0.0, span) + float2(-ahead.y, ahead.x) * lane;
+        return Towards(aim - me.position, length(aim - me.position), ahead);
+      }
+      way = ahead;
+    }
+    Advance(index, me);
+  }
+  return way;
+}
 void Walk(uint index, inout Walker me) {
   // On the way they were going, but for a wander that changes its mind every second or so.
   float wander = Hash01(index * 31u + (u_run + (Hash(index) & 63u)) / 64u) * 2.0 - 1.0;
-  float2 wanted = Turned(me.heading, wander * WANDER_RATE * u_step);
+  float2 wanted;
+  if (u_destinations > 0u && me.street != NO_TURN)
+    wanted = Turned(Along(index, me), wander * STRAY);
+  else
+    wanted = Turned(me.heading, wander * WANDER_RATE * u_step);
   float2 push = Neighbours(index, me.position);
   // Along a wall rather than into it.
   float wall = Distance(me.position) - u_girth;
