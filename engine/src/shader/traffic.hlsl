@@ -430,7 +430,9 @@ void MarkWay(Car me, Lane lane) {
     Mark mark;
     mark.place = pose.position;
     mark.way = pose.way;
-    float soon = (ahead - 0.5 * u_length) / max(me.speed, 0.1);
+    // One that stands is here and nowhere soon, its front included: whoever took it to be coming would wait
+    // for it while it waits for them.
+    float soon = me.speed < 0.1 ? 0.0 : (ahead - 0.5 * u_length) / me.speed - 0.01;
     mark.soon = soon <= 0.0 ? MARK_HERE : 1u + (uint)(saturate(1.0 - soon / WARNING) * 250.0);
     for (int side = -1; side <= 1; ++side) {
       float2 place = pose.position + float2(-pose.way.y, pose.way.x) * side * (0.5 * u_width + u_girth);
