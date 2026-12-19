@@ -88,9 +88,9 @@ slot comes round (`DXRenderer::ReadPick`), against the entities the frame drew, 
 
 The entities of a GPU archetype are kept on this side as a `GpuTable` (`internal/gpu_entities.hpp`, the
 application's `GpuEntities`): what they are drawn with, the kernel's settings, and the rows not yet sent.
-`DXRenderer::ResolveKernels` has the work queue make a table's buffers, one a step, upload its ground and
-write its arrivals to a staging buffer, a page a step, all looked up again by the table's `serial` at
-each. `RunKernels` (`RenderPass::Kernels`, ahead of every pass that draws a pool, each of which names
+`DXRenderer::ResolveKernels` has the work queue make a table's buffers, one a step, upload its routes
+and then its ground, which says that both are there, and write its arrivals to a staging buffer, a page
+a step, all looked up again by the table's `serial` at each. `RunKernels` (`RenderPass::Kernels`, ahead of every pass that draws a pool, each of which names
 "Crowds" among its inputs) records the kernel with `RecordKernel` (`internal/dx_kernel.hpp`), which knows
 nothing of the renderer so that a test can run it. The table is then drawn as one more `DXPoolDraw`, whose
 `table` is null: whatever reads a pool's rows on this side looks at that first. It is always culled on the
@@ -254,8 +254,9 @@ out from a line goes by distance along it, never by its points.
 
 `StreetNetwork` (`street_network.hpp`) is streets as plain data: nodes, and links with a shape, a
 width and who may use them, however they were made; `Parts` says who can reach what and `FindBlocks`
-gives the ground between them. `GenerateStreets` (`street_generator.hpp`) grows an unplanned town,
-whole or any cells of it, and `LayPlots` cuts the ground along the streets. A piece must come out as
+gives the ground between them. `StreetRoutes` (`street_routes.hpp`) is the way from every node to each of
+some destinations as one table of turns, laid out as a kernel reads it.
+`GenerateStreets` (`street_generator.hpp`) grows an unplanned town, whole or any cells of it, and `LayPlots` cuts the ground along the streets. A piece must come out as
 it does in the whole town, so every choice there is drawn from a key (a lattice square's, or a
 street's two ends') and looks no further than a fixed reach: no choice may wait on another's outcome,
 and whatever looks further widens the margin in `Grow`. A street is only left out when it is the

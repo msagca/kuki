@@ -96,6 +96,8 @@ auto RecordKernel(ID3D12GraphicsCommandList *commandList, const std::span<const 
   commandList->SetComputeRootUnorderedAccessView(4, buffers.matrices->GetGPUVirtualAddress());
   commandList->SetComputeRootUnorderedAccessView(5, buffers.tints->GetGPUVirtualAddress());
   commandList->SetComputeRootUnorderedAccessView(6, buffers.cells->GetGPUVirtualAddress());
+  // A table without routes reads none, but something has to be bound.
+  commandList->SetComputeRootShaderResourceView(7, (buffers.routes ? buffers.routes : buffers.ground)->GetGPUVirtualAddress());
   for (size_t stage = 0; stage < pipelines.size(); ++stage) {
     if (stage > 0) {
       const auto written = CD3DX12_RESOURCE_BARRIER::UAV(nullptr);

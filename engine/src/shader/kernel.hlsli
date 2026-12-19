@@ -13,6 +13,9 @@ cbuffer Kernel : register(b0) {
 };
 // What never changes, uploaded once.
 StructuredBuffer<float> g_ground : register(t0);
+// The ways through it (`StreetRoutes::words`), for a kernel whose entities go somewhere. Without any, what
+// is bound here is not to be read.
+StructuredBuffer<uint> g_routes : register(t1);
 // What an entity is drawn with, which the kernel writes for each of them every time.
 RWStructuredBuffer<float4x4> g_matrices : register(u1);
 RWStructuredBuffer<float4> g_tints : register(u2);

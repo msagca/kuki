@@ -26,6 +26,9 @@ struct KUKI_ENGINE_API GpuTable {
   uint32_t cells{};
   /// @brief What never changes, let go of once the GPU has it.
   std::vector<float> ground;
+  /// @brief The ways through it, for a kernel whose entities go somewhere (`StreetRoutes::words`), let go
+  /// of likewise. Empty for one that has none.
+  std::vector<uint32_t> routes;
   /// @brief The rows made and not yet sent: the last `count - sent` of these.
   std::vector<std::byte> arrivals;
   uint32_t sent{};

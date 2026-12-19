@@ -32,6 +32,8 @@
 #include <render_pass.hpp>
 #include <rendering_system.hpp>
 #include <spdlog/spdlog.h>
+#include <street_network.hpp>
+#include <street_routes.hpp>
 #include <stress_system.hpp>
 #include <transform.hpp>
 #include <world.hpp>
@@ -67,6 +69,8 @@ namespace {
   constexpr auto CROWD_STREET = 8;
   constexpr auto CROWD_WALL_HEIGHT = 2.f;
   constexpr auto CROWD_GROUND_EACH = 10.f;
+  /// @brief How many crossings its people walk between, spread over all of them.
+  constexpr auto CROWD_DESTINATIONS = 256u;
   /// The share of the picture someone in the crowd is drawn as a post below.
   constexpr auto WALKER_FAR_BELOW = .04f;
   /// @brief The GPU's pass times, or null where nothing times them.
@@ -509,20 +513,44 @@ auto StressSystem::PlaceCrowd(const glm::vec3 &centre) -> void {
       };
       Wall(1, {Middle(x), -2.f + .5f * CROWD_WALL_HEIGHT, Middle(z)}, {CROWD_BLOCK, CROWD_WALL_HEIGHT, CROWD_BLOCK});
     }
+  // A street between every two rows of blocks, and half of one all round.
+  std::vector<StreetNode> crossings;
+  std::vector<StreetLink> streets;
+  const auto across = blocks + 1;
+  const auto Line = [&](const uint32_t place) {
+    return std::clamp(static_cast<float>(place * PITCH), .25f * CROWD_STREET, length - .25f * CROWD_STREET);
+  };
+  const auto Width = [&](const uint32_t place) {
+    return static_cast<float>(CROWD_STREET) * (place == 0 || place == blocks ? .5f : 1.f);
+  };
+  for (uint32_t z = 0; z < across; ++z)
+    for (uint32_t x = 0; x < across; ++x) {
+      const auto node = z * across + x;
+      crossings.push_back({.position = origin + glm::vec2(Line(x), Line(z)), .key = node});
+      if (x > 0)
+        streets.push_back({.from = node - 1, .to = node, .width = Width(z)});
+      if (z > 0)
+        streets.push_back({.from = node - across, .to = node, .width = Width(x)});
+    }
+  const StreetNetwork network(std::move(crossings), std::move(streets), {});
+  std::vector<uint32_t> destinations;
+  const auto nodes = static_cast<uint32_t>(network.GetNodes().size());
+  const auto chosen = std::min(nodes, CROWD_DESTINATIONS);
+  for (uint32_t i = 0; i < chosen; ++i)
+    destinations.push_back(static_cast<uint32_t>(static_cast<uint64_t>(i) * nodes / chosen));
   Random random(SEED);
   std::vector<Walker> everyone(load.crowd);
   for (auto &each : everyone) {
-    do
-      each.position = origin + glm::vec2(random.Float(), random.Float()) * length;
-    while (field.Sample(each.position) < settings.girth);
-    const auto angle = random.Range(.0f, 2.f * std::numbers::pi_v<float>);
-    each.heading = {std::cos(angle), std::sin(angle)};
+    const auto link = random.Below(static_cast<uint32_t>(network.GetLinks().size()));
+    const auto distance = random.Float() * network.GetLinks()[link].length;
+    const auto forward = random.Chance(.5f);
+    each = StandOnStreet(network, link, distance, forward, random.Range(.2f, .7f));
     each.speed = random.Range(1.f, 1.8f);
     each.scale = random.Range(.9f, 1.1f);
     each.tint = PackTint(Hue(random.Float()));
   }
   auto &entities = Internal(app).GetGpuEntities();
-  auto table = MakeCrowdTable(CROWD_KEY.value, settings, std::move(field), mesh->bounds);
+  auto table = MakeCrowdTable(CROWD_KEY.value, settings, std::move(field), mesh->bounds, MakeStreetRoutes(network, StreetUse::Walk, destinations));
   if (!table)
     return;
   entities.Open(std::move(*table));

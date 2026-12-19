@@ -37,6 +37,7 @@ flowchart TB
 | [`NavMesh`](navigation.md) | Paths over it. |
 | [`Flock`](navigation.md#flocks) | Birds over it, or fish in it. |
 | [`DistanceField`](crowds.md#the-ground) | How far everywhere is from a wall. |
+| [`StreetRoutes`](crowds.md#where-they-are-going) | The way from every junction to each of many destinations. |
 | [`CrowdSystem`](crowds.md) | People all over it, moved on the graphics card. |
 | [Towns](towns.md) | Land use, streets, buildings, shops, landmarks and fields. |
 | [`MeshBuilder`](../api/mesh_builder.md#meshbuilder) | A mesh from any of these. |

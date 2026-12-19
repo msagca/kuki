@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <application_description.hpp>
 #include <application_internal.hpp>
 #include <array>
@@ -27,6 +28,8 @@
 #include <random.hpp>
 #include <rendering_system.hpp>
 #include <span>
+#include <street_network.hpp>
+#include <street_routes.hpp>
 #include <system_application.hpp>
 #include <type_traits>
 #include <utility>
@@ -66,8 +69,8 @@ auto MakeGround() -> DistanceField {
       solid[z * SIDE + x] = x % 24 >= 6 && x % 24 < 18 && z % 24 >= 6 && z % 24 < 18 ? 1 : 0;
   return kuki::MakeDistanceField({-24.f, -24.f}, 1.f, SIDE, SIDE, solid);
 }
-auto MakeTable(const CrowdSettings &settings) -> GpuTable {
-  return *kuki::MakeCrowdTable(KEY, settings, MakeGround(), {.min = glm::vec3(-.3f, .0f, -.3f), .max = glm::vec3(.3f, 1.7f, .3f)});
+auto MakeTable(const CrowdSettings &settings, kuki::StreetRoutes routes = {}) -> GpuTable {
+  return *kuki::MakeCrowdTable(KEY, settings, MakeGround(), {.min = glm::vec3(-.3f, .0f, -.3f), .max = glm::vec3(.3f, 1.7f, .3f)}, std::move(routes));
 }
 } // namespace
 TEST(GpuEntities, TakesAsManyAsThereIsRoomFor) {
@@ -201,6 +204,21 @@ TEST_F(CrowdSystemTest, KeepsTheAssetsItIsDrawnWithInUse) {
 }
 #ifdef KUKI_HAS_DIRECTX
 namespace {
+/// The streets of that ground: one each way across its middle, 12 wide, and one all round its edge.
+auto MakeStreets() -> kuki::StreetNetwork {
+  std::vector<kuki::StreetNode> nodes;
+  std::vector<kuki::StreetLink> links;
+  for (uint32_t z = 0; z < 3; ++z)
+    for (uint32_t x = 0; x < 3; ++x) {
+      const auto node = z * 3 + x;
+      nodes.push_back({.position = {static_cast<float>(x) * 21.f - 21.f, static_cast<float>(z) * 21.f - 21.f}, .key = node});
+      if (x > 0)
+        links.push_back({.from = node - 1, .to = node, .width = z == 1 ? 12.f : 6.f});
+      if (z > 0)
+        links.push_back({.from = node - 3, .to = node, .width = x == 1 ? 12.f : 6.f});
+    }
+  return {std::move(nodes), std::move(links), {}};
+}
 /// The crowd's kernel recorded as the renderer records it, with no window: run by the graphics card, or
 /// where there is none, as on CI's machines, by Windows' software adapter.
 class CrowdKernel : public testing::Test {
@@ -235,19 +253,25 @@ protected:
     return buffer;
   }
   /// Sends everyone, which the renderer spreads over frames.
-  auto Open(const CrowdSettings &settings, const std::vector<Walker> &walkers) -> void {
-    table = &entities.Open(MakeTable(settings));
+  auto Open(const CrowdSettings &settings, const std::vector<Walker> &walkers, kuki::StreetRoutes routes = {}) -> void {
+    table = &entities.Open(MakeTable(settings, std::move(routes)));
     for (const auto &walker : walkers)
       ASSERT_TRUE(entities.Create(KEY, Bytes(walker)));
     buffers = {};
     while (kuki::MakeNextKernelBuffer(device.Get(), *table, buffers)) {
     }
-    const auto bytes = table->ground.size() * sizeof(float);
-    buffers.ground = MakeBuffer(D3D12_HEAP_TYPE_UPLOAD, bytes);
-    void *mapped{};
-    ASSERT_TRUE(SUCCEEDED(buffers.ground->Map(0, nullptr, &mapped)));
-    memcpy(mapped, table->ground.data(), bytes);
-    buffers.ground->Unmap(0, nullptr);
+    const auto Upload = [&](const auto &values) {
+      const auto bytes = values.size() * sizeof(values[0]);
+      auto buffer = MakeBuffer(D3D12_HEAP_TYPE_UPLOAD, bytes);
+      void *mapped{};
+      EXPECT_TRUE(SUCCEEDED(buffer->Map(0, nullptr, &mapped)));
+      memcpy(mapped, values.data(), bytes);
+      buffer->Unmap(0, nullptr);
+      return buffer;
+    };
+    if (!table->routes.empty())
+      buffers.routes = Upload(table->routes);
+    buffers.ground = Upload(table->ground);
     ASSERT_TRUE(kuki::HasAllKernelBuffers(buffers));
     while (kuki::StageKernelRows(*table, buffers, 1000)) {
     }
@@ -351,6 +375,72 @@ TEST_F(CrowdKernel, WalksAboutAndNeverThroughAWall) {
   // Ten seconds of walking, in streets that turn: well away, and none of them in a stupor.
   EXPECT_GT(gone / static_cast<float>(rows.size()), 4.f);
   EXPECT_GT(pace / static_cast<float>(rows.size()), .8f);
+}
+TEST_F(CrowdKernel, WalksTheStreetsToWhereTheyAreGoingAndThenSomewhereElse) {
+  const auto network = MakeStreets();
+  const auto links = network.GetLinks();
+  // From corner to opposite corner and back, at most 84 units: a minute's walk.
+  constexpr std::array CORNERS{0u, 8u};
+  kuki::Random random(5);
+  std::vector<Walker> walkers(300);
+  for (size_t i = 0; i < walkers.size(); ++i) {
+    const auto link = random.Below(static_cast<uint32_t>(links.size()));
+    const auto distance = random.Float() * links[link].length;
+    const auto forward = random.Chance(.5f);
+    walkers[i] = kuki::StandOnStreet(network, link, distance, forward, random.Range(.2f, .7f));
+    walkers[i].destination = static_cast<uint32_t>(i % 2);
+  }
+  Open({.capacity = 300}, walkers, kuki::MakeStreetRoutes(network, kuki::StreetUse::Walk, CORNERS));
+  const auto ground = MakeGround();
+  std::vector<bool> arrived(walkers.size());
+  std::vector<bool> returned(walkers.size());
+  auto inStreet = 0;
+  auto looked = 0;
+  for (auto step = 1; step <= 1800; ++step) {
+    Step(.1f);
+    if (step % 10 != 0)
+      continue;
+    const auto rows = Read<Walker>(buffers.rows);
+    for (size_t i = 0; i < rows.size(); ++i) {
+      const auto &each = rows[i];
+      ASSERT_GE(ground.Sample(each.position), -1e-3f) << each.position.x << ", " << each.position.y << " at step " << step;
+      ASSERT_LT(each.destination, 2u);
+      ASSERT_LT(each.street >> 1u, links.size());
+      // Whoever goes the other way now has been where they were going, and is seen near it.
+      if (each.destination != i % 2) {
+        if (!arrived[i])
+          EXPECT_LT(glm::distance(each.position, network.GetNodes()[CORNERS[i % 2]].position), 8.f);
+        arrived[i] = true;
+      } else if (arrived[i])
+        returned[i] = true;
+      inStreet += network.DistanceTo(each.street >> 1u, each.position) <= .5f * links[each.street >> 1u].width + .5f ? 1 : 0;
+      ++looked;
+    }
+  }
+  EXPECT_EQ(std::ranges::count(arrived, true), 300);
+  EXPECT_GT(std::ranges::count(returned, true), 285);
+  EXPECT_GT(static_cast<float>(inStreet) / static_cast<float>(looked), .95f);
+}
+TEST_F(CrowdKernel, KeepsToTheRightOfThoseComingTheOtherWay) {
+  const auto network = MakeStreets();
+  // All on one half of the street across the middle, between its two edges.
+  constexpr std::array ENDS{3u, 5u};
+  const auto routes = kuki::MakeStreetRoutes(network, kuki::StreetUse::Walk, ENDS);
+  const auto middle = routes.FindTurn(4, 1)->link;
+  std::vector<Walker> walkers(24);
+  for (size_t i = 0; i < walkers.size(); ++i) {
+    walkers[i] = kuki::StandOnStreet(network, middle, 4.f + static_cast<float>(i) * .3f, i % 2 == 0, .5f);
+    walkers[i].destination = i % 2 == 0 ? 1 : 0;
+    // From the middle, for the kernel to bring over.
+    walkers[i].position.y = .0f;
+  }
+  Open({.capacity = 24}, walkers, routes);
+  for (auto step = 0; step < 60; ++step)
+    Step(.05f);
+  auto right = 0;
+  for (const auto &each : Read<Walker>(buffers.rows))
+    right += (each.destination == 1) == (each.position.y > .0f) ? 1 : 0;
+  EXPECT_GE(right, 22);
 }
 TEST_F(CrowdKernel, KeepsApartAndOutOfTheWay) {
   // All of them on two spots, one of which is then in the way.

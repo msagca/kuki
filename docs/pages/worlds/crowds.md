@@ -1,6 +1,7 @@
 # Crowds
 
-A crowd is a hundred thousand people walking about, round each other and along the walls. Every one of
+A crowd is a hundred thousand people walking the streets to wherever each is going, round each other and
+along the walls. Every one of
 them lives on the graphics card: they are sent there once, moved there, and drawn from where they lie.
 The processor keeps nothing of them and reads nothing back.
 
@@ -47,6 +48,35 @@ One read of the map says whether a body fits somewhere, however the buildings ar
 around it say which way the number grows, which is the way out. The cost is the same for one wall as
 for a town of them.
 
+## Where they are going
+
+Given the ways through a [`StreetNetwork`](../api/street_network.md#streetnetwork), everyone walks the
+streets to a destination, and on arriving picks another. Without them, people wander.
+
+`MakeStreetRoutes` works the ways out once, by running Dijkstra's algorithm outwards from each
+destination. What it keeps is small: for every junction and destination, which street to take next. So
+nobody carries a path. They know the street they are on and where they are going, and look up one number
+at each junction.
+
+```cpp
+auto routes = kuki::MakeStreetRoutes(streets, kuki::StreetUse::Walk);
+crowd->Configure({.look = walker}, ground, std::move(routes));
+```
+
+`StandOnStreet` gives someone a place along a street and a way to set out:
+
+```cpp
+TownWorld::Create<kuki::Crowd>(
+  *this, kuki::StandOnStreet(streets, link, 12.f, true));
+```
+
+With no more said, the first destination is picked for them too. Everyone keeps to the right of their
+street, as far from its middle as their `side` says, so those coming the other way pass them by.
+
+The table takes a number for every junction and destination. In a small town every junction can be a
+destination. In a large one, give `MakeStreetRoutes` a few hundred of them, spread over the map. It is
+work for a worker, as the ground is.
+
 ## What moves them
 
 The system's `Update` sends the frame's length and the places to keep out of. The rest is a kernel, a
@@ -57,7 +87,10 @@ flowchart TB
   arrive["Those who have just come are copied in"] --> clear["Empty the cells"]
   clear --> bin["Everyone adds themselves to the cell they stand in"]
   bin --> near["Each looks at who is in their cell and the eight round it"]
-  near --> steer["Steer: the way they were going, apart from others, along walls, round obstacles"]
+  near --> end{"At the end of their street?"}
+  end -- yes --> turn["Look up the street to take next"]
+  end -- no --> steer
+  turn --> steer["Steer: along their street, apart from others, along walls, round obstacles"]
   steer --> step["Turn and step"]
   step --> wall{"Inside a wall?"}
   wall -- yes --> push["Pushed out the way the field grows"]
@@ -79,8 +112,8 @@ depend on it.
 ## What it costs
 
 On the reference machine, with streets 8 units wide and some 10 square units of them for each person,
-the kernel takes 0.3 ms of the graphics card's frame for 100,000 people, 1.0 ms for 250,000 and 2.4 ms
-for 500,000. The processor's part is the same few numbers a frame for any of them. `--stress crowd` ramps
+the kernel takes 0.3 ms of the graphics card's frame for 100,000 people on their way somewhere, 1.1 ms
+for 250,000 and 2.6 ms for 500,000. The processor's part is the same few numbers a frame for any of them. `--stress crowd` ramps
 one up in any game that lists `StressSystem`.
 
 They are drawn as any large [pool](../engine/rendering.md#drawing-many-things) is, so a mesh with
@@ -90,4 +123,5 @@ They are drawn as any large [pool](../engine/rendering.md#drawing-many-things) i
 
 - P. Felzenszwalb and D. Huttenlocher, "Distance Transforms of Sampled Functions", 2012.
 - C. Reynolds, "Steering Behaviors For Autonomous Characters", 1999.
+- E. Dijkstra, "A Note on Two Problems in Connexion with Graphs", 1959: the ways through the streets.
 - S. Green, "Particle Simulation using CUDA", 2010: sorting what moves into cells on a graphics card.
