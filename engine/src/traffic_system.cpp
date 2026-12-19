@@ -73,6 +73,8 @@ auto MakeTrafficTable(const uint64_t key, const TrafficSettings &settings, Stree
     .pause = lanes.settings.pause,
     .lights = static_cast<uint32_t>(cells) - ways,
     .unruly = std::clamp(settings.unruly, .0f, 1.f),
+    .glances = std::clamp(settings.glances, .0f, 6.f),
+    .clearance = std::max(settings.clearance, .0f),
   };
   const auto tall = mesh ? std::max(std::abs(mesh.min.y), std::abs(mesh.max.y)) : 2.f;
   GpuTable table;

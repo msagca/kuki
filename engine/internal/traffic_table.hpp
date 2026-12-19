@@ -55,8 +55,11 @@ struct TrafficConstants {
   /// @brief Where somebody stands whom cars stop for, and how wide round: nought where nobody does.
   float obstacles[MAX_TRAFFIC_OBSTACLES][2]{};
   float radii[MAX_TRAFFIC_OBSTACLES]{};
+  /// @brief How often drivers look away, and how long an accident blocks the street.
+  float glances{};
+  float clearance{};
 };
-static_assert(sizeof(TrafficConstants) == 160, "TrafficConstants must stay ten float4 rows to match Traffic in traffic.hlsl");
+static_assert(sizeof(TrafficConstants) == 168, "TrafficConstants must stay ten float4 rows and a half to match Traffic in traffic.hlsl");
 static_assert(sizeof(TrafficConstants) <= MAX_KERNEL_SETTINGS);
 static_assert(sizeof(Car) == 64, "Car must stay sixteen words to match Car in traffic.hlsl");
 /// @brief The words a junction has among the kernel's cells: who is crossing, who asks to, and who has

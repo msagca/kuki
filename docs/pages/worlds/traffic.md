@@ -65,7 +65,8 @@ in a step than up to where the one in front was, so they never run into each oth
 Not every street has lanes. Where `StreetLink::marked` is off, cars drive wherever there is room. They wander
 across the street, drive beside each other where it is wide enough, and pass a slower one down the middle, or
 on the other side while nobody comes. They keep to the right when someone does, or when one behind wants to
-pass, and fall in line again for the junction.
+pass, and fall in line again for the junction. Two side by side never wait for each other there: the one in front goes on
+until it has room to come over.
 
 ```cpp
 for (auto &link : links)
@@ -209,16 +210,67 @@ says otherwise. Each unruly driver bends the rules by a measure of their own, wh
   for it.
 
 They only look dangerous. An unruly driver still asks for the way across a junction and goes when nobody is in
-it, and still never moves further than up to the car in front. So there are no accidents.
+it, and still never moves further than up to the car in front. So there are no accidents, unless a game asks for
+them.
 
 What a driver is like is worked out from which car it is, so nothing is kept for it. That some run red lights
 for a while after they change, and that a driver who waits becomes impatient, are as the SUMO simulator has
 them.
 
+## Accidents
+
+Drivers who watch the road never run into each other. `TrafficSettings::glances` has them look away now and then,
+so many times a minute, and the unruly up to twice as often. It is nought unless a game says otherwise.
+
+```cpp
+traffic->Configure(
+  {.look = car, .unruly = .3f, .glances = .1f, .clearance = 90.f}, lanes);
+```
+
+```mermaid
+flowchart TB
+  watch["A driver watches the road"] -- "now and then" --> away["They look away: their foot and their wheel stay as they were"]
+  away -- "in time" --> watch
+  away -- "the one in front brakes" --> hit["They run into it"]
+  hit --> stand["Both stand there and block the street"]
+  stand -- "after about `clearance` seconds" --> watch
+```
+
+This is the errorable driver of Yang and Peng: one who drives well, but for moments in which nothing new reaches
+them and they keep at what they did. Most glances last less than a second and a few much longer, as it is the long
+ones that go before a crash (Liang, Lee and Horrey). How long exactly is a guess.
+
+What follows from an accident:
+
+- **On a street with lanes** the rest wait behind it. Those on their way there do not set out for that street, and
+  after a while take another (`TrafficSettings::patience`). The other way stays open.
+- **On one without lanes** they drive round it, where it is wide enough and the junction is not too near.
+- **People** walk round it, as round any car that stands.
+- **It clears up by itself.** Both cars drive on after `TrafficSettings::clearance` seconds, more or less, as SUMO
+  has cars stand for a time after a collision. Real ones take half an hour and more.
+
+Only cars run into cars, from behind and between junctions. A driver who looks away still sees people, the player,
+holes and the junction, and nobody looks away in a junction or on the wrong side of the street. So nobody is ever
+hit.
+
+With 165 cars on a grid of streets 100 long and 30% of drivers unruly, two glances a minute gave each car about one
+accident an hour. That is far more than in life, where most drivers go years without one. How many there are depends
+on how often cars have to brake for each other, so try it in your own streets.
+
+A game can also block a street itself, with a car that has broken down:
+
+```cpp
+auto car = kuki::DriveOnStreet(lanes, link, 30.f, true);
+car.wrecked = 300.f;
+TownWorld::Create<kuki::Traffic>(*this, car);
+```
+
+Nothing here tells the game where an accident happened, as nothing is read back from the graphics card.
+
 ## What it costs
 
-On the reference machine, in an unplanned town where 30% of people and drivers are unruly, every other street has
-no lanes and every third is rough, the kernels of both together take this much of the graphics card's frame:
+On the reference machine, in an unplanned town where 30% of people and drivers are unruly, drivers look away every
+other minute, every other street has no lanes and every third is rough, the kernels of both together take this much of the graphics card's frame:
 
 | People | Cars | Time |
 | --- | --- | --- |
@@ -251,6 +303,14 @@ The processor's part is the same few numbers a frame for any of them. Cars are d
 - M. Aydin and A. Topal,
   ["Effect of Road Surface Deformations on Lateral Lane Utilization and Longitudinal Driving Behaviours"](https://doi.org/10.3846/16484142.2016.1193049),
   2016: how fast people drive over holes, measured in Izmir.
+- H.-H. Yang and H. Peng,
+  ["Development of an Errorable Car-Following Driver Model"](https://doi.org/10.1080/00423110903128524), 2010: a driver
+  who looks away keeps at what they did, and accidents come of it.
+- Y. Liang, J. Lee and W. Horrey,
+  ["A Looming Crisis"](https://doi.org/10.1177/1541931214581442), 2014: it is the long glances away from the road that go
+  before a crash.
+- German Aerospace Center, SUMO's manual,
+  ["Safety"](https://sumo.dlr.de/docs/Simulation/Safety.html): cars that stand for a time after a collision.
 - J. van den Berg, S. Guy, M. Lin and D. Manocha,
   ["Reciprocal n-Body Collision Avoidance"](https://doi.org/10.1007/978-3-642-19457-3_1), 2011: two that avoid each other
   each doing half of it.
