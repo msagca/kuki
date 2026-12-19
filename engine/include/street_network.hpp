@@ -54,6 +54,10 @@ struct StreetLink {
   /// @brief Whether it has lanes for cars to keep to. On one without, they drive wherever there is room:
   /// beside each other, and past a slower one down the middle.
   bool marked{true};
+  /// @brief How rough its surface is, by the International Roughness Index, in metres a kilometre: below 3 on
+  /// a good road, about 8 on a broken one and 12 and more on a track. Cars drive slower on a rougher one, and
+  /// `ScatterFlaws` makes holes in it.
+  float roughness{};
 };
 /// @brief One link as seen from a node it meets.
 struct StreetEnd {

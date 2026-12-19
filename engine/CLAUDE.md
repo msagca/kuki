@@ -265,6 +265,9 @@ one waiting, short of taking more than `MOST_OF_A_STREET`, which short streets a
 On a link that is not `marked` a lane's `slots`, `least` and `most` let cars drive all over it: any two there keep
 apart by a rule both work out alike from the bins alone (`LookRound` in `traffic.hlsl`), so a change to what one
 car may do has to hold for the other too.
+A street's holes and bumps are a list of `StreetFlaw` (`street_flaws.hpp`), which `ScatterFlaws` makes from each
+link's `roughness` and key and a game draws. `MakeStreetLanes` keeps them in order along their link, once for both
+ways, so a car finds those ahead of it by halves.
 `GenerateStreets` (`street_generator.hpp`) grows an unplanned town, whole or any cells of it, and `LayPlots` cuts the ground along the streets. A piece must come out as
 it does in the whole town, so every choice there is drawn from a key (a lattice square's, or a
 street's two ends') and looks no further than a fixed reach: no choice may wait on another's outcome,

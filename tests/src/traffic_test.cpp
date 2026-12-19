@@ -27,6 +27,7 @@
 #include <random.hpp>
 #include <rendering_system.hpp>
 #include <sstream>
+#include <street_flaws.hpp>
 #include <street_generator.hpp>
 #include <street_lanes.hpp>
 #include <street_network.hpp>
@@ -750,5 +751,135 @@ TEST_F(TrafficKernel, NeverCrashesNorStandsStillForGoodWithoutLanes) {
       if (!marked && length > 100.f)
         EXPECT_GT(off, .3f);
     }
+}
+TEST_F(TrafficKernel, SlowsDownForAHoleUnderItsWheels) {
+  const StreetNetwork network({{{0.f, 0.f}}, {{300.f, 0.f}}}, {{.from = 0, .to = 1, .width = 8.f, .uses = BOTH}}, {});
+  struct Crossed {
+    float speed{};
+    float lowest{};
+    float fastest{};
+  };
+  // How fast a car crosses a hole or a bump half way along, beside its own middle by so much.
+  const auto Cross = [&](const float height, const float beside, const float width, const bool forward) {
+    const auto offset = kuki::MakeStreetLanes(network, {}).GetLane({.link = 0, .forward = forward}).offset;
+    const std::vector<kuki::StreetFlaw> flaws{{.link = 0, .along = 150.f, .across = (forward ? 1.f : -1.f) * (offset + beside), .width = width, .height = height}};
+    const auto lanes = kuki::MakeStreetLanes(network, {}, {}, flaws);
+    auto car = kuki::DriveOnStreet(lanes, 0, 10.f, forward);
+    car.limit = 14.f;
+    Fill(MakeTable({.capacity = 1}, lanes), std::vector{car});
+    Crossed crossed;
+    for (auto step = 0; step < 1200; ++step) {
+      Step(1.f / 60.f);
+      const auto row = Read<Car>(buffers.rows).front();
+      crossed.fastest = std::max(crossed.fastest, row.speed);
+      crossed.lowest = std::min(crossed.lowest, Read<glm::mat4>(buffers.matrices).front()[3].y);
+      if (const auto front = row.along + .3f * lanes.settings.length; front < 150.f)
+        crossed.speed = row.speed;
+    }
+    return crossed;
+  };
+  for (const auto forward : {false, true}) {
+    const auto hole = Cross(-.065f, .7f, 1.f, forward);
+    EXPECT_NEAR(hole.speed, .6f / .065f, .5f);
+    EXPECT_GT(hole.fastest, 12.5f);
+    // It dips into it with one wheel at a time.
+    EXPECT_LT(hole.lowest, -.01f);
+    EXPECT_GT(hole.lowest, -.065f);
+    const auto hump = Cross(.1f, .0f, 4.f, forward);
+    EXPECT_NEAR(hump.speed, 6.f, .5f);
+    // A narrow one passes between its wheels.
+    EXPECT_GT(Cross(-.1f, .0f, .6f, forward).speed, 12.5f);
+  }
+}
+TEST_F(TrafficKernel, GoesRoundHolesOnAStreetWithoutLanes) {
+  const StreetNetwork network({{{0.f, 0.f}}, {{600.f, 0.f}}}, {{.from = 0, .to = 1, .width = 14.f, .uses = BOTH, .marked = false, .key = 5, .roughness = 12.f}}, {});
+  const auto flaws = kuki::ScatterFlaws(network, {});
+  ASSERT_GT(flaws.size(), 20u);
+  const auto blind = kuki::MakeStreetLanes(network, {});
+  const auto seeing = kuki::MakeStreetLanes(network, {}, {}, flaws);
+  const auto cars = Spread(network, seeing, 60.f);
+  struct Ride {
+    int passed{};
+    int hit{};
+    /// Those deep or high enough to be slowed down for.
+    int deep{};
+    int deepHit{};
+    float speed{};
+  };
+  const auto Drive = [&](const StreetLanes &lanes) {
+    Fill(MakeTable({.capacity = 100}, lanes), cars);
+    Ride ride;
+    auto before = cars;
+    constexpr auto STEPS = 1200;
+    for (auto step = 0; step < STEPS; ++step) {
+      Step(.05f);
+      const auto rows = Read<Car>(buffers.rows);
+      for (size_t i = 0; i < rows.size(); ++i) {
+        ride.speed += rows[i].speed / static_cast<float>(rows.size() * STEPS);
+        if (rows[i].street != before[i].street)
+          continue;
+        const auto forward = (rows[i].street & 1u) != 0u;
+        for (const auto &flaw : flaws) {
+          const auto along = forward ? flaw.along : 600.f - flaw.along;
+          const auto across = forward ? flaw.across : -flaw.across;
+          const auto axle = .3f * lanes.settings.length;
+          if (before[i].along + axle >= along || rows[i].along + axle < along)
+            continue;
+          const auto hit = std::abs(std::abs(across - rows[i].across) - .78f) < .5f * flaw.width ? 1 : 0;
+          ++ride.passed;
+          ride.hit += hit;
+          if (std::abs(flaw.height) > .075f) {
+            ++ride.deep;
+            ride.deepHit += hit;
+          }
+        }
+      }
+      before = rows;
+    }
+    return ride;
+  };
+  const auto without = Drive(blind);
+  const auto with = Drive(seeing);
+  std::cout << cars.size() << " cars, " << flaws.size() << " holes: not seeing them hit " << without.hit << " of " << without.passed << " at " << without.speed << ", seeing them " << with.hit << " of " << with.passed << " at " << with.speed << "; of the deep ones " << without.deepHit << " of " << without.deep << " and " << with.deepHit << " of " << with.deep << '\n';
+  // Round those, and over the shallow ones, which would not slow them down.
+  EXPECT_GT(without.deepHit, 10);
+  EXPECT_LT(5 * with.deepHit, without.deepHit);
+}
+TEST_F(TrafficKernel, NeverCrashesNorStandsStillForGoodOnRoughStreets) {
+  for (const auto marked : {true, false}) {
+    const auto plain = MakeGrid(3, kuki::StreetKind::Street, marked, 150.f, 10.f);
+    std::vector<kuki::StreetNode> nodes(plain.GetNodes().begin(), plain.GetNodes().end());
+    std::vector<kuki::StreetLink> links(plain.GetLinks().begin(), plain.GetLinks().end());
+    for (uint32_t link = 0; link < links.size(); ++link) {
+      links[link].key = link;
+      links[link].roughness = 4.f * static_cast<float>(link % 4);
+    }
+    const StreetNetwork network(std::move(nodes), std::move(links), {});
+    const auto flaws = kuki::ScatterFlaws(network, {});
+    const auto lanes = kuki::MakeStreetLanes(network, {}, {}, flaws);
+    const auto cars = Spread(network, lanes, 30.f);
+    Fill(MakeTable({.capacity = 500, .unruly = .3f}, lanes), cars);
+    std::vector<float> still(cars.size());
+    auto longest = .0f;
+    auto least = 1e6f;
+    auto speed = .0f;
+    constexpr auto STEPS = 2400;
+    for (auto step = 1; step <= STEPS; ++step) {
+      Step(.05f);
+      if (step % 10 != 0)
+        continue;
+      const auto rows = Read<Car>(buffers.rows);
+      for (size_t i = 0; i < rows.size(); ++i) {
+        still[i] = rows[i].speed < .05f ? still[i] + .5f : .0f;
+        longest = std::max(longest, still[i]);
+        speed += rows[i].speed / static_cast<float>(cars.size() * STEPS / 10);
+      }
+      least = std::min(least, FindNearest(Read<glm::mat4>(buffers.matrices), lanes.settings).room);
+    }
+    std::cout << cars.size() << " cars " << (marked ? "with" : "without") << " lanes, " << flaws.size() << " holes: longest still " << longest << " s, speed " << speed << ", least room " << least << '\n';
+    EXPECT_GT(least, -.1f);
+    EXPECT_LT(longest, 60.f);
+    EXPECT_GT(speed, 1.f);
+  }
 }
 #endif

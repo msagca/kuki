@@ -94,6 +94,40 @@ fits depends on the width, with cars as wide as they are by default:
 | from 5.2 | Wander on their own half |
 | from 8 | Pass each other too |
 
+## Rough streets
+
+`StreetLink::roughness` says how rough a street's surface is, by the International Roughness Index: metres of ups
+and downs for each kilometre driven. A good road has less than 3 and a broken one about 8. Nought, as it is unless
+a game says otherwise, is as smooth as can be.
+
+```cpp
+for (auto &link : links)
+  link.roughness = link.kind == kuki::StreetKind::Main ? 3.f : 9.f;
+const auto flaws = kuki::ScatterFlaws(streets, {.seed = 7});
+auto lanes = kuki::MakeStreetLanes(streets, {.side = .4f}, {}, flaws);
+```
+
+[`ScatterFlaws`](../api/street_flaws.md#scatterflaws) makes holes and bumps in the rough streets, more and deeper ones the rougher they
+are. A street's come from its key and the seed, so a map always has the same ones. The engine draws none: a game
+draws what is in the list, and adds its own, such as a hump across the whole street.
+
+What cars do about it:
+
+- **They drive slower on a rough street.** The ride gets worse with speed and with roughness, and nobody drives
+  faster than they can bear (`FastestOn`). How bad a ride is follows the fit of Chen, Zhao and Yang, who give what
+  is tolerable too. At a roughness of 8 that is about 45 km/h.
+- **They brake for a hole or a bump** that a wheel would go through, and cross a deeper one slower. One 6.5 cm deep
+  is crossed at 33 km/h, about what Aydin and Topal measured. Other depths, and bumps, go by the same rule, which is
+  a guess.
+- **They drive round it** on a street without lanes, where there is room. A place across the street with a hole in
+  it is worth less to them, as one behind a slow car is. Narrow holes pass between their wheels. One too shallow to
+  slow down for is not worth going round.
+- **They rock on their wheels**, each wheel as high as the street is under it. Only the picture shows it.
+
+Unruly drivers slow down less for all of it.
+
+How many holes there are, and how large and deep, is a guess too, and `FlawSettings` says how many.
+
 ## Junctions
 
 ```mermaid
@@ -163,6 +197,7 @@ says otherwise. Each unruly driver bends the rules by a measure of their own, wh
 - **They cross on red** now and then, once they have come to a stand. Whoever has green and asks for the way
   goes first.
 - **They give up sooner** on a street that is full.
+- **They slow down less** for a rough street and the holes in it.
 - **They go past those who stand in line**, the boldest of them, on a street without lanes. The rest wait longer
   for it.
 
@@ -175,8 +210,8 @@ them.
 
 ## What it costs
 
-On the reference machine, in an unplanned town where 30% of people and drivers are unruly and every other street
-has no lanes, the kernels of both together take this much of the graphics card's frame:
+On the reference machine, in an unplanned town where 30% of people and drivers are unruly, every other street has
+no lanes and every third is rough, the kernels of both together take this much of the graphics card's frame:
 
 | People | Cars | Time |
 | --- | --- | --- |
@@ -203,6 +238,12 @@ The processor's part is the same few numbers a frame for any of them. Cars are d
   2023: traffic without lanes.
 - German Aerospace Center, SUMO's manual,
   ["Sublane Model"](https://sumo.dlr.de/docs/Simulation/SublaneModel.html): a street in strips narrower than a lane.
+- Z. Chen, D. Zhao and L. Yang,
+  ["A Pavement-Roughness-Aware Traffic Impedance Model"](https://doi.org/10.3390/app162412356), 2026: how a ride worsens with
+  roughness and speed, and what is tolerable.
+- M. Aydin and A. Topal,
+  ["Effect of Road Surface Deformations on Lateral Lane Utilization and Longitudinal Driving Behaviours"](https://doi.org/10.3846/16484142.2016.1193049),
+  2016: how fast people drive over holes, measured in Izmir.
 - J. van den Berg, S. Guy, M. Lin and D. Manocha,
   ["Reciprocal n-Body Collision Avoidance"](https://doi.org/10.1007/978-3-642-19457-3_1), 2011: two that avoid each other
   each doing half of it.

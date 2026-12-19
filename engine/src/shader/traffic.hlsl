@@ -60,9 +60,10 @@ cbuffer Traffic : register(b1) {
 };
 // `StreetRoutes::NO_TURN`, and `StreetLanes`' sizes.
 #define NO_TURN 0xffffffffu
-#define LANE_WORDS 25u
+#define LANE_WORDS 29u
 #define JUNCTION_WORDS 2u
 #define POINT_WORDS 5u
+#define FLAW_WORDS 5u
 #define MAX_ENDS 5u
 // `JUNCTION_CELL_WORDS`: the ways across being taken, those asked for, and the one asked for longest.
 #define JUNCTION_CELLS 3u
@@ -107,6 +108,18 @@ cbuffer Traffic : register(b1) {
 #define WORTH_IT 0.4
 // How near the junction cars begin to fall in line for it.
 #define FALL_IN 25.0
+// A hole or a bump is crossed at this over its height in units a second, and none slower than the second. One of
+// 6.5 cm is crossed at 33 km/h, as Aydin and Topal measured it; the rest is drawn from there, and a guess.
+#define JOLTING 0.6
+#define SLOWEST_OVER 1.5
+// How far ahead a car sees them, and half of the longest there is (`StreetFlaw::MAX_LENGTH`).
+#define FLAWS_SEEN 30.0
+#define LONGEST_HALF 1.5
+// How wide half a wheel is, with a little to spare, how far the axles are from a car's middle, as a share of its
+// length, and how much a street's surface rises and falls for each unit of its roughness.
+#define HALF_WHEEL 0.12
+#define AXLE 0.3
+#define UNEVEN 0.0025
 // `StreetLane`.
 struct Lane {
   uint firstBin;
@@ -130,6 +143,10 @@ struct Lane {
   uint slots;
   float least;
   float most;
+  float fastest;
+  float roughness;
+  uint firstFlaw;
+  uint flaws;
 };
 float2 PairAt(uint word) {
   return float2(asfloat(g_routes[word]), asfloat(g_routes[word + 1u]));
@@ -158,6 +175,10 @@ Lane LaneOf(uint turn) {
   lane.slots = g_routes[word + 22u];
   lane.least = asfloat(g_routes[word + 23u]);
   lane.most = asfloat(g_routes[word + 24u]);
+  lane.fastest = asfloat(g_routes[word + 25u]);
+  lane.roughness = asfloat(g_routes[word + 26u]);
+  lane.firstFlaw = g_routes[word + 27u];
+  lane.flaws = g_routes[word + 28u];
   return lane;
 }
 // `StreetLanes::FindTurn`.
@@ -580,6 +601,121 @@ float Behind(Car me, float room, float speed, float bold) {
   float share = wanted / max(room, 0.1);
   return -u_acceleration * share * share;
 }
+// A hole or a bump, as whoever drives along a lane comes to it.
+struct Flaw {
+  float along;
+  float across;
+  float halfLength;
+  float halfWidth;
+  float height;
+};
+// The street's are kept in order from its one end, so those who come from the other read them backwards.
+Flaw FlawOf(Lane lane, bool forward, uint index) {
+  uint word = lane.firstFlaw + (forward ? index : lane.flaws - 1u - index) * FLAW_WORDS;
+  Flaw flaw;
+  flaw.along = asfloat(g_routes[word]);
+  flaw.across = asfloat(g_routes[word + 1u]);
+  flaw.halfLength = asfloat(g_routes[word + 2u]);
+  flaw.halfWidth = asfloat(g_routes[word + 3u]);
+  flaw.height = asfloat(g_routes[word + 4u]);
+  if (!forward) {
+    flaw.along = lane.length - flaw.along;
+    flaw.across = -flaw.across;
+  }
+  return flaw;
+}
+// The first whose middle is no nearer than that, by halves.
+uint FirstFlaw(Lane lane, bool forward, float along) {
+  uint low = 0u;
+  uint high = lane.flaws;
+  while (low < high) {
+    uint middle = (low + high) / 2u;
+    if (FlawOf(lane, forward, middle).along < along)
+      low = middle + 1u;
+    else
+      high = middle;
+  }
+  return low;
+}
+float WheelsApart() {
+  return 0.5 * u_width - HALF_WHEEL;
+}
+// Whether a car there has a wheel in it, and does not have it pass between them.
+bool IsHit(Flaw flaw, float across) {
+  return abs(abs(flaw.across - across) - WheelsApart()) < flaw.halfWidth + HALF_WHEEL;
+}
+// How far the front wheels are from it, and how fast a car may be there to cross it slowly enough when it brakes
+// this hard. The bold care less.
+float AwayFrom(Car me, Flaw flaw) {
+  return max(flaw.along - flaw.halfLength - me.along - AXLE * u_length, 0.0);
+}
+float FastestBefore(Flaw flaw, float away, float braking, float bold) {
+  float over = max(JOLTING / abs(flaw.height), SLOWEST_OVER) * (1.0 + 0.5 * bold);
+  return sqrt(over * over + 2.0 * braking * away);
+}
+float OpenRoad(float speed, float fastest) {
+  float share = speed / max(fastest, 0.1);
+  return max(u_acceleration * (1.0 - share * share * share * share), -u_braking);
+}
+// How fast a car may be for the holes and bumps in front of it, when it comes over to some place as it goes.
+float FastestOver(Car me, Lane lane, float to, float bold) {
+  float fastest = 1e6;
+  bool forward = (me.street & 1u) != 0u;
+  for (uint i = FirstFlaw(lane, forward, me.along - AXLE * u_length - LONGEST_HALF); i < lane.flaws; ++i) {
+    Flaw flaw = FlawOf(lane, forward, i);
+    if (flaw.along > me.along + FLAWS_SEEN)
+      break;
+    if (flaw.along + flaw.halfLength < me.along - AXLE * u_length)
+      continue;
+    float away = AwayFrom(me, flaw);
+    float across = me.across + clamp(to - me.across, -SLANT * away, SLANT * away);
+    if (IsHit(flaw, across))
+      fastest = min(fastest, FastestBefore(flaw, away, 0.5 * u_braking, bold));
+  }
+  return fastest;
+}
+// How high a wheel stands at a place along and across its street: in a hole, on a bump, or on a surface that is
+// nowhere quite even.
+float WheelHeight(Lane lane, uint street, float along, float across) {
+  bool forward = (street & 1u) != 0u;
+  float height = 0.0;
+  for (uint i = FirstFlaw(lane, forward, along - LONGEST_HALF); i < lane.flaws; ++i) {
+    Flaw flaw = FlawOf(lane, forward, i);
+    if (flaw.along > along + LONGEST_HALF)
+      break;
+    float2 within = float2((along - flaw.along) / flaw.halfLength, (across - flaw.across) / flaw.halfWidth);
+    if (any(abs(within) >= 1.0))
+      continue;
+    float2 side = 1.0 - within * within * float2(1.0, within.y * within.y);
+    height += flaw.height * side.x * side.x * side.y * side.y;
+  }
+  // The same for both ways, so it is the street that is uneven and not the car.
+  float place = (forward ? along : lane.length - along) / 1.7;
+  uint track = (street >> 1u) * 64u + (uint)(int)round((forward ? across : -across) + 32.0);
+  uint at = (uint)max(place, 0.0);
+  float uneven = lerp(Hash01(track * 4099u + at), Hash01(track * 4099u + at + 1u), smoothstep(0.0, 1.0, frac(place))) - 0.5;
+  return height + uneven * 2.0 * UNEVEN * lane.roughness * saturate(min(along - lane.entry, lane.exit - along) * 0.5);
+}
+// `Standing`, with each axle and each side as high as its wheels are.
+float4x4 OnItsWheels(Pose pose, Lane lane, uint street, float along, float across) {
+  float axle = AXLE * u_length;
+  float apart = WheelsApart();
+  float frontRight = WheelHeight(lane, street, along + axle, across + apart);
+  float frontLeft = WheelHeight(lane, street, along + axle, across - apart);
+  float backRight = WheelHeight(lane, street, along - axle, across + apart);
+  float backLeft = WheelHeight(lane, street, along - axle, across - apart);
+  float climb = (frontRight + frontLeft - backRight - backLeft) / (4.0 * axle);
+  float lean = (frontRight + backRight - frontLeft - backLeft) / (4.0 * apart);
+  float height = u_level + 0.25 * (frontRight + frontLeft + backRight + backLeft);
+  float3 right = normalize(float3(-pose.way.y, lean, pose.way.x));
+  float3 back = normalize(float3(-pose.way.x, -climb, -pose.way.y));
+  float3 up = cross(back, right);
+  return float4x4(
+    right.x, up.x, back.x, pose.position.x,
+    right.y, up.y, back.y, height,
+    right.z, up.z, back.z, pose.position.y,
+    0.0, 0.0, 0.0, 1.0);
+}
 // What a car on a street without lanes makes of those round it: where across the street it is best off, how
 // hard to speed up where it is, and how far it may go on and to either side.
 struct Round {
@@ -685,7 +821,21 @@ Round LookRound(uint index, Car me, Lane lane, float open, float sight, float bo
         }
       }
   }
+  // What it does for the holes in its way depends on where it ends up, so they say nothing yet of how hard to
+  // speed up here. It counts on braking gently, which has it look for a way round before it has to.
   seen.change = worth[CHOICES];
+  bool forward = (me.street & 1u) != 0u;
+  for (uint i = FirstFlaw(lane, forward, me.along - AXLE * u_length - LONGEST_HALF); i < lane.flaws; ++i) {
+    Flaw flaw = FlawOf(lane, forward, i);
+    if (flaw.along > me.along + FLAWS_SEEN)
+      break;
+    if (flaw.along + flaw.halfLength < me.along - AXLE * u_length)
+      continue;
+    float held = OpenRoad(me.speed, FastestBefore(flaw, AwayFrom(me, flaw), 0.25 * u_braking, bold));
+    for (uint at = 0; at <= CHOICES; ++at)
+      if (IsHit(flaw, at < CHOICES ? lerp(low, high, at / (CHOICES - 1.0)) : own.across))
+        worth[at] = min(worth[at], held);
+  }
   seen.to = home;
   float best = -1e6;
   // Where it is has the better of a place that is hardly better.
@@ -724,9 +874,8 @@ void Drive(uint index, inout Car me, float bold) {
   bool going = me.crossing == GOING;
   float bend = max(sqrt(u_cornering * (1.0 + 0.5 * bold) * crossing.radius), SLOWEST_BEND);
   // Slow enough by the bend, braking gently.
-  float fastest = min(me.limit * (1.0 + 0.3 * bold), sqrt(bend * bend + u_braking * max(lane.exit - me.along, 0.0)));
-  float share = me.speed / max(fastest, 0.1);
-  float open = max(u_acceleration * (1.0 - share * share * share * share), -u_braking);
+  float fastest = min(min(me.limit, lane.fastest) * (1.0 + 0.3 * bold), sqrt(bend * bend + u_braking * max(lane.exit - me.along, 0.0)));
+  float open = OpenRoad(me.speed, fastest);
   float far = u_length + u_gap + 2.0 * me.speed * u_headway + 2.0 * StoppingDistance(me.speed);
   bool loose = lane.slots > 1u && me.along <= lane.exit;
   Ahead ahead = AheadOf(me, lane, next, far, loose);
@@ -735,6 +884,10 @@ void Drive(uint index, inout Car me, float bold) {
   if (loose) {
     seen = LookRound(index, me, lane, open, far, bold);
     change = min(change, seen.change);
+  }
+  if (lane.flaws > 0u) {
+    fastest = min(fastest, FastestOver(me, lane, loose ? seen.to : me.across, bold));
+    change = min(change, OpenRoad(me.speed, fastest));
   }
   float toLine = lane.exit - 0.5 * u_length - me.along;
   if (!going)
@@ -818,6 +971,6 @@ void CSDrive(uint3 id : SV_DispatchThreadID) {
     MarkWay(me, lane);
   me.position = pose.position;
   g_entities[id.x] = me;
-  g_matrices[id.x] = Standing(float3(pose.position.x, u_level, pose.position.y), pose.way, 1.0);
+  g_matrices[id.x] = lane.flaws > 0u || lane.roughness > 0.0 ? OnItsWheels(pose, lane, me.street, me.along, lane.slots > 1u ? me.across : lane.offset) : Standing(float3(pose.position.x, u_level, pose.position.y), pose.way, 1.0);
   g_tints[id.x] = float4(me.tint & 0xffu, me.tint >> 8u & 0xffu, me.tint >> 16u & 0xffu, me.tint >> 24u) / 255.0;
 }

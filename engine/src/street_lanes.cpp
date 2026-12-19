@@ -10,6 +10,7 @@
 #include <limits>
 #include <optional>
 #include <span>
+#include <street_flaws.hpp>
 #include <street_lanes.hpp>
 #include <street_network.hpp>
 #include <street_routes.hpp>
@@ -125,7 +126,7 @@ auto StreetLanes::Conflict(const StreetTurn &firstIn, const StreetTurn &firstOut
 StreetLanes::operator bool() const {
   return destinations > 0;
 }
-auto MakeStreetLanes(const StreetNetwork &network, const LaneSettings &settings, const std::span<const uint32_t> destinations) -> StreetLanes {
+auto MakeStreetLanes(const StreetNetwork &network, const LaneSettings &settings, const std::span<const uint32_t> destinations, const std::span<const StreetFlaw> flaws) -> StreetLanes {
   auto routes = MakeStreetRoutes(network, StreetUse::Drive, destinations);
   if (!routes || settings.length <= .0f)
     return {};
@@ -189,6 +190,8 @@ auto MakeStreetLanes(const StreetNetwork &network, const LaneSettings &settings,
     lane.length = links[link].length;
     lane.offset = .5f * links[link].width * settings.side;
     lane.least = lane.most = lane.offset;
+    lane.roughness = std::max(links[link].roughness, .0f);
+    lane.fastest = FastestOn(lane.roughness);
     // Without lanes, where two cars can pass each other at all: anywhere that leaves room for one coming the
     // other way, or where the street is too narrow for that, on their own half.
     const auto room = settings.width + StreetLanes::BESIDE;
@@ -377,6 +380,29 @@ auto MakeStreetLanes(const StreetNetwork &network, const LaneSettings &settings,
   made.junctions = Append(junctions.data(), junctions.size() * sizeof(uint32_t));
   Append(conflicts.data(), conflicts.size() * sizeof(uint32_t));
   made.points = Append(points.data(), points.size() * sizeof(Point));
+  std::vector<StreetFlaw> kept;
+  for (const auto &flaw : flaws)
+    if (flaw.link < links.size() && flaw.height != .0f && Allows(links[flaw.link].uses, StreetUse::Drive))
+      if (const auto &lane = lanes[PackTurn({.link = flaw.link, .forward = true})]; flaw.along > lane.entry && flaw.along < lane.exit)
+        kept.push_back(flaw);
+  std::ranges::sort(kept, [](const StreetFlaw &a, const StreetFlaw &b) { return a.link != b.link ? a.link < b.link : a.along < b.along; });
+  for (size_t first = 0; first < kept.size();) {
+    const auto link = kept[first].link;
+    const auto at = static_cast<uint32_t>(made.words.size());
+    auto last = first;
+    for (; last < kept.size() && kept[last].link == link; ++last) {
+      const auto &flaw = kept[last];
+      const std::array words{flaw.along, flaw.across, .5f * std::clamp(flaw.length, .1f, StreetFlaw::MAX_LENGTH), .5f * std::max(flaw.width, .1f), flaw.height};
+      static_assert(sizeof(words) == StreetLanes::FLAW_WORDS * sizeof(uint32_t));
+      Append(words.data(), sizeof(words));
+    }
+    for (const auto forward : {false, true}) {
+      auto *lane = made.words.data() + made.lanes + static_cast<size_t>(PackTurn({.link = link, .forward = forward})) * StreetLanes::LANE_WORDS;
+      lane[offsetof(StreetLane, firstFlaw) / sizeof(uint32_t)] = at;
+      lane[offsetof(StreetLane, flaws) / sizeof(uint32_t)] = static_cast<uint32_t>(last - first);
+    }
+    first = last;
+  }
   return made;
 }
 } // namespace kuki

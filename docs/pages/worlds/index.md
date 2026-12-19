@@ -41,6 +41,7 @@ flowchart TB
 | [`StreetRoutes`](crowds.md#where-they-are-going) | The way from every junction to each of many destinations. |
 | [`CrowdSystem`](crowds.md) | People all over it, moved on the graphics card. |
 | [`StreetLanes`](traffic.md#lanes) | A lane each way along every street, and the ways across its junctions. |
+| [`ScatterFlaws`](traffic.md#rough-streets) | Holes and bumps in the streets that are rough. |
 | [`TrafficSystem`](traffic.md) | Cars along them, driven on the graphics card. |
 | [Towns](towns.md) | Land use, streets, buildings, shops, landmarks and fields. |
 | [`MeshBuilder`](../api/mesh_builder.md#meshbuilder) | A mesh from any of these. |
