@@ -7,11 +7,7 @@ description: Checklist for adding a render pass to Kuki's render graph -- the en
 
 1. `engine/include/render_pass.hpp` -- the `RenderPass` enumerator. `RENDER_PASS_COUNT` derives
    from the last one, so add it before that if it is not meant to be last.
-2. `engine/include/enum_traits.hpp` -- its name in `EnumTraits<RenderPass>`; and in
-   `engine/include/frame_budget.hpp` its share of the GPU in `GPU_SHARES`, from its time in a
-   typical frame of the game that asks most of it, which `--budget-check` lists under
-   `KUKI_LOG=info`. The shares may not add up to more than `FRAME_BUDGET_MS`: a pass that does not
-   fit takes time from another's share or gets cheaper.
+2. `engine/include/enum_traits.hpp` -- its name in `EnumTraits<RenderPass>`.
 3. `engine/include/renderer.hpp` -- a pure virtual on `Renderer`.
 4. `engine/src/renderer.cpp` -- the dispatch switch **and** the `BypassPass` switch. A disabled pass
    still runs its bypass rather than leaving the graph, or whatever reads its output reads last
@@ -33,3 +29,8 @@ Shaders go in `engine/src/shader/` and are embedded at build time; any constant 
 needs goes in `SHADER_DEFINITIONS` (`shader_definitions.hpp`).
 
 Then build and look at it with the `capture` skill -- a pass that compiles can still draw nothing.
+
+Measure it in a Release build, under `KUKI_LOG=info`: `--budget-check 900 --budget-report before.json`
+without the pass, then `--budget-check 900 --budget-baseline before.json` with it, in the game that asks
+most of it. The commit states what it takes and what it did to the others. Only the whole frame has a
+limit.

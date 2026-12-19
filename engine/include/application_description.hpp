@@ -79,8 +79,8 @@ struct ApplicationDescription {
   /// pass works the bounce light out per pixel from the sun, the sky and
   /// `IndirectLighting::groundAlbedo`, at no cost worth timing, which a cel look's bands hide the
   /// difference from. With it, the trace runs ahead of the scene pass, which lights every pixel from
-  /// a field of probes traced against the scene's pools, at a share of the GPU (`GPU_SHARES`) the
-  /// default graph's total leaves out: a game that asks for it gives as much up elsewhere. The
+  /// a field of probes traced against the scene's pools, at about 1.2 ms of the GPU's
+  /// frame on the reference machine, which a game that asks for it has to have room for. The
   /// field's values, the Lighting quality and the probe views then show on the settings menu. A
   /// machine that cannot trace (`RendererCapabilities::probeVolume`) keeps the ground's bounce.
   PassSet passes{DEFAULT_PASSES};

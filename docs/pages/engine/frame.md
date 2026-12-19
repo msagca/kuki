@@ -76,13 +76,30 @@ split before the game ever runs:
 - Each system declares its `CPU_SHARE`.
 
 The compiler adds these up, and refuses an application whose shares come to more than
-`FRAME_BUDGET_MS`. Each render pass has a share of the GPU's in `GPU_SHARES`, added up in the same way.
+`FRAME_BUDGET_MS`. The GPU's is not split: render passes may take what they need, as long as the whole
+frame fits.
 
-A run with `--budget-check` measures a game against these shares. A share is processor time, so a
+A run with `--budget-check` holds a game to this. A share is processor time, so a
 system that waits -- reads a file, sleeps, waits for the GPU -- costs it nothing; the check fails a
 frame whose systems waited longer than `WAIT_LIMIT_MS` all the same, and says in which scope. A
 Debug build warns of a blocking call as a system reaches it. See
 [`frame_budget.hpp`](../api/frame_budget.md).
+
+The check also lists what each render pass took in a typical frame. To see what a change did to them,
+run it before the change with `--budget-report`:
+
+```bash
+KukiMyGame --budget-check 900 --budget-report before.json
+```
+
+Then run it after the change with `--budget-baseline`, on the same scene at the same size:
+
+```bash
+KukiMyGame --budget-check 900 --budget-baseline before.json
+```
+
+It names the passes whose time changed and by how much, and fails for none of them. A pass may take
+longer because there is more to draw, so whether the time is well spent is yours to judge.
 
 ## Work that does not fit
 

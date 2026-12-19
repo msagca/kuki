@@ -54,8 +54,8 @@ cozy style.
 - **A [render graph](engine/rendering.md) on Direct3D 12.** Physically based and cel-shaded lighting, shadows, light
   from the sky and bounced off the ground, a computed sky with clouds and fog, bloom and anti-aliasing, each
   effect a graphics setting the player can turn down or off.
-- **A [frame budget](engine/frame.md#the-budget).** At most 16 ms of CPU and 16 ms of GPU a frame, split in shares that each
-  system and render pass declares, checked by a run with `--budget-check`.
+- **A [frame budget](engine/frame.md#the-budget).** At most 16 ms of CPU and 16 ms of GPU a frame, the CPU's split in
+  shares that each system declares, checked by a run with `--budget-check`.
 
 ## Platform
 

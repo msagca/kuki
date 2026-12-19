@@ -22,7 +22,9 @@ class BudgetCheck;
 inline constexpr Flag STRESS_FLAG{"--stress", FlagKind::Value, "<load>", "ramp up a load (draws, rigs, lights, particles, chunks, crowd or all), log each step's frame times and quit: 1 if the full load is over budget"};
 inline constexpr Flag STRESS_SCALE_FLAG{"--stress-scale", FlagKind::Value, "<factor>", "how many times the --stress load to ramp up to (1)"};
 inline constexpr Flag STRESS_BUDGET_FLAG{"--stress-budget", FlagKind::Value, "<ms>", "the frame time 95 frames in 100 of the full --stress load must keep within (16.7)"};
-inline constexpr Flag BUDGET_CHECK_FLAG{"--budget-check", FlagKind::Value, "<frames>", "run this many frames from the start with the passes one at a time, and quit: 1 if any frame went over the budget or its systems waited, or a system or pass over its share in a typical one"};
+inline constexpr Flag BUDGET_CHECK_FLAG{"--budget-check", FlagKind::Value, "<frames>", "run this many frames from the start with the passes one at a time, and quit: 1 if any frame went over the budget or its systems waited, or a system over its share in a typical one"};
+inline constexpr Flag BUDGET_REPORT_FLAG{"--budget-report", FlagKind::Value, "<file.json>", "also write what each render pass took in the --budget-check to this file"};
+inline constexpr Flag BUDGET_BASELINE_FLAG{"--budget-baseline", FlagKind::Value, "<file.json>", "log how the --budget-check's render passes differ from an earlier run's --budget-report"};
 inline constexpr Flag STRESS_REPORT_FLAG{"--stress-report", FlagKind::Value, "<file.json>", "also write the --stress steps to this file"};
 /// @brief What a stress test puts into the scene, all of it under one entity of its own.
 ///
@@ -131,7 +133,7 @@ class KUKI_ENGINE_API StressSystem final : public System {
 public:
   /// @brief Its share of the frame's CPU (`FRAME_BUDGET_MS`). Nothing while no load runs; a load's own cost is what it measures.
   static constexpr float CPU_SHARE = .2f;
-  static constexpr auto FLAGS = std::array{STRESS_FLAG, STRESS_SCALE_FLAG, STRESS_BUDGET_FLAG, STRESS_REPORT_FLAG, BUDGET_CHECK_FLAG};
+  static constexpr auto FLAGS = std::array{STRESS_FLAG, STRESS_SCALE_FLAG, STRESS_BUDGET_FLAG, STRESS_REPORT_FLAG, BUDGET_CHECK_FLAG, BUDGET_REPORT_FLAG, BUDGET_BASELINE_FLAG};
   static constexpr uint32_t STRESS_STEPS = 4;
   static constexpr uint32_t SETTLE_FRAMES = 60;
   static constexpr uint32_t MEASURE_FRAMES = 240;

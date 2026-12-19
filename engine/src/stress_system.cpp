@@ -13,6 +13,7 @@
 #include <glm/ext/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <gpu_entities.hpp>
+#include <gpu_times.hpp>
 #include <gpu_timings.hpp>
 #include <graphics_context.hpp>
 #include <light.hpp>
@@ -239,7 +240,19 @@ auto StressSystem::PostStart() -> void {
   const auto arguments = GetCommandLineArguments();
   if (const auto value = GetFlagValue(arguments, BUDGET_CHECK_FLAG)) {
     const auto frames = static_cast<uint32_t>(std::max(ParseFloat(value, BUDGET_CHECK_FLAG, 900.f), 1.f));
-    budgetCheck = std::make_shared<BudgetCheck>(app, frames);
+    BudgetFiles files;
+    if (const auto path = GetFlagValue(arguments, BUDGET_REPORT_FLAG))
+      files.report = *path;
+    // Read before the run rather than after it, so a mistyped name costs nobody the wait.
+    if (const auto path = GetFlagValue(arguments, BUDGET_BASELINE_FLAG)) {
+      files.baseline = ReadGpuTimes(*path);
+      if (!files.baseline) {
+        Internal(app).SetExitCode(2);
+        Internal(app).Quit();
+        return;
+      }
+    }
+    budgetCheck = std::make_shared<BudgetCheck>(app, frames, std::move(files));
     if (auto *rendering = Internal(app).GetRenderingSystem())
       rendering->SerializePassTiming();
     if (auto *graphics = Internal(app).GetGraphicsContext())
