@@ -362,6 +362,41 @@ TEST_F(TrafficAndCrowd, KeepOutOfEachOthersWayAndBothGetAlong) {
   EXPECT_GT(seeing.speed, .4f * blind.speed);
   EXPECT_GT(seeing.pace, .7f * blind.pace);
 }
+TEST_F(TrafficAndCrowd, NeverStandWaitingForEachOther) {
+  const auto network = MakeGrid(3);
+  const auto lanes = kuki::MakeStreetLanes(network, {.side = .4f});
+  const auto cars = Spread(network, lanes, 25.f);
+  // A car and someone who wait for each other are few, but none of them ever leaves, so a street fills
+  // behind each: it shows in the last minutes of a long run, and not in every one.
+  for (const auto seed : {8, 9}) {
+    kuki::Random random(seed);
+    std::vector<kuki::Walker> walkers(300);
+    for (auto &each : walkers) {
+      const auto link = random.Below(static_cast<uint32_t>(network.GetLinks().size()));
+      each = kuki::StandOnStreet(network, link, random.Float() * 50.f, random.Chance(.5f), random.Range(.8f, .9f));
+    }
+    Fill(MakeTable({.capacity = 500}, lanes), cars);
+    AddPeople(3, walkers, kuki::MakeStreetRoutes(network, StreetUse::Walk));
+    std::vector<float> still(cars.size());
+    auto longest = .0f;
+    auto speed = .0f;
+    constexpr auto STEPS = 4800;
+    for (auto step = 1; step <= STEPS; ++step) {
+      StepBoth(.05f, true);
+      if (step % 10 != 0)
+        continue;
+      const auto rows = Read<Car>(buffers.rows);
+      for (size_t i = 0; i < rows.size(); ++i) {
+        still[i] = rows[i].speed < .1f ? still[i] + .5f : .0f;
+        longest = std::max(longest, still[i]);
+        speed += rows[i].speed / static_cast<float>(rows.size() * STEPS / 10);
+      }
+    }
+    std::cout << cars.size() << " cars, " << walkers.size() << " people for four minutes: longest still " << longest << " s, cars at " << speed << '\n';
+    EXPECT_LT(longest, 40.f);
+    EXPECT_GT(speed, 2.f);
+  }
+}
 TEST_F(TrafficKernel, SetsOutOnlyOnGreen) {
   const auto network = MakeGrid(4, kuki::StreetKind::Main);
   const auto lanes = kuki::MakeStreetLanes(network, {});
