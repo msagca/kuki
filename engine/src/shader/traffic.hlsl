@@ -73,6 +73,9 @@ cbuffer Traffic : register(b1) {
 #define HARDEST 9.0
 // No bend is taken slower than this, in units a second.
 #define SLOWEST_BEND 2.0
+// How long people hold a car up in the middle of a junction before it edges on, in seconds, and how fast.
+#define HELD_UP 3.0
+#define CREEPING 0.5
 // How much more than `u_gap` cars are counted on leaving when they stand in line.
 #define SLACK 0.5
 // How long after yellow the boldest still set out, in seconds, and how often one standing at a red light
@@ -541,16 +544,22 @@ void MarkWay(Car me, Lane lane) {
   float reach = me.speed * u_warning;
   if (me.crossing != GOING)
     reach = min(reach, max(lane.exit - 0.5 * u_length - me.along, 0.0));
-  uint marks = (uint)ceil((u_length + reach) / MARK_EVERY);
-  for (uint i = 0; i <= marks; ++i) {
-    float ahead = (u_length + reach) * i / marks - 0.5 * u_length;
+  // One that stands is here and nowhere soon: whoever took it to be coming would wait for it while it waits for
+  // them.
+  if (me.speed < 0.1)
+    reach = 0.0;
+  // From its back to its front, and on from there: a mark right at the front, or one between two others would
+  // pass for somewhere it has yet to come to.
+  uint body = (uint)ceil(u_length / MARK_EVERY);
+  uint way = (uint)ceil(reach / MARK_EVERY);
+  for (uint i = 0; i <= body + way; ++i) {
+    float ahead = i <= body ? u_length * i / body - 0.5 * u_length : 0.5 * u_length + reach * (i - body) / way;
     Pose pose = OnItsWay(me, lane, next, me.along + ahead);
     Mark mark;
     mark.place = pose.position;
     mark.way = pose.way;
-    // One that stands is here and nowhere soon, its front included: whoever took it to be coming would wait
-    // for it while it waits for them.
-    float soon = me.speed < 0.1 ? 0.0 : (ahead - 0.5 * u_length) / me.speed - 0.01;
+    // As soon as it gets anywhere past the mark before.
+    float soon = i <= body ? 0.0 : max(reach * (i - body - 1u) / (way * max(me.speed, 0.1)), 0.02);
     mark.soon = PackSoon(soon, u_warning);
     for (int side = -1; side <= 1; ++side) {
       float2 place = pose.position + float2(-pose.way.y, pose.way.x) * side * (0.5 * u_width + u_girth);
@@ -733,7 +742,16 @@ void Drive(uint index, inout Car me, float bold) {
   if (u_sees != 0u) {
     float sight = StoppingDistance(me.speed) + me.speed * u_headway + u_gap + 1.0;
     someone = SomeoneAhead(me, lane, next, going ? sight : min(sight, max(toLine, 0.0)));
-    change = min(change, open + Behind(me, someone, 0.0, 0.0));
+    // Where people keep coming past there is always someone near its front, and those who walk round it would
+    // hold it there for good. So after a while it creeps, and they make way.
+    if (going && someone < 1e6 && me.speed < CREEPING + 0.1)
+      me.blocked += u_step;
+    if (going && me.blocked > HELD_UP)
+      fastest = min(fastest, CREEPING);
+    else
+      change = min(change, open + Behind(me, someone, 0.0, 0.0));
+    if (someone >= 1e6 && going)
+      me.blocked = 0.0;
   }
   // Never faster than it may go, but for what it takes to brake to that.
   float most = max(fastest, me.speed - u_braking * u_step);
@@ -767,6 +785,7 @@ void Drive(uint index, inout Car me, float bold) {
     me.next = NO_TURN;
     me.crossing = NONE;
     me.waited = 0.0;
+    me.blocked = 0.0;
     me.across = next.offset;
   }
 }

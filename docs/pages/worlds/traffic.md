@@ -144,7 +144,9 @@ Each kernel reads what the other left:
   unruly and look for a gap. Someone beside that waits for the
   car to pass, or walks round it if it stands. Someone already in its way gets out of it.
 - **Cars look for people** in the crowd's cells, along their own way for as far as they need to stop, and
-  brake for them as for a car that stands still.
+  brake for them as for a car that stands still. One that people hold up for a few seconds in the middle of a
+  junction creeps on at half a unit a second, and they make way. Otherwise a steady stream of them would keep it
+  there.
 
 Give the two their own parts of the street: a lane nearer the middle, and people nearer the edge
 (`Walker::side`). On a street 8 wide with lanes at `.4`, people at `.8` and more are clear of them.

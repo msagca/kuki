@@ -371,7 +371,7 @@ TEST_F(TrafficAndCrowd, NeverStandWaitingForEachOther) {
   const auto cars = Spread(network, lanes, 25.f);
   // A car and someone who wait for each other are few, but none of them ever leaves, so a street fills
   // behind each: it shows in the last minutes of a long run, and not in every one.
-  for (const auto seed : {8, 9}) {
+  for (const auto seed : {8, 9, 20}) {
     kuki::Random random(seed);
     std::vector<kuki::Walker> walkers(300);
     for (auto &each : walkers) {
@@ -564,6 +564,8 @@ TEST_F(TrafficAndCrowd, TheUnrulyCrossBetweenJunctionsWhereThereIsAGap) {
   }
   struct Seen {
     int crossed{};
+    /// How many of those set out in front of a car that could not have stopped for them, or into one.
+    int rash{};
     float under{};
     float speed{};
     float pace{};
@@ -594,8 +596,19 @@ TEST_F(TrafficAndCrowd, TheUnrulyCrossBetweenJunctionsWhereThereIsAGap) {
           const auto over = glm::vec2(-way.y, way.x) * std::copysign(1.f, persons[i].side);
           const auto beside = glm::dot(persons[i].position - shape.front(), over);
           // Those who have just come round a corner may stand there already, and cross nothing.
-          if (beside < .4f)
-            waited.push_back({persons[i].position + over * ((beside < -1.6f ? -1.6f : 1.6f) - beside), .0f});
+          if (beside < .4f) {
+            const auto place = persons[i].position + over * ((beside < -1.6f ? -1.6f : 1.6f) - beside);
+            waited.push_back({place, .0f});
+            seen.rash += std::ranges::any_of(Read<Car>(buffers.rows), [&, c = size_t{}](const Car &car) mutable {
+              const auto &pose = matrices[c++];
+              const auto apart = place - glm::vec2(pose[3].x, pose[3].z);
+              const auto left = -glm::dot(apart, glm::vec2(pose[2].x, pose[2].z)) - .5f * lanes.settings.length;
+              // Braking as hard as they ever do, at 9 units a second each second.
+              return std::abs(glm::dot(apart, glm::vec2(pose[0].x, pose[0].z))) < .9f && left > -lanes.settings.length && left < car.speed * car.speed / 18.f;
+            })
+                           ? 1
+                           : 0;
+          }
         }
       }
       before = persons;
@@ -628,7 +641,7 @@ TEST_F(TrafficAndCrowd, TheUnrulyCrossBetweenJunctionsWhereThereIsAGap) {
       }
     }
     std::ranges::sort(seen.gaps);
-    std::cout << walkers.size() << " people, " << unruly * 100.f << "% unruly: crossed " << seen.crossed << " times, " << seen.gaps.size() << " of them within 6 s of a car";
+    std::cout << walkers.size() << " people, " << unruly * 100.f << "% unruly: crossed " << seen.crossed << " times, " << seen.rash << " of them rashly, " << seen.gaps.size() << " of them within 6 s of a car";
     if (!seen.gaps.empty())
       std::cout << " (the shortest " << seen.gaps.front() << " s, half under " << seen.gaps[seen.gaps.size() / 2] << ")";
     std::cout << "; " << seen.under * 100.f << "% under a car, cars at " << seen.speed << ", people at " << seen.pace << '\n';
@@ -640,9 +653,8 @@ TEST_F(TrafficAndCrowd, TheUnrulyCrossBetweenJunctionsWhereThereIsAGap) {
   EXPECT_EQ(tame.crossed, 0);
   EXPECT_GT(some.crossed, 20);
   EXPECT_GT(all.crossed, some.crossed);
-  // None of them in front of a car that could not but run into them.
-  EXPECT_GT(some.gaps.empty() ? 6.f : some.gaps.front(), .5f);
-  EXPECT_GT(all.gaps.empty() ? 6.f : all.gaps.front(), .5f);
+  EXPECT_EQ(some.rash, 0);
+  EXPECT_EQ(all.rash, 0);
   EXPECT_LT(some.under, .001f);
   EXPECT_LT(all.under, .002f);
   EXPECT_GT(some.speed, .7f * tame.speed);
