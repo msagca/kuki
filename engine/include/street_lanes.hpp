@@ -4,6 +4,7 @@
 #include <kuki_engine_export.h>
 #include <optional>
 #include <span>
+#include <street_flaws.hpp>
 #include <street_network.hpp>
 #include <street_routes.hpp>
 #include <vector>
@@ -90,6 +91,13 @@ struct StreetLane {
   /// room for one that comes the other way.
   float least{};
   float most{};
+  /// @brief The fastest its surface can be borne (`FastestOn`), and how rough that is.
+  float fastest{};
+  float roughness{};
+  /// @brief Its holes and bumps among the words, and how many there are: those of the street, in order from
+  /// the link's `from` to its `to`.
+  uint32_t firstFlaw{};
+  uint32_t flaws{};
 };
 /// @brief The way across a junction, from one lane to another: a curve that leaves the one and meets
 /// the other the way they run.
@@ -128,12 +136,14 @@ struct KUKI_ENGINE_API StreetLanes {
   glm::vec2 high{};
   /// @brief All of it as a kernel reads it: the destinations and turns as `StreetRoutes::words` begins;
   /// a `StreetLane` for each way along each link, by `PackTurn`; for each node where its conflicts begin
-  /// and how many ends it has; the conflicts; and for each point its place, how far along the link it is
-  /// and the way the link runs there.
+  /// and how many ends it has; the conflicts; for each point its place, how far along the link it is and
+  /// the way the link runs there; and for each flaw how far along and across its link it is, half its length
+  /// and width, and its height.
   std::vector<uint32_t> words;
-  static constexpr uint32_t LANE_WORDS = 25;
+  static constexpr uint32_t LANE_WORDS = 29;
   static constexpr uint32_t JUNCTION_WORDS = 2;
   static constexpr uint32_t POINT_WORDS = 5;
+  static constexpr uint32_t FLAW_WORDS = 5;
   /// @brief The most ends of a junction whose ways across are told apart, each having a bit. At a larger
   /// one, those coming from one street cross at a time.
   static constexpr uint32_t MAX_ENDS = 5;
@@ -158,5 +168,6 @@ struct KUKI_ENGINE_API StreetLanes {
 /// Work for a worker and not for a frame in a town of any size.
 ///
 /// @param destinations See `MakeStreetRoutes`.
-KUKI_ENGINE_API auto MakeStreetLanes(const StreetNetwork &, const LaneSettings &, std::span<const uint32_t> destinations = {}) -> StreetLanes;
+/// @param flaws The streets' holes and bumps, in any order. Those within a junction are left out.
+KUKI_ENGINE_API auto MakeStreetLanes(const StreetNetwork &, const LaneSettings &, std::span<const uint32_t> destinations = {}, std::span<const StreetFlaw> flaws = {}) -> StreetLanes;
 } // namespace kuki

@@ -32,6 +32,7 @@
 #include <render_pass.hpp>
 #include <rendering_system.hpp>
 #include <spdlog/spdlog.h>
+#include <street_flaws.hpp>
 #include <street_generator.hpp>
 #include <street_lanes.hpp>
 #include <street_network.hpp>
@@ -574,12 +575,15 @@ auto StressSystem::PlaceTown(const glm::vec3 &centre) -> void {
     for (auto &point : between)
       point += corner;
   }
-  // Every other street has no lanes.
+  // Every other street has no lanes, and every third is rough.
   std::vector<StreetLink> grownLinks(grown.GetLinks().begin(), grown.GetLinks().end());
-  for (size_t link = 0; link < grownLinks.size(); link += 2)
-    grownLinks[link].marked = false;
+  for (size_t link = 0; link < grownLinks.size(); ++link) {
+    grownLinks[link].marked = link % 2 != 0;
+    grownLinks[link].roughness = link % 3 == 0 ? Random(grownLinks[link].key).Range(6.f, 14.f) : .0f;
+  }
   const StreetNetwork network(std::move(nodes), std::move(grownLinks), shapes);
   const auto links = network.GetLinks();
+  const auto flaws = ScatterFlaws(network, {.seed = SEED});
   const auto level = centre.y - TOWN_BELOW;
   // Their surface, hung from the root as the walls of a crowd's streets are.
   const auto ground = EngineWorld::Create<EmptyNode>(app);
@@ -610,6 +614,15 @@ auto StressSystem::PlaceTown(const glm::vec3 &centre) -> void {
     for (const auto &junction : surface.junctions)
       if (junction.outline.size() > 2)
         builder.Polygon(Raised(junction.outline), UP);
+    // A dark patch for a hole, and a light one for a bump.
+    for (const auto &flaw : flaws) {
+      const auto [middle, way] = network.At(flaw.link, flaw.along);
+      const auto along = glm::vec3(way.x, .0f, way.y) * .5f * flaw.length;
+      const auto over = glm::vec3(-way.y, .0f, way.x) * .5f * flaw.width;
+      const auto at = glm::vec3(middle.x - centre.x, .03f, middle.y - centre.z) + over * (2.f * flaw.across / flaw.width);
+      builder.SetColor(glm::vec3(flaw.height < .0f ? .12f : .6f));
+      builder.OrientedQuad(at - along - over, at + along - over, at + along + over, at - along + over, UP);
+    }
     streets = MakeAssetID("stress/town/" + std::to_string(townsMade++));
     auto asset = std::make_unique<MeshAsset>(streets);
     asset->bounds = builder.Bounds();
@@ -640,7 +653,7 @@ auto StressSystem::PlaceTown(const glm::vec3 &centre) -> void {
   if (load.crowd > 0)
     // On either edge of their street, with the cars between them.
     SendCrowd({.look = {.mesh = walker, .material = walkerMaterial}, .capacity = load.crowd, .level = level, .unruly = TOWN_UNRULY}, MakeDistanceField(corner, 1.f, squares, squares, solid), network, {.82f, .92f});
-  const auto lanes = MakeStreetLanes(network, {.side = .4f}, SpreadOver(network));
+  const auto lanes = MakeStreetLanes(network, {.side = .4f}, SpreadOver(network), flaws);
   this->lanes = lanes.settings;
   EngineWorld::CreatePool<MeshObject>(app, {.mesh = post, .material = walkerMaterial}, {.capacity = lanes.signals.size()});
   for (const auto &signal : lanes.signals) {
