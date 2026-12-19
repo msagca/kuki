@@ -34,6 +34,8 @@ struct KUKI_ENGINE_API StreetRoutes {
   /// @brief A link's first and last point, its two nodes, and half its width as a float.
   static constexpr uint32_t LINK_WORDS = 5;
   auto GetDestination(const uint32_t destination) const -> uint32_t;
+  /// @brief The nodes of all destinations, in their order.
+  auto GetDestinations() const -> std::span<const uint32_t>;
   /// @brief The street to take from a node, or nothing at the destination itself and where no way
   /// leads there.
   auto FindTurn(const uint32_t node, const uint32_t destination) const -> std::optional<StreetTurn>;

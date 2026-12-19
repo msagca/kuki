@@ -152,6 +152,8 @@ struct KUKI_ENGINE_API StreetLanes {
   static constexpr float BESIDE = .3f;
   static constexpr uint32_t MAX_SLOTS = 4;
   auto GetLane(const StreetTurn &) const -> StreetLane;
+  /// @brief The nodes of all destinations, in their order.
+  auto GetDestinations() const -> std::span<const uint32_t>;
   /// @brief Whether a link can be driven.
   auto IsDriven(const uint32_t link) const -> bool;
   /// @brief The street to take from a node to a destination, or nothing (`StreetRoutes::FindTurn`).

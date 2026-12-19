@@ -37,6 +37,7 @@ nav = [
     "worlds/navigation.md",
     "worlds/crowds.md",
     "worlds/traffic.md",
+    "worlds/days.md",
     "worlds/towns.md",
   ] },
   { "API reference" = [

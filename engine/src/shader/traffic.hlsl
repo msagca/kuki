@@ -45,13 +45,16 @@ cbuffer Traffic : register(b1) {
   float2 u_gridOrigin;
   float u_gridSquare;
   uint u_grid;
-  uint u_gridAcross;
-  uint u_gridDown;
+  // How many across, and how many down in the upper half, as of the crowd's cells below.
+  uint u_gridSize;
+  // Where the day's trips begin among the lanes' words, nought without any.
+  uint u_rhythm;
   float u_girth;
   float u_crowdCell;
   float2 u_crowdOrigin;
-  uint u_crowdAcross;
-  uint u_crowdDown;
+  uint u_crowdSize;
+  // What time of day it is.
+  float u_hour;
   float u_green;
   float u_yellow;
   float u_pause;
@@ -65,6 +68,7 @@ cbuffer Traffic : register(b1) {
   float u_glances;
   float u_clearance;
 };
+#include "day_rhythm.hlsli"
 // `StreetRoutes::NO_TURN`, and `StreetLanes`' sizes.
 #define NO_TURN 0xffffffffu
 #define LANE_WORDS 29u
@@ -72,6 +76,8 @@ cbuffer Traffic : register(b1) {
 #define POINT_WORDS 5u
 #define FLAW_WORDS 5u
 #define MAX_ENDS 5u
+// Set in the destination of a car that has come to the street where the last one was.
+#define ARRIVING 0x80000000u
 // `JUNCTION_CELL_WORDS`: the ways across being taken, those asked for, and the one asked for longest.
 #define JUNCTION_CELLS 3u
 // `CarCrossing`.
@@ -204,6 +210,7 @@ Lane LaneOf(uint turn) {
 }
 // `StreetLanes::FindTurn`.
 uint TurnAt(uint node, uint destination) {
+  destination &= ~ARRIVING;
   return destination < u_destinations ? g_routes[u_destinations + node * u_destinations + destination] : NO_TURN;
 }
 // `StreetCrossing`.
@@ -427,7 +434,7 @@ void ChooseNext(uint index, inout Car me, uint node) {
       back = turn;
       where = me.destination;
     }
-    me.destination = Hash(index * 31u + u_run * 8u + tries) % u_destinations;
+    me.destination = AnyPlace(index * 31u + u_run * 8u + tries);
     turn = TurnAt(node, me.destination);
   }
   if (turn == NO_TURN || turn == (me.street ^ 1u)) {
@@ -449,6 +456,25 @@ bool IsPassable(Lane lane, float along, float across) {
   float least = lane.least > 0.4 * broad ? lane.least : max(-lane.most, lane.most - 1.5 * broad);
   return across - max(least, lane.offset - freedom) >= broad || min(lane.most, lane.offset + freedom) - across >= broad;
 }
+// Whether somewhere is far enough from whoever the game has cars stop for, for them to come and go there.
+bool IsUnseen(float2 position) {
+  return (u_radii.x <= 0.0 || distance(position, u_firstObstacle) >= Unseen()) && (u_radii.y <= 0.0 || distance(position, u_secondObstacle) >= Unseen());
+}
+// Whether a car is off the street from now on, where there is a day to go by: one just made that is not due out,
+// or one halfway along the street it was going to.
+bool GoesIn(uint index, inout Car me, Lane lane) {
+  if (u_rhythm == 0u)
+    return false;
+  if (me.destination == NO_TURN) {
+    me.destination = AnyPlace(index);
+    return !IsDueOut(index);
+  }
+  if ((me.destination & ARRIVING) == 0u || me.crossing != NONE || me.wrecked > 0.0 || me.along < 0.5 * (lane.entry + lane.exit))
+    return false;
+  // It has somewhere else to go already, and goes on there where it would be seen to vanish.
+  me.destination &= ~ARRIVING;
+  return IsUnseen(me.position);
+}
 [numthreads(KUKI_KERNEL_GROUP_SIZE, 1, 1)]
 void CSMark(uint3 id : SV_DispatchThreadID) {
   if (id.x >= u_count)
@@ -457,9 +483,22 @@ void CSMark(uint3 id : SV_DispatchThreadID) {
   if (me.street == NO_TURN)
     return;
   Lane lane = LaneOf(me.street);
-  if (me.next == NO_TURN && u_step > 0.0) {
-    ChooseNext(id.x, me, lane.node);
-    g_entities[id.x] = me;
+  if (u_step > 0.0) {
+    uint was = me.destination;
+    bool chooses = me.next == NO_TURN;
+    if (GoesIn(id.x, me, lane)) {
+      me.street = NO_TURN;
+      g_entities[id.x] = me;
+      return;
+    }
+    if (chooses) {
+      bool arrives = u_rhythm != 0u && TurnAt(lane.node, me.destination) == NO_TURN;
+      ChooseNext(id.x, me, lane.node);
+      if (arrives)
+        me.destination |= ARRIVING;
+    }
+    if (chooses || was != me.destination)
+      g_entities[id.x] = me;
   }
   uint bin = BinOf(lane, me.along);
   bool wreck = me.wrecked > 0.0;
@@ -487,7 +526,7 @@ bool HasRoom(uint turn) {
 // somewhere else by the same full street would not help, and a ring of full streets would never clear.
 void GiveUp(uint index, inout Car me, uint node) {
   for (uint tries = 0; tries < 8u; ++tries) {
-    uint destination = Hash(index * 31u + u_run * 8u + tries) % u_destinations;
+    uint destination = AnyPlace(index * 31u + u_run * 8u + tries);
     uint turn = TurnAt(node, destination);
     if (turn != NO_TURN && turn != (me.street ^ 1u) && HasRoom(turn)) {
       me.next = turn;
@@ -512,6 +551,7 @@ void CSAsk(uint3 id : SV_DispatchThreadID) {
   float toLine = lane.exit - 0.5 * u_length - me.along;
   uint was = me.crossing;
   bool changed = false;
+  bool waits = false;
   me.crossing = NONE;
   // Nobody sets out but on green, or where there is no light. Those on their way across go on. The bold go
   // for a little longer, and one who has come to stand may chance it, once a seen.
@@ -536,6 +576,9 @@ void CSAsk(uint3 id : SV_DispatchThreadID) {
       InterlockedOr(g_cells[cells + 1u], 1u << BitOf(lane, next));
       InterlockedMax(g_cells[cells + 2u], min((uint)(me.waited * 16.0) + 1u, 4095u) << 20u | me.street);
     } else if (first) {
+      // It keeps its turn while there is no room, or those who come later would take every place that falls free.
+      waits = true;
+      me.waited = sneaks ? 0.0 : me.waited + u_step;
       me.blocked += u_step;
       // Not all at once, or a line of them would give up together and fill the next street.
       if (me.blocked > u_patience * (0.5 + Hash01(id.x)) * (1.0 - 0.6 * bold)) {
@@ -545,7 +588,7 @@ void CSAsk(uint3 id : SV_DispatchThreadID) {
       }
     }
   }
-  if (me.crossing == NONE)
+  if (me.crossing == NONE && !waits)
     me.waited = 0.0;
   // Nothing has changed for a car on its way between two junctions.
   if (was != me.crossing || me.crossing == ASKING || me.blocked > 0.0 || changed)
@@ -577,12 +620,12 @@ float SomeoneAhead(Car me, Lane lane, Lane next, float sight) {
     float nearest = 1e6;
     for (int i = 0; i < 4; ++i) {
       int2 at = corner + int2(i & 1, i >> 1);
-      if (any(at < 0) || any(at >= int2(u_crowdAcross, u_crowdDown)))
+      if (any(at < 0) || any(at >= int2(u_crowdSize & 0xffffu, u_crowdSize >> 16u)))
         continue;
-      uint cell = (uint)at.y * u_crowdAcross + (uint)at.x;
+      uint cell = (uint)at.y * (u_crowdSize & 0xffffu) + (uint)at.x;
       uint kept = min(g_seenCells[cell], (uint)KUKI_CROWD_CELL_SLOTS);
       for (uint slot = 0; slot < kept; ++slot) {
-        uint who = g_seenCells[u_crowdAcross * u_crowdDown + cell * KUKI_CROWD_CELL_SLOTS + slot];
+        uint who = g_seenCells[(u_crowdSize & 0xffffu) * (u_crowdSize >> 16u) + cell * KUKI_CROWD_CELL_SLOTS + slot];
         float2 apart = g_seen[who].position - pose.position;
         float along = dot(apart, pose.way);
         float beside = pose.way.x * apart.y - pose.way.y * apart.x;
@@ -645,8 +688,8 @@ void MarkWay(Car me, Lane lane) {
     for (int side = -1; side <= 1; ++side) {
       float2 place = pose.position + float2(-pose.way.y, pose.way.x) * side * (0.5 * u_width + u_girth);
       int2 at = (int2)floor((place - u_gridOrigin) / u_gridSquare);
-      if (all(at >= 0) && all(at < int2(u_gridAcross, u_gridDown)))
-        InterlockedMax(g_cells[u_grid + (uint)at.y * u_gridAcross + (uint)at.x], PackMark(mark, u_gridOrigin + (at + 0.5) * u_gridSquare, u_gridSquare));
+      if (all(at >= 0) && all(at < int2(u_gridSize & 0xffffu, u_gridSize >> 16u)))
+        InterlockedMax(g_cells[u_grid + (uint)at.y * (u_gridSize & 0xffffu) + (uint)at.x], PackMark(mark, u_gridOrigin + (at + 0.5) * u_gridSquare, u_gridSquare));
     }
   }
 }
@@ -1107,17 +1150,65 @@ void Drive(uint index, inout Car me, float bold) {
     me.across = next.offset;
   }
 }
+// Whether no car is on a lane. Its count does not say, as one that has set out for the next is counted there.
+bool IsEmpty(Lane lane) {
+  for (uint bin = 0; bin < lane.bins; ++bin)
+    if (g_cells[lane.firstBin + bin * lane.slots] != 0u)
+      return false;
+  return true;
+}
+// Has a car that is off the street set out, once it is due to: from a street as often as cars do at this hour.
+//
+// Every car is given a lane of its own to look at each step, so no two ever come out in one place. And it only
+// comes out where nobody is nor has set out for, and where one that sets out for there in this very step still has
+// its place: so whoever is in a junction can leave it as before.
+bool SetOut(uint index, inout Car me) {
+  uint lanes = u_grid - u_lights;
+  uint rounds = (u_count + lanes - 1u) / lanes;
+  if (index / lanes != u_run % rounds || !IsDueOut(index))
+    return false;
+  uint turn = (index % lanes + Hash(u_run) % lanes) % lanes;
+  uint key = index * 31u + u_run;
+  if (Hash01(key) >= DeparturesFrom(turn >> 1u, lanes >> 1u, key))
+    return false;
+  Lane lane = LaneOf(turn);
+  if (PlacesOn(lane) < 2u || g_cells[CountCell(turn)] != 0u || !IsEmpty(lane))
+    return false;
+  // Nor on the other side, where both drive wherever there is room.
+  if (lane.slots > 1u && (g_cells[CountCell(turn ^ 1u)] != 0u || !IsEmpty(LaneOf(turn ^ 1u))))
+    return false;
+  float last = lane.exit - u_length;
+  float along = lerp(min(lane.entry + 2.0 * u_length, last), last, Hash01(key ^ 0x165667b1u));
+  float2 position = Along(lane, (turn & 1u) != 0u, along, lane.offset).position;
+  if (!IsUnseen(position))
+    return false;
+  me.street = turn;
+  me.next = NO_TURN;
+  me.destination = AnyPlace(key ^ 0xc2b2ae35u);
+  me.along = along;
+  me.position = position;
+  me.across = lane.offset;
+  me.crossing = NONE;
+  me.speed = 0.0;
+  me.waited = 0.0;
+  me.blocked = 0.0;
+  me.sway = 0.0;
+  me.wrecked = 0.0;
+  me.pedal = 0.0;
+  return true;
+}
 [numthreads(KUKI_KERNEL_GROUP_SIZE, 1, 1)]
 void CSDrive(uint3 id : SV_DispatchThreadID) {
   if (id.x >= u_count)
     return;
   Car me = g_entities[id.x];
+  bool setsOut = me.street == NO_TURN && u_rhythm != 0u && u_step > 0.0 && SetOut(id.x, me);
   if (me.street == NO_TURN) {
     g_matrices[id.x] = (float4x4)0;
     g_tints[id.x] = 0.0;
     return;
   }
-  if (u_step > 0.0)
+  if (u_step > 0.0 && !setsOut)
     Drive(id.x, me, BoldnessOf(id.x, u_unruly));
   Lane lane = LaneOf(me.street);
   Pose pose;

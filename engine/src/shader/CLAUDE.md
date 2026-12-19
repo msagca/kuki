@@ -73,6 +73,11 @@ kernel reads it. `Lane`, `CrossingOf` and `Across` are `StreetLane` and `StreetC
 together. `traffic_grid.hlsli` is the marks cars leave on the ground for people, written by the one kernel and
 read by the other.
 
+`day_rhythm.hlsli` is included by both kernels after their constants, and draws where somebody goes and how often a
+trip begins in a street (`DayRhythm`). A parked car pulls out in `CSDrive` (`SetOut`), and must not break the three
+promises: each has a lane of its own to look at every step, which has to be empty of cars and of those on their way
+to it, and to have room for two, as another may set out for it in that very step.
+
 `scene.hlsl` shades in `Shade`, with what only some frames need folded in or out by literals at its
 entry points, never by a branch on a constant the compiler cannot see through: `PSMain` has neither
 the probe field's lookup nor the debug views, `PSField` has the lookup for a graph that traces a

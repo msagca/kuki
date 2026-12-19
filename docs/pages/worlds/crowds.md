@@ -78,6 +78,9 @@ The table takes a number for every junction and destination. In a small town eve
 destination. In a large one, give `MakeStreetRoutes` a few hundred of them, spread over the map. It is
 work for a worker, as the ground is.
 
+They are always out, and go to each place alike. With a [rhythm](days.md) they keep the hours of a real town, and
+are indoors between one trip and the next.
+
 ## Those who cross anywhere
 
 Where a crowd walks among [cars](traffic.md#people-and-cars), everyone crosses at the junctions and waits for

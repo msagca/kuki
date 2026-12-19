@@ -1,6 +1,7 @@
 #pragma once
 #include <bounding_box.hpp>
 #include <cstdint>
+#include <day_rhythm.hpp>
 #include <gpu_entities.hpp>
 #include <kernel_limits.hpp>
 #include <kuki_engine_export.h>
@@ -34,15 +35,18 @@ struct TrafficConstants {
   float gridOrigin[2]{};
   float gridSquare{};
   uint32_t grid{};
-  uint32_t gridAcross{};
-  uint32_t gridDown{};
+  /// @brief How many across, and how many down in the upper half, as `crowdSize` is.
+  uint32_t gridSize{};
+  /// @brief Where a `DayRhythm`'s words begin among the lanes', nought without one.
+  uint32_t rhythm{};
   /// @brief How much room someone takes, and the cells they are sorted into, where there is a crowd to see
   /// (`LetSeeEachOther`).
   float girth{};
   float crowdCell{1.f};
   float crowdOrigin[2]{};
-  uint32_t crowdAcross{};
-  uint32_t crowdDown{};
+  uint32_t crowdSize{};
+  /// @brief The time of day, from nought to 24.
+  float hour{12.f};
   /// @brief How long a light is green and yellow and all are red, and where what each lane's shows begins
   /// among the cells.
   float green{};
@@ -71,7 +75,8 @@ inline constexpr uint32_t MAX_STREET_LANES = 1u << 20u;
 /// can look through.
 ///
 /// @param mesh The bounds of the mesh they are drawn with.
-KUKI_ENGINE_API auto MakeTrafficTable(const uint64_t key, const TrafficSettings &, StreetLanes, const BoundingBox &mesh) -> std::optional<GpuTable>;
+/// @param rhythm Nothing, or one made for the same streets and places as the lanes.
+KUKI_ENGINE_API auto MakeTrafficTable(const uint64_t key, const TrafficSettings &, StreetLanes, const BoundingBox &mesh, const DayRhythm &rhythm = {}) -> std::optional<GpuTable>;
 /// @brief The side of a square of ground as cars mark it, in units: doubled on a ground so large that it
 /// would take more than one dispatch clears.
 inline constexpr float TRAFFIC_SQUARE = 2.f;
@@ -83,6 +88,7 @@ inline constexpr float CROSSING_WARNING = 4.f;
 KUKI_ENGINE_API auto LetSeeEachOther(GpuTable &traffic, GpuTable &crowd) -> void;
 /// @brief The clock the lights of a table go by.
 KUKI_ENGINE_API auto GetTrafficClock(const GpuTable &) -> float;
-/// @brief Has the cars drive for `deltaTime` the next time their kernel runs, and stop for the obstacles.
-KUKI_ENGINE_API auto StepTraffic(GpuTable &, const float deltaTime, std::span<const CrowdObstacle> obstacles = {}) -> void;
+/// @brief Has the cars drive for `deltaTime` the next time their kernel runs, at an hour of the day, and stop for
+/// the obstacles.
+KUKI_ENGINE_API auto StepTraffic(GpuTable &, const float deltaTime, std::span<const CrowdObstacle> obstacles = {}, const float hour = 12.f) -> void;
 } // namespace kuki

@@ -104,6 +104,9 @@ auto StreetLanes::GetLane(const StreetTurn &turn) const -> StreetLane {
 auto StreetLanes::IsDriven(const uint32_t link) const -> bool {
   return lanes + (static_cast<size_t>(link) * 2 + 1) * LANE_WORDS < junctions && GetLane({.link = link}).bins > 0;
 }
+auto StreetLanes::GetDestinations() const -> std::span<const uint32_t> {
+  return std::span(words).first(destinations);
+}
 auto StreetLanes::FindTurn(const uint32_t node, const uint32_t destination) const -> std::optional<StreetTurn> {
   const auto turn = words[destinations + static_cast<size_t>(node) * destinations + destination];
   if (turn == StreetRoutes::NO_TURN)
