@@ -60,6 +60,9 @@ How hard it speeds up or brakes follows the intelligent driver model (Treiber, H
 gives one number from its speed, the gap and how fast the gap closes. Whatever that says, no car moves further
 in a step than up to where the one in front was, so they never run into each other.
 
+With a [rhythm](days.md) there are as many cars on the streets as the hour has, and the rest are parked out of
+sight.
+
 ## Streets without lanes
 
 Not every street has lanes. Where `StreetLink::marked` is off, cars drive wherever there is room. They wander

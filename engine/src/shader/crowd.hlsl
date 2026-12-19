@@ -30,12 +30,17 @@ cbuffer Crowd : register(b1) {
   float2 u_trafficOrigin;
   float u_trafficSquare;
   uint u_traffic;
-  uint u_trafficAcross;
-  uint u_trafficDown;
+  // How many across, and how many down in the upper half.
+  uint u_trafficSize;
+  // Where the day's trips begin among the routes' words, nought without any.
+  uint u_rhythm;
   float u_trafficHalfWidth;
   uint u_lanes;
   float u_unruly;
+  // What time of day it is.
+  float u_hour;
 };
+#include "day_rhythm.hlsli"
 // How quickly someone turns, in radians a second, and comes to another pace, as the share of the way a
 // second.
 #define TURN_RATE 5.0
@@ -99,6 +104,17 @@ float2 Turned(float2 heading, float angle) {
 float2 Towards(float2 apart, float away, float2 otherwise) {
   return away > 1e-3 ? apart / away : otherwise;
 }
+// With a day to go by, whoever is on no street is indoors, seen by nobody, until they set out again.
+bool IsIndoors(Walker me) {
+  return u_rhythm != 0u && me.street == NO_TURN;
+}
+// Whether somewhere is far enough from whoever is given way to for people to come and go there.
+bool IsUnseen(float2 position) {
+  for (uint i = 0; i < min(u_obstacleCount, (uint)MAX_OBSTACLES); ++i)
+    if (distance(position, u_obstacles[i].xy) < Unseen())
+      return false;
+  return true;
+}
 [numthreads(KUKI_KERNEL_GROUP_SIZE, 1, 1)]
 void CSClear(uint3 id : SV_DispatchThreadID) {
   if (id.x < u_cells)
@@ -106,7 +122,7 @@ void CSClear(uint3 id : SV_DispatchThreadID) {
 }
 [numthreads(KUKI_KERNEL_GROUP_SIZE, 1, 1)]
 void CSBin(uint3 id : SV_DispatchThreadID) {
-  if (id.x >= u_count)
+  if (id.x >= u_count || IsIndoors(g_entities[id.x]))
     return;
   int2 at = CellOf(g_entities[id.x].position);
   uint cell = (uint)at.y * u_cellsAcross + (uint)at.x;
@@ -171,7 +187,8 @@ uint TurnAt(uint node, uint destination) {
   return g_routes[u_destinations + node * u_destinations + destination];
 }
 // On from the point they have come to: the next of the same street, or at its end, the first of the street
-// that leads to where they are going. Whoever is there already goes somewhere else.
+// that leads to where they are going. Whoever is there already goes in, where there is a day to go by and nobody
+// sees it, and otherwise somewhere else.
 void Advance(uint index, inout Walker me) {
   Street street = StreetOf(me.street);
   bool forward = (me.street & 1u) != 0u;
@@ -181,10 +198,14 @@ void Advance(uint index, inout Walker me) {
   }
   uint node = forward ? street.to : street.from;
   uint turn = TurnAt(node, me.destination);
+  if (turn == NO_TURN && u_rhythm != 0u && IsUnseen(me.position)) {
+    me.street = NO_TURN;
+    return;
+  }
   // The place they are at, or one no street leads to, may be what is drawn: so more than once, and if
   // none will do they turn back.
   for (uint tries = 0; tries < 4u && turn == NO_TURN; ++tries) {
-    me.destination = Hash(index * 31u + u_run * 4u + tries) % u_destinations;
+    me.destination = AnyPlace(index * 31u + u_run * 4u + tries);
     turn = TurnAt(node, me.destination);
   }
   me.street = turn == NO_TURN ? me.street ^ 1u : turn;
@@ -217,6 +238,8 @@ float2 Along(uint index, inout Walker me, out float astray) {
       way = ahead;
     }
     Advance(index, me);
+    if (me.street == NO_TURN)
+      return way;
   }
   return way;
 }
@@ -264,9 +287,9 @@ NearCar CarAt(float2 position) {
   car.here = false;
   car.seconds = 1e6;
   int2 at = (int2)floor((position - u_trafficOrigin) / u_trafficSquare);
-  if (u_sees == 0u || any(at < 0) || any(at >= int2(u_trafficAcross, u_trafficDown)))
+  if (u_sees == 0u || any(at < 0) || any(at >= int2(u_trafficSize & 0xffffu, u_trafficSize >> 16u)))
     return car;
-  uint word = g_seenCells[u_traffic + (uint)at.y * u_trafficAcross + (uint)at.x];
+  uint word = g_seenCells[u_traffic + (uint)at.y * (u_trafficSize & 0xffffu) + (uint)at.x];
   if (word == 0u)
     return car;
   Mark mark = UnpackMark(word, u_trafficOrigin + (at + 0.5) * u_trafficSquare, u_trafficSquare);
@@ -342,6 +365,8 @@ void Walk(uint index, inout Walker me) {
   if (u_destinations > 0u && me.street != NO_TURN) {
     float astray;
     wanted = Turned(Along(index, me, astray), wander * STRAY);
+    if (me.street == NO_TURN)
+      return;
     if (bold > 0.0) {
       hurry = astray > ASTRAY ? HURRY : 1.0;
       Jaywalk(index, me, bold);
@@ -420,14 +445,64 @@ void Walk(uint index, inout Walker me) {
     position = me.position;
   me.position = position;
 }
+// Has someone who is indoors set out, once they are due to: from a street as often as people do at this hour, and
+// on their way to wherever most go. Each looks at a few streets a step, so it takes them a moment.
+// The loop has one way out, at its end: where it was left by a return as soon as a street would do, Windows' software
+// adapter wrote nought for the point of everyone who sets out backwards.
+void SetOut(uint index, inout Walker me) {
+  if (!IsDueOut(index))
+    return;
+  uint links = (u_points - u_links) / LINK_WORDS;
+  Walker gone = me;
+  gone.pace = 0.0;
+  gone.side = abs(me.side);
+  bool found = false;
+  for (uint tries = 0; tries < 4u && !found; ++tries) {
+    uint key = index * 31u + u_run * 4u + tries;
+    uint link = Hash(key) % links;
+    if (Hash01(key ^ 0x85ebca6bu) < DeparturesFrom(link, links, key)) {
+      Street street = StreetOf(link << 1u);
+      gone.destination = AnyPlace(key ^ 0xc2b2ae35u);
+      uint turn = TurnAt(street.from, gone.destination);
+      bool forward = turn == (link << 1u | 1u);
+      uint at = street.first + Hash(key ^ 0x27d4eb2fu) % (street.last - street.first);
+      float2 a = PointOf(at);
+      float2 b = PointOf(at + 1u);
+      gone.heading = Towards(b - a, length(b - a), float2(1.0, 0.0)) * (forward ? 1.0 : -1.0);
+      gone.position = lerp(a, b, Hash01(key ^ 0x165667b1u)) + float2(-gone.heading.y, gone.heading.x) * gone.side * street.halfWidth;
+      gone.street = link << 1u | (forward ? 1u : 0u);
+      gone.at = forward ? at + 1u : at;
+      bool leads = turn != NO_TURN || TurnAt(street.to, gone.destination) != NO_TURN;
+      found = leads && Distance(gone.position) >= u_girth && IsUnseen(gone.position);
+    }
+  }
+  if (found)
+    me = gone;
+}
 [numthreads(KUKI_KERNEL_GROUP_SIZE, 1, 1)]
 void CSWalk(uint3 id : SV_DispatchThreadID) {
   if (id.x >= u_count)
     return;
   Walker me = g_entities[id.x];
   if (u_step > 0.0) {
-    Walk(id.x, me);
+    if (IsIndoors(me))
+      SetOut(id.x, me);
+    else {
+      // Whoever has just been made and is not due out has not been seen yet, so they are indoors from the start.
+      if (u_rhythm != 0u && me.destination >= u_destinations) {
+        me.destination = AnyPlace(id.x);
+        if (!IsDueOut(id.x))
+          me.street = NO_TURN;
+      }
+      if (!IsIndoors(me))
+        Walk(id.x, me);
+    }
     g_entities[id.x] = me;
+  }
+  if (IsIndoors(me)) {
+    g_matrices[id.x] = (float4x4)0;
+    g_tints[id.x] = 0.0;
+    return;
   }
   g_matrices[id.x] = Standing(float3(me.position.x, u_level, me.position.y), me.heading, me.scale);
   g_tints[id.x] = float4(me.tint & 0xffu, me.tint >> 8u & 0xffu, me.tint >> 16u & 0xffu, me.tint >> 24u) / 255.0;

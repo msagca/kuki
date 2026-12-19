@@ -2,6 +2,7 @@
 #include <array>
 #include <crowd_system.hpp>
 #include <cstdint>
+#include <day_rhythm.hpp>
 #include <fixed_vector.hpp>
 #include <glm/ext/vector_float2.hpp>
 #include <gpu_archetype.hpp>
@@ -141,8 +142,14 @@ public:
   auto Shutdown() -> void override;
   /// @brief Makes the traffic, with no car in it, in place of any there was, on the lanes it is given,
   /// which are uploaded once. Before the first `World::Create<Traffic>`.
-  /// @return Whether it could: not without lanes, or with a look that is not a mesh asset's.
-  auto Configure(const TrafficSettings &, StreetLanes) -> bool;
+  /// @param rhythm When and where they drive over a day, made for the same streets and the lanes' destinations.
+  /// Without one they are always out and go everywhere alike. With one, a car that arrives is off the street until
+  /// it is due out again, and so is one made on no street. None comes or goes near whoever is given way to.
+  /// @return Whether it could: not without lanes, with a look that is not a mesh asset's, or with a rhythm made
+  /// for other lanes.
+  auto Configure(const TrafficSettings &, StreetLanes, const DayRhythm &rhythm = {}) -> bool;
+  /// @brief Says what time of day it is, from nought to 24, for traffic with a rhythm: noon until it is told.
+  auto SetHour(const float) -> void;
   /// @brief Has cars stop for somebody for this frame, such as the player, or drive round them on a street
   /// without lanes. They see the people of a crowd by themselves. The first `MAX_TRAFFIC_OBSTACLES` count.
   auto GiveWay(const CrowdObstacle &) -> void;
@@ -156,5 +163,6 @@ private:
   FixedVector<CrowdObstacle, MAX_TRAFFIC_OBSTACLES> obstacles;
   std::vector<StreetSignal> signals;
   LaneSettings laneSettings;
+  float hour{12.f};
 };
 } // namespace kuki

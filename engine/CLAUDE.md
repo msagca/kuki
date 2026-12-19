@@ -262,6 +262,9 @@ some destinations as one table of turns, laid out as a kernel reads it. `StreetL
 what cars need: a `StreetLane` each way, and for each junction which ways across conflict, tested between the
 rectangles of two cars along both curves. Its stop lines are moved back until no car on any way across touches
 one waiting, short of taking more than `MOST_OF_A_STREET`, which short streets at sharp angles run into.
+`DayRhythm` (`day_rhythm.hpp`) is how many are out at each hour of a day and where their trips begin and end, in
+words that follow the routes' or the lanes' in the same buffer (`u_rhythm`). With one, whoever is on no street is
+indoors, and kept out of the cells.
 On a link that is not `marked` a lane's `slots`, `least` and `most` let cars drive all over it: any two there keep
 apart by a rule both work out alike from the bins alone (`LookRound` in `traffic.hlsl`), so a change to what one
 car may do has to hold for the other too.

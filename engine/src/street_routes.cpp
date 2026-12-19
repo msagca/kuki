@@ -15,6 +15,9 @@ namespace kuki {
 auto StreetRoutes::GetDestination(const uint32_t destination) const -> uint32_t {
   return words[destination];
 }
+auto StreetRoutes::GetDestinations() const -> std::span<const uint32_t> {
+  return std::span(words).first(destinations);
+}
 auto StreetRoutes::FindTurn(const uint32_t node, const uint32_t destination) const -> std::optional<StreetTurn> {
   const auto turn = words[destinations + static_cast<size_t>(node) * destinations + destination];
   if (turn == NO_TURN)

@@ -3,6 +3,7 @@
 #include <crowd_limits.hpp>
 #include <crowd_system.hpp>
 #include <cstdint>
+#include <day_rhythm.hpp>
 #include <distance_field.hpp>
 #include <gpu_entities.hpp>
 #include <kuki_engine_export.h>
@@ -35,20 +36,25 @@ struct CrowdConstants {
   float trafficOrigin[2]{};
   float trafficSquare{1.f};
   uint32_t traffic{};
-  uint32_t trafficAcross{};
-  uint32_t trafficDown{};
+  /// @brief How many across, and how many down in the upper half.
+  uint32_t trafficSize{};
+  /// @brief Where a `DayRhythm`'s words begin among the routes', nought without one.
+  uint32_t rhythm{};
   float trafficHalfWidth{};
   uint32_t lanes{};
   /// @brief The share of people who bend the rules.
   float unruly{};
+  /// @brief The time of day, from nought to 24.
+  float hour{12.f};
 };
-static_assert(sizeof(CrowdConstants) == 164, "CrowdConstants must stay ten float4 rows and a float to match Crowd in crowd.hlsl");
+static_assert(sizeof(CrowdConstants) == 168, "CrowdConstants must stay ten float4 rows and a half to match Crowd in crowd.hlsl");
 static_assert(sizeof(CrowdConstants) <= MAX_KERNEL_SETTINGS);
 static_assert(sizeof(Walker) == 48, "Walker must stay three float4 rows to match Walker in crowd.hlsl");
 /// @brief A crowd's table, ready to be opened, or nothing for an empty ground.
 ///
 /// @param mesh The bounds of the mesh they are drawn with.
-KUKI_ENGINE_API auto MakeCrowdTable(const uint64_t key, const CrowdSettings &, DistanceField ground, const BoundingBox &mesh, StreetRoutes routes = {}) -> std::optional<GpuTable>;
-/// @brief Has the crowd walk for `deltaTime` the next time its kernel runs.
-KUKI_ENGINE_API auto StepCrowd(GpuTable &, const float deltaTime, std::span<const CrowdObstacle>) -> void;
+/// @param rhythm Nothing, or one made for the same streets and places as the routes.
+KUKI_ENGINE_API auto MakeCrowdTable(const uint64_t key, const CrowdSettings &, DistanceField ground, const BoundingBox &mesh, StreetRoutes routes = {}, const DayRhythm &rhythm = {}) -> std::optional<GpuTable>;
+/// @brief Has the crowd walk for `deltaTime` the next time its kernel runs, at an hour of the day.
+KUKI_ENGINE_API auto StepCrowd(GpuTable &, const float deltaTime, std::span<const CrowdObstacle>, const float hour = 12.f) -> void;
 } // namespace kuki

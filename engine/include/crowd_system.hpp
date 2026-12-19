@@ -2,6 +2,7 @@
 #include <array>
 #include <crowd_limits.hpp>
 #include <cstdint>
+#include <day_rhythm.hpp>
 #include <distance_field.hpp>
 #include <fixed_vector.hpp>
 #include <glm/ext/vector_float2.hpp>
@@ -107,13 +108,20 @@ public:
   /// which is uploaded once. Before the first `World::Create<Crowd>`.
   /// @param routes The ways through the streets of a `StreetNetwork`, the one `StandOnStreet` is given.
   /// Without them everyone wanders.
-  /// @return Whether it could: not over an empty field, or with a look that is not a mesh asset's.
-  auto Configure(const CrowdSettings &, DistanceField ground, StreetRoutes routes = {}) -> bool;
+  /// @param rhythm When and where they go over a day, made for the same streets and the routes' destinations.
+  /// Without one they are always out and go everywhere alike. With one, whoever arrives is indoors until they
+  /// are due out again, and so is whoever is made on no street. Nobody comes or goes near an obstacle.
+  /// @return Whether it could: not over an empty field, with a look that is not a mesh asset's, or with a rhythm
+  /// made for other routes.
+  auto Configure(const CrowdSettings &, DistanceField ground, StreetRoutes routes = {}, const DayRhythm &rhythm = {}) -> bool;
+  /// @brief Says what time of day it is, from nought to 24, for a crowd with a rhythm: noon until it is told.
+  auto SetHour(const float) -> void;
   /// @brief Keeps the crowd out of somewhere for this frame. The first `MAX_CROWD_OBSTACLES` count.
   auto GiveWay(const CrowdObstacle &) -> void;
   /// @brief How many have been added.
   auto GetCount() const -> uint32_t;
 private:
   FixedVector<CrowdObstacle, MAX_CROWD_OBSTACLES> obstacles;
+  float hour{12.f};
 };
 } // namespace kuki
