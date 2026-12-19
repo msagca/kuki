@@ -16,7 +16,8 @@ through every place below; most changes touch several.
    else. A removed one takes its comments with it, and a comment elsewhere that names it changes.
 2. **Its page under How it works** (`docs/pages/engine/`, or `docs/pages/worlds/` for a generator).
    Say what it does now, in plain words, for a reader who has not seen the `CLAUDE.md` files:
-   - the algorithm by the name it is known by, and its source under a Reading heading;
+   - the algorithm by the name it is known by, and every source it was made from under a Reading
+     heading, linked, those a code comment credits included (`docs/CLAUDE.md` says how);
    - its place in the page's Mermaid diagram, or a diagram of its own (`docs/CLAUDE.md` says which
      kind);
    - links into the API as `../api/<header stem>.md#<anchor>`, which the strict build checks.
