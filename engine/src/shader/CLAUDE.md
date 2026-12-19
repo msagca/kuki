@@ -63,8 +63,13 @@ wrote, atomics only add, or and max, and a car writes no row but its own. Keep i
 stand on it, which `TrafficKernel`'s tests hold it to. No car passes the one in front, as none moves further than up to where
 that was. No two on conflicting ways enter a junction together, as only who waited longest, or who is in
 nobody's way, sets out. And whoever is in a junction can leave it, as a place beyond is counted before it asks
-(`PlacesOn`). A traffic light takes no part in that: it only keeps a car from asking, and `CSClear` writes what
-each lane's shows (`LightOf`, in C++ too) where the crowd's kernel reads it. `Lane`, `CrossingOf` and `Across` are `StreetLane` and `StreetCrossing` in C++: change them
+(`PlacesOn`). An accident breaks none of them: a driver who looks away (`IsLookingAway`) still goes no further than
+up to the one in front, and that they would have gone on is what makes it one. A wreck is marked by the highest speed
+a bin can hold, which every reader of a bin takes for standing, and the one it ran into finds it at its back
+(`IsStruck`). One with no way past adds `BLOCKED` to its lane's count, so nobody sets out for there; whoever
+already had may have to wait in the junction until it clears. A traffic light takes no part in that: it only
+keeps a car from asking, and `CSClear` writes what each lane's shows (`LightOf`, in C++ too) where the crowd's
+kernel reads it. `Lane`, `CrossingOf` and `Across` are `StreetLane` and `StreetCrossing` in C++: change them
 together. `traffic_grid.hlsli` is the marks cars leave on the ground for people, written by the one kernel and
 read by the other.
 

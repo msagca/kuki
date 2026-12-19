@@ -966,4 +966,74 @@ TEST_F(TrafficKernel, DrivesRoundThePlayerOnAStreetWithoutLanes) {
     EXPECT_GT(room, -.1f);
   }
 }
+TEST_F(TrafficKernel, StandsWhereItHasBrokenDownAndIsPassedWhereThereIsRoom) {
+  for (const auto marked : {true, false}) {
+    const StreetNetwork network({{{0.f, 0.f}}, {{200.f, 0.f}}}, {{.from = 0, .to = 1, .width = 12.f, .uses = BOTH, .marked = marked}}, {});
+    const auto lanes = kuki::MakeStreetLanes(network, {});
+    std::vector<Car> cars;
+    for (const auto along : {100.f, 60.f, 40.f, 20.f})
+      cars.push_back(kuki::DriveOnStreet(lanes, 0, along, true));
+    cars.front().wrecked = 60.f;
+    Fill(MakeTable({.capacity = 10}, lanes), cars);
+    auto room = 1e6f;
+    const auto Drive = [&](const float seconds) {
+      for (auto step = 0; step < static_cast<int>(seconds * 20.f); ++step) {
+        Step(.05f);
+        room = std::min(room, FindNearest(Read<glm::mat4>(buffers.matrices), lanes.settings).room);
+      }
+      return Read<Car>(buffers.rows);
+    };
+    auto rows = Drive(50.f);
+    EXPECT_NEAR(rows[0].along, 100.f, .01f);
+    const auto past = std::ranges::count_if(rows, [](const Car &car) { return (car.street & 1u) == 0u || car.along > 110.f; });
+    std::cout << (marked ? "with" : "without") << " lanes: " << past << " of 3 went past, least room " << room << '\n';
+    EXPECT_EQ(past, marked ? 0 : 3);
+    rows = Drive(20.f);
+    EXPECT_GT(rows[0].along, 130.f);
+    EXPECT_GT(room, -.15f);
+  }
+}
+TEST_F(TrafficKernel, RunsIntoTheOneInFrontOnlyWhereDriversLookAway) {
+  struct Town {
+    float glances;
+    float unruly;
+    bool marked;
+  };
+  for (const auto &[glances, unruly, marked] : {Town{.0f, .3f, true}, Town{.0f, .3f, false}, Town{2.f, .3f, true}, Town{2.f, .3f, false}, Town{6.f, 1.f, true}, Town{6.f, 1.f, false}}) {
+    const auto network = MakeGrid(4, kuki::StreetKind::Street, marked, 100.f);
+    const auto lanes = kuki::MakeStreetLanes(network, {.side = .4f});
+    const auto cars = Spread(network, lanes, 25.f);
+    Fill(MakeTable({.capacity = 500, .unruly = unruly, .glances = glances, .clearance = 30.f}, lanes), cars);
+    std::vector<float> still(cars.size());
+    std::vector<float> before(cars.size());
+    auto longest = .0f, speed = .0f, least = 1e6f;
+    auto accidents = 0, standing = 0;
+    constexpr auto STEPS = 12000;
+    for (auto step = 1; step <= STEPS; ++step) {
+      Step(.05f);
+      if (step % 10 != 0)
+        continue;
+      const auto rows = Read<Car>(buffers.rows);
+      for (size_t i = 0; i < rows.size(); ++i) {
+        still[i] = rows[i].speed < .1f ? still[i] + .5f : .0f;
+        longest = std::max(longest, still[i]);
+        speed += rows[i].speed / static_cast<float>(rows.size() * STEPS / 10);
+        // The one that ran into another stands for longer than the one it ran into is told at a time.
+        accidents += rows[i].wrecked > 5.f && before[i] < rows[i].wrecked ? 1 : 0;
+        standing += rows[i].wrecked > .0f ? 1 : 0;
+        before[i] = rows[i].wrecked;
+      }
+      const auto nearest = FindNearest(Read<glm::mat4>(buffers.matrices), lanes.settings);
+      if (nearest.room < least && nearest.room < -.15f)
+        std::cout << "room " << nearest.room << " at step " << step << ", wrecked " << rows[nearest.first].wrecked << " and " << rows[nearest.second].wrecked << '\n'
+                  << Describe(rows[nearest.first], lanes) << Describe(rows[nearest.second], lanes);
+      least = std::min(least, nearest.room);
+    }
+    std::cout << cars.size() << " cars " << (marked ? "with" : "without") << " lanes looking away " << glances << " times a minute, " << unruly << " unruly: " << accidents << " accidents in ten minutes, " << static_cast<float>(accidents) * 6000.f / static_cast<float>(cars.size()) << " an hour for a thousand cars, " << static_cast<float>(standing) / (STEPS / 10.f) << " wrecked at a time, speed " << speed << ", longest still " << longest << " s, least room " << least << '\n';
+    EXPECT_EQ(accidents > 0, glances > .0f);
+    EXPECT_GT(least, -.25f);
+    EXPECT_LT(longest, glances > .0f ? 240.f : 60.f);
+    EXPECT_GT(speed, 1.f);
+  }
+}
 #endif

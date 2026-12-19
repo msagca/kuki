@@ -50,8 +50,12 @@ struct Car {
   /// moves over to that side, which are the kernel's to change.
   float across{};
   float sway{};
-  /// @brief Nothing: a row is a whole number of float4s (`GpuArchetype`).
-  glm::vec2 unused{};
+  /// @brief How much longer it stands where it is after an accident, in seconds. A game may send one that has
+  /// broken down.
+  float wrecked{};
+  /// @brief How hard its driver last sped up or braked for those in front, which they keep at while they look
+  /// away.
+  float pedal{};
 };
 /// @brief A car on a street, ready to drive along it and from there to wherever it is going. On a link
 /// that cannot be driven, a car on no street.
@@ -107,13 +111,21 @@ struct TrafficSettings {
   /// They slow down less for a rough street and the holes in it. They still cross a junction only when the
   /// way is free.
   float unruly{};
+  /// @brief How often a driver looks away from the road for a moment, in times a minute, up to six; the unruly
+  /// more often. Their foot stays where it was, so they may run into the one in front, and then both stand there
+  /// and block the street. Nought, as it is unless a game says otherwise, is no accidents.
+  float glances{};
+  /// @brief How long an accident blocks the street, in seconds, each from half of that to half as much again.
+  /// Then they drive on.
+  float clearance{60.f};
 };
 /// @brief The most places cars are kept out of at once, for as many players as share a machine.
 inline constexpr uint32_t MAX_TRAFFIC_OBSTACLES = 2;
 /// @brief Cars driving about the streets, all of it on the GPU: along their lane to wherever each is
 /// going, behind the one in front, and across junctions one after another. On a street without lanes
 /// (`StreetLink::marked`) they drive wherever there is room, and past each other. They slow down for a rough
-/// street, its holes and its bumps (`StreetFlaw`), and rock on their wheels as they cross them.
+/// street, its holes and its bumps (`StreetFlaw`), and rock on their wheels as they cross them. They only run into
+/// each other where drivers look away (`TrafficSettings::glances`).
 ///
 /// Its world lists `Traffic`. `Update` sends the frame's length and waits for nothing; the driving itself
 /// is `RenderPass::Kernels`'s. `World::Create<Traffic>(app, DriveOnStreet(...))` adds one.

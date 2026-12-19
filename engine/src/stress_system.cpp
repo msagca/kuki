@@ -89,6 +89,8 @@ namespace {
   constexpr auto CARS_APART = 9.f;
   /// The share of its people and drivers who bend the rules.
   constexpr auto TOWN_UNRULY = .3f;
+  /// And how often its drivers look away, so that there are accidents to go round.
+  constexpr auto TOWN_GLANCES = .5f;
   /// The share of the picture a car is drawn as a block below.
   constexpr auto CAR_FAR_BELOW = .03f;
   /// The share of the picture someone in the crowd is drawn as a post below.
@@ -667,7 +669,7 @@ auto StressSystem::PlaceTown(const glm::vec3 &centre) -> void {
     posts.push_back({.entity = id, .signal = signal});
   }
   const auto *mesh = app.GetAsset<MeshAsset>(car);
-  auto table = mesh ? MakeTrafficTable(TRAFFIC_KEY.value, {.look = {.mesh = car, .material = walkerMaterial}, .capacity = load.cars, .level = level, .unruly = TOWN_UNRULY}, lanes, mesh->bounds) : std::nullopt;
+  auto table = mesh ? MakeTrafficTable(TRAFFIC_KEY.value, {.look = {.mesh = car, .material = walkerMaterial}, .capacity = load.cars, .level = level, .unruly = TOWN_UNRULY, .glances = TOWN_GLANCES}, lanes, mesh->bounds) : std::nullopt;
   if (!table)
     return;
   Random random(SEED + 1);
