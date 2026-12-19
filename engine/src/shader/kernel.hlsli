@@ -10,6 +10,9 @@ cbuffer Kernel : register(b0) {
   float u_step;
   // Counts the times the kernel has run.
   uint u_run;
+  // Whether there is another table to see (`GpuTable::sees`): without one, `g_seenCells` and `g_seen` are
+  // not to be read.
+  uint u_sees;
 };
 // What never changes, uploaded once.
 StructuredBuffer<float> g_ground : register(t0);
@@ -21,6 +24,10 @@ RWStructuredBuffer<float4x4> g_matrices : register(u1);
 RWStructuredBuffer<float4> g_tints : register(u2);
 // `GpuKernel::cellWords` words for each cell, laid out as the kernel likes, holding what it last wrote.
 RWStructuredBuffer<uint> g_cells : register(u3);
+// The cells of the table this one sees, as its own kernel last left them. Only ever read, and bound as they
+// are so that no kernel has to hand its buffers over to the next. Its rows are at `register(u5)`, for the
+// file of a kernel that reads them to declare.
+RWStructuredBuffer<uint> g_seenCells : register(u4);
 // PCG: a number with no pattern to it from one with.
 uint Hash(uint value) {
   uint state = value * 747796405u + 2891336453u;

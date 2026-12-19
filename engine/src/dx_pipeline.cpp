@@ -1007,13 +1007,15 @@ auto DXPipelineCache::GetCullPipeline(ID3D12Device *device) -> const DXPipeline 
 auto DXPipelineCache::GetKernelRootSignature(ID3D12Device *device) -> ID3D12RootSignature * {
   if (kernelRootSignature)
     return kernelRootSignature.Get();
-  CD3DX12_ROOT_PARAMETER parameters[8]{};
-  parameters[0].InitAsConstants(4, 0);
+  CD3DX12_ROOT_PARAMETER parameters[10]{};
+  parameters[0].InitAsConstants(5, 0);
   parameters[1].InitAsConstants(MAX_KERNEL_SETTINGS / sizeof(uint32_t), 1);
   parameters[2].InitAsShaderResourceView(0);
   for (uint32_t view = 0; view < 4; ++view)
     parameters[3 + view].InitAsUnorderedAccessView(view);
   parameters[7].InitAsShaderResourceView(1);
+  parameters[8].InitAsUnorderedAccessView(4);
+  parameters[9].InitAsUnorderedAccessView(5);
   CD3DX12_ROOT_SIGNATURE_DESC desc{};
   desc.Init(_countof(parameters), parameters);
   ComPtr<ID3DBlob> serialized;

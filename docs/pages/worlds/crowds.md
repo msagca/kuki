@@ -31,7 +31,8 @@ either. Whoever the rules have to know of, such as the player or someone to talk
 [entity](../engine/entities.md).
 
 Each frame a game may point out up to four places to keep out of, such as where the player stands, with
-`GiveWay`. People make room, and never stand in the way: nothing on this side knows where they are.
+`GiveWay`. People make room, and never stand in the way: nothing on this side knows where they are. They keep
+out of the way of [cars](traffic.md#people-and-cars) by themselves.
 
 ## The ground
 

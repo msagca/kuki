@@ -1,0 +1,149 @@
+#include <algorithm>
+#include <application.hpp>
+#include <application_internal.hpp>
+#include <bounding_box.hpp>
+#include <cmath>
+#include <crowd_system.hpp>
+#include <crowd_table.hpp>
+#include <cstdint>
+#include <cstring>
+#include <gpu_entities.hpp>
+#include <kernel_limits.hpp>
+#include <mesh_asset.hpp>
+#include <optional>
+#include <pool.hpp>
+#include <render_pass.hpp>
+#include <spdlog/spdlog.h>
+#include <street_lanes.hpp>
+#include <street_routes.hpp>
+#include <traffic_system.hpp>
+#include <traffic_table.hpp>
+#include <utility>
+namespace kuki {
+namespace {
+  /// The longest the cars are ever driven at once, in seconds, whatever the frame before took.
+  constexpr auto MAX_STEP = .1f;
+} // namespace
+auto DriveOnStreet(const StreetLanes &lanes, const uint32_t link, const float along, const bool forward) -> Car {
+  if (!lanes || !lanes.IsDriven(link))
+    return {};
+  const StreetTurn turn{.link = link, .forward = forward};
+  const auto lane = lanes.GetLane(turn);
+  // With its front short of the junction ahead: past there, it would be in it without having the way.
+  return {.street = PackTurn(turn), .along = std::clamp(along, lane.entry, std::max(lane.entry, lane.exit - .5f * lanes.settings.length))};
+}
+auto MakeTrafficTable(const uint64_t key, const TrafficSettings &settings, StreetLanes lanes, const BoundingBox &mesh) -> std::optional<GpuTable> {
+  if (!lanes || settings.capacity == 0)
+    return std::nullopt;
+  const auto ways = (lanes.junctions - lanes.lanes) / StreetLanes::LANE_WORDS;
+  const auto cells = static_cast<uint64_t>(lanes.bins) + static_cast<uint64_t>(lanes.nodes) * JUNCTION_CELL_WORDS + ways;
+  if (ways >= MAX_STREET_LANES || cells >= MAX_KERNEL_SPAN)
+    return std::nullopt;
+  const auto extent = lanes.high - lanes.low;
+  auto square = TRAFFIC_SQUARE;
+  const auto Across = [&](const float length) {
+    return std::max(1u, static_cast<uint32_t>(std::ceil(length / square)));
+  };
+  while (cells + static_cast<uint64_t>(Across(extent.x)) * Across(extent.y) > MAX_KERNEL_SPAN)
+    square *= 2.f;
+  const TrafficConstants constants{
+    .destinations = lanes.destinations,
+    .lanes = lanes.lanes,
+    .junctions = lanes.junctions,
+    .points = lanes.points,
+    .bins = lanes.bins,
+    .length = lanes.settings.length,
+    .width = lanes.settings.width,
+    .level = settings.level,
+    .gap = std::max(settings.gap, .1f),
+    .headway = std::max(settings.headway, .0f),
+    .acceleration = std::max(settings.acceleration, .01f),
+    .braking = std::max(settings.braking, .01f),
+    .cornering = std::max(settings.cornering, .01f),
+    .patience = settings.patience,
+    .nodes = lanes.nodes,
+    .gridOrigin = {lanes.low.x, lanes.low.y},
+    .gridSquare = square,
+    .grid = static_cast<uint32_t>(cells),
+    .gridAcross = Across(extent.x),
+    .gridDown = Across(extent.y),
+  };
+  const auto tall = mesh ? std::max(std::abs(mesh.min.y), std::abs(mesh.max.y)) : 2.f;
+  GpuTable table;
+  table.key = key;
+  table.kernel = &TRAFFIC_KERNEL;
+  table.rowBytes = sizeof(Car);
+  table.look = settings.look;
+  table.capacity = settings.capacity;
+  table.cells = constants.grid + constants.gridAcross * constants.gridDown;
+  table.bounds.min = {lanes.low.x, settings.level - tall, lanes.low.y};
+  table.bounds.max = {lanes.high.x, settings.level + tall, lanes.high.y};
+  // Cars keep to their lanes and read no ground, but a table without one is not yet whole.
+  table.ground = {.0f};
+  table.routes = std::move(lanes.words);
+  memcpy(table.settings.data(), &constants, sizeof(constants));
+  return table;
+}
+auto LetSeeEachOther(GpuTable &traffic, GpuTable &crowd) -> void {
+  TrafficConstants cars;
+  CrowdConstants people;
+  memcpy(&cars, traffic.settings.data(), sizeof(cars));
+  memcpy(&people, crowd.settings.data(), sizeof(people));
+  cars.girth = people.girth;
+  cars.crowdCell = people.cellSize;
+  cars.crowdOrigin[0] = people.origin[0];
+  cars.crowdOrigin[1] = people.origin[1];
+  cars.crowdAcross = people.cellsAcross;
+  cars.crowdDown = people.cellsDown;
+  people.trafficOrigin[0] = cars.gridOrigin[0];
+  people.trafficOrigin[1] = cars.gridOrigin[1];
+  people.trafficSquare = cars.gridSquare;
+  people.traffic = cars.grid;
+  people.trafficAcross = cars.gridAcross;
+  people.trafficDown = cars.gridDown;
+  people.trafficHalfWidth = .5f * cars.width;
+  memcpy(traffic.settings.data(), &cars, sizeof(cars));
+  memcpy(crowd.settings.data(), &people, sizeof(people));
+  traffic.sees = crowd.key;
+  crowd.sees = traffic.key;
+}
+auto StepTraffic(GpuTable &table, const float deltaTime) -> void {
+  table.step = std::clamp(deltaTime, .0f, MAX_STEP);
+}
+TrafficSystem::TrafficSystem(Application &app)
+  : System(std::in_place_type<TrafficSystem>, app) {}
+auto TrafficSystem::Update(const float deltaTime) -> void {
+  auto &entities = Internal(app).GetGpuEntities();
+  auto *table = entities.Find(GpuEntities::KeyOf(TRAFFIC_KERNEL));
+  if (!table)
+    return;
+  // They stand still while the settings menu pauses the game, as everything the rules move does.
+  StepTraffic(*table, app.GetPlayState() == PlayState::Paused ? .0f : deltaTime);
+  // Either may have been set up again since the last frame, which takes a few words to allow for.
+  if (auto *crowd = entities.Find(GpuEntities::KeyOf(CROWD_KERNEL)))
+    LetSeeEachOther(*table, *crowd);
+}
+auto TrafficSystem::Shutdown() -> void {
+  Internal(app).GetGpuEntities().Close(GpuEntities::KeyOf(TRAFFIC_KERNEL));
+}
+auto TrafficSystem::Configure(const TrafficSettings &settings, StreetLanes lanes) -> bool {
+  const auto *mesh = settings.look.meshIndex == PoolKey::NONE ? app.GetAsset<MeshAsset>(settings.look.mesh) : nullptr;
+  if (!mesh) {
+    spdlog::error("[TrafficSystem] The cars' look names a mesh asset that has been added, and not a model's mesh");
+    return false;
+  }
+  auto table = MakeTrafficTable(GpuEntities::KeyOf(TRAFFIC_KERNEL), settings, std::move(lanes), mesh->bounds);
+  if (!table) {
+    spdlog::error("[TrafficSystem] Traffic needs lanes to drive along, no more than a kernel can look through, and room for a car");
+    return false;
+  }
+  if (!Internal(app).GetDescription().passes.Has(RenderPass::Kernels))
+    spdlog::warn("[TrafficSystem] This game's passes leave out RenderPass::Kernels, so its cars are neither driven nor drawn");
+  Internal(app).GetGpuEntities().Open(std::move(*table));
+  return true;
+}
+auto TrafficSystem::GetCount() const -> uint32_t {
+  const auto *table = Internal(app).GetGpuEntities().Find(GpuEntities::KeyOf(TRAFFIC_KERNEL));
+  return table ? table->count : 0;
+}
+} // namespace kuki

@@ -32,9 +32,14 @@
 #include <render_pass.hpp>
 #include <rendering_system.hpp>
 #include <spdlog/spdlog.h>
+#include <street_generator.hpp>
+#include <street_lanes.hpp>
 #include <street_network.hpp>
 #include <street_routes.hpp>
+#include <street_surface.hpp>
 #include <stress_system.hpp>
+#include <traffic_system.hpp>
+#include <traffic_table.hpp>
 #include <transform.hpp>
 #include <world.hpp>
 namespace kuki {
@@ -71,6 +76,16 @@ namespace {
   constexpr auto CROWD_GROUND_EACH = 10.f;
   /// @brief How many crossings its people walk between, spread over all of them.
   constexpr auto CROWD_DESTINATIONS = 256u;
+  /// The town's traffic, likewise; how many cars it has to a cell of its streets, which its junctions take
+  /// with ease; and how far below the camera it lies and the least the camera sees of it.
+  constexpr auto TRAFFIC_KEY = MakeAssetID("stress/traffic");
+  constexpr auto CARS_TO_A_CELL = 12.f;
+  constexpr auto TOWN_BELOW = 160.f;
+  constexpr auto TOWN_SEEN = 1000.f;
+  /// How far apart cars are at least when they set out.
+  constexpr auto CARS_APART = 9.f;
+  /// The share of the picture a car is drawn as a block below.
+  constexpr auto CAR_FAR_BELOW = .03f;
   /// The share of the picture someone in the crowd is drawn as a post below.
   constexpr auto WALKER_FAR_BELOW = .04f;
   /// @brief The GPU's pass times, or null where nothing times them.
@@ -139,6 +154,15 @@ namespace {
     model->animations.push_back(std::move(clip));
     return model;
   }
+  /// @brief The crossings a town's people and cars go between.
+  auto SpreadOver(const StreetNetwork &network) -> std::vector<uint32_t> {
+    std::vector<uint32_t> destinations;
+    const auto nodes = static_cast<uint32_t>(network.GetNodes().size());
+    const auto chosen = std::min(nodes, CROWD_DESTINATIONS);
+    for (uint32_t i = 0; i < chosen; ++i)
+      destinations.push_back(static_cast<uint32_t>(static_cast<uint64_t>(i) * nodes / chosen));
+    return destinations;
+  }
   auto Scaled(const StressLoad &load, const float factor) -> StressLoad {
     const auto Scale = [&](const uint32_t count) {
       return static_cast<uint32_t>(std::lround(static_cast<double>(count) * factor));
@@ -150,6 +174,7 @@ namespace {
     scaled.emitters = Scale(load.emitters);
     scaled.chunks = Scale(load.chunks);
     scaled.crowd = Scale(load.crowd);
+    scaled.cars = Scale(load.cars);
     return scaled;
   }
   auto ParseFloat(const std::optional<std::string> &text, const Flag &flag, const float fallback) -> float {
@@ -228,6 +253,33 @@ auto StressSystem::LoadAssets() -> void {
     auto material = std::make_unique<MaterialAsset>(walkerMaterial);
     material->type = MaterialType::Lit;
     app.AddAsset(std::move(material));
+  }
+  // A car, as long and wide as `LaneSettings` has one, and in the distance a block.
+  {
+    constexpr LaneSettings SIZE;
+    const auto half = .5f * glm::vec2(SIZE.width, SIZE.length);
+    MeshBuilder builder;
+    builder.SetColor(glm::vec3(1.f));
+    builder.Block({.0f, .6f, .0f}, {half.x, .32f, half.y}).Block({.0f, 1.2f, .25f}, {.82f * half.x, .28f, .52f * half.y});
+    builder.SetColor(glm::vec3(.12f));
+    for (const auto x : {-1.f, 1.f})
+      for (const auto z : {-1.f, 1.f})
+        builder.Block({x * (half.x - .12f), .3f, z * .62f * half.y}, {.11f, .3f, .3f});
+    builder.SetColor(glm::vec3(1.f, .95f, .7f));
+    builder.Block({-.6f * half.x, .65f, -half.y}, {.15f, .08f, .03f}).Block({.6f * half.x, .65f, -half.y}, {.15f, .08f, .03f});
+    car = MakeAssetID("stress/car");
+    auto near = std::make_unique<MeshAsset>(car);
+    near->bounds = builder.Bounds();
+    near->mesh = builder.Take();
+    const auto far = MakeAssetID("stress/car/far");
+    builder.SetColor(glm::vec3(.9f));
+    builder.Block({.0f, .72f, .0f}, {half.x, .6f, half.y});
+    auto block = std::make_unique<MeshAsset>(far);
+    block->bounds = builder.Bounds();
+    block->mesh = builder.Take();
+    app.AddAsset(std::move(block));
+    near->levels.push_back({.mesh = far, .below = CAR_FAR_BELOW});
+    app.AddAsset(std::move(near));
   }
   for (auto i = 0u; i < MATERIAL_COUNT; ++i) {
     const auto id = MakeAssetID("stress/material/" + std::to_string(i));
@@ -310,8 +362,14 @@ auto StressSystem::Update(const float deltaTime) -> void {
   }
   if (!chunks.empty() && HasRoot())
     ReplaceChunk(static_cast<uint32_t>(chunksMade % chunks.size()));
-  if (auto *crowd = Internal(app).GetGpuEntities().Find(CROWD_KEY.value))
+  auto *crowd = Internal(app).GetGpuEntities().Find(CROWD_KEY.value);
+  if (crowd)
     StepCrowd(*crowd, deltaTime, {});
+  if (auto *traffic = Internal(app).GetGpuEntities().Find(TRAFFIC_KEY.value)) {
+    StepTraffic(*traffic, deltaTime);
+    if (crowd)
+      LetSeeEachOther(*traffic, *crowd);
+  }
   switch (phase) {
   case StressPhase::Idle:
     break;
@@ -349,7 +407,7 @@ auto StressSystem::SetLoad(const StressLoad &requested) -> void {
   load = requested;
   const auto maxPools = static_cast<uint32_t>(meshes.size() * materials.size());
   load.pools = std::clamp(load.pools, 1u, std::max(1u, maxPools));
-  if (load.instances + load.rigs + load.lights + load.emitters + load.chunks + load.crowd == 0)
+  if (load.instances + load.rigs + load.lights + load.emitters + load.chunks + load.crowd + load.cars == 0)
     return;
   // In a box that grows with the instances so they are as crowded at any count, its near face a
   // step in front of the camera. Not far enough off to be seen whole, which was tried: the editor's
@@ -469,8 +527,121 @@ auto StressSystem::SetLoad(const StressLoad &requested) -> void {
   chunks.resize(load.chunks);
   for (uint32_t i = 0; i < load.chunks; ++i)
     ReplaceChunk(i);
-  if (load.crowd > 0)
+  if (load.cars > 0)
+    PlaceTown(centre);
+  else if (load.crowd > 0)
     PlaceCrowd(centre);
+}
+auto StressSystem::PlaceTown(const glm::vec3 &centre) -> void {
+  const auto side = std::max(2, static_cast<int>(std::ceil(std::sqrt(static_cast<float>(load.cars) / CARS_TO_A_CELL))));
+  // Its narrowest lanes are wide enough for two cars.
+  const StreetSettings settings{.seed = SEED, .cells = {side, side}, .laneWidth = 5.f};
+  const auto length = static_cast<float>(side) * settings.cellSize;
+  auto grown = GenerateStreets(settings);
+  // Moved to lie round the place.
+  const glm::vec2 corner(centre.x - .5f * length, centre.z - .5f * length);
+  std::vector<StreetNode> nodes(grown.GetNodes().begin(), grown.GetNodes().end());
+  for (auto &node : nodes)
+    node.position += corner;
+  std::vector<std::vector<glm::vec2>> shapes;
+  for (uint32_t link = 0; link < grown.GetLinks().size(); ++link) {
+    const auto shape = grown.GetShape(link);
+    auto &between = shapes.emplace_back(shape.begin() + 1, shape.end() - 1);
+    for (auto &point : between)
+      point += corner;
+  }
+  const StreetNetwork network(std::move(nodes), {grown.GetLinks().begin(), grown.GetLinks().end()}, shapes);
+  const auto links = network.GetLinks();
+  const auto level = centre.y - TOWN_BELOW;
+  // Their surface, hung from the root as the walls of a crowd's streets are.
+  const auto ground = EngineWorld::Create<EmptyNode>(app);
+  app.AddChildEntity(root, ground);
+  const auto Lay = [&](const PoolKey &look, const glm::vec3 &position, const glm::vec3 &scale) {
+    const auto id = EngineWorld::Create<MeshObject>(app, look);
+    app.AddChildEntity(ground, id);
+    auto *transform = app.GetEntityComponent<Transform>(id);
+    transform->position = position;
+    transform->scale = scale;
+    app.MarkTransformDirty(id);
+  };
+  Lay({.mesh = meshes.front(), .material = materials[1]}, {.0f, -TOWN_BELOW - .15f, .0f}, {length * 1.1f, .1f, length * 1.1f});
+  {
+    const auto surface = LaySurface(network);
+    MeshBuilder builder;
+    builder.SetColor(glm::vec3(.4f));
+    constexpr glm::vec3 UP(.0f, 1.f, .0f);
+    const auto Raised = [&](const std::vector<glm::vec2> &line) {
+      std::vector<glm::vec3> raised;
+      raised.reserve(line.size());
+      for (const auto &point : line)
+        raised.emplace_back(point.x - centre.x, .0f, point.y - centre.z);
+      return raised;
+    };
+    for (const auto &each : surface.strips)
+      builder.Ribbon(Raised(each.strip.left), Raised(each.strip.right), UP);
+    for (const auto &junction : surface.junctions)
+      if (junction.outline.size() > 2)
+        builder.Polygon(Raised(junction.outline), UP);
+    streets = MakeAssetID("stress/town/" + std::to_string(townsMade++));
+    auto asset = std::make_unique<MeshAsset>(streets);
+    asset->bounds = builder.Bounds();
+    asset->mesh = builder.Take();
+    app.AddAsset(std::move(asset));
+    Lay({.mesh = streets, .material = walkerMaterial}, {.0f, -TOWN_BELOW, .0f}, glm::vec3(1.f));
+  }
+  // What is in no street is solid, a square of the field a unit.
+  const auto squares = static_cast<uint32_t>(length);
+  std::vector<uint8_t> solid(static_cast<size_t>(squares) * squares, 1);
+  for (uint32_t link = 0; link < links.size(); ++link) {
+    const auto shape = network.GetShape(link);
+    const auto half = .5f * links[link].width;
+    for (size_t i = 1; i < shape.size(); ++i) {
+      const auto a = shape[i - 1] - corner;
+      const auto along = shape[i] - corner - a;
+      const auto low = glm::clamp(glm::floor(glm::min(a, a + along) - half), glm::vec2(.0f), glm::vec2(length - 1.f));
+      const auto high = glm::clamp(glm::ceil(glm::max(a, a + along) + half), glm::vec2(.0f), glm::vec2(length - 1.f));
+      for (auto z = static_cast<uint32_t>(low.y); z <= static_cast<uint32_t>(high.y); ++z)
+        for (auto x = static_cast<uint32_t>(low.x); x <= static_cast<uint32_t>(high.x); ++x) {
+          const auto from = glm::vec2(x, z) + .5f - a;
+          const auto share = glm::clamp(glm::dot(from, along) / std::max(glm::dot(along, along), 1e-4f), .0f, 1.f);
+          if (glm::distance(from, along * share) <= half)
+            solid[static_cast<size_t>(z) * squares + x] = 0;
+        }
+    }
+  }
+  if (load.crowd > 0)
+    // On either edge of their street, with the cars between them.
+    SendCrowd({.look = {.mesh = walker, .material = walkerMaterial}, .capacity = load.crowd, .level = level}, MakeDistanceField(corner, 1.f, squares, squares, solid), network, {.82f, .92f});
+  const auto lanes = MakeStreetLanes(network, {.side = .4f}, SpreadOver(network));
+  const auto *mesh = app.GetAsset<MeshAsset>(car);
+  auto table = mesh ? MakeTrafficTable(TRAFFIC_KEY.value, {.look = {.mesh = car, .material = walkerMaterial}, .capacity = load.cars, .level = level}, lanes, mesh->bounds) : std::nullopt;
+  if (!table)
+    return;
+  Random random(SEED + 1);
+  std::vector<Car> cars;
+  for (uint32_t link = 0; link < links.size(); ++link)
+    for (const auto forward : {false, true}) {
+      if (!lanes.IsDriven(link))
+        continue;
+      const auto lane = lanes.GetLane({.link = link, .forward = forward});
+      for (auto along = lane.entry; along < lane.exit - .5f * lanes.settings.length; along += CARS_APART)
+        cars.push_back(DriveOnStreet(lanes, link, along, forward));
+    }
+  auto &entities = Internal(app).GetGpuEntities();
+  entities.Open(std::move(*table));
+  const auto count = std::min(load.cars, static_cast<uint32_t>(cars.size()));
+  for (uint32_t i = 0; i < count; ++i) {
+    std::swap(cars[i], cars[i + random.Below(static_cast<uint32_t>(cars.size()) - i)]);
+    cars[i].limit = random.Range(8.f, 13.f);
+    cars[i].tint = PackTint(Hue(random.Float()));
+    entities.Create(TRAFFIC_KEY.value, std::as_bytes(std::span(&cars[i], 1)));
+  }
+  if (count < load.cars)
+    spdlog::warn("[Stress] The town has room for {} of {} cars", count, load.cars);
+  if (auto *camera = app.GetCamera(); camera && camera->farPlane < TOWN_SEEN) {
+    farPlane = camera->farPlane;
+    camera->farPlane = TOWN_SEEN;
+  }
 }
 auto StressSystem::PlaceCrowd(const glm::vec3 &centre) -> void {
   constexpr auto PITCH = CROWD_BLOCK + CROWD_STREET;
@@ -490,9 +661,6 @@ auto StressSystem::PlaceCrowd(const glm::vec3 &centre) -> void {
   const glm::vec2 origin(centre.x - .5f * length, centre.z - .5f * length);
   CrowdSettings settings{.look = {.mesh = walker, .material = walkerMaterial}, .capacity = load.crowd, .level = centre.y - 2.f};
   auto field = MakeDistanceField(origin, 1.f, side, side, solid);
-  const auto *mesh = app.GetAsset<MeshAsset>(walker);
-  if (!mesh)
-    return;
   // The walls, on a ground of their own, hung from an entity between them and the root, whose own
   // instances are the ones that turn.
   const auto ground = EngineWorld::Create<EmptyNode>(app);
@@ -533,24 +701,25 @@ auto StressSystem::PlaceCrowd(const glm::vec3 &centre) -> void {
         streets.push_back({.from = node - across, .to = node, .width = Width(x)});
     }
   const StreetNetwork network(std::move(crossings), std::move(streets), {});
-  std::vector<uint32_t> destinations;
-  const auto nodes = static_cast<uint32_t>(network.GetNodes().size());
-  const auto chosen = std::min(nodes, CROWD_DESTINATIONS);
-  for (uint32_t i = 0; i < chosen; ++i)
-    destinations.push_back(static_cast<uint32_t>(static_cast<uint64_t>(i) * nodes / chosen));
+  SendCrowd(settings, std::move(field), network, {.2f, .7f});
+}
+auto StressSystem::SendCrowd(const CrowdSettings &settings, DistanceField field, const StreetNetwork &network, const glm::vec2 &sides) -> void {
+  const auto *mesh = app.GetAsset<MeshAsset>(walker);
+  if (!mesh)
+    return;
   Random random(SEED);
   std::vector<Walker> everyone(load.crowd);
   for (auto &each : everyone) {
     const auto link = random.Below(static_cast<uint32_t>(network.GetLinks().size()));
     const auto distance = random.Float() * network.GetLinks()[link].length;
     const auto forward = random.Chance(.5f);
-    each = StandOnStreet(network, link, distance, forward, random.Range(.2f, .7f));
+    each = StandOnStreet(network, link, distance, forward, random.Range(sides.x, sides.y));
     each.speed = random.Range(1.f, 1.8f);
     each.scale = random.Range(.9f, 1.1f);
     each.tint = PackTint(Hue(random.Float()));
   }
   auto &entities = Internal(app).GetGpuEntities();
-  auto table = MakeCrowdTable(CROWD_KEY.value, settings, std::move(field), mesh->bounds, MakeStreetRoutes(network, StreetUse::Walk, destinations));
+  auto table = MakeCrowdTable(CROWD_KEY.value, settings, std::move(field), mesh->bounds, MakeStreetRoutes(network, StreetUse::Walk, SpreadOver(network)));
   if (!table)
     return;
   entities.Open(std::move(*table));
@@ -596,6 +765,13 @@ auto StressSystem::Clear() -> void {
   if (HasRoot())
     app.DeleteEntity(root);
   Internal(app).GetGpuEntities().Close(CROWD_KEY.value);
+  Internal(app).GetGpuEntities().Close(TRAFFIC_KEY.value);
+  if (streets)
+    app.RemoveAsset(streets);
+  streets = {};
+  if (auto *camera = app.GetCamera(); camera && farPlane > .0f)
+    camera->farPlane = farPlane;
+  farPlane = .0f;
   for (const auto &chunk : chunks) {
     app.RemoveAsset(chunk.mesh);
     app.RemoveAsset(chunk.farMesh);
@@ -671,7 +847,7 @@ auto StressSystem::EndStep() -> void {
 }
 auto StressSystem::LogStep(const StressStep &step) const -> void {
   const auto &l = step.load;
-  spdlog::info("[Stress] Step {}/{}: {} instances in {} pools, {} rigs, {} lights, {} emitters, {} chunks, {} in the crowd -- {:.2f} ms average, {:.2f} p95, {:.2f} max: {}", steps.size() + 1, STRESS_STEPS, l.instances, l.pools, l.rigs, l.lights, l.emitters, l.chunks, l.crowd, step.averageMillis, step.p95Millis, step.maxMillis, step.withinBudget ? "within budget" : "OVER BUDGET");
+  spdlog::info("[Stress] Step {}/{}: {} instances in {} pools, {} rigs, {} lights, {} emitters, {} chunks, {} in the crowd, {} cars -- {:.2f} ms average, {:.2f} p95, {:.2f} max: {}", steps.size() + 1, STRESS_STEPS, l.instances, l.pools, l.rigs, l.lights, l.emitters, l.chunks, l.crowd, l.cars, step.averageMillis, step.p95Millis, step.maxMillis, step.withinBudget ? "within budget" : "OVER BUDGET");
   for (size_t i = 0; i < step.scopes.size() && i < 6; ++i)
     spdlog::info("[Stress]   {:7.3f} ms  {}", step.scopes[i].millis, step.scopes[i].path);
   if (step.passes.empty())
@@ -744,6 +920,7 @@ auto StressSystem::WriteReport(const std::filesystem::path &path) const -> bool 
     entry["emitters"] = step.load.emitters;
     entry["chunks"] = step.load.chunks;
     entry["crowd"] = step.load.crowd;
+    entry["cars"] = step.load.cars;
     entry["moving"] = step.load.moving;
     entry["frames"] = step.frames;
     entry["averageMillis"] = step.averageMillis;

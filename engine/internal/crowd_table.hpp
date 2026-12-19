@@ -30,8 +30,16 @@ struct CrowdConstants {
   uint32_t links{};
   uint32_t points{};
   uint32_t padding{};
+  /// @brief The traffic's squares, where there is any to see (`LetSeeEachOther`).
+  float trafficOrigin[2]{};
+  float trafficSquare{1.f};
+  uint32_t traffic{};
+  uint32_t trafficAcross{};
+  uint32_t trafficDown{};
+  float trafficHalfWidth{};
+  float padding2{};
 };
-static_assert(sizeof(CrowdConstants) == 128, "CrowdConstants must stay eight float4 rows to match Crowd in crowd.hlsl");
+static_assert(sizeof(CrowdConstants) == 160, "CrowdConstants must stay ten float4 rows to match Crowd in crowd.hlsl");
 static_assert(sizeof(CrowdConstants) <= MAX_KERNEL_SETTINGS);
 static_assert(sizeof(Walker) == 48, "Walker must stay three float4 rows to match Walker in crowd.hlsl");
 /// @brief A crowd's table, ready to be opened, or nothing for an empty ground.

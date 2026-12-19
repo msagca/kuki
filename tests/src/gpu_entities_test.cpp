@@ -20,6 +20,7 @@
 #include <gtest/gtest.h>
 #include <id.hpp>
 #include <kernel_limits.hpp>
+#include <kernel_test.hpp>
 #include <key.hpp>
 #include <material_asset.hpp>
 #include <memory>
@@ -35,13 +36,6 @@
 #include <utility>
 #include <vector>
 #include <world.hpp>
-#ifdef KUKI_HAS_DIRECTX
-#include <chrono>
-#include <dx_common.hpp>
-#include <dx_kernel.hpp>
-#include <dx_pipeline.hpp>
-#include <thread>
-#endif
 using kuki::Crowd;
 using kuki::CrowdObstacle;
 using kuki::CrowdSettings;
@@ -219,91 +213,17 @@ auto MakeStreets() -> kuki::StreetNetwork {
     }
   return {std::move(nodes), std::move(links), {}};
 }
-/// The crowd's kernel recorded as the renderer records it, with no window: run by the graphics card, or
-/// where there is none, as on CI's machines, by Windows' software adapter.
-class CrowdKernel : public testing::Test {
+class CrowdKernel : public KernelTest {
 protected:
-  void SetUp() override {
-    kuki::ComPtr<IDXGIFactory6> factory;
-    ASSERT_TRUE(SUCCEEDED(CreateDXGIFactory2(0, IID_PPV_ARGS(&factory))));
-    if (kuki::ComPtr<IDXGIAdapter1> card; !kuki::SelectDXDevice(factory.Get(), card, device)) {
-      kuki::ComPtr<IDXGIAdapter> software;
-      ASSERT_TRUE(SUCCEEDED(factory->EnumWarpAdapter(IID_PPV_ARGS(&software))));
-      ASSERT_TRUE(SUCCEEDED(D3D12CreateDevice(software.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device))));
-      // Windows 10's says it has model 6.0, and then crashes making the simplest pipeline of it.
-      if (kuki::QueryDXCapabilities(device.Get()).shaderModel <= D3D_SHADER_MODEL_6_0)
-        GTEST_SKIP() << "no graphics card, and a software adapter too old to run the engine's shaders";
-    }
-    const D3D12_COMMAND_QUEUE_DESC desc{.Type = D3D12_COMMAND_LIST_TYPE_DIRECT};
-    ASSERT_TRUE(SUCCEEDED(device->CreateCommandQueue(&desc, IID_PPV_ARGS(&queue))));
-    ASSERT_TRUE(SUCCEEDED(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator))));
-    ASSERT_TRUE(SUCCEEDED(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator.Get(), nullptr, IID_PPV_ARGS(&commandList))));
-    ASSERT_TRUE(SUCCEEDED(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence))));
-    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(60);
-    while (!kuki::FindKernelPipelines(cache, device.Get(), kuki::CROWD_KERNEL, pipelines)) {
-      ASSERT_LT(std::chrono::steady_clock::now(), until) << "the kernel's pipelines were never made";
-      std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    }
+  auto Kernel() const -> const kuki::GpuKernel & override {
+    return kuki::CROWD_KERNEL;
   }
-  auto MakeBuffer(const D3D12_HEAP_TYPE type, const uint64_t bytes) -> kuki::ComPtr<ID3D12Resource> {
-    const CD3DX12_HEAP_PROPERTIES heap(type);
-    const auto desc = CD3DX12_RESOURCE_DESC::Buffer(bytes);
-    kuki::ComPtr<ID3D12Resource> buffer;
-    EXPECT_TRUE(SUCCEEDED(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, type == D3D12_HEAP_TYPE_UPLOAD ? D3D12_RESOURCE_STATE_GENERIC_READ : D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&buffer))));
-    return buffer;
-  }
-  /// Sends everyone, which the renderer spreads over frames.
   auto Open(const CrowdSettings &settings, const std::vector<Walker> &walkers, kuki::StreetRoutes routes = {}) -> void {
-    table = &entities.Open(MakeTable(settings, std::move(routes)));
-    for (const auto &walker : walkers)
-      ASSERT_TRUE(entities.Create(KEY, Bytes(walker)));
-    buffers = {};
-    while (kuki::MakeNextKernelBuffer(device.Get(), *table, buffers)) {
-    }
-    const auto Upload = [&](const auto &values) {
-      const auto bytes = values.size() * sizeof(values[0]);
-      auto buffer = MakeBuffer(D3D12_HEAP_TYPE_UPLOAD, bytes);
-      void *mapped{};
-      EXPECT_TRUE(SUCCEEDED(buffer->Map(0, nullptr, &mapped)));
-      memcpy(mapped, values.data(), bytes);
-      buffer->Unmap(0, nullptr);
-      return buffer;
-    };
-    if (!table->routes.empty())
-      buffers.routes = Upload(table->routes);
-    buffers.ground = Upload(table->ground);
-    ASSERT_TRUE(kuki::HasAllKernelBuffers(buffers));
-    while (kuki::StageKernelRows(*table, buffers, 1000)) {
-    }
-  }
-  auto Submit() -> void {
-    ASSERT_TRUE(SUCCEEDED(commandList->Close()));
-    ID3D12CommandList *lists[]{commandList.Get()};
-    queue->ExecuteCommandLists(1, lists);
-    ASSERT_TRUE(SUCCEEDED(queue->Signal(fence.Get(), ++submitted)));
-    // Without an event the call returns once the fence is reached.
-    ASSERT_TRUE(SUCCEEDED(fence->SetEventOnCompletion(submitted, nullptr)));
-    ASSERT_TRUE(SUCCEEDED(allocator->Reset()));
-    ASSERT_TRUE(SUCCEEDED(commandList->Reset(allocator.Get(), nullptr)));
-    ASSERT_TRUE(SUCCEEDED(device->GetDeviceRemovedReason()));
+    Fill(MakeTable(settings, std::move(routes)), walkers);
   }
   auto Step(const float deltaTime, const std::span<const CrowdObstacle> obstacles = {}) -> void {
     kuki::StepCrowd(*table, deltaTime, obstacles);
-    kuki::RecordKernel(commandList.Get(), pipelines, buffers, *table);
-    Submit();
-  }
-  template <typename T>
-  auto Read(const kuki::ComPtr<ID3D12Resource> &buffer) -> std::vector<T> {
-    std::vector<T> read(buffers.placed);
-    const auto bytes = read.size() * sizeof(T);
-    const auto readback = MakeBuffer(D3D12_HEAP_TYPE_READBACK, bytes);
-    commandList->CopyBufferRegion(readback.Get(), 0, buffer.Get(), 0, bytes);
-    Submit();
-    void *mapped{};
-    EXPECT_TRUE(SUCCEEDED(readback->Map(0, nullptr, &mapped)));
-    memcpy(read.data(), mapped, bytes);
-    readback->Unmap(0, nullptr);
-    return read;
+    Run();
   }
   /// People all over the ground and out of its walls.
   static auto Scatter(const uint32_t count) -> std::vector<Walker> {
@@ -319,17 +239,6 @@ protected:
     }
     return walkers;
   }
-  kuki::ComPtr<ID3D12Device> device;
-  kuki::ComPtr<ID3D12CommandQueue> queue;
-  kuki::ComPtr<ID3D12CommandAllocator> allocator;
-  kuki::ComPtr<ID3D12GraphicsCommandList> commandList;
-  kuki::ComPtr<ID3D12Fence> fence;
-  uint64_t submitted{};
-  kuki::DXPipelineCache cache;
-  std::vector<const kuki::DXPipeline *> pipelines;
-  kuki::DXKernelBuffers buffers;
-  GpuEntities entities;
-  GpuTable *table{};
 };
 } // namespace
 TEST_F(CrowdKernel, PlacesWhoComesWithoutMovingThem) {

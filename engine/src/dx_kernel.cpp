@@ -68,18 +68,27 @@ auto FindKernelPipelines(DXPipelineCache &cache, ID3D12Device *device, const Gpu
   }
   return ready;
 }
-auto RecordKernel(ID3D12GraphicsCommandList *commandList, const std::span<const DXPipeline *const> pipelines, DXKernelBuffers &buffers, GpuTable &table) -> void {
+auto RecordKernelArrivals(ID3D12GraphicsCommandList *commandList, DXKernelBuffers &buffers, const GpuTable &table) -> void {
+  const auto arrived = buffers.staged - buffers.copied;
+  if (!commandList || !HasAllKernelBuffers(buffers) || arrived == 0)
+    return;
+  const auto at = static_cast<uint64_t>(buffers.copied) * table.rowBytes;
+  commandList->CopyBufferRegion(buffers.rows.Get(), at, buffers.staging.Get(), at, static_cast<uint64_t>(arrived) * table.rowBytes);
+  const auto barrier = CD3DX12_RESOURCE_BARRIER::Transition(buffers.rows.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+  commandList->ResourceBarrier(1, &barrier);
+  buffers.copied = buffers.staged;
+}
+auto RecordKernel(ID3D12GraphicsCommandList *commandList, const std::span<const DXPipeline *const> pipelines, DXKernelBuffers &buffers, GpuTable &table, const DXKernelBuffers *seen) -> void {
   if (!commandList || pipelines.empty() || !HasAllKernelBuffers(buffers))
     return;
-  const auto arrived = buffers.staged - buffers.copied;
-  if (buffers.staged == 0 || (arrived == 0 && table.step <= .0f))
+  RecordKernelArrivals(commandList, buffers, table);
+  if (buffers.copied == 0 || (buffers.copied == buffers.placed && table.step <= .0f))
     return;
-  if (arrived > 0) {
-    const auto at = static_cast<uint64_t>(buffers.copied) * table.rowBytes;
-    commandList->CopyBufferRegion(buffers.rows.Get(), at, buffers.staging.Get(), at, static_cast<uint64_t>(arrived) * table.rowBytes);
-    const auto barrier = CD3DX12_RESOURCE_BARRIER::Transition(buffers.rows.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-    commandList->ResourceBarrier(1, &barrier);
-    buffers.copied = buffers.staged;
+  // Not before its own kernel has run: until then its cells hold nothing anybody wrote.
+  const auto sees = seen && HasAllKernelBuffers(*seen) && seen->run > 0;
+  if (sees) {
+    const auto settled = CD3DX12_RESOURCE_BARRIER::UAV(nullptr);
+    commandList->ResourceBarrier(1, &settled);
   }
   // `Kernel` in kernel.hlsli.
   const struct {
@@ -87,7 +96,8 @@ auto RecordKernel(ID3D12GraphicsCommandList *commandList, const std::span<const 
     uint32_t cells;
     float step;
     uint32_t run;
-  } constants{buffers.copied, table.cells, table.step, buffers.run++};
+    uint32_t sees;
+  } constants{buffers.copied, table.cells, table.step, buffers.run++, sees ? 1u : 0u};
   commandList->SetComputeRootSignature(pipelines.front()->rootSignature.Get());
   commandList->SetComputeRoot32BitConstants(0, sizeof(constants) / sizeof(uint32_t), &constants, 0);
   commandList->SetComputeRoot32BitConstants(1, MAX_KERNEL_SETTINGS / sizeof(uint32_t), table.settings.data(), 0);
@@ -98,6 +108,9 @@ auto RecordKernel(ID3D12GraphicsCommandList *commandList, const std::span<const 
   commandList->SetComputeRootUnorderedAccessView(6, buffers.cells->GetGPUVirtualAddress());
   // A table without routes reads none, but something has to be bound.
   commandList->SetComputeRootShaderResourceView(7, (buffers.routes ? buffers.routes : buffers.ground)->GetGPUVirtualAddress());
+  // Nor does one that sees nobody read these.
+  commandList->SetComputeRootUnorderedAccessView(8, (sees ? seen->cells : buffers.cells)->GetGPUVirtualAddress());
+  commandList->SetComputeRootUnorderedAccessView(9, (sees ? seen->rows : buffers.rows)->GetGPUVirtualAddress());
   for (size_t stage = 0; stage < pipelines.size(); ++stage) {
     if (stage > 0) {
       const auto written = CD3DX12_RESOURCE_BARRIER::UAV(nullptr);

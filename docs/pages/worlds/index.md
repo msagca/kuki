@@ -11,6 +11,7 @@ its own order.
 | This one | The tools, [irregular grids](#an-irregular-grid), and [wave function collapse](#filling-it-in). |
 | [Navigation and flocks](navigation.md) | The navmesh, A\*, the funnel, and flocks. |
 | [Crowds](crowds.md) | People by the hundred thousand on the graphics card, and the distance field they walk by. |
+| [Traffic](traffic.md) | Cars by the thousand on the graphics card: lanes, junctions, and keeping clear of people. |
 | [Towns](towns.md) | Land use, streets, curves, surfaces, plots, buildings, shops, landmarks and fields. |
 
 ## The tools
@@ -39,6 +40,8 @@ flowchart TB
 | [`DistanceField`](crowds.md#the-ground) | How far everywhere is from a wall. |
 | [`StreetRoutes`](crowds.md#where-they-are-going) | The way from every junction to each of many destinations. |
 | [`CrowdSystem`](crowds.md) | People all over it, moved on the graphics card. |
+| [`StreetLanes`](traffic.md#lanes) | A lane each way along every street, and the ways across its junctions. |
+| [`TrafficSystem`](traffic.md) | Cars along them, driven on the graphics card. |
 | [Towns](towns.md) | Land use, streets, buildings, shops, landmarks and fields. |
 | [`MeshBuilder`](../api/mesh_builder.md#meshbuilder) | A mesh from any of these. |
 

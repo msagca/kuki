@@ -3190,12 +3190,18 @@ auto DXRenderer::RunKernels(std::span<std::string>, std::span<std::string>) -> v
   auto *commandList = context ? context->GetCommandList() : nullptr;
   if (!commandList)
     return;
-  for (const auto &table : Internal(app).GetGpuEntities().GetTables()) {
+  auto &entities = Internal(app).GetGpuEntities();
+  for (const auto &table : entities.GetTables())
+    if (const auto found = kernelBuffers.find(table->serial); found != kernelBuffers.end())
+      RecordKernelArrivals(commandList, found->second, *table);
+  for (const auto &table : entities.GetTables()) {
     const auto found = kernelBuffers.find(table->serial);
     if (found == kernelBuffers.end() || !FindKernelPipelines(pipelines, context->GetDevice(), *table->kernel, kernelPipelines))
       continue;
     auto &buffers = found->second;
-    RecordKernel(commandList, kernelPipelines, buffers, *table);
+    const auto *other = table->sees != 0 ? entities.Find(table->sees) : nullptr;
+    const auto seen = other ? kernelBuffers.find(other->serial) : kernelBuffers.end();
+    RecordKernel(commandList, kernelPipelines, buffers, *table, seen != kernelBuffers.end() ? &seen->second : nullptr);
     // Everyone there will ever be is in.
     if (buffers.staging && buffers.copied == table->capacity) {
       buffers.mapped = nullptr;
