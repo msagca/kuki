@@ -5,6 +5,8 @@
 #include <enum_traits.hpp>
 #include <format>
 #include <frame_budget.hpp>
+#include <functional>
+#include <gpu_times.hpp>
 #include <gpu_timings.hpp>
 #include <optional>
 #include <processor_clock.hpp>
@@ -14,9 +16,20 @@
 #include <span>
 #include <spdlog/spdlog.h>
 #include <string>
+#include <string_view>
 #include <thread>
+#include <tuple>
+#include <utility>
+#include <vector>
 namespace kuki {
 namespace {
+  auto Median(std::vector<float> values) -> float {
+    if (values.empty())
+      return .0f;
+    const auto middle = values.begin() + static_cast<std::ptrdiff_t>(values.size() / 2);
+    std::ranges::nth_element(values, middle);
+    return *middle;
+  }
   /// @brief A root scope's node, or null if the frame did not open it.
   auto FindRoot(const Profiler &profiler, const std::string_view name) -> const ProfileNode * {
     for (const auto root : profiler.GetRoots())
@@ -96,20 +109,17 @@ auto BudgetTally::Add(const float took, const std::optional<float> elapsed, cons
   }
 }
 auto BudgetTally::Typical() const -> float {
-  if (millis.empty())
-    return .0f;
-  auto sorted = millis;
-  const auto middle = sorted.begin() + static_cast<std::ptrdiff_t>(sorted.size() / 2);
-  std::ranges::nth_element(sorted, middle);
-  return *middle;
+  return Median(millis);
 }
 auto BudgetTally::IsOver() const -> bool {
   return everyFrame ? frames > 0 : Typical() > share;
 }
-BudgetCheck::BudgetCheck(Application &app, const uint32_t frames)
-  : app(app), frames(frames), start(ReadCycles()) {
+BudgetCheck::BudgetCheck(Application &app, const uint32_t frames, BudgetFiles files)
+  : app(app), frames(frames), files(std::move(files)), start(ReadCycles()) {
   tallies.reserve(64);
   frameLengths.reserve(frames);
+  for (auto &millis : passMillis)
+    millis.reserve(frames);
   Profiler::Get().SetProcessorTiming(true);
 }
 BudgetCheck::~BudgetCheck() {
@@ -163,7 +173,6 @@ auto BudgetCheck::CheckGpu() -> void {
   // Frames come back a few at a time and late; one older than the window is gone, which only a
   // stall of seconds could make happen.
   const auto fresh = std::min<uint64_t>(recorded - gpuSeen, GPU_TIMING_WINDOW);
-  const auto &names = EnumTraits<RenderPass>::GetNames();
   for (auto age = fresh; age-- > 0;) {
     const auto &frame = gpu->GetFrame(static_cast<size_t>(age));
     const auto index = recorded - age;
@@ -172,7 +181,7 @@ auto BudgetCheck::CheckGpu() -> void {
       continue;
     for (size_t pass = 0; pass < RENDER_PASS_COUNT; ++pass)
       if (frame.timed[pass])
-        Note(names[pass], GPU_SHARES[pass], false, frame.passes[pass], std::nullopt, index);
+        passMillis[pass].push_back(frame.passes[pass]);
   }
   gpuSeen = recorded;
 }
@@ -209,23 +218,59 @@ auto BudgetCheck::Report() const -> bool {
   for (const auto &tally : tallies)
     if (tally.frames == 0)
       spdlog::info("[Budget]   {}: {:.2f} ms in a typical frame, of its {:.2f}", tally.what, tally.Typical(), tally.share);
+  const auto times = GetGpuTimes();
+  ReportPasses(times);
   ReportUse();
+  if (!files.report.empty() && !WriteGpuTimes(files.report, times)) {
+    spdlog::error("[Budget] Could not write {}", files.report.string());
+    return false;
+  }
   return passed;
+}
+auto BudgetCheck::GetGpuTimes() const -> GpuTimes {
+  GpuTimes times;
+  if (const auto *rendering = Internal(app).GetRenderingSystem())
+    std::tie(times.width, times.height) = rendering->GetResolution();
+  if (const auto gpu = std::ranges::find(tallies, std::string_view("GPU"), &BudgetTally::what); gpu != tallies.end())
+    times.frame = gpu->Typical();
+  const auto &names = EnumTraits<RenderPass>::GetNames();
+  for (size_t pass = 0; pass < RENDER_PASS_COUNT; ++pass)
+    if (!passMillis[pass].empty())
+      times.passes.push_back({.name = std::string(names[pass]), .millis = Median(passMillis[pass])});
+  std::ranges::stable_sort(times.passes, std::ranges::greater{}, &PassTime::millis);
+  return times;
+}
+auto BudgetCheck::ReportPasses(const GpuTimes &times) const -> void {
+  spdlog::info("[Budget] The GPU's passes in a typical frame of {:.2f} ms, at {}x{}:", times.frame, times.width, times.height);
+  for (const auto &pass : times.passes)
+    spdlog::info("[Budget]   {}: {:.2f} ms", pass.name, pass.millis);
+  if (!files.baseline)
+    return;
+  const auto &before = *files.baseline;
+  if (before.width != times.width || before.height != times.height)
+    spdlog::warn("[Budget] The earlier run drew {}x{}, so its times do not compare with these", before.width, before.height);
+  const auto changes = ComparePasses(before, times);
+  spdlog::info("[Budget] Against the earlier run, the GPU's typical frame went from {:.2f} to {:.2f} ms{}", before.frame, times.frame, changes.empty() ? std::format(", and no pass changed by more than {:.2f} ms", PASS_CHANGE_MS) : ":");
+  for (const auto &change : changes)
+    if (!change.before)
+      spdlog::info("[Budget]   {}: {:.2f} ms, not in the earlier run", change.name, *change.after);
+    else if (!change.after)
+      spdlog::info("[Budget]   {}: gone, {:.2f} ms before", change.name, *change.before);
+    else
+      spdlog::info("[Budget]   {}: {:.2f} to {:.2f} ms ({:+.2f})", change.name, *change.before, *change.after, change.Added());
 }
 auto BudgetCheck::ReportUse() const -> void {
   const auto elapsed = static_cast<double>(end.elapsed - start.elapsed);
   if (elapsed <= .0 || frameLengths.empty())
     return;
-  auto lengths = frameLengths;
-  const auto middle = lengths.begin() + static_cast<std::ptrdiff_t>(lengths.size() / 2);
-  std::ranges::nth_element(lengths, middle);
+  const auto length = Median(frameLengths);
   const auto gpu = std::ranges::find(tallies, std::string_view("GPU"), &BudgetTally::what);
   const auto main = static_cast<double>(end.thread - start.thread) / elapsed;
   const auto rest = static_cast<double>((end.process - start.process) - (end.thread - start.thread)) / elapsed;
   const auto cores = std::max(1u, std::thread::hardware_concurrency());
   // The GPU's busy share is its typical frame over the typical time between frames, which is the
   // display's at vsync: how much room the frame leaves, not how well each pass uses the GPU.
-  const auto gpuShare = gpu != tallies.end() && *middle > .0f ? std::format("the GPU busy {:.0f}% of a typical {:.2f} ms frame", 100.f * gpu->Typical() / *middle, *middle) : std::string("no GPU timings");
+  const auto gpuShare = gpu != tallies.end() && length > .0f ? std::format("the GPU busy {:.0f}% of a typical {:.2f} ms frame", 100.f * gpu->Typical() / length, length) : std::string("no GPU timings");
   spdlog::info("[Budget] Use: {}; over the run, the main thread on a processor {:.0f}% of the time, and the process's other threads {:.2f} cores of the {}", gpuShare, 100. * main, rest, cores);
 }
 } // namespace kuki

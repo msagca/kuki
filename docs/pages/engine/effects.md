@@ -89,4 +89,5 @@ off, and works at a lower cost first:
 - The player's fog setting changes how large the fog's cells are, and whether lamps light the fog.
 - An effect whose component a scene does not have costs next to nothing.
 
-Each pass has a share of the frame in `GPU_SHARES`. See [The frame](frame.md#the-budget).
+No pass has a limit of its own: the whole frame has to fit the GPU's budget, and a run can be compared
+with an earlier one pass by pass. See [The frame](frame.md#the-budget).

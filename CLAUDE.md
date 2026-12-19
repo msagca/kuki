@@ -56,10 +56,13 @@ Flags for seeing what a build does:
   `RenderingSystem`). A Release game has no console: read the report.
 - `--budget-check <frames>` runs that many frames from a cold start with the passes serialized and
   the GPU's clock held, which takes Windows' Developer Mode, and exits 1 if any frame went over the
-  budget, or the engine, a system or a pass over its share in a typical frame, or if the systems
+  budget, or the engine or a system over its share in a typical frame, or if the systems
   waited, in any frame, longer than `WAIT_LIMIT_MS` for a file, a sleep or the GPU, named by the
   scope they waited in (`BudgetCheck`). Single frames over a share are listed too, and fail nothing;
-  the report ends with how busy the GPU was and the processor time the threads had. A Debug build
+  the report ends with how busy the GPU was and the processor time the threads had. Each render
+  pass's typical time is listed, costliest first, and fails nothing: `--budget-report <file.json>`
+  writes them, and `--budget-baseline <file.json>` names what differs from a run that did
+  (`ComparePasses`), which is how a change to a pass is judged. A Debug build
   also warns of each blocking call a system reaches (`Profiler::NoteBlocking`). A game that draws its scene at random is
   given a `--seed`, for two runs to compare. A CPU share is held to the processor time the main thread used, not
   to the time that passed, which a launch is half waiting in. CI has no GPU: it is run on the
@@ -143,19 +146,20 @@ game shows are in `games/CLAUDE.md`.
   rollback replays it or two machines must agree on it, stays on the CPU whatever its number.
 - **Performance before looks.** An effect's cost is measured (`KUKI_PROFILE_SCOPE`) and stated in
   its commit; one that is not cheap is a graphics setting with a `RendererCapabilities` flag, and
-  gives way against its share of the budget.
+  gives way when the frame is over its budget.
 - **What only the picture needs can be turned down and off.** Work that changes how the game looks
   but not how it plays is a graphics setting with an off, its levels trading looks for time (steps,
   resolution, which lights count). Looks are faithful to the style, not to physics. Its default
   suits the player's machine (a short benchmark at first start, or known hardware), not the highest.
 - **Every frame fits the budget, from the first.** At most 16 ms of CPU and 16 ms of GPU, so 60 fps
   in a Release build on the reference machine (RTX 3070, i5-3470) -- including the frames that open
-  the application, build a scene, load assets or generate a map. The budget is split in shares that
+  the application, build a scene, load assets or generate a map. The CPU's is split in shares that
   add up to no more than the whole (`frame_budget.hpp`): the engine's frame work
   (`ENGINE_CPU_SHARE`: input, presenting) and each system's `Tick`, `Update` and
   `LateUpdate` at one tick a frame (its `CPU_SHARE`, summed by `SystemApplication`, which refuses a
-  system without one or a total over `FRAME_BUDGET_MS`) of the CPU, each render pass
-  (`GPU_SHARES`) of the GPU. Each system runs in a profile scope of its own name. Work over its share moves to a worker thread, or to the
+  system without one or a total over `FRAME_BUDGET_MS`). The GPU's is not split: no pass has a limit
+  of its own, only the whole frame, and what a change costs a pass is measured against a run without
+  it (`--budget-baseline`) and weighed. Each system runs in a profile scope of its own name. Work over its share moves to a worker thread, or to the
   work queue (`Application::GetWorkQueue`), which does each frame what it has time left for and
   keeps the rest for the next, while the window keeps presenting: a pass not ready runs its bypass, a
   scene being built is drawn as far as it has got. Loading is never split by a fixed count or size,
@@ -362,7 +366,7 @@ frame for flashes, impact frames, speed lines and smears, never saved), `Indirec
 sky's share, and the ground's albedo the sun and sky bounce off), and a light's `pulse`: a flicker
 or a flash a probe field does not follow, where a graph traces one. The graph `RenderingSystem`
 builds bounces the ground's light, and traces a field (`RenderPass::ProbeTrace`) instead only for a
-game that asks, at a GPU share the default graph's total leaves out. Every pass is the engine's, and
+game that asks and has room for its 1.2 ms or so. Every pass is the engine's, and
 a game picks which its graph holds (`ApplicationDescription::passes`, a `PassSet`): it adds the
 trace, or leaves out what it never shows, which then costs nothing and is not on the menu. A light's own colour and
 intensity are what a field holds, and any change to them winds back every probe, so a light that

@@ -121,7 +121,7 @@ public:
   /// time its passes (`RendererCapabilities::gpuTimings`).
   auto GetGpuTimings() const -> const GpuTimings *;
   /// @brief Runs the passes one at a time from now on, as `--serial-passes` does, so each pass's
-  /// time is its own: what a check of each pass against its share needs (`--budget-check`).
+  /// time is its own: what comparing a pass with an earlier run needs (`--budget-check`).
   auto SerializePassTiming() -> void {
     serialPassesFlag = true;
   }

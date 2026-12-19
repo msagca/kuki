@@ -49,8 +49,8 @@ auto TallyFrames(BudgetTally tally, const uint64_t frames, const float typical, 
   return tally;
 }
 } // namespace
-TEST(BudgetTally, APassIsNotOverForFramesSomethingElseCutInto) {
-  const auto tally = TallyFrames({.what = "Composite", .share = .3f}, 600, .1f, 8, .4f);
+TEST(BudgetTally, ASystemIsNotOverForFramesSomethingElseCutInto) {
+  const auto tally = TallyFrames({.what = "FlockSystem", .share = .3f}, 600, .1f, 8, .4f);
   EXPECT_FALSE(tally.IsOver());
   EXPECT_FLOAT_EQ(tally.Typical(), .1f);
   // Listed all the same.
@@ -59,8 +59,8 @@ TEST(BudgetTally, APassIsNotOverForFramesSomethingElseCutInto) {
   EXPECT_EQ(tally.last, 600u);
   EXPECT_FLOAT_EQ(tally.worst, .5f);
 }
-TEST(BudgetTally, APassIsOverWhereItsTypicalFrameIs) {
-  EXPECT_TRUE(TallyFrames({.what = "Composite", .share = .3f}, 600, .31f, 8, .4f).IsOver());
+TEST(BudgetTally, ASystemIsOverWhereItsTypicalFrameIs) {
+  EXPECT_TRUE(TallyFrames({.what = "FlockSystem", .share = .3f}, 600, .31f, 8, .4f).IsOver());
 }
 TEST(BudgetTally, AWholeFrameHasToFitEveryTime) {
   EXPECT_TRUE(TallyFrames({.what = "GPU", .share = 16.f, .everyFrame = true}, 600, 7.f, 600, 10.f).IsOver());
@@ -74,7 +74,7 @@ TEST(BudgetTally, KeepsTheWorstFramesTimeByTheClock) {
   EXPECT_FLOAT_EQ(tally.worstElapsed.value(), 9.f);
 }
 TEST(BudgetTally, WhatNeverRanIsNotOver) {
-  EXPECT_FALSE((BudgetTally{.what = "Sky", .share = .5f}.IsOver()));
+  EXPECT_FALSE((BudgetTally{.what = "MapSystem", .share = .5f}.IsOver()));
 }
 // What `--budget-check` fails a run for besides its shares: a system that read a file or slept where
 // a frame waited for it, which processor time does not see.

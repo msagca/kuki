@@ -1,8 +1,12 @@
 #pragma once
+#include <array>
 #include <cstdint>
+#include <filesystem>
+#include <gpu_times.hpp>
 #include <kuki_engine_export.h>
 #include <optional>
 #include <processor_clock.hpp>
+#include <render_pass.hpp>
 #include <span>
 #include <string>
 #include <string_view>
@@ -29,8 +33,8 @@ struct KUKI_ENGINE_API SystemWaits {
   std::string longest;
 };
 KUKI_ENGINE_API auto MeasureWaits(const Profiler &profiler, std::span<const SystemShare> systems) -> SystemWaits;
-/// @brief What one thing took in each frame of a `--budget-check`, against its share: a system, a
-/// render pass, the engine's own frame work, or the whole frame's CPU or GPU.
+/// @brief What one thing took in each frame of a `--budget-check`, against its share: a system,
+/// the engine's own frame work, or the whole frame's CPU or GPU.
 struct KUKI_ENGINE_API BudgetTally {
   std::string what;
   float share{};
@@ -45,7 +49,7 @@ struct KUKI_ENGINE_API BudgetTally {
   uint64_t last{};
   float worst{};
   /// @brief How long what was worst took by the clock, its waits included: of a CPU share, which is
-  /// held to processor time. None of a GPU share, whose passes wait for nothing.
+  /// held to processor time. None of the GPU's frame, which waits for nothing.
   std::optional<float> worstElapsed;
   /// @brief The scope the worst frame spent most in, where that says more than the name: the path of
   /// the scope a system waited in.
@@ -56,16 +60,28 @@ struct KUKI_ENGINE_API BudgetTally {
   /// @brief Whether it broke its share, and the run fails for it.
   auto IsOver() const -> bool;
 };
-/// @brief Holds a run, from its first frame, to the frame budget's shares: `FRAME_BUDGET_MS` of CPU
-/// work and of GPU a frame, `ENGINE_CPU_SHARE`, each system's `CPU_SHARE` and each pass's
-/// `GPU_SHARES`. The cold-start counterpart of `--stress`, run by `StressSystem`.
+/// @brief What a `--budget-check` writes its passes' times to, and the earlier run's it is compared
+/// with. Neither is needed.
+struct BudgetFiles {
+  std::filesystem::path report;
+  std::optional<GpuTimes> baseline;
+};
+/// @brief Holds a run, from its first frame, to the frame budget: `FRAME_BUDGET_MS` of CPU work and
+/// of GPU a frame, and of the CPU's, `ENGINE_CPU_SHARE` and each system's `CPU_SHARE`. The
+/// cold-start counterpart of `--stress`, run by `StressSystem`.
 ///
 /// The whole frame has to keep to the budget in every frame, since each is one the player sees. What
-/// the budget is divided among has to keep to its share in a typical one, its median: a single
-/// frame's reading holds what else the machine was doing too. Another program's turn on the GPU puts
-/// about 0.4 ms on whichever pass it falls in, several times what the small ones take, while a
-/// pass's median came out the same to 0.01 ms from one run to the next. Single frames over a share
-/// are listed and fail nothing.
+/// the CPU's is divided among has to keep to its share in a typical one, its median: a single
+/// frame's reading holds what else the machine was doing too. Single frames over a share are listed
+/// and fail nothing.
+///
+/// A render pass has no share. What each took in a typical frame is listed, costliest first, and
+/// fails nothing: how long one ought to take next to another is nothing a fixed number can say, and
+/// more in the scene makes a pass slower without a fault in it. What a change did to a pass shows
+/// against a run without the change, of the same scene at the same size: one run writes its times
+/// (`BudgetFiles::report`) and the next is given them (`BudgetFiles::baseline`), and names the passes
+/// that differ. Medians, again: another program's turn on the GPU puts about 0.4 ms on whichever pass
+/// it falls in, while a pass's median came out the same to 0.01 ms from one run to the next.
 ///
 /// A frame's CPU work is the processor time the profiler's scopes measured
 /// (`Profiler::SetProcessorTiming`), not the time they took: waiting on the system and the driver is
@@ -83,33 +99,41 @@ struct KUKI_ENGINE_API BudgetTally {
 /// The report ends with how much of the machine the run used: how busy the GPU was in a typical
 /// frame, and the processor time the main thread and the rest of the process had over the run.
 ///
-/// Each pass's GPU time is checked only while the passes run one at a time, which the check asks
+/// Each pass's GPU time is taken only while the passes run one at a time, which the check asks
 /// for, because overlapped, a pass's timestamps hold its neighbours' work too. The GPU's clock is
 /// held (`GraphicsContext::HoldClock`), because with as little to do as these games give it the GPU
 /// slows to half its speed within a second, and every pass then takes twice as long.
 class BudgetCheck {
 public:
-  BudgetCheck(Application &, uint32_t frames);
+  BudgetCheck(Application &, uint32_t frames, BudgetFiles files = {});
   ~BudgetCheck();
   BudgetCheck(const BudgetCheck &) = delete;
   auto operator=(const BudgetCheck &) -> BudgetCheck & = delete;
   /// @brief Looks at the frame the profiler finished last, and any GPU frames read back since.
   /// True once the run has seen as many frames as it was asked to.
   auto Frame() -> bool;
-  /// @brief Logs what broke its share, or that nothing did, and what went over one in single frames.
-  /// True if nothing broke one.
+  /// @brief Logs what broke its share, or that nothing did, and what went over one in single frames;
+  /// then each pass's time, and what differs from the earlier run. True if nothing broke a share and
+  /// the report asked for was written.
   auto Report() const -> bool;
 private:
   auto Note(std::string_view what, float share, bool everyFrame, float millis, std::optional<float> elapsed, uint64_t frame, std::string_view where = {}) -> void;
   auto CheckCpu() -> void;
+  /// @brief What the GPU took in a typical frame, the passes costliest first.
+  auto GetGpuTimes() const -> GpuTimes;
+  /// @brief Logs what the passes took, and how that differs from the earlier run's.
+  auto ReportPasses(const GpuTimes &) const -> void;
   /// @brief Logs how much of the machine the run used.
   auto ReportUse() const -> void;
   auto CheckGpu() -> void;
   Application &app;
   uint32_t frames{};
+  BudgetFiles files;
   uint64_t seen{};
   uint64_t gpuSeen{};
   std::vector<BudgetTally> tallies;
+  /// @brief What each pass took in each frame it was timed in, by `RenderPass`.
+  std::array<std::vector<float>, RENDER_PASS_COUNT> passMillis;
   /// @brief Each frame's length by the clock, from one frame's start to the next.
   std::vector<float> frameLengths;
   /// @brief The cycles counted as the run began, and as it ended.

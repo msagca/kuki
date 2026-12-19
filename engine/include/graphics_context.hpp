@@ -79,7 +79,7 @@ public:
   /// @brief Holds the GPU at one clock speed for as long as the application runs, so a pass takes the
   /// same time whatever else the GPU has to do. Called before `Initialize`.
   ///
-  /// For a run that compares times with a fixed figure (`--budget-check`), and no other: the speed it
+  /// For a run whose times are compared with another's (`--budget-check`), and no other: the speed it
   /// is held at is below the fastest the GPU would choose, and it is the whole machine's. A backend
   /// that cannot, says so.
   virtual auto HoldClock() -> void {}
