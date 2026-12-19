@@ -1,0 +1,498 @@
+// Cars driving about the streets (`TrafficSystem`). A car is a place along a lane, and the lanes are cut
+// into bins as long as a car, so whoever is in front is found by looking along a few words and never by
+// looking round. Each stage reads only what the one before it wrote, so no two cars can end a step in one
+// place: a car never moves further than up to where the one in front was.
+#include "kernel.hlsli"
+#include "traffic_grid.hlsli"
+#include "walker.hlsli"
+struct Car {
+  uint street;
+  uint next;
+  uint destination;
+  uint tint;
+  float along;
+  float speed;
+  float limit;
+  float waited;
+  float2 position;
+  uint crossing;
+  float blocked;
+};
+RWStructuredBuffer<Car> g_entities : register(u0);
+// The people of the crowd it sees, whose cells are laid out as `crowd.hlsl` says.
+RWStructuredBuffer<Walker> g_seen : register(u5);
+cbuffer Traffic : register(b1) {
+  uint u_destinations;
+  uint u_lanes;
+  uint u_junctions;
+  uint u_points;
+  uint u_bins;
+  float u_length;
+  float u_width;
+  float u_level;
+  float u_gap;
+  float u_headway;
+  float u_acceleration;
+  float u_braking;
+  float u_cornering;
+  float u_patience;
+  uint u_nodes;
+  float u_padding;
+  float2 u_gridOrigin;
+  float u_gridSquare;
+  uint u_grid;
+  uint u_gridAcross;
+  uint u_gridDown;
+  float u_girth;
+  float u_crowdCell;
+  float2 u_crowdOrigin;
+  uint u_crowdAcross;
+  uint u_crowdDown;
+};
+// `StreetRoutes::NO_TURN`, and `StreetLanes`' sizes.
+#define NO_TURN 0xffffffffu
+#define LANE_WORDS 19u
+#define JUNCTION_WORDS 2u
+#define POINT_WORDS 5u
+#define MAX_ENDS 5u
+// `JUNCTION_CELL_WORDS`: the ways across being taken, those asked for, and the one asked for longest.
+#define JUNCTION_CELLS 3u
+// `CarCrossing`.
+#define NONE 0u
+#define GOING 1u
+#define ASKING 2u
+// The hardest a car ever brakes, in units a second each second.
+#define HARDEST 9.0
+// No bend is taken slower than this, in units a second.
+#define SLOWEST_BEND 2.0
+// How much more than `u_gap` cars are counted on leaving when they stand in line.
+#define SLACK 0.5
+// How long before it gets somewhere a car has people keep out of its way, in seconds.
+#define WARNING 2.0
+// How far apart along its way it marks the ground.
+#define MARK_EVERY 1.5
+// `StreetLane`.
+struct Lane {
+  uint firstBin;
+  uint bins;
+  uint firstPoint;
+  uint lastPoint;
+  uint node;
+  uint into;
+  uint outOf;
+  float length;
+  float entry;
+  float exit;
+  float offset;
+  float2 entryPoint;
+  float2 entryWay;
+  float2 exitPoint;
+  float2 exitWay;
+};
+float2 PairAt(uint word) {
+  return float2(asfloat(g_routes[word]), asfloat(g_routes[word + 1u]));
+}
+Lane LaneOf(uint turn) {
+  uint word = u_lanes + turn * LANE_WORDS;
+  Lane lane;
+  lane.firstBin = g_routes[word];
+  lane.bins = g_routes[word + 1u];
+  lane.firstPoint = g_routes[word + 2u];
+  lane.lastPoint = g_routes[word + 3u];
+  lane.node = g_routes[word + 4u];
+  lane.into = g_routes[word + 5u];
+  lane.outOf = g_routes[word + 6u];
+  lane.length = asfloat(g_routes[word + 7u]);
+  lane.entry = asfloat(g_routes[word + 8u]);
+  lane.exit = asfloat(g_routes[word + 9u]);
+  lane.offset = asfloat(g_routes[word + 10u]);
+  lane.entryPoint = PairAt(word + 11u);
+  lane.entryWay = PairAt(word + 13u);
+  lane.exitPoint = PairAt(word + 15u);
+  lane.exitWay = PairAt(word + 17u);
+  return lane;
+}
+// `StreetLanes::FindTurn`.
+uint TurnAt(uint node, uint destination) {
+  return destination < u_destinations ? g_routes[u_destinations + node * u_destinations + destination] : NO_TURN;
+}
+// `StreetCrossing`.
+struct Crossing {
+  float length;
+  float radius;
+};
+Crossing CrossingOf(Lane from, Lane to) {
+  float apart = distance(from.exitPoint, to.entryPoint);
+  float turn = 0.5 * acos(clamp(dot(from.exitWay, to.entryWay), -1.0, 1.0));
+  Crossing crossing;
+  crossing.length = turn > 0.01 ? apart * turn / sin(turn) : apart;
+  crossing.radius = turn > 0.01 ? apart / (2.0 * sin(turn)) : 1e6;
+  return crossing;
+}
+// A place, and the way something there faces.
+struct Pose {
+  float2 position;
+  float2 way;
+};
+// `StreetCrossing::At`.
+Pose Across(Lane from, Lane to, float share) {
+  float straight = sqrt(0.5 * (1.0 + clamp(dot(from.exitWay, to.entryWay), -1.0, 1.0)));
+  float handle = distance(from.exitPoint, to.entryPoint) * (2.0 / 3.0) / (1.0 + straight);
+  float2 a = from.exitPoint + from.exitWay * handle;
+  float2 b = to.entryPoint - to.entryWay * handle;
+  float left = 1.0 - share;
+  float2 way = (a - from.exitPoint) * (left * left) + (b - a) * (2.0 * left * share) + (to.entryPoint - b) * (share * share);
+  float steep = length(way);
+  Pose pose;
+  pose.position = from.exitPoint * (left * left * left) + a * (3.0 * left * left * share) + b * (3.0 * left * share * share) + to.entryPoint * (share * share * share);
+  pose.way = steep > 1e-4 ? way / steep : from.exitWay;
+  return pose;
+}
+// A place along a lane, short of the junction in front.
+Pose Along(Lane lane, bool forward, float along) {
+  float gone = forward ? along : lane.length - along;
+  // The last point no further along than that, by halves.
+  uint low = lane.firstPoint;
+  uint high = lane.lastPoint;
+  while (high - low > 1u) {
+    uint middle = (low + high) / 2u;
+    if (asfloat(g_routes[u_points + middle * POINT_WORDS + 2u]) <= gone)
+      low = middle;
+    else
+      high = middle;
+  }
+  uint a = u_points + low * POINT_WORDS;
+  uint b = u_points + high * POINT_WORDS;
+  float from = asfloat(g_routes[a + 2u]);
+  float share = saturate((gone - from) / max(asfloat(g_routes[b + 2u]) - from, 1e-4));
+  float2 way = normalize(lerp(PairAt(a + 3u), PairAt(b + 3u), share)) * (forward ? 1.0 : -1.0);
+  Pose pose;
+  pose.position = lerp(PairAt(a), PairAt(b), share) + float2(-way.y, way.x) * lane.offset;
+  pose.way = way;
+  return pose;
+}
+// Which bit of a junction's words a way across it has, and those of the ways it gets in the way of.
+uint BitOf(Lane from, Lane to) {
+  uint ends = g_routes[u_junctions + from.node * JUNCTION_WORDS + 1u];
+  return ends <= MAX_ENDS ? from.into * ends + to.outOf : from.into & 31u;
+}
+uint ConflictsOf(uint node, uint bit) {
+  return g_routes[g_routes[u_junctions + node * JUNCTION_WORDS] + bit];
+}
+uint JunctionCells(uint node) {
+  return u_bins + node * JUNCTION_CELLS;
+}
+// Where the number of cars a lane has to find room for is kept: those on it, and those on their way to it.
+uint CountCell(uint turn) {
+  return u_bins + u_nodes * JUNCTION_CELLS + turn;
+}
+// How many can stand in line on a lane, all of them clear of the junction behind it.
+uint PlacesOn(Lane lane) {
+  return 1u + (uint)(max(lane.exit - 0.5 * u_length - lane.entry, 0.0) / (u_length + u_gap + SLACK));
+}
+uint BinOf(Lane lane, float along) {
+  return min((uint)(max(along, 0.0) / u_length), lane.bins - 1u);
+}
+// A bin holds the last car in it, how far into it that is and how fast it goes. Further back is a larger
+// number, for `InterlockedMax` to keep, and none is nought.
+uint PackCar(float within, float speed) {
+  uint back = 65535u - (uint)(saturate(within) * 65534.0);
+  return back << 16u | min((uint)(speed * 512.0), 65535u);
+}
+// The car in front, from the middle of one to the middle of the other.
+struct Ahead {
+  float away;
+  float speed;
+};
+Ahead AheadOf(Car me, Lane lane, Lane next, float sight) {
+  Ahead ahead;
+  ahead.away = 1e6;
+  ahead.speed = 0.0;
+  // Where the lane looked along begins, from here.
+  float start = -me.along;
+  uint bin = BinOf(lane, me.along);
+  for (uint hop = 0; hop < 3u; ++hop) {
+    for (; bin < lane.bins && start + bin * u_length < sight; ++bin) {
+      uint held = g_cells[lane.firstBin + bin];
+      if (held == 0u)
+        continue;
+      float away = start + (bin + (65535u - (held >> 16u)) / 65534.0) * u_length;
+      // Itself, or one level with it that it has to get clear of first.
+      if (hop == 0u && away <= 0.01)
+        continue;
+      if (away < ahead.away) {
+        ahead.away = away;
+        ahead.speed = (held & 0xffffu) / 512.0;
+      }
+      // One in the junction may be on its way elsewhere, and another nearer on the street beyond.
+      if (away - start <= lane.exit)
+        return ahead;
+      break;
+    }
+    if (start + lane.exit >= sight)
+      return ahead;
+    start += lane.exit + CrossingOf(lane, next).length - next.entry;
+    bin = BinOf(next, next.entry);
+    lane = next;
+    uint turn = TurnAt(lane.node, me.destination);
+    if (turn == NO_TURN)
+      hop = 1u;
+    else
+      next = LaneOf(turn);
+  }
+  return ahead;
+}
+float StoppingDistance(float speed) {
+  return speed * speed / (2.0 * u_braking);
+}
+[numthreads(KUKI_KERNEL_GROUP_SIZE, 1, 1)]
+void CSClear(uint3 id : SV_DispatchThreadID) {
+  if (id.x < u_cells)
+    g_cells[id.x] = 0;
+}
+// The street to take at the end of this one. A car already going there goes somewhere else, and one that
+// has to turn round only does where no other way leads on.
+void ChooseNext(uint index, inout Car me, uint node) {
+  uint turn = TurnAt(node, me.destination);
+  uint back = NO_TURN;
+  uint where = me.destination;
+  for (uint tries = 0; tries < 6u && (turn == NO_TURN || turn == (me.street ^ 1u)); ++tries) {
+    if (turn != NO_TURN && back == NO_TURN) {
+      back = turn;
+      where = me.destination;
+    }
+    me.destination = Hash(index * 31u + u_run * 8u + tries) % u_destinations;
+    turn = TurnAt(node, me.destination);
+  }
+  if (turn == NO_TURN || turn == (me.street ^ 1u)) {
+    turn = me.street ^ 1u;
+    if (back != NO_TURN)
+      me.destination = where;
+  }
+  me.next = turn;
+}
+[numthreads(KUKI_KERNEL_GROUP_SIZE, 1, 1)]
+void CSMark(uint3 id : SV_DispatchThreadID) {
+  if (id.x >= u_count)
+    return;
+  Car me = g_entities[id.x];
+  if (me.street == NO_TURN)
+    return;
+  Lane lane = LaneOf(me.street);
+  if (me.next == NO_TURN && u_step > 0.0) {
+    ChooseNext(id.x, me, lane.node);
+    g_entities[id.x] = me;
+  }
+  uint bin = BinOf(lane, me.along);
+  InterlockedMax(g_cells[lane.firstBin + bin], PackCar(me.along / u_length - bin, me.speed));
+  bool going = me.crossing == GOING;
+  if (going)
+    InterlockedOr(g_cells[JunctionCells(lane.node)], 1u << BitOf(lane, LaneOf(me.next)));
+  InterlockedAdd(g_cells[CountCell(going ? me.next : me.street)], 1u);
+}
+bool HasRoom(uint turn) {
+  return g_cells[CountCell(turn)] < PlacesOn(LaneOf(turn));
+}
+// Goes somewhere that a street with room leads to, and where there is none, back the way it came. Going
+// somewhere else by the same full street would not help, and a ring of full streets would never clear.
+void GiveUp(uint index, inout Car me, uint node) {
+  for (uint tries = 0; tries < 8u; ++tries) {
+    uint destination = Hash(index * 31u + u_run * 8u + tries) % u_destinations;
+    uint turn = TurnAt(node, destination);
+    if (turn != NO_TURN && turn != (me.street ^ 1u) && HasRoom(turn)) {
+      me.next = turn;
+      me.destination = destination;
+      return;
+    }
+  }
+  if (HasRoom(me.street ^ 1u))
+    me.next = me.street ^ 1u;
+}
+// The first car before each junction asks for the way across, once it is as near as it could still stop
+// in, so that it need not slow down for a junction that is free.
+[numthreads(KUKI_KERNEL_GROUP_SIZE, 1, 1)]
+void CSAsk(uint3 id : SV_DispatchThreadID) {
+  if (id.x >= u_count || u_step <= 0.0)
+    return;
+  Car me = g_entities[id.x];
+  if (me.street == NO_TURN || me.crossing == GOING)
+    return;
+  Lane lane = LaneOf(me.street);
+  Lane next = LaneOf(me.next);
+  float toLine = lane.exit - 0.5 * u_length - me.along;
+  uint was = me.crossing;
+  bool changed = false;
+  me.crossing = NONE;
+  if (toLine < StoppingDistance(me.speed) + me.speed * 0.5 + 2.0) {
+    // Not from behind another that has yet to cross, nor without a place kept for it beyond: then whoever
+    // is in a junction can always leave it, and no two can ever wait for each other there.
+    bool first = AheadOf(me, lane, next, toLine).away > toLine;
+    bool room = HasRoom(me.next);
+    if (first && room) {
+      me.crossing = ASKING;
+      me.waited += u_step;
+      me.blocked = 0.0;
+      uint cells = JunctionCells(lane.node);
+      InterlockedOr(g_cells[cells + 1u], 1u << BitOf(lane, next));
+      InterlockedMax(g_cells[cells + 2u], min((uint)(me.waited * 16.0) + 1u, 4095u) << 20u | me.street);
+    } else if (first) {
+      me.blocked += u_step;
+      // Not all at once, or a line of them would give up together and fill the next street.
+      if (me.blocked > u_patience * (0.5 + Hash01(id.x))) {
+        me.blocked = 0.0;
+        GiveUp(id.x, me, lane.node);
+        changed = true;
+      }
+    }
+  }
+  if (me.crossing == NONE)
+    me.waited = 0.0;
+  // Nothing has changed for a car on its way between two junctions.
+  if (was != me.crossing || me.crossing == ASKING || me.blocked > 0.0 || changed)
+    g_entities[id.x] = me;
+}
+// Where a car will be when it has gone on to some distance along its lane, over the junction and into the
+// next street if it goes there.
+Pose OnItsWay(Car me, Lane lane, Lane next, float along) {
+  if (along <= lane.exit || me.next == NO_TURN)
+    return Along(lane, (me.street & 1u) != 0u, min(along, lane.exit));
+  float across = CrossingOf(lane, next).length;
+  float gone = along - lane.exit;
+  if (gone < across)
+    return Across(lane, next, gone / max(across, 1e-3));
+  return Along(next, (me.next & 1u) != 0u, min(next.entry + gone - across, next.exit));
+}
+// How far in front of the car someone stands in its way, up to `sight`.
+float SomeoneAhead(Car me, Lane lane, Lane next, float sight) {
+  // In steps of a cell: from a point, the four cells nearest it hold everyone within half of one.
+  float stride = min(u_crowdCell, 2.0);
+  for (float ahead = 0.5 * stride; ahead < sight; ahead += stride) {
+    Pose pose = OnItsWay(me, lane, next, me.along + 0.5 * u_length + ahead);
+    int2 corner = (int2)floor((pose.position - u_crowdOrigin) / u_crowdCell - 0.5);
+    float nearest = 1e6;
+    for (int i = 0; i < 4; ++i) {
+      int2 at = corner + int2(i & 1, i >> 1);
+      if (any(at < 0) || any(at >= int2(u_crowdAcross, u_crowdDown)))
+        continue;
+      uint cell = (uint)at.y * u_crowdAcross + (uint)at.x;
+      uint kept = min(g_seenCells[cell], (uint)KUKI_CROWD_CELL_SLOTS);
+      for (uint slot = 0; slot < kept; ++slot) {
+        uint who = g_seenCells[u_crowdAcross * u_crowdDown + cell * KUKI_CROWD_CELL_SLOTS + slot];
+        float2 apart = g_seen[who].position - pose.position;
+        float along = dot(apart, pose.way);
+        float beside = pose.way.x * apart.y - pose.way.y * apart.x;
+        if (abs(along) <= 0.5 * stride && abs(beside) < 0.5 * u_width + 0.5 * u_girth)
+          nearest = min(nearest, ahead + along);
+      }
+    }
+    if (nearest < 1e6)
+      return nearest;
+  }
+  return 1e6;
+}
+// Marks the ground the car stands on, and that it will be on before long if nothing stops it.
+void MarkWay(Car me, Lane lane) {
+  Lane next = lane;
+  if (me.next != NO_TURN)
+    next = LaneOf(me.next);
+  float reach = me.speed * WARNING;
+  if (me.crossing != GOING)
+    reach = min(reach, max(lane.exit - 0.5 * u_length - me.along, 0.0));
+  uint marks = (uint)ceil((u_length + reach) / MARK_EVERY);
+  for (uint i = 0; i <= marks; ++i) {
+    float ahead = (u_length + reach) * i / marks - 0.5 * u_length;
+    Pose pose = OnItsWay(me, lane, next, me.along + ahead);
+    Mark mark;
+    mark.place = pose.position;
+    mark.way = pose.way;
+    float soon = (ahead - 0.5 * u_length) / max(me.speed, 0.1);
+    mark.soon = soon <= 0.0 ? MARK_HERE : 1u + (uint)(saturate(1.0 - soon / WARNING) * 250.0);
+    for (int side = -1; side <= 1; ++side) {
+      float2 place = pose.position + float2(-pose.way.y, pose.way.x) * side * (0.5 * u_width + u_girth);
+      int2 at = (int2)floor((place - u_gridOrigin) / u_gridSquare);
+      if (all(at >= 0) && all(at < int2(u_gridAcross, u_gridDown)))
+        InterlockedMax(g_cells[u_grid + (uint)at.y * u_gridAcross + (uint)at.x], PackMark(mark, u_gridOrigin + (at + 0.5) * u_gridSquare, u_gridSquare));
+    }
+  }
+}
+// How hard to speed up or brake behind something `room` away at some speed: the intelligent driver model.
+float Behind(Car me, float room, float speed) {
+  float wanted = u_gap + max(0.0, me.speed * u_headway + me.speed * (me.speed - speed) / (2.0 * sqrt(u_acceleration * u_braking)));
+  float share = wanted / max(room, 0.1);
+  return -u_acceleration * share * share;
+}
+void Drive(inout Car me) {
+  Lane lane = LaneOf(me.street);
+  Lane next = LaneOf(me.next);
+  Crossing crossing = CrossingOf(lane, next);
+  uint cells = JunctionCells(lane.node);
+  if (me.crossing == ASKING) {
+    // Whoever has waited longest goes as soon as nobody is in the way. Others go with them where they are in
+    // nobody's way at all, so that no two who are ever set out at once.
+    uint conflicts = ConflictsOf(lane.node, BitOf(lane, next));
+    bool longest = (g_cells[cells + 2u] & 0xfffffu) == me.street;
+    if ((g_cells[cells] & conflicts) == 0u && (longest || (g_cells[cells + 1u] & conflicts) == 0u))
+      me.crossing = GOING;
+  }
+  bool going = me.crossing == GOING;
+  float bend = max(sqrt(u_cornering * crossing.radius), SLOWEST_BEND);
+  // Slow enough by the bend, braking gently.
+  float fastest = min(me.limit, sqrt(bend * bend + u_braking * max(lane.exit - me.along, 0.0)));
+  float share = me.speed / max(fastest, 0.1);
+  float open = max(u_acceleration * (1.0 - share * share * share * share), -u_braking);
+  Ahead ahead = AheadOf(me, lane, next, u_length + u_gap + 2.0 * me.speed * u_headway + 2.0 * StoppingDistance(me.speed));
+  float change = open + Behind(me, ahead.away - u_length, ahead.speed);
+  float toLine = lane.exit - 0.5 * u_length - me.along;
+  if (!going)
+    change = min(change, open + Behind(me, toLine + u_gap, 0.0));
+  float someone = 1e6;
+  if (u_sees != 0u) {
+    float sight = StoppingDistance(me.speed) + me.speed * u_headway + u_gap + 1.0;
+    someone = SomeoneAhead(me, lane, next, going ? sight : min(sight, max(toLine, 0.0)));
+    change = min(change, open + Behind(me, someone, 0.0));
+  }
+  // Never faster than it may go, but for what it takes to brake to that.
+  float most = max(fastest, me.speed - u_braking * u_step);
+  me.speed = clamp(me.speed + clamp(change, -HARDEST, u_acceleration) * u_step, 0.0, max(most, 0.0));
+  // Whatever its speed, no further than up to the one in front, or the line.
+  float gone = min(me.speed * u_step, max(ahead.away - u_length, 0.0));
+  if (!going)
+    gone = min(gone, max(toLine, 0.0));
+  gone = min(gone, max(someone - 0.3, 0.0));
+  me.speed = min(me.speed, gone / u_step);
+  me.along += gone;
+  float end = lane.exit + crossing.length;
+  if (me.along >= end) {
+    me.along = me.along - end + next.entry;
+    me.street = me.next;
+    me.next = NO_TURN;
+    me.crossing = NONE;
+    me.waited = 0.0;
+  }
+}
+[numthreads(KUKI_KERNEL_GROUP_SIZE, 1, 1)]
+void CSDrive(uint3 id : SV_DispatchThreadID) {
+  if (id.x >= u_count)
+    return;
+  Car me = g_entities[id.x];
+  if (me.street == NO_TURN) {
+    g_matrices[id.x] = (float4x4)0;
+    g_tints[id.x] = 0.0;
+    return;
+  }
+  if (u_step > 0.0)
+    Drive(me);
+  Lane lane = LaneOf(me.street);
+  Pose pose;
+  if (me.along > lane.exit && me.next != NO_TURN) {
+    Lane next = LaneOf(me.next);
+    pose = Across(lane, next, saturate((me.along - lane.exit) / max(CrossingOf(lane, next).length, 1e-3)));
+  } else
+    pose = Along(lane, (me.street & 1u) != 0u, me.along);
+  if (u_sees != 0u)
+    MarkWay(me, lane);
+  me.position = pose.position;
+  g_entities[id.x] = me;
+  g_matrices[id.x] = Standing(float3(pose.position.x, u_level, pose.position.y), pose.way, 1.0);
+  g_tints[id.x] = float4(me.tint & 0xffu, me.tint >> 8u & 0xffu, me.tint >> 16u & 0xffu, me.tint >> 24u) / 255.0;
+}

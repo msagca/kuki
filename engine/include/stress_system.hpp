@@ -2,15 +2,19 @@
 #include <array>
 #include <bounding_box.hpp>
 #include <command_line.hpp>
+#include <crowd_system.hpp>
 #include <cstddef>
 #include <cstdint>
+#include <distance_field.hpp>
 #include <filesystem>
+#include <glm/ext/vector_float2.hpp>
 #include <glm/ext/vector_float3.hpp>
 #include <id.hpp>
 #include <kuki_engine_export.h>
 #include <memory>
 #include <mesh.hpp>
 #include <optional>
+#include <street_network.hpp>
 #include <string>
 #include <string_view>
 #include <system.hpp>
@@ -19,7 +23,7 @@ namespace kuki {
 class BudgetCheck;
 /// @brief Ramps a load up in steps, reports each step's frame times and quits -- with 1 if the full
 /// load misses the budget, so a script can tell. Read by `StressSystem`.
-inline constexpr Flag STRESS_FLAG{"--stress", FlagKind::Value, "<load>", "ramp up a load (draws, rigs, lights, particles, chunks, crowd or all), log each step's frame times and quit: 1 if the full load is over budget"};
+inline constexpr Flag STRESS_FLAG{"--stress", FlagKind::Value, "<load>", "ramp up a load (draws, rigs, lights, particles, chunks, crowd, town or all), log each step's frame times and quit: 1 if the full load is over budget"};
 inline constexpr Flag STRESS_SCALE_FLAG{"--stress-scale", FlagKind::Value, "<factor>", "how many times the --stress load to ramp up to (1)"};
 inline constexpr Flag STRESS_BUDGET_FLAG{"--stress-budget", FlagKind::Value, "<ms>", "the frame time 95 frames in 100 of the full --stress load must keep within (16.7)"};
 inline constexpr Flag BUDGET_CHECK_FLAG{"--budget-check", FlagKind::Value, "<frames>", "run this many frames from the start with the passes one at a time, and quit: 1 if any frame went over the budget or its systems waited, or a system over its share in a typical one"};
@@ -38,7 +42,9 @@ inline constexpr Flag STRESS_REPORT_FLAG{"--stress-report", FlagKind::Value, "<f
 /// are drawn with, and every frame the oldest is let go of
 /// (`Application::RemoveAsset`) and a new one made, under a name never used before. A `crowd` walks the
 /// streets of a town of plain blocks, as large as it needs to be as full at any count, on the GPU
-/// (`CrowdSystem`'s kernel, whether or not the game has a crowd of its own).
+/// (`CrowdSystem`'s kernel, whether or not the game has a crowd of its own). With `cars` too, it walks an
+/// unplanned town (`GenerateStreets`) that they drive about (`TrafficSystem`'s), as large as they need to
+/// get along in, seen from above and from further off than the game's camera looks by itself.
 struct StressLoad {
   uint32_t instances{};
   uint32_t pools{1};
@@ -47,6 +53,7 @@ struct StressLoad {
   uint32_t emitters{};
   uint32_t chunks{};
   uint32_t crowd{};
+  uint32_t cars{};
   /// @brief Whether every instance turns each frame, as a game's moving things do: each is a
   /// transform marked dirty and a world matrix uploaded again, which a still field never pays.
   bool moving{true};
@@ -69,7 +76,8 @@ inline constexpr std::array STRESS_PRESETS{
   StressPreset{"particles", {.emitters = 32}},
   StressPreset{"chunks", {.chunks = 64}},
   StressPreset{"crowd", {.crowd = 100000}},
-  StressPreset{"all", {.instances = 20000, .pools = 16, .rigs = 128, .lights = 256, .emitters = 32, .chunks = 64, .crowd = 100000}},
+  StressPreset{"town", {.crowd = 100000, .cars = 5000}},
+  StressPreset{"all", {.instances = 20000, .pools = 16, .rigs = 128, .lights = 256, .emitters = 32, .chunks = 64, .crowd = 100000, .cars = 5000}},
 };
 /// @brief The load of a preset by its name, if one has it.
 KUKI_ENGINE_API auto FindStressPreset(std::string_view) -> std::optional<StressLoad>;
@@ -128,7 +136,7 @@ enum class StressPhase : uint8_t {
 ///
 /// List it before `RenderingSystem`, and after `AnimationSystem` for its figures to move. Every
 /// application that lists it is given its flags, and its assets: four meshes, eight materials, the
-/// figure and someone of the crowd with their coarser level, each under the id of its name (`MakeAssetID`).
+/// figure, and someone of the crowd and a car with their coarser levels, each under the id of its name (`MakeAssetID`).
 class KUKI_ENGINE_API StressSystem final : public System {
 public:
   /// @brief Its share of the frame's CPU (`FRAME_BUDGET_MS`). Nothing while no load runs; a load's own cost is what it measures.
@@ -176,6 +184,9 @@ private:
   auto ReplaceChunk(const uint32_t place) -> void;
   /// @brief Lays the crowd's streets round a place and sends everyone to the GPU.
   auto PlaceCrowd(const glm::vec3 &centre) -> void;
+  /// @brief Lays a town under a place, and sends everyone and every car in it to the GPU.
+  auto PlaceTown(const glm::vec3 &centre) -> void;
+  auto SendCrowd(const CrowdSettings &, DistanceField, const StreetNetwork &, const glm::vec2 &sides) -> void;
   /// @brief Whether the scene still has the entity a load hangs from, `root`.
   ///
   /// Asked rather than trusted, since the game may have deleted it. The id is enough: an entity's
@@ -193,6 +204,12 @@ private:
   AssetID figure{};
   AssetID walker{};
   AssetID walkerMaterial{};
+  AssetID car{};
+  /// @brief The surface of the town's streets, made for each load, and how many have been made.
+  AssetID streets{};
+  uint64_t townsMade{};
+  /// @brief How far the game's camera saw before a town had it see further, or nought.
+  float farPlane{};
   /// @brief What every chunk's mesh and its coarser level are copies of, and the chunk standing in
   /// each place.
   Mesh chunkMesh;

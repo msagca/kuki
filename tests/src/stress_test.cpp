@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <gtest/gtest.h>
 #include <light_limits.hpp>
 #include <set>
@@ -32,7 +33,9 @@ TEST(Stress, AllIsEveryOtherLoadAtOnce) {
     sum.lights += preset.load.lights;
     sum.emitters += preset.load.emitters;
     sum.chunks += preset.load.chunks;
-    sum.crowd += preset.load.crowd;
+    // There is one crowd, which walks the town where there is one.
+    sum.crowd = std::max(sum.crowd, preset.load.crowd);
+    sum.cars += preset.load.cars;
     if (preset.load.instances > 0)
       sum.pools = preset.load.pools;
   }
@@ -43,6 +46,7 @@ TEST(Stress, AllIsEveryOtherLoadAtOnce) {
   EXPECT_EQ(all->emitters, sum.emitters);
   EXPECT_EQ(all->chunks, sum.chunks);
   EXPECT_EQ(all->crowd, sum.crowd);
+  EXPECT_EQ(all->cars, sum.cars);
 }
 TEST(Stress, PresetsAskForNoMoreThanCanBeMade) {
   for (const auto &preset : STRESS_PRESETS) {

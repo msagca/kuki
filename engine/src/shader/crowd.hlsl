@@ -3,18 +3,8 @@
 // obstacles. Nothing here has to come out the same twice: everyone is moved where they lie, so one may
 // see a neighbour before or after they took their step, and who gets a cell's slots is whoever came first.
 #include "kernel.hlsli"
-struct Walker {
-  float2 position;
-  float2 heading;
-  float speed;
-  float pace;
-  float scale;
-  uint tint;
-  uint street;
-  uint at;
-  uint destination;
-  float side;
-};
+#include "traffic_grid.hlsli"
+#include "walker.hlsli"
 RWStructuredBuffer<Walker> g_entities : register(u0);
 #define SLOTS KUKI_CROWD_CELL_SLOTS
 #define MAX_OBSTACLES KUKI_MAX_CROWD_OBSTACLES
@@ -35,6 +25,15 @@ cbuffer Crowd : register(b1) {
   uint u_links;
   uint u_points;
   uint u_padding;
+  // The squares cars mark (`traffic_grid.hlsli`), where there is traffic to see: where they are among its
+  // cells, and half a car's width.
+  float2 u_trafficOrigin;
+  float u_trafficSquare;
+  uint u_traffic;
+  uint u_trafficAcross;
+  uint u_trafficDown;
+  float u_trafficHalfWidth;
+  float u_padding2;
 };
 // How quickly someone turns, in radians a second, and comes to another pace, as the share of the way a
 // second.
@@ -53,6 +52,9 @@ cbuffer Crowd : register(b1) {
 #define STREET_SIGHT 3.0
 // How near a point of the street they count as having come to it.
 #define STREET_REACH 0.5
+// How far in front of them they look for a car, and how fast one that stands on them moves them off.
+#define CAR_SIGHT 1.0
+#define PUSHED_OFF 4.0
 // The counts of every cell come first, so that clearing them is one run of words.
 uint SlotOf(uint cell, uint slot) {
   return u_cells + cell * SLOTS + slot;
@@ -207,6 +209,32 @@ float2 Along(uint index, inout Walker me) {
   }
   return way;
 }
+// A car near a place, or about to be: which way leads off the line it drives along, and how far outside of its
+// way the place is, below nought in it.
+struct NearCar {
+  float2 off;
+  float clear;
+  bool here;
+};
+NearCar CarAt(float2 position) {
+  NearCar car;
+  car.off = 0.0;
+  car.clear = 1e6;
+  car.here = false;
+  int2 at = (int2)floor((position - u_trafficOrigin) / u_trafficSquare);
+  if (u_sees == 0u || any(at < 0) || any(at >= int2(u_trafficAcross, u_trafficDown)))
+    return car;
+  uint word = g_seenCells[u_traffic + (uint)at.y * u_trafficAcross + (uint)at.x];
+  if (word == 0u)
+    return car;
+  Mark mark = UnpackMark(word, u_trafficOrigin + (at + 0.5) * u_trafficSquare, u_trafficSquare);
+  float2 apart = position - mark.place;
+  float beside = mark.way.x * apart.y - mark.way.y * apart.x;
+  car.off = float2(-mark.way.y, mark.way.x) * (beside < 0.0 ? -1.0 : 1.0);
+  car.clear = abs(beside) - u_trafficHalfWidth - u_girth;
+  car.here = mark.soon == MARK_HERE;
+  return car;
+}
 void Walk(uint index, inout Walker me) {
   // On the way they were going, but for a wander that changes its mind every second or so.
   float wander = Hash01(index * 31u + (u_run + (Hash(index) & 63u)) / 64u) * 2.0 - 1.0;
@@ -234,8 +262,22 @@ void Walk(uint index, inout Walker me) {
     float reach = u_obstacles[i].z + u_room;
     push += Towards(apart, away, me.heading) * saturate(1.0 - away / reach) * 4.0;
   }
+  // Off the street where a car is coming, sooner than go on along it. From beside its way they wait for it
+  // to pass, or walk round it where it stands.
+  bool waits = false;
+  NearCar car = CarAt(me.position);
+  if (car.clear < 0.0)
+    push += car.off * (car.here ? 3.0 : 1.5);
+  else {
+    float far = length(wanted);
+    car = CarAt(me.position + (far > 1e-3 ? wanted / far : me.heading) * CAR_SIGHT);
+    if (car.clear < 0.0) {
+      waits = !car.here;
+      wanted -= car.off * min(dot(wanted, car.off), 0.0);
+    }
+  }
   float ahead = length(wanted);
-  float2 velocity = ((ahead > 1e-3 ? wanted / ahead : me.heading) + push * 2.0) * me.speed;
+  float2 velocity = ((ahead > 1e-3 ? wanted / ahead : me.heading) * (waits ? 0.0 : 1.0) + push * 2.0) * me.speed;
   float fast = length(velocity);
   float2 way = fast > 1e-3 ? velocity / fast : me.heading;
   me.pace = lerp(me.pace, min(fast, me.speed * 2.0), saturate(PACE_RATE * u_step));
@@ -250,6 +292,9 @@ void Walk(uint index, inout Walker me) {
     if (away < u_obstacles[j].z)
       position = u_obstacles[j].xy + Towards(apart, away, me.heading) * u_obstacles[j].z;
   }
+  car = CarAt(position);
+  if (car.here && car.clear < 0.0)
+    position += car.off * min(-car.clear, PUSHED_OFF * u_step);
   float depth = u_girth - Distance(position);
   if (depth > 0.0)
     position += Away(position) * depth;

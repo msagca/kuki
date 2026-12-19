@@ -51,10 +51,17 @@ KUKI_ENGINE_API auto StageKernelRows(GpuTable &, DXKernelBuffers &, const size_t
 ///
 /// All are asked for at once, or they would arrive a frame apart.
 KUKI_ENGINE_API auto FindKernelPipelines(DXPipelineCache &, ID3D12Device *, const GpuKernel &, std::vector<const DXPipeline *> &) -> bool;
+/// @brief Records the copy of the rows staged since the last time to where the kernel moves them.
+///
+/// For every table before any kernel is recorded, as a kernel may read another's rows, which then cannot
+/// be copied to in the same list.
+KUKI_ENGINE_API auto RecordKernelArrivals(ID3D12GraphicsCommandList *, DXKernelBuffers &, const GpuTable &) -> void;
 /// @brief Records a table's kernel: the rows staged copied in, and every stage run over all of them.
+///
+/// @param seen The buffers of the table it sees (`GpuTable::sees`), if that is there.
 ///
 /// Leaves the matrices and tints to be read by a vertex or a compute shader, and the time to move by
 /// spent. Nothing is recorded with nobody new and no time to move by.
-KUKI_ENGINE_API auto RecordKernel(ID3D12GraphicsCommandList *, std::span<const DXPipeline *const>, DXKernelBuffers &, GpuTable &) -> void;
+KUKI_ENGINE_API auto RecordKernel(ID3D12GraphicsCommandList *, std::span<const DXPipeline *const>, DXKernelBuffers &, GpuTable &, const DXKernelBuffers *seen = nullptr) -> void;
 } // namespace kuki
 #endif

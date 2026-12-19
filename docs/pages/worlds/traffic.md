@@ -1,0 +1,121 @@
+# Traffic
+
+Traffic is cars by the thousand, each driving the streets to wherever it is going, behind the one in front
+and across junctions in turn. Every one of them lives on the graphics card, as the people of a
+[crowd](crowds.md) do: it is sent there once, driven there, and drawn from where it lies.
+
+## Setting it up
+
+A world lists [`Traffic`](../api/traffic_system.md#traffic) among its archetypes, and the application lists
+[`TrafficSystem`](../api/traffic_system.md#trafficsystem) among its systems.
+
+```cpp
+using TownWorld = kuki::World<kuki::Crowd, kuki::Traffic>;
+using Town = kuki::SystemApplication<
+  TownWorld, kuki::CrowdSystem, kuki::TrafficSystem, kuki::RenderingSystem>;
+```
+
+In `Start`, the game works out the lanes of its streets, tells the system what a car looks like, and adds
+them:
+
+```cpp
+auto lanes = kuki::MakeStreetLanes(streets, {.side = .4f});
+GetSystem<kuki::TrafficSystem>()->Configure({.look = car}, lanes);
+TownWorld::Create<kuki::Traffic>(
+  *this, kuki::DriveOnStreet(lanes, link, 12.f, true));
+```
+
+`DriveOnStreet` gives a car a place along a street and a way to go. With no more said, where it is going is
+picked for it, as it is each time it arrives. Cars set out a car's length and more apart: nothing parts two
+that are made in one place.
+
+## Lanes
+
+`MakeStreetLanes` lays one lane each way along every street that can be driven. A lane keeps to the right of
+the street's middle, as far over as `LaneSettings::side` says. Two cars pass each other only where that
+leaves them room, so a street for both ways has to be wider than two cars. On a narrower one they pass
+through each other.
+
+It is work for a worker and not for a frame, and all of it is done once:
+
+- The ways through the streets, as [`StreetRoutes`](crowds.md#where-they-are-going) has them.
+- Where each lane stops short of a junction, so that a car waiting there is out of everyone's way.
+- The curve across each junction from every lane to every other, as near an arc of a circle as a cubic comes.
+- Which of those curves get in each other's way, from where the corners of a car on each would be.
+
+The last is what keeps junctions simple for the graphics card. Every way across has a bit, and beside it are
+the bits of those it may not be used with. At a junction of more than five streets, those from one street
+cross at a time.
+
+## The car in front
+
+A car is a distance along its lane, and its place on the ground is worked out from that. So it cannot leave
+its lane, and the one in front is whoever is next along it.
+
+Lanes are cut into bins a car long, each of which holds one car at most. To find the car in front, a car reads
+the bins ahead of its own, which lie one after another in memory, and goes on into the next street if it has to.
+It looks no further than it needs to stop.
+
+How hard it speeds up or brakes follows the intelligent driver model (Treiber, Hennecke and Helbing). That
+gives one number from its speed, the gap and how fast the gap closes. Whatever that says, no car moves further
+in a step than up to where the one in front was, so they never run into each other.
+
+## Junctions
+
+```mermaid
+flowchart TB
+  near["The first car in its lane comes near"] --> room{"A place free on the street it wants?"}
+  room -- no --> wait["It waits, and after a while takes a street that has one"]
+  room -- yes --> ask["It asks for the way across"]
+  ask --> free{"Anyone in its way crossing?"}
+  free -- yes --> ask
+  free -- no --> turn{"Has it waited longest, or is it in the way of nobody who asks?"}
+  turn -- no --> ask
+  turn -- yes --> go["It goes, and keeps the way until it is across"]
+```
+
+A car asks while it can still stop, so it need not slow down for a junction that is free. Whoever has waited
+longest goes first, so nobody waits for ever.
+
+It asks only when there is a place for it on the street beyond, counting the cars already on their way there.
+A car that is in a junction can therefore always leave it, and no two ever wait for each other in one. Streets
+all round a block can still fill up, which is why a car that waits too long goes another way
+(`TrafficSettings::patience`).
+
+## People and cars
+
+Where an application has both systems, people and cars look out for each other with nothing more to set up.
+Each kernel reads what the other left:
+
+- **Cars mark the ground** they stand on and will be on within two seconds. Someone beside that waits for the
+  car to pass, or walks round it if it stands. Someone already in its way gets out of it.
+- **Cars look for people** in the crowd's cells, along their own way for as far as they need to stop, and
+  brake for them as for a car that stands still.
+
+Give the two their own parts of the street: a lane nearer the middle, and people nearer the edge
+(`Walker::side`). On a street 8 wide with lanes at `.4`, people at `.8` and more are clear of them.
+
+## What it costs
+
+On the reference machine, in an unplanned town, the kernels of both together take this much of the graphics
+card's frame:
+
+| People | Cars | Time |
+| --- | --- | --- |
+| 50,000 | 2,500 | 0.3 ms |
+| 100,000 | 5,000 | 0.6 ms |
+| 200,000 | 10,000 | 1.3 ms |
+
+The processor's part is the same few numbers a frame for any of them. Cars are drawn as any large
+[pool](../engine/rendering.md#drawing-many-things) is, so a mesh with
+[levels](../engine/rendering.md#levels-of-detail) is worth making.
+
+`--stress town` ramps one up in any game that lists `StressSystem`.
+
+## Reading
+
+- M. Treiber, A. Hennecke and D. Helbing, "Congested Traffic States in Empirical Observations and
+  Microscopic Simulations", 2000: the intelligent driver model.
+- K. Dresner and P. Stone, "A Multiagent Approach to Autonomous Intersection Management", 2008: cars that ask
+  for the way across a junction.
+- E. Dijkstra, "A Note on Two Problems in Connexion with Graphs", 1959: the ways through the streets.

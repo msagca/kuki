@@ -1,0 +1,115 @@
+#pragma once
+#include <array>
+#include <cstdint>
+#include <glm/ext/vector_float2.hpp>
+#include <gpu_archetype.hpp>
+#include <kuki_engine_export.h>
+#include <pool.hpp>
+#include <street_lanes.hpp>
+#include <street_routes.hpp>
+#include <system.hpp>
+namespace kuki {
+class Application;
+/// @brief What a car is doing about the junction in front of it.
+enum class CarCrossing : uint32_t {
+  /// @brief Still too far from it, or behind another car.
+  None,
+  /// @brief It has the way across, and keeps it until it is on the next street.
+  Going,
+  /// @brief It is next in its lane and has asked for the way.
+  Asking
+};
+/// @brief A car, as it is sent to the GPU, where it lives from then on. `DriveOnStreet` makes one.
+struct Car {
+  /// @brief The street it is on and which way it goes along it, as `PackTurn` packs it, and the one it
+  /// takes after that. A car on no street is not drawn.
+  uint32_t street{StreetRoutes::NO_TURN};
+  uint32_t next{StreetRoutes::NO_TURN};
+  /// @brief Which of the lanes' destinations it is going to. One there is not has it pick one, as it does
+  /// each time it arrives.
+  uint32_t destination{StreetRoutes::NO_TURN};
+  /// @brief Its tint, as `PackTint` packs it.
+  uint32_t tint{0xffffffffu};
+  /// @brief How far along its street its middle is, from the node behind it.
+  float along{};
+  /// @brief How fast it is going, which is the kernel's to change, and the fastest it ever goes.
+  float speed{};
+  float limit{10.f};
+  /// @brief How long it has been asking for the way across a junction, in seconds.
+  float waited{};
+  /// @brief Where it is on the ground, worked out by the kernel from the rest.
+  glm::vec2 position{};
+  CarCrossing crossing{CarCrossing::None};
+  /// @brief How long the street it wants has been full, in seconds.
+  float blocked{};
+};
+/// @brief A car on a street, ready to drive along it and from there to wherever it is going. On a link
+/// that cannot be driven, a car on no street.
+///
+/// @param along How far from the node it comes from, kept between the junctions at the two ends.
+/// @param forward Whether it drives towards the link's `to`.
+KUKI_ENGINE_API auto DriveOnStreet(const StreetLanes &, const uint32_t link, const float along, const bool forward) -> Car;
+/// @brief The stages of `TRAFFIC_KERNEL`: the bins emptied, every car put in its own, the first at each
+/// junction asking for the way across, and all of them driven.
+inline constexpr std::array TRAFFIC_STAGES{
+  KernelStage{"CSClear", KernelSpan::Cells},
+  KernelStage{"CSMark"},
+  KernelStage{"CSAsk"},
+  KernelStage{"CSDrive"},
+};
+/// @brief The kernel of `traffic.hlsl`. Its cells are the words of the lanes' bins, the junctions and
+/// the lanes themselves.
+inline constexpr GpuKernel TRAFFIC_KERNEL{.file = "traffic", .stages = TRAFFIC_STAGES, .cellWords = 1};
+template <>
+struct GpuRowTraits<Car> {
+  static constexpr const GpuKernel &KERNEL = TRAFFIC_KERNEL;
+};
+/// @brief The archetype of cars, for a `World` to list.
+using Traffic = GpuArchetype<Car>;
+/// @brief What cars look like and how they are driven.
+struct TrafficSettings {
+  /// @brief The mesh and material all of them are drawn with, as long and wide as the lanes were made
+  /// for, standing on its origin with its front towards its -Z. A mesh asset, not a model's; one with
+  /// `MeshAsset::levels` is drawn far more cheaply in the distance.
+  PoolKey look;
+  /// @brief The most there will ever be, whose memory is taken at once.
+  uint32_t capacity{10000};
+  /// @brief How high the ground is.
+  float level{};
+  /// @brief What is left between two standing in line, and how many seconds behind another one drives.
+  float gap{1.5f};
+  float headway{1.f};
+  /// @brief How hard they speed up and brake, in units a second each second. They brake harder than that
+  /// where they have to.
+  float acceleration{2.f};
+  float braking{3.5f};
+  /// @brief The hardest they are pushed to the side in a bend at a junction, which says how fast they
+  /// take it.
+  float cornering{2.5f};
+  /// @brief About how long one waits for a full street before it takes another that has room, or turns
+  /// round, in seconds. Without an end to it, a ring of full streets would stand still for good.
+  float patience{8.f};
+};
+/// @brief Cars driving about the streets, all of it on the GPU: along their lane to wherever each is
+/// going, behind the one in front, and across junctions one after another.
+///
+/// Its world lists `Traffic`. `Update` sends the frame's length and waits for nothing; the driving itself
+/// is `RenderPass::Kernels`'s. `World::Create<Traffic>(app, DriveOnStreet(...))` adds one.
+///
+/// Nothing here knows where any of them is.
+class KUKI_ENGINE_API TrafficSystem final : public System {
+public:
+  using Moves = Traffic;
+  /// @brief Its share of the frame's CPU (`FRAME_BUDGET_MS`). A few numbers a frame, however many drive.
+  static constexpr float CPU_SHARE = .1f;
+  explicit TrafficSystem(Application &);
+  auto Update(const float) -> void override;
+  auto Shutdown() -> void override;
+  /// @brief Makes the traffic, with no car in it, in place of any there was, on the lanes it is given,
+  /// which are uploaded once. Before the first `World::Create<Traffic>`.
+  /// @return Whether it could: not without lanes, or with a look that is not a mesh asset's.
+  auto Configure(const TrafficSettings &, StreetLanes) -> bool;
+  /// @brief How many have been added.
+  auto GetCount() const -> uint32_t;
+};
+} // namespace kuki

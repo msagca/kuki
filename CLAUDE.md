@@ -49,7 +49,7 @@ Flags for seeing what a build does:
   with the overlay unless `--capture-ui` says `none` (the picture alone) or `pointer`.
 - `--record <file.mp4>` pipes `--record-frames <n>` (600) frames, one tick each, to an `ffmpeg` on
   the `PATH` and quits; without one the run exits 1. Never linked or shipped.
-- `--stress <load>` (`draws`, `rigs`, `lights`, `particles`, `chunks`, `crowd`, `all`;
+- `--stress <load>` (`draws`, `rigs`, `lights`, `particles`, `chunks`, `crowd`, `town`, `all`;
   `--stress-scale`, `--stress-budget`, `--stress-report <file.json>`) ramps a load up in front of
   the camera with vsync off, logs each step's frame times, costliest scopes and GPU pass times, and
   exits 1 if the full load's p95 is over budget (`StressSystem`, listed by every game before
@@ -330,8 +330,9 @@ What a game wants by the hundred thousand is a `GpuArchetype<Row>` (`gpu_archety
 (`GpuRowTraits`) and drawn from there. `World::Create<A>(app, row)` sends one and answers only whether
 there was room; nothing is read back, and a query or `World::Get` of one does not compile. The system
 whose `Moves` it is tells the kernel what it needs in its `Update`, and `SystemApplication` refuses a GPU
-archetype no system moves. The engine's is `Crowd`, moved by `CrowdSystem` over a `DistanceField`, along
-the streets of a `StreetNetwork` where it is given their `StreetRoutes`.
+archetype no system moves. The engine's are `Crowd`, moved by `CrowdSystem` over a `DistanceField`, along
+the streets of a `StreetNetwork` where it is given their `StreetRoutes`; and `Traffic`, cars driven by
+`TrafficSystem` along a network's `StreetLanes`. With both, people and cars keep out of each other's way.
 
 **Every other drawn entity is in a pool** (`pool.hpp`), one instanced draw culled as a whole.
 `Renderable` is only the tag `Pooled`, which brings a `Tint` (white until written) as a `Transform`
@@ -379,7 +380,7 @@ Text over the picture is the `Overlay`'s, laid out from one atlas baked when the
 
 Procedural generation is windowless and deterministic, so a map is shared by its seed: `Random`
 (never `<random>`), `noise.hpp`, `IrregularGrid`, `GenerateLandPlan`, `GenerateStreets`,
-`WaveFunctionCollapse`, `NavMesh`, `Flock`, `DistanceField`, `StreetRoutes` and `MeshBuilder` (`engine/CLAUDE.md`).
+`WaveFunctionCollapse`, `NavMesh`, `Flock`, `DistanceField`, `StreetRoutes`, `StreetLanes` and `MeshBuilder` (`engine/CLAUDE.md`).
 
 An asset's one identity is its `AssetID`, the hash of its name (`MakeAssetID`): a file's name is
 its path beside the executable (`LoadAsset<ModelAsset>("model/pawn.glb")`), and one made in code

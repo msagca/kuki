@@ -59,7 +59,7 @@ An entity deleted during a query is removed when the query ends.
 
 ## Entities on the graphics card
 
-What a game wants by the hundred thousand, such as a town's people, is a
+What a game wants by the hundred thousand, such as a town's people and cars, is a
 [`GpuArchetype`](../api/gpu_archetype.md#gpuarchetype). It is listed in the `World` beside the others, so
 where its entities live is settled when the game is compiled.
 
@@ -80,7 +80,8 @@ flowchart LR
 - Its entities need not come out the same on another run or another machine. Whatever the rules decide
   by is an entity of an ordinary archetype.
 
-The engine has one, the [crowd](../worlds/crowds.md).
+The engine has two, the [crowd](../worlds/crowds.md) and the [traffic](../worlds/traffic.md). A kernel may read
+what another left behind, which is how people and cars keep out of each other's way.
 
 ## Where things are
 

@@ -17,6 +17,9 @@ struct KUKI_ENGINE_API GpuTable {
   /// @brief Never used again, so that the backend can tell a table made in another's place from it.
   uint64_t serial{};
   uint64_t key{};
+  /// @brief The key of another table whose cells and rows this one's kernel reads, as traffic does a
+  /// crowd's. Nought for none, and one that is not there is not read.
+  uint64_t sees{};
   const GpuKernel *kernel{};
   uint32_t rowBytes{};
   PoolKey look;

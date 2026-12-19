@@ -96,8 +96,11 @@ nothing of the renderer so that a test can run it. The table is then drawn as on
 `table` is null: whatever reads a pool's rows on this side looks at that first. It is always culled on the
 GPU, and is drawn only once the cull's pipeline is made. The buffers hold room for all there may ever be
 and are tracked in no state, as a buffer decays between command lists. A system sets a table up through
-`internal/`, as `CrowdSystem` and the stress test do with `MakeCrowdTable` and `StepCrowd`: a kernel
-belongs to the engine, which alone compiles shaders.
+`internal/`, as `CrowdSystem`, `TrafficSystem` and the stress test do with `MakeCrowdTable`, `StepCrowd` and their like: a kernel
+belongs to the engine, which alone compiles shaders. A kernel may read the cells and rows of one other table,
+`GpuTable::sees`, as its own kernel last left them (`LetSeeEachOther` for people and cars). All tables' arrivals
+are therefore copied before any kernel is recorded (`RecordKernelArrivals`): a buffer another has read cannot be
+copied to in the same list.
 
 A disabled pass runs a bypass instead of leaving the graph, so nothing reads a stale image. First,
 `Sky` remakes the scene's `Sky` into a small sky-view table and nine spherical harmonics, only on
@@ -255,7 +258,10 @@ out from a line goes by distance along it, never by its points.
 `StreetNetwork` (`street_network.hpp`) is streets as plain data: nodes, and links with a shape, a
 width and who may use them, however they were made; `Parts` says who can reach what and `FindBlocks`
 gives the ground between them. `StreetRoutes` (`street_routes.hpp`) is the way from every node to each of
-some destinations as one table of turns, laid out as a kernel reads it.
+some destinations as one table of turns, laid out as a kernel reads it. `StreetLanes` (`street_lanes.hpp`) adds
+what cars need: a `StreetLane` each way, and for each junction which ways across conflict, tested between the
+rectangles of two cars along both curves. Its stop lines are moved back until no car on any way across touches
+one waiting, short of taking more than `MOST_OF_A_STREET`, which short streets at sharp angles run into.
 `GenerateStreets` (`street_generator.hpp`) grows an unplanned town, whole or any cells of it, and `LayPlots` cuts the ground along the streets. A piece must come out as
 it does in the whole town, so every choice there is drawn from a key (a lattice square's, or a
 street's two ends') and looks no further than a fixed reach: no choice may wait on another's outcome,
