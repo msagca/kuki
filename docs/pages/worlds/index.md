@@ -79,4 +79,14 @@ things likelier in some places.
 
 ## Reading
 
-- M. Gumin, *WaveFunctionCollapse*, 2016.
+- M. O'Neill, [*PCG, A Family of Better Random Number Generators*](https://www.pcg-random.org/paper.html),
+  2014: the generator behind `Random`.
+- K. Perlin, ["Improving Noise"](https://doi.org/10.1145/566654.566636), 2002: smooth noise.
+- R. Bridson,
+  ["Fast Poisson Disk Sampling in Arbitrary Dimensions"](https://www.cs.ubc.ca/~rbridson/docs/bridson-siggraph07-poissondisk.pdf),
+  2007: the points an irregular grid starts from.
+- A. Bowyer, ["Computing Dirichlet Tessellations"](https://doi.org/10.1093/comjnl/24.2.162), and D. Watson,
+  ["Computing the n-dimensional Delaunay Tessellation"](https://doi.org/10.1093/comjnl/24.2.167), both 1981: the cells
+  round them.
+- S. Lloyd, ["Least Squares Quantization in PCM"](https://doi.org/10.1109/TIT.1982.1056489), 1982: evening the cells out.
+- M. Gumin, [*WaveFunctionCollapse*](https://github.com/mxgmn/WaveFunctionCollapse), 2016.

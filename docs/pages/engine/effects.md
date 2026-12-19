@@ -91,3 +91,25 @@ off, and works at a lower cost first:
 
 No pass has a limit of its own: the whole frame has to fit the GPU's budget, and a run can be compared
 with an earlier one pass by pass. See [The frame](frame.md#the-budget).
+
+## Reading
+
+- B. Wronski,
+  ["Volumetric Fog"](https://bartwronski.com/publications/), SIGGRAPH 2014: air lit in a volume of cells
+  over the view.
+- S. Hillaire,
+  ["Towards Unified and Physically-Based Volumetric Lighting in Frostbite"](https://advances.realtimerendering.com/s2015/index.html),
+  SIGGRAPH 2015: how the light in those cells is added up.
+- A. Schneider,
+  ["The Real-Time Volumetric Cloudscapes of Horizon Zero Dawn"](https://www.guerrilla-games.com/read/the-real-time-volumetric-cloudscapes-of-horizon-zero-dawn),
+  SIGGRAPH 2015: the clouds' shape from two noises, and the dark of an edge seen towards the light.
+- S. Hillaire,
+  ["Physically Based Sky, Atmosphere and Cloud Rendering in Frostbite"](https://blog.selfshadow.com/publications/s2016-shading-course/),
+  SIGGRAPH 2016: light that bounces many times inside a cloud.
+- S. Worley, ["A Cellular Texture Basis Function"](https://doi.org/10.1145/237170.237267), 1996: the noise that gives
+  clouds their billows.
+- L. Henyey and J. Greenstein, ["Diffuse Radiation in the Galaxy"](https://doi.org/10.1086/144246), 1941: which way
+  haze and cloud scatter light.
+- D. Rákos,
+  ["Efficient Gaussian Blur with Linear Sampling"](https://www.rastergrid.com/blog/2010/09/efficient-gaussian-blur-with-linear-sampling/),
+  2010: the bloom's blur.

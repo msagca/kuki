@@ -195,15 +195,29 @@ and never through one.
 
 ## Reading
 
-- W. Alonso, *Location and Land Use*, 1964: bid rent.
-- K. R. Gabriel and R. R. Sokal, "A New Statistical Approach to Geographic Variation Analysis", 1969:
-  the graph the streets are joined by.
-- E. Catmull and R. Rom, "A Class of Local Interpolating Splines", 1974.
-- K. Lynch, *The Image of the City*, 1960: paths, edges, districts, nodes and landmarks, the five things
-  people know a city by. A plan gives the first three, its junctions the fourth, and this the fifth.
-- W. Christaller, *Central Places in Southern Germany*, 1933: how many people it takes to keep a trade
-  going, and how far they come for it.
-- S. Porta et al., "Street centrality and densities of retail and services in Bologna, Italy", 2009:
+- W. Alonso, [*Location and Land Use*](https://doi.org/10.4159/harvard.9780674730854), 1964: bid rent.
+- T. Lechner et al.,
+  ["Procedural Modeling of Urban Land Use"](https://ccl.northwestern.edu/papers/2006/TR-2007-33.pdf), 2007:
+  another way to do the first step, by simulated settlers.
+- E. Dijkstra, ["A Note on Two Problems in Connexion with Graphs"](https://doi.org/10.1007/BF01386390), 1959: travel times, and
+  the ways people walk.
+- K. R. Gabriel and R. R. Sokal,
+  ["A New Statistical Approach to Geographic Variation Analysis"](https://doi.org/10.2307/2412323), 1969: the graph the
+  streets are joined by.
+- E. Catmull and R. Rom,
+  ["A Class of Local Interpolating Splines"](https://doi.org/10.1016/B978-0-12-079050-0.50020-5), 1974, and C. Yuksel,
+  S. Schaefer and J. Keyser,
+  ["Parameterization and Applications of Catmull-Rom Curves"](https://doi.org/10.1016/j.cad.2010.08.008), 2011: the line
+  of a river or a road, and the spacing that keeps it from looping.
+- B. Hillier and S. Iida,
+  ["Network and Psychological Effects in Urban Movement"](https://doi.org/10.1007/11556114_30), 2005: how well the shape
+  of the streets predicts who walks where.
+- S. Porta et al.,
+  ["Street Centrality and Densities of Retail and Services in Bologna, Italy"](https://doi.org/10.1068/b34098), 2009:
   shops stand where the streets' betweenness is highest.
-- T. Lechner et al., "Procedural modeling of urban land use", 2007: another way to do the first step,
-  by simulated settlers.
+- W. Christaller,
+  [*Central Places in Southern Germany*](https://openlibrary.org/works/OL4700945W), 1933, in English 1966:
+  how many people it takes to keep a trade going, and how far they come for it.
+- K. Lynch, [*The Image of the City*](https://libraries.mit.edu/150books/2011/04/16/1960), 1960: paths,
+  edges, districts, nodes and landmarks, the five things people know a city by. A plan gives the first
+  three, its junctions the fourth, and this the fifth.

@@ -122,7 +122,14 @@ They are drawn as any large [pool](../engine/rendering.md#drawing-many-things) i
 
 ## Reading
 
-- P. Felzenszwalb and D. Huttenlocher, "Distance Transforms of Sampled Functions", 2012.
-- C. Reynolds, "Steering Behaviors For Autonomous Characters", 1999.
-- E. Dijkstra, "A Note on Two Problems in Connexion with Graphs", 1959: the ways through the streets.
-- S. Green, "Particle Simulation using CUDA", 2010: sorting what moves into cells on a graphics card.
+- P. Felzenszwalb and D. Huttenlocher,
+  ["Distance Transforms of Sampled Functions"](https://www.theoryofcomputing.org/articles/v008a019/), 2012:
+  how the distance field is made.
+- C. Reynolds,
+  ["Steering Behaviors For Autonomous Characters"](https://www.red3d.com/cwr/steer/gdc99/), 1999: how each
+  person turns towards and away from things.
+- E. Dijkstra, ["A Note on Two Problems in Connexion with Graphs"](https://doi.org/10.1007/BF01386390), 1959: the ways through
+  the streets.
+- S. Green,
+  ["Particle Simulation using CUDA"](https://developer.download.nvidia.com/assets/cuda/files/particles.pdf),
+  2010: sorting what moves into cells on a graphics card.

@@ -222,3 +222,11 @@ twice that.
 Each pass is timed on the graphics card. The Timings choice on the graphics page shows the costliest
 in the corner of the screen. `--stress` ramps up a load and reports every step.
 See [`GpuTimings`](../api/gpu_timings.md#gputimings).
+
+## Reading
+
+- T. Sobotka, [*AgX*](https://github.com/sobotka/AgX): the tone curve.
+- B. Wrensch, ["Minimal AgX Implementation"](https://iolite-engine.com/blog_posts/minimal_agx_implementation):
+  the polynomial that stands in for its table.
+- S. Barrett, [*stb*](https://github.com/nothings/stb): the glyphs and the packing of the atlas.
+- M. Mononen, [*NanoSVG*](https://github.com/memononen/nanosvg): the icons.
