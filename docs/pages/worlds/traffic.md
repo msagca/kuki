@@ -49,7 +49,7 @@ cross at a time.
 
 ## The car in front
 
-A car is a distance along its lane, and its place on the ground is worked out from that. So it cannot leave
+In a lane, a car is a distance along it, and its place on the ground is worked out from that. So it cannot leave
 its lane, and the one in front is whoever is next along it.
 
 Lanes are cut into bins a car long, each of which holds one car at most. To find the car in front, a car reads
@@ -59,6 +59,40 @@ It looks no further than it needs to stop.
 How hard it speeds up or brakes follows the intelligent driver model (Treiber, Hennecke and Helbing). That
 gives one number from its speed, the gap and how fast the gap closes. Whatever that says, no car moves further
 in a step than up to where the one in front was, so they never run into each other.
+
+## Streets without lanes
+
+Not every street has lanes. Where `StreetLink::marked` is off, cars drive wherever there is room. They wander
+across the street, drive beside each other where it is wide enough, and pass a slower one down the middle, or
+on the other side while nobody comes. They keep to the right when someone does, or when one behind wants to
+pass, and fall in line again for the junction.
+
+```cpp
+for (auto &link : links)
+  link.marked = link.kind == kuki::StreetKind::Main;
+```
+
+A street's bins then hold several cars each, and a car reads those of both ways. From them it weighs nine places
+across the street: how hard it could speed up in each, behind whoever is there, less a little for how far from
+its own side it is. It moves over when another place is clearly better, unless it would drive into someone or cut
+them off. Lane changes are weighed in the same way in MOBIL (Kesting, Treiber and Helbing). SUMO's sublane model
+splits a street into strips likewise, and a street with no lanes at all is the subject of Treiber and Chaudhari's
+intelligent agent model.
+
+Everyone moves at once, so any two cars have to keep clear of each other without asking. Both work out, from the
+same numbers, whether they are apart along the street or across it. Neither uses up more than half of that gap,
+as in ORCA (van den Berg and others), or all of it where the one in front drives away. So they never run into
+each other. Two that squeeze past each other may touch at a corner by a few centimetres, as they are turned a
+little.
+
+`LaneSettings::kerb` is how much of the street's width they use, and what is beyond it is left to people. What
+fits depends on the width, with cars as wide as they are by default:
+
+| Width | What cars do without lanes |
+| --- | --- |
+| below 5.2 | Drive as if there were lanes |
+| from 5.2 | Wander on their own half |
+| from 8 | Pass each other too |
 
 ## Junctions
 
@@ -110,7 +144,9 @@ Each kernel reads what the other left:
   unruly and look for a gap. Someone beside that waits for the
   car to pass, or walks round it if it stands. Someone already in its way gets out of it.
 - **Cars look for people** in the crowd's cells, along their own way for as far as they need to stop, and
-  brake for them as for a car that stands still.
+  brake for them as for a car that stands still. One that people hold up for a few seconds in the middle of a
+  junction creeps on at half a unit a second, and they make way. Otherwise a steady stream of them would keep it
+  there.
 
 Give the two their own parts of the street: a lane nearer the middle, and people nearer the edge
 (`Walker::side`). On a street 8 wide with lanes at `.4`, people at `.8` and more are clear of them.
@@ -127,6 +163,8 @@ says otherwise. Each unruly driver bends the rules by a measure of their own, wh
 - **They cross on red** now and then, once they have come to a stand. Whoever has green and asks for the way
   goes first.
 - **They give up sooner** on a street that is full.
+- **They go past those who stand in line**, the boldest of them, on a street without lanes. The rest wait longer
+  for it.
 
 They only look dangerous. An unruly driver still asks for the way across a junction and goes when nobody is in
 it, and still never moves further than up to the car in front. So there are no accidents.
@@ -137,8 +175,8 @@ them.
 
 ## What it costs
 
-On the reference machine, in an unplanned town where 30% of people and drivers are unruly, the kernels of both
-together take this much of the graphics card's frame:
+On the reference machine, in an unplanned town where 30% of people and drivers are unruly and every other street
+has no lanes, the kernels of both together take this much of the graphics card's frame:
 
 | People | Cars | Time |
 | --- | --- | --- |
@@ -157,6 +195,17 @@ The processor's part is the same few numbers a frame for any of them. Cars are d
 - M. Treiber, A. Hennecke and D. Helbing,
   ["Congested Traffic States in Empirical Observations and Microscopic Simulations"](https://doi.org/10.1103/PhysRevE.62.1805),
   2000: the intelligent driver model.
+- A. Kesting, M. Treiber and D. Helbing,
+  ["General Lane-Changing Model MOBIL for Car-Following Models"](https://doi.org/10.3141/1999-10), 2007: weighing a place
+  to drive by how hard one could speed up there, and not cutting others off.
+- M. Treiber and A. Chaudhari,
+  ["The intelligent agent model: a fully two-dimensional microscopic traffic flow model"](https://arxiv.org/abs/2310.16816),
+  2023: traffic without lanes.
+- German Aerospace Center, SUMO's manual,
+  ["Sublane Model"](https://sumo.dlr.de/docs/Simulation/SublaneModel.html): a street in strips narrower than a lane.
+- J. van den Berg, S. Guy, M. Lin and D. Manocha,
+  ["Reciprocal n-Body Collision Avoidance"](https://doi.org/10.1007/978-3-642-19457-3_1), 2011: two that avoid each other
+  each doing half of it.
 - K. Dresner and P. Stone,
   ["A Multiagent Approach to Autonomous Intersection Management"](https://doi.org/10.1613/jair.2502), 2008: cars that ask
   for the way across a junction.

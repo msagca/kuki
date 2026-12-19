@@ -44,6 +44,10 @@ struct Car {
   CarCrossing crossing{CarCrossing::None};
   /// @brief How long the street it wants has been full, in seconds.
   float blocked{};
+  /// @brief How far to the right of the street's middle it drives on one without lanes, and how fast it
+  /// moves over to that side, which are the kernel's to change.
+  float across{};
+  float sway{};
 };
 /// @brief A car on a street, ready to drive along it and from there to wherever it is going. On a link
 /// that cannot be driven, a car on no street.
@@ -93,11 +97,13 @@ struct TrafficSettings {
   float patience{8.f};
   /// @brief The share of drivers who bend the rules, from nought to one, each by a measure of their own:
   /// they follow closer, drive faster and wait less, go on yellow and just after it, and now and then on
-  /// red where nobody is coming. They still cross a junction only when the way is free.
+  /// red where nobody is coming. On a street without lanes the boldest go past those who stand in line.
+  /// They still cross a junction only when the way is free.
   float unruly{};
 };
 /// @brief Cars driving about the streets, all of it on the GPU: along their lane to wherever each is
-/// going, behind the one in front, and across junctions one after another.
+/// going, behind the one in front, and across junctions one after another. On a street without lanes
+/// (`StreetLink::marked`) they drive wherever there is room, and past each other.
 ///
 /// Its world lists `Traffic`. `Update` sends the frame's length and waits for nothing; the driving itself
 /// is `RenderPass::Kernels`'s. `World::Create<Traffic>(app, DriveOnStreet(...))` adds one.

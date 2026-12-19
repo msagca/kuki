@@ -574,7 +574,11 @@ auto StressSystem::PlaceTown(const glm::vec3 &centre) -> void {
     for (auto &point : between)
       point += corner;
   }
-  const StreetNetwork network(std::move(nodes), {grown.GetLinks().begin(), grown.GetLinks().end()}, shapes);
+  // Every other street has no lanes.
+  std::vector<StreetLink> grownLinks(grown.GetLinks().begin(), grown.GetLinks().end());
+  for (size_t link = 0; link < grownLinks.size(); link += 2)
+    grownLinks[link].marked = false;
+  const StreetNetwork network(std::move(nodes), std::move(grownLinks), shapes);
   const auto links = network.GetLinks();
   const auto level = centre.y - TOWN_BELOW;
   // Their surface, hung from the root as the walls of a crowd's streets are.

@@ -188,6 +188,18 @@ auto MakeStreetLanes(const StreetNetwork &network, const LaneSettings &settings,
     lane.lastPoint = firstPoints[link + 1] - 1;
     lane.length = links[link].length;
     lane.offset = .5f * links[link].width * settings.side;
+    lane.least = lane.most = lane.offset;
+    // Without lanes, where two cars can pass each other at all: anywhere that leaves room for one coming the
+    // other way, or where the street is too narrow for that, on their own half.
+    const auto room = settings.width + StreetLanes::BESIDE;
+    constexpr auto NEARLY = 1e-3f;
+    const auto reach = .5f * (links[link].width * settings.kerb - settings.width);
+    if (!links[link].marked && 2.f * reach >= room - NEARLY) {
+      lane.most = reach;
+      lane.least = std::max(2.f * reach >= 2.f * room - NEARLY ? room - reach : .5f * room, reach - static_cast<float>(StreetLanes::MAX_SLOTS - 1) * room);
+      lane.offset = std::clamp(lane.offset, std::max(lane.least, .5f * room), lane.most);
+      lane.slots = std::clamp(static_cast<uint32_t>((lane.most - lane.least) / room) + 1, 2u, StreetLanes::MAX_SLOTS);
+    }
   }
   // Has the junction at one end of a street take some of it.
   const auto Take = [&](const StreetEnd &end, const float taken) {
@@ -291,7 +303,7 @@ auto MakeStreetLanes(const StreetNetwork &network, const LaneSettings &settings,
       // Whoever is crossing is still on the lane they came by.
       coming.bins = static_cast<uint32_t>(std::ceil((coming.exit + longest) / settings.length)) + 1;
       coming.firstBin = made.bins;
-      made.bins += coming.bins;
+      made.bins += coming.bins * coming.slots;
     }
     if (count > StreetLanes::MAX_ENDS) {
       for (uint32_t in = 0; in < count; ++in)

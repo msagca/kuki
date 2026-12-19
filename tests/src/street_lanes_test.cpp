@@ -118,6 +118,36 @@ TEST(StreetLanes, AreNeverGreenForTwoPhasesAtOnce) {
     EXPECT_GT(std::ranges::min(green), 100);
   }
 }
+TEST(StreetLanes, LeaveRoomForTheOtherWayWhereTheStreetHasNone) {
+  const LaneSettings settings;
+  const auto broad = settings.width + StreetLanes::BESIDE;
+  for (const auto width : {3.f, 5.f, 6.f, 8.f, 10.f, 14.f, 24.f}) {
+    const auto Make = [&](const bool marked) {
+      return MakeStreetLanes({{{}, {.position = {100.f, .0f}}}, {{.from = 0, .to = 1, .width = width, .uses = BOTH, .marked = marked}}, {}}, settings);
+    };
+    const auto kept = Make(true).GetLane(Out(0));
+    EXPECT_EQ(kept.slots, 1u);
+    EXPECT_EQ(kept.least, kept.offset);
+    EXPECT_EQ(kept.most, kept.offset);
+    const auto lanes = Make(false);
+    const auto free = lanes.GetLane(Out(0));
+    // Where two cars cannot pass each other at all, it is as if it had lanes.
+    if (settings.kerb * width < 2.f * settings.width + StreetLanes::BESIDE) {
+      EXPECT_EQ(free.slots, 1u) << width;
+      continue;
+    }
+    EXPECT_GE(free.slots, 2u) << width;
+    EXPECT_LE(free.slots, StreetLanes::MAX_SLOTS) << width;
+    EXPECT_GE(free.offset, free.least) << width;
+    EXPECT_LE(free.offset, free.most) << width;
+    EXPECT_LE(free.most + .5f * settings.width, .5f * width * settings.kerb + 1e-3f) << width;
+    // Furthest over to the left, one still leaves a car that comes the other way the room to pass.
+    EXPECT_GE(free.least + free.most, broad - 1e-2f) << width;
+    // Room in the bins for as many as fit side by side.
+    EXPECT_LE((free.most - free.least) / broad, static_cast<float>(free.slots - 1) + 1.f) << width;
+    EXPECT_EQ(lanes.bins, lanes.GetLane(Out(0)).bins * free.slots + lanes.GetLane(In(0)).bins * free.slots) << width;
+  }
+}
 TEST(StreetLanes, AreOnlyWhereWheelsMayGo) {
   const StreetNetwork network({{{0.f, 0.f}}, {{40.f, 0.f}}, {{0.f, 40.f}}}, {{.from = 0, .to = 1, .width = 8.f, .uses = BOTH}, {.from = 0, .to = 2, .width = 8.f, .uses = StreetUse::Walk}}, {});
   const auto lanes = MakeStreetLanes(network, {});

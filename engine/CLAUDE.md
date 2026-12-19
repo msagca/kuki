@@ -262,6 +262,9 @@ some destinations as one table of turns, laid out as a kernel reads it. `StreetL
 what cars need: a `StreetLane` each way, and for each junction which ways across conflict, tested between the
 rectangles of two cars along both curves. Its stop lines are moved back until no car on any way across touches
 one waiting, short of taking more than `MOST_OF_A_STREET`, which short streets at sharp angles run into.
+On a link that is not `marked` a lane's `slots`, `least` and `most` let cars drive all over it: any two there keep
+apart by a rule both work out alike from the bins alone (`LookRound` in `traffic.hlsl`), so a change to what one
+car may do has to hold for the other too.
 `GenerateStreets` (`street_generator.hpp`) grows an unplanned town, whole or any cells of it, and `LayPlots` cuts the ground along the streets. A piece must come out as
 it does in the whole town, so every choice there is drawn from a key (a lattice square's, or a
 street's two ends') and looks no further than a fixed reach: no choice may wait on another's outcome,
