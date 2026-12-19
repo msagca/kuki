@@ -88,9 +88,9 @@ flowchart TB
   arrive["Those who have just come are copied in"] --> clear["Empty the cells"]
   clear --> bin["Everyone adds themselves to the cell they stand in"]
   bin --> near["Each looks at who is in their cell and the eight round it"]
-  near --> end{"At the end of their street?"}
-  end -- yes --> turn["Look up the street to take next"]
-  end -- no --> steer
+  near --> corner{"At the end of their street?"}
+  corner -- yes --> turn["Look up the street to take next"]
+  corner -- no --> steer
   turn --> steer["Steer: along their street, apart from others, along walls, round obstacles"]
   steer --> step["Turn and step"]
   step --> wall{"Inside a wall?"}
