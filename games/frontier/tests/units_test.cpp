@@ -27,7 +27,8 @@ struct Village {
       map.RefreshNavigation(cell);
     }
     MarkReach(map, reach);
-    Open(economy, id, kind, map.grid.Middle(cells));
+    Open(economy, id, kind, map.grid.Middle(cells), kind == Building::Farm ? cells.back() : INVALID_CELL);
+    Finish(economy, id);
     return id;
   }
   /// @brief Puts a building of one cell down near a point, wherever it may stand.
@@ -142,6 +143,30 @@ TEST(FrontierUnits, WorkersStandInWhatTheyGatherFrom) {
   for (size_t g = 0; g < GOOD_COUNT; ++g)
     EXPECT_GT(gathered[g], 0) << "good " << g;
 }
+TEST(FrontierUnits, AFarmIsWorkedInItsFieldAndNotInItsHouse) {
+  Village village(7);
+  // Two cells side by side, the second the field, as the game's farm is.
+  std::vector<CellIndex> cells;
+  for (const auto c : village.map.grid.Within(village.map.grid.Locate(village.map.start), 4)) {
+    const auto &around = village.map.grid.GetCell(c).neighbours;
+    const auto next = std::ranges::find_if(around, [&](const CellIndex n) { return village.map.IsFree(n); });
+    if (village.map.IsFree(c) && next != around.end() && KeepsReach(village.map, std::array{c, *next}, village.reach)) {
+      cells = {c, *next};
+      break;
+    }
+  }
+  ASSERT_EQ(cells.size(), 2u);
+  const auto farm = village.Put(Building::Farm, cells);
+  EXPECT_FALSE(GoodOn(village.map, village.economy, cells[0]));
+  EXPECT_EQ(GoodOn(village.map, village.economy, cells[1]), Good::Food);
+  // With the field hemmed in, they reach it through the house.
+  for (const auto n : village.map.grid.GetCell(cells[1]).neighbours)
+    if (!village.map.nav.IsBlocked(n))
+      village.Put(Building::Shrine, std::vector{n});
+  EXPECT_EQ(GoodOn(village.map, village.economy, cells[0]), Good::Food);
+  Close(village.economy, farm);
+  EXPECT_FALSE(GoodOn(village.map, village.economy, cells[1]));
+}
 TEST(FrontierUnits, ASoldierNeverStepsIntoWhatIsGathered) {
   Village village(7);
   const auto tower = village.Put(Building::Watchtower, village.map.start);
@@ -223,6 +248,32 @@ TEST(FrontierUnits, WhoComesDependsOnTheBuildingAndItsRoom) {
   EXPECT_EQ(Call(village.crew, village.economy, village.map, UnitKind::Soldier, near).first, Answer::Came);
   EXPECT_EQ(village.economy.stores, (Goods{})) << "a soldier is paid for";
   EXPECT_EQ(Call(village.crew, village.economy, village.map, UnitKind::Soldier, near).first, Answer::TooDear);
+}
+TEST(FrontierUnits, NobodyComesFromAHouseThatIsNotUpYet) {
+  Village village(7, {20, 20, 20});
+  const auto house = village.Put(Building::Cottage, village.map.start);
+  ASSERT_TRUE(house);
+  village.economy.places[*house] = {.kind = Building::Cottage, .middle = village.economy.places[*house].middle, .open = true};
+  EXPECT_EQ(Call(village.crew, village.economy, village.map, UnitKind::Worker, {}).first, Answer::NoHome);
+  village.Run(WHOLE);
+  EXPECT_EQ(Call(village.crew, village.economy, village.map, UnitKind::Worker, {}).first, Answer::Came);
+}
+TEST(FrontierUnits, WorkersBringWhatIsUsed) {
+  // Gold is spent as fast as it comes, and the others not at all. All three are as far to walk to on
+  // both runs, so only the use of it tells them apart.
+  std::array<int, 2> loads{};
+  for (const auto spending : {false, true}) {
+    Village village(7, {20, 20, 20});
+    village.Workers(6);
+    for (auto i = 0; i < 4 * MINUTE; ++i) {
+      const auto before = village.economy.stores[static_cast<size_t>(Good::Gold)];
+      village.Tick();
+      loads[spending] += village.economy.stores[static_cast<size_t>(Good::Gold)] > before;
+      if (spending && i % 300 == 0)
+        Pay(village.economy, {0, 0, 2});
+    }
+  }
+  EXPECT_GT(loads[1], loads[0] * 3 / 2);
 }
 TEST(FrontierUnits, AHouseIsAWayBackAndNoHouseWithoutGoldIsNot) {
   // Every worker gone and the piles empty, but a house left: one comes all the same, and the rest as

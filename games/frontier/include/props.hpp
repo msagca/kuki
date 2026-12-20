@@ -57,6 +57,12 @@ struct BuildingPart {
   glm::vec3 pivot{};
   /// @brief A window or a lantern, which goes dark while the building has nothing to work with.
   bool lit{};
+  /// @brief The first and the last stage it is drawn at.
+  Stage from{Stage::Finished};
+  Stage until{Stage::Finished};
+  auto IsAt(const Stage stage) const -> bool {
+    return from <= stage && stage <= until;
+  }
 };
 /// @brief A kind of building: the cells it takes and what it is made of.
 struct BuildingType {

@@ -136,13 +136,11 @@ namespace {
       else if (other.source != INVALID_CELL)
         expected[static_cast<size_t>(other.good)] += LOAD;
     }
-    std::array<size_t, GOOD_COUNT> order{0, 1, 2};
-    std::ranges::sort(order, {}, [&](const size_t g) { return std::pair(expected[g], g); });
     auto &unit = crew.units[index];
-    for (const auto g : order) {
+    for (const auto good : RunsOut(economy, expected)) {
+      const auto g = static_cast<size_t>(good);
       if (expected[g] >= PILE_CAPACITY || map.yards[g].empty())
         continue;
-      const auto good = static_cast<Good>(g);
       const auto IsSource = [&](const CellIndex n) { return crew.crowd[n] < WORKERS_A_CELL && GoodOn(map, economy, n) == good; };
       const auto stand = Search(crew, map, unit.kind, CellAt(map, unit.position), [&](const CellIndex cell) { return Beside(map, cell, IsSource) != INVALID_CELL; });
       if (stand == INVALID_CELL)
@@ -227,7 +225,13 @@ namespace {
 auto GoodOn(const TerrainMap &map, const Economy &economy, const CellIndex cell) -> std::optional<Good> {
   if (const auto building = map.occupant[cell]; building >= 0) {
     const auto id = static_cast<size_t>(building);
-    return id < economy.places.size() && economy.places[id].open && economy.places[id].kind == Building::Farm ? std::optional(Good::Food) : std::nullopt;
+    if (id >= economy.places.size() || !IsUp(economy.places[id]) || economy.places[id].kind != Building::Farm)
+      return std::nullopt;
+    // In the field and not in the farmhouse, but where the field is hemmed in and the house is the only
+    // way to it.
+    const auto field = economy.places[id].field;
+    const auto hemmed = field == INVALID_CELL || Beside(map, field, [&](const CellIndex n) { return !map.nav.IsBlocked(n); }) == INVALID_CELL;
+    return cell == field || hemmed ? std::optional(Good::Food) : std::nullopt;
   }
   if (map.resource[cell] < 0)
     return std::nullopt;
@@ -245,7 +249,7 @@ auto GoodOn(const TerrainMap &map, const Economy &economy, const CellIndex cell)
 auto RoomFor(const Economy &economy, const UnitKind kind) -> int {
   auto room = 0;
   for (const auto &place : economy.places)
-    if (const auto &home = HOMES[static_cast<size_t>(place.kind)]; place.open && home.kind == kind)
+    if (const auto &home = HOMES[static_cast<size_t>(place.kind)]; IsUp(place) && home.kind == kind)
       room += home.room;
   return room;
 }
@@ -256,7 +260,7 @@ auto Call(Crew &crew, Economy &economy, const TerrainMap &map, const UnitKind ki
   for (size_t id = 0; id < none; ++id) {
     const auto &place = economy.places[id];
     const auto &home = HOMES[static_cast<size_t>(place.kind)];
-    if (!place.open || home.room == 0 || home.kind != kind)
+    if (!IsUp(place) || home.room == 0 || home.kind != kind)
       continue;
     if (const auto distance = glm::distance(place.middle, near); distance < nearest) {
       nearest = distance;
@@ -270,8 +274,10 @@ auto Call(Crew &crew, Economy &economy, const TerrainMap &map, const UnitKind ki
     return {Answer::NoRoom, found};
   const auto &cost = UNIT_COSTS[static_cast<size_t>(kind)];
   const auto last = kind == UnitKind::Worker && count == 0;
-  if (!CanPay(economy, cost) && !last)
+  if (!CanPay(economy, cost) && !last) {
+    Miss(economy, cost);
     return {Answer::TooDear, found};
+  }
   if (!Spawn(crew, map, kind, found))
     return {Answer::NoRoom, found};
   // The one a house sends when no worker is left costs nothing where the pile falls short.

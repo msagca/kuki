@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <application.hpp>
 #include <array>
 #include <cmath>
@@ -67,6 +68,8 @@ namespace {
       {"build/plaster", {.albedo = {.95f, .91f, .83f}, .roughness = .9f}},
       {"build/stone", {.albedo = {.68f, .65f, .62f}, .roughness = .85f}},
       {"build/wood", {.albedo = {.58f, .42f, .28f}, .roughness = .85f}},
+      // New timber, paler than the wood of a finished building, so a frame stands out from its walls.
+      {"build/timber", {.albedo = {.86f, .67f, .4f}, .roughness = .85f}},
       {"build/log", {.albedo = {.4f, .28f, .2f}, .roughness = .9f}},
       {"build/dark", {.albedo = {.28f, .25f, .25f}, .roughness = .7f}},
       {"build/roof_red", {.albedo = {.78f, .36f, .25f}, .roughness = .6f}},
@@ -313,34 +316,108 @@ namespace {
       AddMesh(app, UnitMesh(kind, "arm"), arm.Take());
     }
   }
+  /// Half the thickness of a timber.
+  constexpr float TIMBER = .022f;
+  /// @brief Stakes at the corners of a footing, and the planks for the building stacked upon it.
+  auto StakeOut(const glm::vec2 &middle, const glm::vec2 &half) -> MeshBuilder {
+    MeshBuilder site;
+    for (const auto x : {-1.f, 1.f})
+      for (const auto z : {-1.f, 1.f})
+        site.Block({middle.x + x * (half.x + .06f), .09f, middle.y + z * (half.y + .06f)}, {.018f, .13f, .018f});
+    for (auto layer = 0; layer < 3; ++layer)
+      for (auto plank = 0; plank < 3 - layer; ++plank)
+        site.Block({middle.x, .1f + static_cast<float>(layer) * .045f, middle.y + (static_cast<float>(plank) - static_cast<float>(2 - layer) * .5f) * .1f}, {half.x * .6f, .018f, .04f}, static_cast<float>(layer) * .08f);
+    return site;
+  }
+  /// @brief The posts and beams a house of four walls hangs on, a hair outside them so that they show
+  /// as timbering once the walls are up.
+  auto RaiseFrame(const glm::vec2 &middle, const glm::vec2 &half, const float eaves) -> MeshBuilder {
+    MeshBuilder frame;
+    const auto bays = std::max(1, static_cast<int>(half.x / .3f + .5f));
+    for (const auto side : {-1.f, 1.f}) {
+      const auto z = middle.y + side * half.y;
+      for (auto i = 0; i <= bays; ++i)
+        frame.Block({middle.x + half.x * (2.f * static_cast<float>(i) / static_cast<float>(bays) - 1.f), eaves * .5f, z}, {TIMBER, eaves * .5f, TIMBER});
+      frame.Block({middle.x, eaves, z}, {half.x + TIMBER, TIMBER, TIMBER});
+      frame.Block({middle.x, eaves * .55f, z}, {half.x, TIMBER * .7f, TIMBER * .7f});
+      frame.Block({middle.x + side * half.x, eaves, middle.y}, {TIMBER, TIMBER, half.y});
+    }
+    return frame;
+  }
+  /// @brief The ridge and the rafters that bear a gabled roof, which hides them.
+  auto RaiseRafters(const glm::vec2 &middle, const glm::vec2 &half, const float eaves, const float ridge) -> MeshBuilder {
+    MeshBuilder rafters;
+    rafters.Block({middle.x, eaves + ridge, middle.y}, {half.x + TIMBER, TIMBER * .8f, TIMBER * .8f});
+    const auto slope = std::atan2(ridge, half.y);
+    const auto length = std::sqrt(ridge * ridge + half.y * half.y);
+    const auto count = std::max(3, static_cast<int>(half.x / .08f) + 1);
+    for (auto i = 0; i < count; ++i)
+      for (const auto side : {-1.f, 1.f}) {
+        const auto x = middle.x + half.x * (2.f * static_cast<float>(i) / static_cast<float>(count - 1) - 1.f);
+        rafters.SetTransform(Turned(side * slope, {1.f, .0f, .0f}, {x, eaves + ridge * .5f, middle.y + side * half.y * .5f}));
+        rafters.Block({}, {TIMBER * .7f, TIMBER * .7f, length * .5f});
+      }
+    rafters.ResetTransform();
+    return rafters;
+  }
+  /// @brief The posts of a round tower, and the hoops that hold them.
+  auto RaiseHoops(const float radius, const float top) -> MeshBuilder {
+    constexpr auto POSTS = 6;
+    MeshBuilder frame;
+    for (auto i = 0; i < POSTS; ++i) {
+      const auto angle = static_cast<float>(i) / POSTS * 6.2831853f;
+      frame.Block({std::cos(angle) * radius, top * .5f, std::sin(angle) * radius}, {TIMBER, top * .5f, TIMBER});
+      const auto between = angle + 3.1415927f / POSTS;
+      const auto reach = radius * std::cos(3.1415927f / POSTS);
+      for (const auto height : {.35f, .68f, 1.f})
+        frame.Block({std::cos(between) * reach, top * height, std::sin(between) * reach}, {radius * .5f, TIMBER * .7f, TIMBER * .7f}, between + 1.5707963f);
+    }
+    return frame;
+  }
   /// @brief The parts of every building, each drawn about the middle of the building's cells, with
   /// its long axis along +X and +Z the shape's second axis.
   auto MakeBuildings(Application &app) -> std::vector<BuildingType> {
     constexpr auto S = BUILDING_SPACING;
     std::vector<BuildingType> types;
-    const auto Add = [&](BuildingType &type, const std::string &part, MeshBuilder &mesh, const std::string &material) {
+    const auto Add = [&](BuildingType &type, const std::string &part, MeshBuilder &mesh, const std::string &material, const Stage from = Stage::Finished, const Stage until = Stage::Finished) {
       const auto name = "building/" + type.name + "/" + part;
       AddMesh(app, name, mesh.Take());
-      type.parts.push_back({name, material});
+      type.parts.push_back({.mesh = name, .material = material, .from = from, .until = until});
+    };
+    // What only shows while it is being raised, or has been brought down: the stakes and the timber lying
+    // by on its footing, its frame, and its rafters until the roof hides them.
+    const auto AddSite = [&](BuildingType &type, const glm::vec2 &middle, const glm::vec2 &half) {
+      auto site = StakeOut(middle, half);
+      Add(type, "site", site, "build/timber", Stage::Foundation, Stage::Foundation);
+    };
+    const auto AddFrame = [&](BuildingType &type, const glm::vec2 &middle, const glm::vec2 &half, const float eaves, const float ridge) {
+      AddSite(type, middle, half);
+      auto frame = RaiseFrame(middle, half, eaves);
+      Add(type, "frame", frame, "build/timber", Stage::Frame, Stage::Walls);
+      auto rafters = RaiseRafters(middle, half, eaves, ridge);
+      Add(type, "rafters", rafters, "build/timber", Stage::Walls, Stage::Walls);
     };
     {
       BuildingType cottage{"Cottage", Building::Cottage, {{.0f, .0f}}};
       MeshBuilder stone;
+      MeshBuilder chimney;
       MeshBuilder walls;
       MeshBuilder roof;
       MeshBuilder wood;
       MeshBuilder windows;
       stone.Block({.0f, -.05f, .0f}, {.44f, .12f, .36f});
-      stone.Block({.2f, .72f, -.12f}, {.055f, .16f, .055f});
+      chimney.Block({.2f, .72f, -.12f}, {.055f, .16f, .055f});
       walls.Block({.0f, .3f, .0f}, {.36f, .24f, .27f});
       roof.Gable({.0f, .53f, .0f}, {.44f, .35f}, .32f);
       wood.Block({.0f, .17f, .275f}, {.07f, .12f, .012f});
       windows.Block({-.2f, .32f, .275f}, {.06f, .055f, .01f});
       windows.Block({.2f, .32f, .275f}, {.06f, .055f, .01f});
-      Add(cottage, "stone", stone, "build/stone");
-      Add(cottage, "walls", walls, "build/plaster");
+      AddFrame(cottage, {.0f, .0f}, {.36f, .27f}, .54f, .3f);
+      Add(cottage, "stone", stone, "build/stone", Stage::Foundation);
+      Add(cottage, "chimney", chimney, "build/stone");
+      Add(cottage, "walls", walls, "build/plaster", Stage::Walls);
       Add(cottage, "roof", roof, "build/roof_red");
-      Add(cottage, "door", wood, "build/wood");
+      Add(cottage, "door", wood, "build/wood", Stage::Walls);
       Add(cottage, "windows", windows, "build/window");
       cottage.parts.back().lit = true;
       cottage.smokes = true;
@@ -357,8 +434,10 @@ namespace {
       MeshBuilder soil;
       MeshBuilder wheat;
       MeshBuilder wood;
+      MeshBuilder footing;
+      MeshBuilder door;
       walls.Block({h, .27f, .0f}, {.32f, .25f, .25f});
-      walls.Block({h, -.05f, .0f}, {.36f, .08f, .3f});
+      footing.Block({h, -.05f, .0f}, {.36f, .08f, .3f});
       roof.Gable({h, .5f, .0f}, {.4f, .33f}, .3f);
       soil.Block({f, -.02f, .0f}, {.55f, .07f, .52f});
       Random random(5u);
@@ -377,12 +456,15 @@ namespace {
       }
       wood.Block({f, .14f, .56f}, {.56f, .012f, .012f});
       wood.Block({f, .14f, -.56f}, {.56f, .012f, .012f});
-      wood.Block({h, .16f, .255f}, {.065f, .11f, .012f});
-      Add(farm, "walls", walls, "build/plaster");
+      door.Block({h, .16f, .255f}, {.065f, .11f, .012f});
+      AddFrame(farm, {h, .0f}, {.32f, .25f}, .52f, .28f);
+      Add(farm, "footing", footing, "build/plaster", Stage::Foundation);
+      Add(farm, "walls", walls, "build/plaster", Stage::Walls);
       Add(farm, "roof", roof, "build/roof_thatch");
-      Add(farm, "field", soil, "build/soil");
+      Add(farm, "field", soil, "build/soil", Stage::Foundation);
       Add(farm, "wheat", wheat, "build/wheat");
-      Add(farm, "wood", wood, "build/wood");
+      Add(farm, "fence", wood, "build/wood", Stage::Frame);
+      Add(farm, "door", door, "build/wood", Stage::Walls);
       types.push_back(std::move(farm));
     }
     {
@@ -403,10 +485,11 @@ namespace {
           logs.SetTransform(Turned(1.5707963f, {1.f, .0f, .0f}, {.75f + (static_cast<float>(i) - (2 - layer) * .5f) * .14f, .07f + layer * .12f, -.32f}));
           logs.Frustum({}, .065f, .065f, .64f, 6);
         }
-      Add(mill, "stone", stone, "build/stone");
-      Add(mill, "shed", shed, "build/wood");
+      AddFrame(mill, {-.25f, .0f}, {.6f, .32f}, .48f, .23f);
+      Add(mill, "stone", stone, "build/stone", Stage::Foundation);
+      Add(mill, "shed", shed, "build/wood", Stage::Walls);
       Add(mill, "roof", roof, "build/dark");
-      Add(mill, "logs", logs, "build/log");
+      Add(mill, "logs", logs, "build/log", Stage::Foundation);
       Add(mill, "windows", windows, "build/window");
       mill.parts.back().lit = true;
       mill.smokes = true;
@@ -425,7 +508,13 @@ namespace {
         wood.Block({std::cos(angle) * .34f, 1.6f, std::sin(angle) * .34f}, {.025f, .12f, .025f});
       }
       roof.Frustum({.0f, 1.72f, .0f}, .44f, .0f, .5f, 8);
-      Add(tower, "stone", stone, "build/stone");
+      AddSite(tower, {.0f, .0f}, {.28f, .28f});
+      MeshBuilder footing;
+      footing.Frustum({.0f, -.1f, .0f}, .38f, .36f, .16f, 8);
+      Add(tower, "footing", footing, "build/stone", Stage::Foundation);
+      auto frame = RaiseHoops(.27f, 1.46f);
+      Add(tower, "frame", frame, "build/timber", Stage::Frame, Stage::Walls);
+      Add(tower, "stone", stone, "build/stone", Stage::Walls);
       Add(tower, "wood", wood, "build/wood");
       Add(tower, "roof", roof, "build/roof_red");
       // The watch's fire, seen between the posts.
@@ -453,9 +542,15 @@ namespace {
         sails.Quad({.03f, .12f, .01f}, {.18f, .14f, .01f}, {.18f, .74f, .01f}, {.03f, .74f, .01f});
         sails.Quad({.03f, .12f, .01f}, {.03f, .74f, .01f}, {.18f, .74f, .01f}, {.18f, .14f, .01f});
       }
-      Add(windmill, "body", body, "build/plaster");
+      AddSite(windmill, {.0f, .0f}, {.28f, .28f});
+      MeshBuilder footing;
+      footing.Frustum({.0f, -.1f, .0f}, .38f, .36f, .16f, 8);
+      Add(windmill, "footing", footing, "build/stone", Stage::Foundation);
+      auto frame = RaiseHoops(.24f, 1.12f);
+      Add(windmill, "frame", frame, "build/timber", Stage::Frame, Stage::Walls);
+      Add(windmill, "body", body, "build/plaster", Stage::Walls);
       Add(windmill, "cap", cap, "build/dark");
-      Add(windmill, "door", wood, "build/wood");
+      Add(windmill, "door", wood, "build/wood", Stage::Walls);
       Add(windmill, "sails", sails, "build/sail");
       windmill.parts.back().spins = true;
       windmill.parts.back().pivot = {.0f, 1.0f, .3f};
@@ -480,10 +575,11 @@ namespace {
           windows.Block({static_cast<float>(i) * .3f + .15f, .5f, .485f}, {.07f, .1f, .01f});
       }
       wood.Block({.0f, .2f, .49f}, {.1f, .17f, .012f});
-      Add(hall, "stone", stone, "build/stone");
-      Add(hall, "walls", walls, "build/plaster");
+      AddFrame(hall, {.0f, .0f}, {.72f, .48f}, .78f, .42f);
+      Add(hall, "stone", stone, "build/stone", Stage::Foundation);
+      Add(hall, "walls", walls, "build/plaster", Stage::Walls);
       Add(hall, "roof", roof, "build/roof_blue");
-      Add(hall, "wood", wood, "build/wood");
+      Add(hall, "wood", wood, "build/wood", Stage::Walls);
       Add(hall, "windows", windows, "build/window");
       hall.parts.back().lit = true;
       hall.smokes = true;
@@ -504,9 +600,10 @@ namespace {
       stone.Block({.0f, -.04f, -.1f}, {.3f, .1f, .25f});
       hall.Block({.0f, .2f, -.1f}, {.24f, .17f, .19f});
       roof.Gable({.0f, .36f, -.1f}, {.33f, .28f}, .22f);
-      Add(shrine, "gate", gate, "build/vermilion");
-      Add(shrine, "stone", stone, "build/stone");
-      Add(shrine, "hall", hall, "build/wood");
+      AddFrame(shrine, {.0f, -.1f}, {.24f, .19f}, .37f, .2f);
+      Add(shrine, "gate", gate, "build/vermilion", Stage::Walls);
+      Add(shrine, "stone", stone, "build/stone", Stage::Foundation);
+      Add(shrine, "hall", hall, "build/wood", Stage::Walls);
       Add(shrine, "roof", roof, "build/dark");
       // A lantern hung either side of the gate.
       MeshBuilder lanterns;
@@ -534,9 +631,13 @@ namespace {
         dark.Block({x, .02f, .42f}, {.012f, .02f, .2f});
       ore.Rock({.0f, .2f, .42f}, {.08f, .05f, .08f}, .25f, 62u);
       lantern.Frustum({.0f, .34f, .3f}, .035f, .045f, .1f, 6);
-      Add(mine, "rock", rock, "build/stone");
-      Add(mine, "wood", wood, "build/wood");
-      Add(mine, "dark", dark, "build/dark");
+      AddSite(mine, {.0f, .0f}, {.34f, .34f});
+      MeshBuilder footing;
+      footing.Block({.0f, -.05f, .0f}, {.42f, .1f, .42f});
+      Add(mine, "footing", footing, "build/soil", Stage::Foundation);
+      Add(mine, "rock", rock, "build/stone", Stage::Walls);
+      Add(mine, "wood", wood, "build/wood", Stage::Frame);
+      Add(mine, "dark", dark, "build/dark", Stage::Walls);
       Add(mine, "ore", ore, "prop/crystal");
       Add(mine, "lantern", lantern, "build/window");
       mine.parts.back().lit = true;

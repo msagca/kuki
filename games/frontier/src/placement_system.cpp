@@ -28,6 +28,11 @@ constexpr glm::vec3 BAD{1.f, .25f, .2f};
 constexpr glm::vec4 IDLE{.42f, .45f, .54f, 1.f};
 /// How many puffs a second a chimney gives.
 constexpr float SMOKE_RATE = 9.f;
+/// How long what a new stage brings takes to rise into place, how far above its place a roof starts, and
+/// how much what grows from the ground overshoots.
+constexpr float RISE_SECONDS = .35f;
+constexpr float DROP = .45f;
+constexpr float OVERSHOOT = 1.4f;
 /// @brief The turn a building is given for an angle on the map's plane. The plane's second axis is
 /// the world's Z, so a turn that is counter-clockwise on the plane is clockwise about the world's Y.
 auto Turn(const float angle) -> glm::quat {
@@ -52,7 +57,8 @@ auto PlacementSystem::Flash(std::vector<CellIndex> cells, const bool yes) -> voi
 }
 auto PlacementSystem::ClearGhost() -> void {
   for (const auto id : ghost)
-    app.DeleteEntity(id);
+    if (id)
+      app.DeleteEntity(id);
   ghost.clear();
 }
 auto PlacementSystem::CanStand(const TerrainMap &map, const int type, const std::vector<CellIndex> &cells) -> bool {
@@ -68,9 +74,9 @@ auto PlacementSystem::Select(const int type) -> void {
     return;
   AddMaterial(app, "ghost/good", {.albedo = GOOD, .toon = .0f, .alpha = .5f, .unlit = true});
   AddMaterial(app, "ghost/bad", {.albedo = BAD, .toon = .0f, .alpha = .5f, .unlit = true});
-  for (const auto &part : Buildings(app)[static_cast<size_t>(type)].parts) {
-    ghost.push_back(FrontierWorld::Create<MeshObject>(app, {.mesh = MeshId(part.mesh), .material = MaterialId("ghost/good")}));
-  }
+  // As it will stand, and not as it is raised: none for a part the finished building does not show.
+  for (const auto &part : Buildings(app)[static_cast<size_t>(type)].parts)
+    ghost.push_back(part.IsAt(Stage::Finished) ? FrontierWorld::Create<MeshObject>(app, {.mesh = MeshId(part.mesh), .material = MaterialId("ghost/good")}) : EntityID{});
 }
 auto PlacementSystem::Stand(const std::vector<CellIndex> &cells) const -> glm::vec3 {
   auto [map, camera] = Systems(app);
@@ -82,54 +88,15 @@ auto PlacementSystem::Stand(const std::vector<CellIndex> &cells) const -> glm::v
     top = std::max(top, ground.height[cell]);
   return ToWorld(ground.grid.Middle(cells), top);
 }
-auto PlacementSystem::Build(const int type, const std::vector<CellIndex> &cells, const float turn) -> void {
+auto PlacementSystem::Build(const int type, const std::vector<CellIndex> &cells, const float turn, const bool whole) -> void {
   auto [mapSystem, camera] = Systems(app);
   if (!mapSystem)
     return;
   auto &map = mapSystem->GetMap();
   const auto id = static_cast<int>(placed.size());
   const auto &kind = Buildings(app)[static_cast<size_t>(type)];
-  Placed building{.type = type, .cells = cells, .position = Stand(cells), .angle = turn};
-  const auto rotation = Turn(turn);
-  for (const auto &part : kind.parts) {
-    const auto entity = FrontierWorld::Create<StructureObject>(app, {.mesh = MeshId(part.mesh), .material = MaterialId(part.material)});
-    if (auto *structure = app.GetEntityComponent<Structure>(entity))
-      structure->id = id;
-    if (auto *transform = app.GetEntityComponent<Transform>(entity)) {
-      transform->position = building.position + (part.spins ? rotation * part.pivot : glm::vec3(.0f));
-      transform->rotation = rotation;
-    }
-    app.MarkTransformDirty(entity);
-    building.parts.push_back(entity);
-    if (part.spins)
-      building.sails = entity;
-  }
-  if (kind.smokes) {
-    // Smoke from the chimney, carried off by the wind like every other drifting thing.
-    building.smoke = FrontierWorld::Create<ParticleObject>(app);
-    if (auto *smoke = app.GetEntityComponent<ParticleEmitter>(building.smoke)) {
-      smoke->capacity = 192;
-      smoke->rate = SMOKE_RATE;
-      smoke->blend = ParticleBlend::Alpha;
-      smoke->opacity = .35f;
-      smoke->radius = .04f;
-      smoke->lifetime = 5.f;
-      smoke->speed = .5f;
-      smoke->spread = 10.f;
-      smoke->gravity = {.0f, .25f, .0f};
-      smoke->drag = .5f;
-      smoke->turbulence = .5f;
-      smoke->drift = CARRY;
-      smoke->startSize = .1f;
-      smoke->endSize = .9f;
-      smoke->startColor = {.85f, .85f, .85f};
-      smoke->endColor = {.6f, .62f, .66f};
-      smoke->intensity = 1.f;
-    }
-    if (auto *transform = app.GetEntityComponent<Transform>(building.smoke))
-      transform->position = building.position + rotation * kind.chimney;
-    app.MarkTransformDirty(building.smoke);
-  }
+  Placed building{.type = type, .cells = cells, .position = Stand(cells), .angle = turn, .whole = whole};
+  building.parts.resize(kind.parts.size());
   for (const auto cell : cells) {
     map.occupant[cell] = id;
     map.RefreshNavigation(cell);
@@ -139,16 +106,141 @@ auto PlacementSystem::Build(const int type, const std::vector<CellIndex> &cells,
   mapSystem->RefreshLayers();
   spdlog::info("[Frontier] Built a {} over {} cell{}", kind.name, cells.size(), cells.size() == 1 ? "" : "s");
   placed.push_back(std::move(building));
+  DrawStage(placed.size() - 1, whole ? Stage::Finished : Stage::Foundation);
+  if (whole)
+    placed.back()->risen = 1.f;
+  else
+    placed.back()->dust = MakeDust(*placed.back());
+}
+auto PlacementSystem::DrawStage(const size_t id, const Stage stage) -> void {
+  auto &building = *placed[id];
+  const auto &kind = Buildings(app)[static_cast<size_t>(building.type)];
+  const auto rotation = Turn(building.angle);
+  building.stage = stage;
+  building.risen = .0f;
+  for (size_t i = 0; i < kind.parts.size(); ++i) {
+    const auto &part = kind.parts[i];
+    auto &entity = building.parts[i];
+    if (part.IsAt(stage) == static_cast<bool>(entity))
+      continue;
+    if (entity) {
+      app.DeleteEntity(entity);
+      entity = {};
+    } else {
+      entity = FrontierWorld::Create<StructureObject>(app, {.mesh = MeshId(part.mesh), .material = MaterialId(part.material)});
+      if (auto *structure = app.GetEntityComponent<Structure>(entity))
+        structure->id = static_cast<int>(id);
+      if (auto *transform = app.GetEntityComponent<Transform>(entity)) {
+        transform->position = building.position + (part.spins ? rotation * part.pivot : glm::vec3(.0f));
+        transform->rotation = rotation;
+      }
+      app.MarkTransformDirty(entity);
+    }
+    if (part.spins)
+      building.sails = entity;
+  }
+  if (kind.smokes && stage == Stage::Finished && !building.smoke)
+    building.smoke = MakeSmoke(building);
+  Show(building, building.working);
+}
+auto PlacementSystem::Rise(Placed &building, const float dt) -> void {
+  if (building.dust && building.stage == Stage::Finished) {
+    if (auto *dust = app.GetEntityComponent<ParticleEmitter>(building.dust); dust && building.settling <= .0f) {
+      dust->rate = .0f;
+      building.settling = dust->lifetime;
+    } else if (building.settling -= dt; building.settling <= .0f) {
+      app.DeleteEntity(building.dust);
+      building.dust = {};
+    }
+  }
+  if (building.risen >= 1.f)
+    return;
+  building.risen = std::min(building.risen + dt / RISE_SECONDS, 1.f);
+  const auto left = 1.f - building.risen;
+  const auto &parts = Buildings(app)[static_cast<size_t>(building.type)].parts;
+  const auto rotation = Turn(building.angle);
+  for (size_t i = 0; i < parts.size(); ++i) {
+    const auto &part = parts[i];
+    auto *transform = part.from == building.stage && building.parts[i] ? app.GetEntityComponent<Transform>(building.parts[i]) : nullptr;
+    if (!transform)
+      continue;
+    transform->position = building.position + (part.spins ? rotation * part.pivot : glm::vec3(.0f));
+    // What stands on the ground grows out of it, a little too far and back; what goes on top is let
+    // down onto the walls, or it would pass up through them.
+    if (building.stage == Stage::Finished)
+      transform->position.y += DROP * left * left;
+    else
+      transform->scale.y = 1.f - left * left * (1.f - OVERSHOOT * building.risen);
+    app.MarkTransformDirty(building.parts[i]);
+  }
+}
+auto PlacementSystem::MakeSmoke(const Placed &building) -> EntityID {
+  // Smoke from the chimney, carried off by the wind like every other drifting thing.
+  const auto id = FrontierWorld::Create<ParticleObject>(app);
+  if (auto *smoke = app.GetEntityComponent<ParticleEmitter>(id)) {
+    smoke->capacity = 192;
+    smoke->rate = SMOKE_RATE;
+    smoke->blend = ParticleBlend::Alpha;
+    smoke->opacity = .35f;
+    smoke->radius = .04f;
+    smoke->lifetime = 5.f;
+    smoke->speed = .5f;
+    smoke->spread = 10.f;
+    smoke->gravity = {.0f, .25f, .0f};
+    smoke->drag = .5f;
+    smoke->turbulence = .5f;
+    smoke->drift = CARRY;
+    smoke->startSize = .1f;
+    smoke->endSize = .9f;
+    smoke->startColor = {.85f, .85f, .85f};
+    smoke->endColor = {.6f, .62f, .66f};
+    smoke->intensity = 1.f;
+  }
+  if (auto *transform = app.GetEntityComponent<Transform>(id))
+    transform->position = building.position + Turn(building.angle) * Buildings(app)[static_cast<size_t>(building.type)].chimney;
+  app.MarkTransformDirty(id);
+  return id;
+}
+auto PlacementSystem::MakeDust(const Placed &building) -> EntityID {
+  const auto id = FrontierWorld::Create<ParticleObject>(app);
+  if (auto *dust = app.GetEntityComponent<ParticleEmitter>(id)) {
+    dust->capacity = 64;
+    dust->rate = 26.f;
+    dust->blend = ParticleBlend::Alpha;
+    dust->opacity = .3f;
+    dust->radius = .35f * std::sqrt(static_cast<float>(building.cells.size()));
+    dust->lifetime = 1.4f;
+    dust->speed = .45f;
+    dust->spread = 70.f;
+    dust->gravity = {.0f, -.1f, .0f};
+    dust->drag = 1.5f;
+    dust->turbulence = .4f;
+    dust->drift = CARRY * .3f;
+    dust->startSize = .12f;
+    dust->endSize = .5f;
+    dust->startColor = {.86f, .76f, .6f};
+    dust->endColor = {.8f, .74f, .64f};
+    dust->intensity = 1.f;
+  }
+  if (auto *transform = app.GetEntityComponent<Transform>(id))
+    transform->position = building.position + glm::vec3(.0f, .05f, .0f);
+  app.MarkTransformDirty(id);
+  return id;
+}
+auto PlacementSystem::Clear(const Placed &building) -> void {
+  for (const auto entity : building.parts)
+    if (entity)
+      app.DeleteEntity(entity);
+  for (const auto entity : {building.smoke, building.dust})
+    if (entity)
+      app.DeleteEntity(entity);
 }
 auto PlacementSystem::Demolish(const int id) -> void {
   auto [mapSystem, camera] = Systems(app);
   if (id < 0 || static_cast<size_t>(id) >= placed.size() || !placed[static_cast<size_t>(id)])
     return;
   auto &building = *placed[static_cast<size_t>(id)];
-  for (const auto entity : building.parts)
-    app.DeleteEntity(entity);
-  if (building.smoke)
-    app.DeleteEntity(building.smoke);
+  Clear(building);
   if (mapSystem) {
     auto &map = mapSystem->GetMap();
     for (const auto cell : building.cells) {
@@ -183,6 +275,8 @@ auto PlacementSystem::Show(Placed &building, const bool working) -> void {
   const auto &parts = Buildings(app)[static_cast<size_t>(building.type)].parts;
   for (size_t i = 0; i < building.parts.size() && i < parts.size(); ++i) {
     const auto entity = building.parts[i];
+    if (!entity)
+      continue;
     if (auto *tint = app.GetEntityComponent<Tint>(entity))
       tint->color = working ? glm::vec4(1.f) : IDLE;
     // The glow is the material's and not the tint's to dim, so a window goes dark in another pool.
@@ -191,16 +285,21 @@ auto PlacementSystem::Show(Placed &building, const bool working) -> void {
   }
   if (building.smoke)
     if (auto *smoke = app.GetEntityComponent<ParticleEmitter>(building.smoke))
-      smoke->rate = working ? SMOKE_RATE : .0f;
+      smoke->rate = working && building.stage == Stage::Finished ? SMOKE_RATE : .0f;
 }
 auto PlacementSystem::FollowEconomy() -> void {
   auto *frontier = dynamic_cast<Frontier *>(&app);
   const auto *economy = frontier ? frontier->GetSystem<EconomySystem>() : nullptr;
   if (!economy)
     return;
-  for (size_t id = 0; id < placed.size(); ++id)
-    if (placed[id] && placed[id]->working != economy->IsWorking(id))
+  for (size_t id = 0; id < placed.size(); ++id) {
+    if (!placed[id])
+      continue;
+    if (const auto stage = economy->GetStage(id); stage && *stage != placed[id]->stage)
+      DrawStage(id, *stage);
+    if (placed[id]->working != economy->IsWorking(id))
       Show(*placed[id], !placed[id]->working);
+  }
 }
 auto PlacementSystem::Update(const float deltaTime) -> void {
   auto [mapSystem, camera] = Systems(app);
@@ -210,12 +309,8 @@ auto PlacementSystem::Update(const float deltaTime) -> void {
   if (mapSystem->GetGeneration() != generation) {
     generation = mapSystem->GetGeneration();
     for (size_t i = 0; i < placed.size(); ++i)
-      if (placed[i]) {
-        for (const auto entity : placed[i]->parts)
-          app.DeleteEntity(entity);
-        if (placed[i]->smoke)
-          app.DeleteEntity(placed[i]->smoke);
-      }
+      if (placed[i])
+        Clear(*placed[i]);
     placed.clear();
     stale = true;
     if (HasFlag(GetCommandLineArguments(), MapSystem::DEMO_FLAG))
@@ -255,6 +350,8 @@ auto PlacementSystem::Update(const float deltaTime) -> void {
     const auto at = footprint.empty() ? (cursor ? *cursor : glm::vec3(.0f, -100.f, .0f)) : Stand(footprint);
     const auto rotation = Turn(angle);
     for (size_t i = 0; i < ghost.size() && i < type.parts.size(); ++i) {
+      if (!ghost[i])
+        continue;
       if (auto *transform = app.GetEntityComponent<Transform>(ghost[i])) {
         transform->position = at + (type.parts[i].spins ? rotation * type.parts[i].pivot : glm::vec3(.0f));
         transform->rotation = rotation;
@@ -268,8 +365,12 @@ auto PlacementSystem::Update(const float deltaTime) -> void {
       }
     }
     mapSystem->Highlight(footprint, valid ? GOOD : BAD);
-    if (valid && (app.IsMousePressed(MouseButton::Left) || app.IsBindingPressed(PLACE)) && Pay(economy->GetEconomy(), cost))
-      Build(selected, footprint, angle);
+    if (app.IsMousePressed(MouseButton::Left) || app.IsBindingPressed(PLACE)) {
+      if (valid && Pay(economy->GetEconomy(), cost))
+        Build(selected, footprint, angle);
+      else if (stands && economy)
+        Miss(economy->GetEconomy(), cost);
+    }
   } else if (flashing > .0f) {
     mapSystem->Highlight(flashed, agreed ? GOOD : BAD);
     flashing -= deltaTime;
@@ -287,6 +388,9 @@ auto PlacementSystem::Update(const float deltaTime) -> void {
       mapSystem->Highlight({}, glm::vec3(1.f));
   }
   FollowEconomy();
+  for (auto &building : placed)
+    if (building)
+      Rise(*building, deltaTime);
   Spin(deltaTime);
 }
 auto PlacementSystem::Demo() -> void {
@@ -317,7 +421,7 @@ auto PlacementSystem::Demo() -> void {
       const auto cells = map.grid.Footprint(at, turn, types[type].shape);
       if (!CanStand(map, static_cast<int>(type), cells))
         continue;
-      Build(static_cast<int>(type), cells, turn);
+      Build(static_cast<int>(type), cells, turn, true);
       ++copy;
     }
   }

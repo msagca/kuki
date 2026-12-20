@@ -91,7 +91,7 @@ struct Crew {
 /// @brief What came of calling for someone.
 enum class Answer : uint8_t {
   Came,
-  /// @brief There is no building that takes them in.
+  /// @brief There is no building that takes them in, or none that is up yet.
   NoHome,
   /// @brief Every building that does is full.
   NoRoom,
@@ -99,7 +99,7 @@ enum class Answer : uint8_t {
   TooDear
 };
 /// @brief What can be gathered from a cell, if anything: wood from a forest, gold from ore, and food
-/// from berries or a farm. None of them is ever used up.
+/// from berries or a farm's field. None of them is ever used up.
 auto GoodOn(const TerrainMap &, const Economy &, const kuki::CellIndex) -> std::optional<Good>;
 /// @brief How many of a kind there is room for in all.
 auto RoomFor(const Economy &, const UnitKind) -> int;
@@ -114,7 +114,8 @@ auto Spawn(Crew &, const TerrainMap &, const UnitKind, const size_t id) -> bool;
 auto Settle(Crew &, const TerrainMap &) -> void;
 /// @brief One tick: everybody walks or works on, and one of those with nothing to do finds something.
 ///
-/// A worker goes for whichever good there is least of, counting what the others are bringing, to the
+/// A worker goes for whichever pile would run out soonest as the goods have been used lately
+/// (`RunsOut`), counting what the others are bringing, and chooses anew after every load. They go to the
 /// nearest place to gather it; and carries it to the good's pile, where alone it counts. They step into
 /// what they gather from, forest, ore, berries or field, off the open ground beside it, and back out the
 /// same way: nobody walks on through one, and no soldier goes in. A soldier walks from one post to another round the building they came from. Only one looks for their way in a

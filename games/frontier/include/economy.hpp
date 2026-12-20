@@ -53,6 +53,30 @@ inline constexpr Goods FIRST_STORES{28, 28, 28};
 /// @brief How many ticks a building works for what it took, half a minute of them. It is also the
 /// shortest a building goes on working, so one living from hand to mouth does not flicker.
 inline constexpr int SHIFT_TICKS = 30 * 60;
+/// @brief How far a building has got in being raised, or has been brought down again: the same steps
+/// either way.
+enum class Stage : uint8_t {
+  /// @brief The footing, staked out, with the timber for it lying ready.
+  Foundation,
+  /// @brief Its timbers standing.
+  Frame,
+  /// @brief Its walls up and its rafters bare.
+  Walls,
+  Finished
+};
+inline constexpr int STAGE_COUNT = 4;
+/// @brief A building's condition when it is whole. It raises itself by one a tick, so it stands
+/// finished, at the last quarter, three seconds after it is put down.
+inline constexpr int WHOLE = 4 * 60;
+/// @brief How far back what was taken from the piles counts towards what the workers bring next: a
+/// piece taken this many ticks ago counts for about a third of one taken now.
+inline constexpr int USAGE_TICKS = 2 * 60 * 60;
+/// @brief What one piece counts for in `Economy::usage`: enough for a tick to fade a small part of it
+/// in whole numbers.
+inline constexpr int USAGE_PIECE = USAGE_TICKS * 8;
+/// @brief What every good is taken to be used at least, in pieces, so that one nobody has needed yet is
+/// still laid by.
+inline constexpr int USAGE_LEAST = 4;
 /// @brief How near a building has to be to what it works, and to whatever it helps with.
 inline constexpr float WORK_REACH = 4.5f;
 /// @brief One building, as the economy knows it.
@@ -62,6 +86,13 @@ struct Workplace {
   /// @brief How many ticks of its shift are left.
   int left{};
   bool working{};
+  /// @brief How much of it stands, up to `WHOLE`: what `StageOf` goes by.
+  int condition{};
+  /// @brief Whether it has been whole, from when it no longer raises itself.
+  bool raised{};
+  /// @brief A farm's field, where its food is gathered, and none of any other building. The farmhouse is
+  /// the other of its cells.
+  kuki::CellIndex field{kuki::INVALID_CELL};
   /// @brief Whether it stands. A building pulled down leaves its place empty, so that the ids of the
   /// others stay theirs.
   bool open{};
@@ -74,19 +105,35 @@ struct Economy {
   /// @brief Who is idle, by id, whoever has waited longest first. Whoever ends a shift goes to the
   /// back, so when there is not enough for everyone they take turns.
   std::vector<size_t> waiting;
+  /// @brief What has been taken from each pile lately, in `USAGE_PIECE`s, fading over `USAGE_TICKS`.
+  std::array<int, GOOD_COUNT> usage{};
 };
-/// @brief Puts a building to work under an id of the caller's, from the next tick.
-auto Open(Economy &, const size_t id, const Building, const glm::vec2 &middle) -> void;
+/// @brief Puts a building down under an id of the caller's. It raises itself from the next tick, with
+/// nobody's help, since there may be nobody left to give it, and goes to work once it is up.
+auto Open(Economy &, const size_t id, const Building, const glm::vec2 &middle, const kuki::CellIndex field = kuki::INVALID_CELL) -> void;
+/// @brief Has a building stand whole at once.
+auto Finish(Economy &, const size_t id) -> void;
+/// @brief How far raised a building of a condition is drawn.
+auto StageOf(const int condition) -> Stage;
+/// @brief Whether a building stands finished, so that it can work and take people in.
+auto IsUp(const Workplace &) -> bool;
 /// @brief Whether the piles hold all of a price.
 auto CanPay(const Economy &, const Goods &) -> bool;
 /// @brief Takes all of a price from the piles, or none of it.
 auto Pay(Economy &, const Goods &) -> bool;
+/// @brief Counts what the piles fell short of a price by as used, so that the workers bring it sooner:
+/// something was wanted and could not be had.
+auto Miss(Economy &, const Goods &) -> void;
+/// @brief The goods in the order their piles would run out, the soonest first, if they held `stores`
+/// and were used as they have been lately. What idle buildings wait for counts as used.
+auto RunsOut(const Economy &, const Goods &stores) -> std::array<Good, GOOD_COUNT>;
 /// @brief Takes a building away. What it had begun is lost.
 auto Close(Economy &, const size_t id) -> void;
-/// @brief One tick: whoever is idle, or whose shift ends, takes what the next one needs, if all of it
-/// is there.
+/// @brief One tick: what is being raised gets on, and whoever is idle, or whose shift ends, takes what
+/// the next one needs, if all of it is there.
 auto Step(Economy &) -> void;
-/// @brief Whether a building has what it lives on. One the economy has not met yet does.
+/// @brief Whether a building has what it lives on. One the economy has not met, or that is not up yet,
+/// wants for nothing.
 auto IsWorking(const Economy &, const size_t id) -> bool;
 /// @brief Whether a building at work near a point helps with gathering a good there.
 auto IsHelped(const Economy &, const Good, const glm::vec2 &) -> bool;

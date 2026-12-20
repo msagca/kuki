@@ -69,7 +69,7 @@ auto UnitSystem::Tick() -> void {
   if (filling && !economy.places.empty()) {
     filling = false;
     for (size_t id = 0; id < economy.places.size(); ++id)
-      if (const auto &home = HOMES[static_cast<size_t>(economy.places[id].kind)]; economy.places[id].open)
+      if (const auto &home = HOMES[static_cast<size_t>(economy.places[id].kind)]; IsUp(economy.places[id]))
         for (auto i = 0; i < home.room; ++i)
           Spawn(crew, map->GetMap(), home.kind, id);
   }

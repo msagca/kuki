@@ -5,6 +5,7 @@
 #include <economy.hpp>
 #include <glm/ext/vector_float3.hpp>
 #include <id.hpp>
+#include <optional>
 #include <system.hpp>
 #include <vector>
 namespace kuki {
@@ -42,6 +43,8 @@ public:
   auto ShowLack(const Goods &, const float seconds) -> void;
   /// @brief Whether a building, by its place in `PlacementSystem::GetPlaced`, has what it lives on.
   auto IsWorking(const size_t) const -> bool;
+  /// @brief How far raised that building is, or nothing before the tick that first sees it.
+  auto GetStage(const size_t) const -> std::optional<Stage>;
 private:
   Economy economy;
   Goods firstStores{FIRST_STORES};

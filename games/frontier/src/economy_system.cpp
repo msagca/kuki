@@ -121,6 +121,9 @@ auto EconomySystem::ShowLack(const Goods &goods, const float seconds) -> void {
 auto EconomySystem::IsWorking(const size_t id) const -> bool {
   return frontier::IsWorking(economy, id);
 }
+auto EconomySystem::GetStage(const size_t id) const -> std::optional<Stage> {
+  return id < economy.places.size() && economy.places[id].open ? std::optional(StageOf(economy.places[id].condition)) : std::nullopt;
+}
 auto EconomySystem::Tick() -> void {
   auto *frontier = dynamic_cast<Frontier *>(&app);
   const auto *map = frontier ? frontier->GetSystem<MapSystem>() : nullptr;
@@ -132,9 +135,13 @@ auto EconomySystem::Tick() -> void {
   const auto &placed = placement->GetPlaced();
   for (size_t id = 0; id < placed.size(); ++id) {
     const auto open = id < economy.places.size() && economy.places[id].open;
-    if (placed[id] && !open)
-      Open(economy, id, Buildings(app)[static_cast<size_t>(placed[id]->type)].kind, {placed[id]->position.x, placed[id]->position.z});
-    else if (!placed[id] && open)
+    if (placed[id] && !open) {
+      const auto kind = Buildings(app)[static_cast<size_t>(placed[id]->type)].kind;
+      // A farm's field is the last cell of its shape (`MakeBuildings`).
+      Open(economy, id, kind, {placed[id]->position.x, placed[id]->position.z}, kind == Building::Farm ? placed[id]->cells.back() : INVALID_CELL);
+      if (placed[id]->whole)
+        Finish(economy, id);
+    } else if (!placed[id] && open)
       Close(economy, id);
   }
   Step(economy);

@@ -25,6 +25,10 @@ namespace frontier {
 /// Setting one down takes its cells in the building layer, blocks them in the movement layer and
 /// in the navigation mesh, and a windmill's sails turn from then on as hard as the wind blows.
 ///
+/// A building stands finished a few seconds after it is put down, and until then is drawn as far as it
+/// has got (`EconomySystem::GetStage`): its footing staked out, its frame, its walls, and last its roof,
+/// each part rising into place out of the dust. It needs nobody to raise it.
+///
 /// A building shows whether it has what it lives on (`EconomySystem::IsWorking`): one without goes
 /// grey, its windows or lantern dark, its chimney cold and its sails slowing to a stop.
 class PlacementSystem final : public kuki::System {
@@ -39,7 +43,16 @@ public:
     std::vector<kuki::CellIndex> cells;
     glm::vec3 position{};
     float angle{};
+    /// One for each part of its kind, none for a part its stage does not show.
     std::vector<kuki::EntityID> parts;
+    Stage stage{Stage::Foundation};
+    /// How far what its stage brought has risen into place, from nought to one.
+    float risen{};
+    /// Whether it was put down finished, for `--demo`.
+    bool whole{};
+    /// The dust raised by the work, and how long what hangs in the air is left to settle.
+    kuki::EntityID dust{};
+    float settling{};
     /// The sails, if it has any, and how far round they have turned.
     kuki::EntityID sails{};
     float spin{};
@@ -59,8 +72,8 @@ private:
   std::vector<kuki::EntityID> ghost;
   std::vector<kuki::CellIndex> footprint;
   bool valid{};
-  /// Whether the ground lets it stand, and the cells that was last worked out for: it is a look over the whole map, so not for a ghost that
-  /// stays on its cells.
+  /// Whether the ground lets it stand, and the cells that was last worked out for: it is a look over the
+  /// whole map, so not for a ghost that stays on its cells.
   bool stands{};
   std::vector<kuki::CellIndex> judged;
   bool stale{true};
@@ -72,7 +85,15 @@ private:
   uint32_t generation{};
   auto Select(const int) -> void;
   auto ClearGhost() -> void;
-  auto Build(const int type, const std::vector<kuki::CellIndex> &, const float) -> void;
+  auto Build(const int type, const std::vector<kuki::CellIndex> &, const float, const bool whole = false) -> void;
+  /// @brief Makes what a building's stage shows and takes away what it does not.
+  auto DrawStage(const size_t id, const Stage) -> void;
+  /// @brief Moves what a building's last stage brought into place, and lets its dust settle.
+  auto Rise(Placed &, const float) -> void;
+  auto MakeSmoke(const Placed &) -> kuki::EntityID;
+  auto MakeDust(const Placed &) -> kuki::EntityID;
+  /// @brief Takes everything a building is drawn with out of the scene.
+  auto Clear(const Placed &) -> void;
   auto Demolish(const int) -> void;
   /// @brief Whether a building of a type may stand on cells.
   auto CanStand(const TerrainMap &, const int type, const std::vector<kuki::CellIndex> &) -> bool;
@@ -81,7 +102,8 @@ private:
   auto Spin(const float) -> void;
   /// @brief Draws a building at work or idle.
   auto Show(Placed &, const bool working) -> void;
-  /// @brief Draws every building whose supplies have come or gone since the last frame as it now is.
+  /// @brief Draws every building that has got on, or whose supplies have come or gone, since the last
+  /// frame as it now is.
   auto FollowEconomy() -> void;
   /// @brief Puts down two of every building, wherever they fit, for `--demo`.
   auto Demo() -> void;

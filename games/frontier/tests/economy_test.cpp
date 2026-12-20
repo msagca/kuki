@@ -14,13 +14,18 @@ auto StepFor(Economy &economy, const int ticks) -> void {
   for (auto i = 0; i < ticks; ++i)
     Step(economy);
 }
+/// Puts a building up without the wait.
+auto Stand(Economy &economy, const size_t id, const Building kind, const glm::vec2 &middle) -> void {
+  Open(economy, id, kind, middle);
+  Finish(economy, id);
+}
 } // namespace
 TEST(FrontierEconomy, AnEmptyPileStopsWhatLivesOnItAndNothingElse) {
   Economy economy{.stores = {0, 10, 10}};
-  Open(economy, 0, Building::Cottage, {});
-  Open(economy, 1, Building::Windmill, {});
-  Open(economy, 2, Building::Shrine, {});
-  Open(economy, 3, Building::LumberMill, {});
+  Stand(economy, 0, Building::Cottage, {});
+  Stand(economy, 1, Building::Windmill, {});
+  Stand(economy, 2, Building::Shrine, {});
+  Stand(economy, 3, Building::LumberMill, {});
   Step(economy);
   EXPECT_FALSE(IsWorking(economy, 0)) << "a cottage burns wood";
   EXPECT_FALSE(IsWorking(economy, 1)) << "a windmill is mended with wood";
@@ -33,10 +38,55 @@ TEST(FrontierEconomy, AnEmptyPileStopsWhatLivesOnItAndNothingElse) {
   EXPECT_TRUE(IsWorking(economy, 0));
   EXPECT_TRUE(IsWorking(economy, 1));
 }
+TEST(FrontierEconomy, ABuildingRaisesItselfStageByStageAndTakesNothingUntilItIsUp) {
+  // Nothing in store, and nobody about: all it costs was paid when it was put down.
+  Economy economy{.stores = {}};
+  Open(economy, 0, Building::Shrine, {});
+  auto stage = Stage::Foundation;
+  for (auto i = 1; i <= WHOLE; ++i) {
+    Step(economy);
+    const auto &place = economy.places[0];
+    const auto next = StageOf(place.condition);
+    ASSERT_TRUE(next == stage || static_cast<int>(next) == static_cast<int>(stage) + 1) << "no stage is left out";
+    stage = next;
+    ASSERT_EQ(IsUp(place), i >= WHOLE * 3 / 4);
+    if (!IsUp(place))
+      ASSERT_TRUE(IsWorking(economy, 0)) << "it wants for nothing yet";
+  }
+  EXPECT_EQ(stage, Stage::Finished);
+  EXPECT_TRUE(economy.places[0].raised);
+  EXPECT_FALSE(IsWorking(economy, 0)) << "and now it wants gold";
+  StepFor(economy, WHOLE);
+  EXPECT_EQ(economy.places[0].condition, WHOLE);
+}
+TEST(FrontierEconomy, WhatIsUsedMostRunsOutFirst) {
+  // As much of each, and nothing used: in the order they come.
+  Economy economy{.stores = {20, 20, 30}};
+  EXPECT_EQ(RunsOut(economy, {20, 20, 20}), (std::array{Good::Wood, Good::Food, Good::Gold}));
+  EXPECT_EQ(RunsOut(economy, {20, 5, 20})[0], Good::Food) << "the least of it, where all are used alike";
+  ASSERT_TRUE(Pay(economy, {0, 0, 10}));
+  EXPECT_EQ(RunsOut(economy, economy.stores)[0], Good::Gold);
+  // Even with somewhat more of it, but not however much.
+  EXPECT_EQ(RunsOut(economy, {20, 20, 30})[0], Good::Gold);
+  EXPECT_EQ(RunsOut(economy, {5, 20, 40})[0], Good::Wood);
+  // What was used long ago no longer counts.
+  StepFor(economy, USAGE_TICKS * 6);
+  EXPECT_EQ(RunsOut(economy, {19, 20, 20})[0], Good::Wood);
+}
+TEST(FrontierEconomy, WhatIsWantedAndMissingCountsAsUsed) {
+  Economy economy{.stores = {5, 5, 5}};
+  Miss(economy, {0, 9, 0});
+  EXPECT_EQ(RunsOut(economy, economy.stores)[0], Good::Food) << "something could not be bought for want of it";
+  Economy idle{.stores = {0, 0, 0}};
+  for (size_t id = 0; id < 4; ++id)
+    Stand(idle, id, Building::Shrine, {});
+  Step(idle);
+  EXPECT_EQ(RunsOut(idle, idle.stores)[0], Good::Gold) << "four shrines stand idle for want of it";
+}
 TEST(FrontierEconomy, NoBuildingMakesAnything) {
   Economy economy{.stores = {20, 20, 20}};
   for (size_t kind = 0; kind < BUILDING_COUNT; ++kind)
-    Open(economy, kind, static_cast<Building>(kind), {});
+    Stand(economy, kind, static_cast<Building>(kind), {});
   for (auto i = 0; i < SHIFT_TICKS * 4; ++i) {
     const auto before = economy.stores;
     Step(economy);
@@ -53,8 +103,8 @@ TEST(FrontierEconomy, APriceIsPaidWholeOrNotAtAll) {
 }
 TEST(FrontierEconomy, ABuildingHelpsWithWhatIsGatheredNearItWhileItWorks) {
   Economy economy{.stores = {0, 1, 0}};
-  Open(economy, 0, Building::LumberMill, {});
-  Open(economy, 1, Building::Windmill, {});
+  Stand(economy, 0, Building::LumberMill, {});
+  Stand(economy, 1, Building::Windmill, {});
   Step(economy);
   EXPECT_TRUE(IsHelped(economy, Good::Wood, {1.f, .0f}));
   EXPECT_FALSE(IsHelped(economy, Good::Wood, {WORK_REACH + 1.f, .0f}));
@@ -65,7 +115,7 @@ TEST(FrontierEconomy, ThoseGoingWithoutTakeTurns) {
   // Food enough for two mills in each shift, and there are four.
   Economy economy{.stores = {}};
   for (size_t id = 0; id < 4; ++id)
-    Open(economy, id, Building::LumberMill, {});
+    Stand(economy, id, Building::LumberMill, {});
   std::array<int, 4> worked{};
   for (auto i = 0; i < SHIFT_TICKS * 12; ++i) {
     if (i % SHIFT_TICKS == 0)
@@ -80,7 +130,7 @@ TEST(FrontierEconomy, ThoseGoingWithoutTakeTurns) {
 }
 TEST(FrontierEconomy, ABuildingPulledDownTakesNothingMore) {
   Economy economy;
-  Open(economy, 0, Building::Cottage, {});
+  Stand(economy, 0, Building::Cottage, {});
   Step(economy);
   Close(economy, 0);
   const auto left = economy.stores;
