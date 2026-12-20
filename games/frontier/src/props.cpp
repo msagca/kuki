@@ -58,7 +58,8 @@ namespace {
       {"prop/berries", {.albedo = {.82f, .3f, .34f}, .roughness = .4f, .emissive = {.05f, .0f, .0f}, .sway = .12f, .swayHeight = .34f}},
       {"prop/grass", {.albedo = {.42f, .66f, .24f}, .roughness = .9f, .sway = .36f, .swayHeight = .25f}},
       {"prop/stone", {.albedo = {.66f, .64f, .61f}, .roughness = .85f}},
-      {"prop/crystal", {.albedo = {.45f, .85f, .92f}, .roughness = .2f, .emissive = {.3f, 1.2f, 1.5f}}},
+      // Golden, as the bars a mine makes of it are, so that where the gold comes from needs no telling.
+      {"prop/crystal", {.albedo = {.95f, .72f, .25f}, .roughness = .2f, .emissive = {.9f, .5f, .08f}}},
       {"prop/crystal_rock", {.albedo = {.42f, .4f, .46f}, .roughness = .85f}},
       // The buildings.
       {"build/plaster", {.albedo = {.95f, .91f, .83f}, .roughness = .9f}},
@@ -74,6 +75,9 @@ namespace {
       {"build/wheat", {.albedo = {.93f, .8f, .45f}, .roughness = .9f, .sway = .3f, .swayHeight = .26f}},
       {"build/sail", {.albedo = {.96f, .94f, .88f}, .roughness = .9f}},
       {"build/window", {.albedo = {.95f, .78f, .48f}, .roughness = .4f, .emissive = {.7f, .45f, .2f}}},
+      {"build/window_dark", {.albedo = {.2f, .21f, .26f}, .roughness = .4f}},
+      {YARD_MATERIAL, {.albedo = {1.f, 1.f, 1.f}, .roughness = .75f}},
+      {"pile/gold", {.albedo = {1.f, 1.f, 1.f}, .roughness = .3f, .emissive = {.3f, .13f, .0f}}},
       // The birds.
       {"bird/gull", {.albedo = {.95f, .95f, .96f}, .roughness = .8f}},
       {"bird/gull_tip", {.albedo = {.3f, .3f, .33f}, .roughness = .8f}},
@@ -213,6 +217,59 @@ namespace {
       AddMesh(app, side < .0f ? "bird/wing_left" : "bird/wing_right", wing.Take());
     }
   }
+  /// @brief What the piles are made of, and the ground each is kept on: a rack for the logs, a crate
+  /// for the food and a cloth for the gold, so an empty one still says what is missing.
+  auto MakePiles(Application &app) -> void {
+    constexpr glm::vec3 BARK{.46f, .32f, .22f};
+    constexpr glm::vec3 CUT{.86f, .7f, .47f};
+    constexpr glm::vec3 PLANK{.58f, .42f, .28f};
+    constexpr glm::vec3 PAVING{.68f, .65f, .62f};
+    // A log along X, its cut ends standing a hair out of its bark.
+    auto log = Builder();
+    log.SetTransform(Turned(-1.5707963f, {.0f, .0f, 1.f}, {-.6f, .0f, .0f}));
+    log.SetColor(BARK).Frustum({}, .08f, .075f, 1.2f, 7);
+    log.SetColor(CUT).Frustum({.0f, -.008f, .0f}, .062f, .062f, 1.216f, 7);
+    AddMesh(app, PieceMesh(Good::Wood), log.Take());
+    // Something round to eat, white but for its stalk: which it is, a pumpkin or a cabbage, is the tint.
+    auto food = Builder();
+    food.SetColor(glm::vec3(1.f)).Rock({}, {.175f, .15f, .175f}, .07f, 3u, 1);
+    food.SetColor(glm::vec3(.35f, .4f, .2f)).Frustum({.0f, .13f, .0f}, .025f, .015f, .07f, 5);
+    AddMesh(app, PieceMesh(Good::Food), food.Take());
+    auto bar = Builder();
+    const auto bottom = std::array{glm::vec3(-.17f, .0f, -.1f), glm::vec3(.17f, .0f, -.1f), glm::vec3(.17f, .0f, .1f), glm::vec3(-.17f, .0f, .1f)};
+    const auto top = std::array{glm::vec3(-.135f, .13f, -.07f), glm::vec3(.135f, .13f, -.07f), glm::vec3(.135f, .13f, .07f), glm::vec3(-.135f, .13f, .07f)};
+    bar.SetColor(glm::vec3(1.f, .56f, .05f));
+    bar.OrientedQuad(top[0], top[1], top[2], top[3], UP);
+    for (size_t i = 0; i < 4; ++i) {
+      const auto j = (i + 1) % 4;
+      bar.OrientedQuad(bottom[i], bottom[j], top[j], top[i], (bottom[i] + bottom[j]) * .5f);
+    }
+    AddMesh(app, PieceMesh(Good::Gold), bar.Take());
+    const auto Ground = [](const glm::vec3 &colour) {
+      auto ground = Builder();
+      // Sunk far enough to meet the lowest of the cells it lies over.
+      ground.SetColor(colour).Frustum({.0f, -.15f, .0f}, 1.22f, 1.18f, .2f, 12);
+      return ground;
+    };
+    auto rack = Ground({.5f, .38f, .27f});
+    rack.SetColor(PLANK);
+    for (const auto x : {-.38f, .38f}) {
+      rack.Block({x, .07f, .0f}, {.05f, .03f, .86f});
+      for (const auto z : {-.86f, .86f})
+        rack.Block({x, .3f, z}, {.04f, .28f, .035f});
+    }
+    AddMesh(app, YardMesh(Good::Wood), rack.Take());
+    auto crate = Ground({.56f, .46f, .32f});
+    crate.SetColor(PLANK);
+    for (const auto side : {-1.f, 1.f}) {
+      crate.Block({side * .86f, .13f, .0f}, {.03f, .1f, .89f});
+      crate.Block({.0f, .13f, side * .86f}, {.89f, .1f, .03f});
+    }
+    AddMesh(app, YardMesh(Good::Food), crate.Take());
+    auto plinth = Ground(PAVING);
+    plinth.SetColor(glm::vec3(.7f, .2f, .2f)).Block({.0f, .06f, .0f}, {.98f, .015f, .62f});
+    AddMesh(app, YardMesh(Good::Gold), plinth.Take());
+  }
   /// @brief The parts of every building, each drawn about the middle of the building's cells, with
   /// its long axis along +X and +Z the shape's second axis.
   auto MakeBuildings(Application &app) -> std::vector<BuildingType> {
@@ -224,7 +281,7 @@ namespace {
       type.parts.push_back({name, material});
     };
     {
-      BuildingType cottage{"Cottage", {{.0f, .0f}}};
+      BuildingType cottage{"Cottage", Building::Cottage, {{.0f, .0f}}};
       MeshBuilder stone;
       MeshBuilder walls;
       MeshBuilder roof;
@@ -242,13 +299,14 @@ namespace {
       Add(cottage, "roof", roof, "build/roof_red");
       Add(cottage, "door", wood, "build/wood");
       Add(cottage, "windows", windows, "build/window");
+      cottage.parts.back().lit = true;
       cottage.smokes = true;
       cottage.chimney = {.2f, .9f, -.12f};
       types.push_back(std::move(cottage));
     }
     {
       // A farmhouse on the first cell and its field on the second, the wheat in rows across it.
-      BuildingType farm{"Farm", {{.0f, .0f}, {1.f, .0f}}};
+      BuildingType farm{"Farm", Building::Farm, {{.0f, .0f}, {1.f, .0f}}};
       const auto h = -S * .5f;
       const auto f = S * .5f;
       MeshBuilder walls;
@@ -286,11 +344,14 @@ namespace {
     }
     {
       // A long shed and the logs stacked beside it.
-      BuildingType mill{"Lumber Mill", {{.0f, .0f}, {1.f, .0f}}};
+      BuildingType mill{"Lumber Mill", Building::LumberMill, {{.0f, .0f}, {1.f, .0f}}};
       MeshBuilder shed;
       MeshBuilder roof;
       MeshBuilder logs;
       MeshBuilder stone;
+      MeshBuilder windows;
+      for (const auto x : {-.6f, -.25f, .1f})
+        windows.Block({x, .3f, .325f}, {.07f, .06f, .01f});
       stone.Block({-.25f, -.05f, .0f}, {.7f, .1f, .38f});
       shed.Block({-.25f, .26f, .0f}, {.6f, .22f, .32f});
       roof.Gable({-.25f, .48f, .0f}, {.68f, .4f}, .25f);
@@ -303,10 +364,14 @@ namespace {
       Add(mill, "shed", shed, "build/wood");
       Add(mill, "roof", roof, "build/dark");
       Add(mill, "logs", logs, "build/log");
+      Add(mill, "windows", windows, "build/window");
+      mill.parts.back().lit = true;
+      mill.smokes = true;
+      mill.chimney = {-.6f, .75f, .0f};
       types.push_back(std::move(mill));
     }
     {
-      BuildingType tower{"Watchtower", {{.0f, .0f}}};
+      BuildingType tower{"Watchtower", Building::Watchtower, {{.0f, .0f}}};
       MeshBuilder stone;
       MeshBuilder wood;
       MeshBuilder roof;
@@ -320,12 +385,17 @@ namespace {
       Add(tower, "stone", stone, "build/stone");
       Add(tower, "wood", wood, "build/wood");
       Add(tower, "roof", roof, "build/roof_red");
+      // The watch's fire, seen between the posts.
+      MeshBuilder fire;
+      fire.Frustum({.0f, 1.48f, .0f}, .13f, .06f, .2f, 6);
+      Add(tower, "fire", fire, "build/window");
+      tower.parts.back().lit = true;
       types.push_back(std::move(tower));
     }
     {
       // The sails turn about an axle along +Z, towards the front of the building: the placement
       // system spins them as hard as the wind blows.
-      BuildingType windmill{"Windmill", {{.0f, .0f}}};
+      BuildingType windmill{"Windmill", Building::Windmill, {{.0f, .0f}}};
       MeshBuilder body;
       MeshBuilder cap;
       MeshBuilder sails;
@@ -350,7 +420,7 @@ namespace {
     }
     {
       // A hall over three cells that meet at a corner, with a tower in the middle of its roof.
-      BuildingType hall{"Town Hall", {{.0f, .0f}, {1.f, .0f}, {.5f, .87f}}};
+      BuildingType hall{"Town Hall", Building::TownHall, {{.0f, .0f}, {1.f, .0f}, {.5f, .87f}}};
       MeshBuilder stone;
       MeshBuilder walls;
       MeshBuilder roof;
@@ -372,13 +442,14 @@ namespace {
       Add(hall, "roof", roof, "build/roof_blue");
       Add(hall, "wood", wood, "build/wood");
       Add(hall, "windows", windows, "build/window");
+      hall.parts.back().lit = true;
       hall.smokes = true;
       hall.chimney = {.5f, 1.f, -.3f};
       types.push_back(std::move(hall));
     }
     {
       // A small hall behind a gate, in vermilion.
-      BuildingType shrine{"Shrine", {{.0f, .0f}}};
+      BuildingType shrine{"Shrine", Building::Shrine, {{.0f, .0f}}};
       MeshBuilder gate;
       MeshBuilder hall;
       MeshBuilder roof;
@@ -394,7 +465,39 @@ namespace {
       Add(shrine, "stone", stone, "build/stone");
       Add(shrine, "hall", hall, "build/wood");
       Add(shrine, "roof", roof, "build/dark");
+      // A lantern hung either side of the gate.
+      MeshBuilder lanterns;
+      for (const auto x : {-.17f, .17f})
+        lanterns.Frustum({x, .4f, .3f}, .035f, .045f, .1f, 6);
+      Add(shrine, "lanterns", lanterns, "build/window");
+      shrine.parts.back().lit = true;
       types.push_back(std::move(shrine));
+    }
+    {
+      // A timbered way into a mound of rock, a lantern over it and a cart of ore on the rails before it.
+      BuildingType mine{"Mine", Building::Mine, {{.0f, .0f}}};
+      MeshBuilder rock;
+      MeshBuilder wood;
+      MeshBuilder dark;
+      MeshBuilder ore;
+      MeshBuilder lantern;
+      rock.Rock({.0f, .22f, -.16f}, {.5f, .52f, .38f}, .16f, 61u, 1);
+      dark.Block({.0f, .2f, .16f}, {.15f, .2f, .1f});
+      for (const auto x : {-.18f, .18f})
+        wood.Block({x, .22f, .25f}, {.035f, .24f, .035f});
+      wood.Block({.0f, .48f, .25f}, {.25f, .035f, .045f});
+      wood.Block({.0f, .13f, .42f}, {.1f, .06f, .1f});
+      for (const auto x : {-.07f, .07f})
+        dark.Block({x, .02f, .42f}, {.012f, .02f, .2f});
+      ore.Rock({.0f, .2f, .42f}, {.08f, .05f, .08f}, .25f, 62u);
+      lantern.Frustum({.0f, .34f, .3f}, .035f, .045f, .1f, 6);
+      Add(mine, "rock", rock, "build/stone");
+      Add(mine, "wood", wood, "build/wood");
+      Add(mine, "dark", dark, "build/dark");
+      Add(mine, "ore", ore, "prop/crystal");
+      Add(mine, "lantern", lantern, "build/window");
+      mine.parts.back().lit = true;
+      types.push_back(std::move(mine));
     }
     // Each drawn about the middle of its own shape, which the meshes above were placed round by hand
     // for the one-cell buildings and by the half-spacing offsets for the others.
@@ -446,12 +549,22 @@ auto AddMesh(Application &app, const std::string &name, Mesh mesh) -> MeshAsset 
 auto Prop(const std::string_view kind, const int variant, const std::string_view part) -> std::string {
   return part.empty() ? std::format("{}/{}", kind, variant) : std::format("{}/{}/{}", kind, variant, part);
 }
+auto PieceMesh(const Good good) -> std::string {
+  return std::format("pile/piece/{}", static_cast<int>(good));
+}
+auto PieceMaterial(const Good good) -> std::string {
+  return good == Good::Gold ? "pile/gold" : YARD_MATERIAL;
+}
+auto YardMesh(const Good good) -> std::string {
+  return std::format("pile/yard/{}", static_cast<int>(good));
+}
 auto LoadProps(Application &app) -> void {
   for (const auto &[name, paint] : Paints())
     AddMaterial(app, name, paint);
   MakeTrees(app);
   MakeUndergrowth(app);
   MakeBirds(app);
+  MakePiles(app);
   Buildings(app);
 }
 auto Buildings(Application &app) -> const std::vector<BuildingType> & {

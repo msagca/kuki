@@ -45,7 +45,7 @@ auto MapSystem::GetHoveredCell() const -> CellIndex {
   return hovered;
 }
 auto MapSystem::GetStart() const -> glm::vec2 {
-  return start;
+  return map.start;
 }
 auto MapSystem::GetGeneration() const -> uint32_t {
   return generation;
@@ -107,7 +107,7 @@ auto MapSystem::DemoPath() -> void {
   constexpr float REACH = 10.f;
   std::vector<CellIndex> walkable;
   for (CellIndex c = 0; c < map.CellCount(); ++c)
-    if (!map.nav.IsBlocked(c) && !map.grid.IsRim(c) && glm::distance(map.grid.GetCell(c).centroid, start) < REACH)
+    if (!map.nav.IsBlocked(c) && !map.grid.IsRim(c) && glm::distance(map.grid.GetCell(c).centroid, map.start) < REACH)
       walkable.push_back(c);
   if (walkable.size() < 2)
     return;
@@ -218,25 +218,10 @@ auto MapSystem::Finish() -> void {
   highlighted.clear();
   Highlight({}, glm::vec3(1.f));
   layersDirty = true;
-  // The cell nearest the middle with the most free land round it.
-  const auto middle = (map.grid.GetMin() + map.grid.GetMax()) * .5f;
-  start = middle;
-  auto best = -1e9f;
-  for (CellIndex c = 0; c < map.CellCount(); ++c) {
-    if (!map.IsFree(c))
-      continue;
-    const auto around = map.grid.Within(c, 2);
-    const auto free = static_cast<float>(std::ranges::count_if(around, [&](const CellIndex n) { return map.IsFree(n); }));
-    const auto score = free - glm::distance(map.grid.GetCell(c).centroid, middle) * .5f;
-    if (score > best) {
-      best = score;
-      start = map.grid.GetCell(c).centroid;
-    }
-  }
   if (auto *frontier = dynamic_cast<Frontier *>(&app)) {
     auto *camera = frontier->GetSystem<StrategyCameraSystem>();
     camera->SetBounds(map.grid.GetMin() + 4.f, map.grid.GetMax() - 4.f);
-    camera->LookAt(start);
+    camera->LookAt(map.start);
   }
   ++generation;
   if (generation == 1 && HasFlag(GetCommandLineArguments(), DEMO_FLAG))
@@ -334,7 +319,7 @@ auto MapSystem::BuildLayer() -> void {
     colours[0] = {.02f, .02f, .03f, .55f};
     break;
   case Layer::Resources:
-    colours = {glm::vec4(.2f, .9f, .2f, .5f), glm::vec4(.7f, .7f, .75f, .55f), glm::vec4(.3f, .9f, 1.f, .55f), glm::vec4(.2f, .4f, 1.f, .55f), glm::vec4(1.f, .2f, .3f, .55f), {}};
+    colours = {glm::vec4(.2f, .9f, .2f, .5f), glm::vec4(.7f, .7f, .75f, .55f), glm::vec4(1.f, .75f, .15f, .55f), glm::vec4(.2f, .4f, 1.f, .55f), glm::vec4(1.f, .2f, .3f, .55f), {}};
     break;
   case Layer::Movement:
     colours = {glm::vec4(.2f, .9f, .3f, .4f), glm::vec4(.95f, .9f, .2f, .45f), glm::vec4(1.f, .5f, .1f, .45f), glm::vec4(.9f, .1f, .1f, .5f), {}, {}};

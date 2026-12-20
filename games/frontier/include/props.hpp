@@ -1,4 +1,5 @@
 #pragma once
+#include <economy.hpp>
 #include <glm/ext/vector_float2.hpp>
 #include <glm/ext/vector_float3.hpp>
 #include <id.hpp>
@@ -53,10 +54,14 @@ struct BuildingPart {
   /// the wind blows.
   bool spins{};
   glm::vec3 pivot{};
+  /// @brief A window or a lantern, which goes dark while the building has nothing to work with.
+  bool lit{};
 };
 /// @brief A kind of building: the cells it takes and what it is made of.
 struct BuildingType {
   std::string name;
+  /// @brief What it is to the economy: what it lives on and what it makes.
+  Building kind{};
   /// @brief The cells, in units of the grid's spacing along the building's own axes: the first is
   /// under the cursor. See `kuki::IrregularGrid::Footprint`.
   std::vector<glm::vec2> shape;
@@ -65,6 +70,14 @@ struct BuildingType {
   bool smokes{};
   glm::vec3 chimney{};
 };
+/// @brief The mesh of one piece of a good's pile -- a log, something to eat, a bar of gold -- and of the
+/// ground the pile stands on, which is all there is to see of an empty one.
+auto PieceMesh(const Good) -> std::string;
+auto YardMesh(const Good) -> std::string;
+/// @brief What each is painted with: white, the colours being the vertices', and with a glint to it
+/// for the gold.
+auto PieceMaterial(const Good) -> std::string;
+inline constexpr const char *YARD_MATERIAL = "pile";
 /// @brief Every kind of building there is, its meshes made and registered on the first call.
 auto Buildings(kuki::Application &) -> const std::vector<BuildingType> &;
 /// @brief The spacing the buildings were drawn to: a building one cell across is about this wide.

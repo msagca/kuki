@@ -109,6 +109,60 @@ namespace {
       return {{.0f, .0f}, {1.f, .0f}};
     return {{.0f, .0f}, {1.f, .0f}, {.5f, .87f}};
   }
+  /// @brief The cell nearest the middle of the map with the most free land round it.
+  auto FindStart(const TerrainMap &map) -> glm::vec2 {
+    const auto middle = (map.grid.GetMin() + map.grid.GetMax()) * .5f;
+    auto start = middle;
+    auto best = -1e9f;
+    for (CellIndex c = 0; c < map.CellCount(); ++c) {
+      if (!map.IsFree(c))
+        continue;
+      const auto around = map.grid.Within(c, 2);
+      const auto free = static_cast<float>(std::ranges::count_if(around, [&](const CellIndex n) { return map.IsFree(n); }));
+      const auto score = free - glm::distance(map.grid.GetCell(c).centroid, middle) * .5f;
+      if (score > best) {
+        best = score;
+        start = map.grid.GetCell(c).centroid;
+      }
+    }
+    return start;
+  }
+  /// @brief Gives each good three free, level cells round a corner for its pile, the piles in a row
+  /// beyond the start, so that they are in the picture the game opens on and the land before them is
+  /// left to build on.
+  auto LayYards(TerrainMap &map) -> void {
+    constexpr auto APART = 3.4f;
+    constexpr auto BEYOND = 3.2f;
+    /// How far the three may differ in height. Two terraces of one terrain differ by less.
+    constexpr auto LEVEL = .12f;
+    const auto shape = ShapeOf(3);
+    for (size_t g = 0; g < GOOD_COUNT; ++g) {
+      const auto wanted = map.start + glm::vec2((static_cast<float>(g) - 1.f) * APART, -BEYOND);
+      auto nearest = std::numeric_limits<float>::infinity();
+      std::vector<CellIndex> chosen;
+      for (CellIndex c = 0; c < map.CellCount(); ++c) {
+        // The three cells' middle is within two cells of the first's, so one further than that cannot
+        // be nearer.
+        if (!map.IsFree(c) || glm::distance(map.grid.GetCell(c).centroid, wanted) > nearest + 3.f)
+          continue;
+        auto cells = map.grid.Footprint(map.grid.GetCell(c).centroid, .0f, shape);
+        if (cells.size() != shape.size() || !std::ranges::all_of(cells, [&](const CellIndex n) { return map.IsFree(n); }))
+          continue;
+        auto low = map.height[cells.front()];
+        auto high = low;
+        for (const auto n : cells) {
+          low = std::min(low, map.height[n]);
+          high = std::max(high, map.height[n]);
+        }
+        const auto distance = glm::distance(map.grid.Middle(cells), wanted);
+        if (high - low > LEVEL || distance >= nearest)
+          continue;
+        nearest = distance;
+        chosen = std::move(cells);
+      }
+      map.yards[g] = std::move(chosen);
+    }
+  }
 } // namespace
 auto Info(const Terrain terrain) -> const TerrainInfo & {
   return TERRAIN[static_cast<size_t>(terrain)];
@@ -155,11 +209,14 @@ auto TerrainMap::GroundAt(const glm::vec2 &point) const -> float {
   }
   return height[cell] + peak[cell] * .5f;
 }
+auto TerrainMap::IsYard(const CellIndex cell) const -> bool {
+  return std::ranges::any_of(yards, [&](const auto &cells) { return std::ranges::find(cells, cell) != cells.end(); });
+}
 auto TerrainMap::IsFree(const CellIndex cell) const -> bool {
-  return cell < terrain.size() && Info(terrain[cell]).buildable && resource[cell] < 0 && occupant[cell] < 0 && !grid.IsRim(cell);
+  return cell < terrain.size() && Info(terrain[cell]).buildable && resource[cell] < 0 && occupant[cell] < 0 && !grid.IsRim(cell) && !IsYard(cell);
 }
 auto TerrainMap::MoveCost(const CellIndex cell) const -> float {
-  if (occupant[cell] >= 0)
+  if (occupant[cell] >= 0 || IsYard(cell))
     return .0f;
   auto cost = Info(terrain[cell]).cost;
   if (const auto site = resource[cell]; site >= 0)
@@ -313,6 +370,8 @@ auto GenerateMap(const MapSettings &settings) -> TerrainMap {
     } else if (terrain == Terrain::Meadow && random.Chance(.1f))
       AddSite(Resource::Berries, {c}, 80 + static_cast<int>(random.Below(80)));
   }
+  map.start = FindStart(map);
+  LayYards(map);
   map.nav = NavMesh::FromGrid(grid);
   for (CellIndex c = 0; c < count; ++c)
     map.RefreshNavigation(c);

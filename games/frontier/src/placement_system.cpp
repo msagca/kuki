@@ -3,6 +3,7 @@
 #include <cmath>
 #include <command_line.hpp>
 #include <controls.hpp>
+#include <economy_system.hpp>
 #include <frontier.hpp>
 #include <frontier_world.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -14,6 +15,7 @@
 #include <random.hpp>
 #include <spdlog/spdlog.h>
 #include <strategy_camera_system.hpp>
+#include <tint.hpp>
 #include <transform.hpp>
 #include <wind.hpp>
 using namespace kuki;
@@ -22,6 +24,10 @@ namespace {
 constexpr glm::vec3 UP{.0f, 1.f, .0f};
 constexpr glm::vec3 GOOD{.3f, 1.f, .45f};
 constexpr glm::vec3 BAD{1.f, .25f, .2f};
+/// What an idle building's colours are multiplied by: dim and cold, beside neighbours in the sun.
+constexpr glm::vec4 IDLE{.42f, .45f, .54f, 1.f};
+/// How many puffs a second a chimney gives.
+constexpr float SMOKE_RATE = 9.f;
 /// @brief The turn a building is given for an angle on the map's plane. The plane's second axis is
 /// the world's Z, so a turn that is counter-clockwise on the plane is clockwise about the world's Y.
 auto Turn(const float angle) -> glm::quat {
@@ -93,7 +99,7 @@ auto PlacementSystem::Build(const int type, const std::vector<CellIndex> &cells,
     building.smoke = FrontierWorld::Create<ParticleObject>(app);
     if (auto *smoke = app.GetEntityComponent<ParticleEmitter>(building.smoke)) {
       smoke->capacity = 192;
-      smoke->rate = 9.f;
+      smoke->rate = SMOKE_RATE;
       smoke->blend = ParticleBlend::Alpha;
       smoke->opacity = .35f;
       smoke->radius = .04f;
@@ -147,12 +153,40 @@ auto PlacementSystem::Spin(const float dt) -> void {
   for (auto &entry : placed) {
     if (!entry || !entry->sails)
       continue;
-    entry->spin = std::fmod(entry->spin + dt * (.4f + strength * 1.6f), 6.2831853f);
+    // Two seconds to stop, or to come up to speed again.
+    entry->pace = std::clamp(entry->pace + (entry->working ? dt : -dt) * .5f, .0f, 1.f);
+    if (entry->pace <= .0f)
+      continue;
+    entry->spin = std::fmod(entry->spin + dt * entry->pace * (.4f + strength * 1.6f), 6.2831853f);
     if (auto *transform = app.GetEntityComponent<Transform>(entry->sails)) {
       transform->rotation = Turn(entry->angle) * glm::angleAxis(entry->spin, glm::vec3(.0f, .0f, 1.f));
       app.MarkTransformDirty(entry->sails);
     }
   }
+}
+auto PlacementSystem::Show(Placed &building, const bool working) -> void {
+  building.working = working;
+  const auto &parts = Buildings(app)[static_cast<size_t>(building.type)].parts;
+  for (size_t i = 0; i < building.parts.size() && i < parts.size(); ++i) {
+    const auto entity = building.parts[i];
+    if (auto *tint = app.GetEntityComponent<Tint>(entity))
+      tint->color = working ? glm::vec4(1.f) : IDLE;
+    // The glow is the material's and not the tint's to dim, so a window goes dark in another pool.
+    if (parts[i].lit)
+      app.MoveEntityToPool(entity, {.mesh = MeshId(parts[i].mesh), .material = MaterialId(working ? parts[i].material : "build/window_dark")});
+  }
+  if (building.smoke)
+    if (auto *smoke = app.GetEntityComponent<ParticleEmitter>(building.smoke))
+      smoke->rate = working ? SMOKE_RATE : .0f;
+}
+auto PlacementSystem::FollowEconomy() -> void {
+  auto *frontier = dynamic_cast<Frontier *>(&app);
+  const auto *economy = frontier ? frontier->GetSystem<EconomySystem>() : nullptr;
+  if (!economy)
+    return;
+  for (size_t id = 0; id < placed.size(); ++id)
+    if (placed[id] && placed[id]->working != economy->IsWorking(id))
+      Show(*placed[id], !placed[id]->working);
 }
 auto PlacementSystem::Update(const float deltaTime) -> void {
   auto [mapSystem, camera] = Systems(app);
@@ -192,7 +226,7 @@ auto PlacementSystem::Update(const float deltaTime) -> void {
       angle -= rate * deltaTime;
     const auto &type = types[static_cast<size_t>(selected)];
     footprint = cursor ? map.grid.Footprint({cursor->x, cursor->z}, angle, type.shape) : std::vector<CellIndex>{};
-    valid = footprint.size() == type.shape.size() && std::ranges::all_of(footprint, [&](const CellIndex c) { return map.IsFree(c); });
+    valid = footprint.size() == type.shape.size() && std::ranges::all_of(footprint, [&](const CellIndex c) { return map.IsFree(c); }) && HasSource(map, type.kind, map.grid.Middle(footprint));
     const auto at = footprint.empty() ? (cursor ? *cursor : glm::vec3(.0f, -100.f, .0f)) : Stand(footprint);
     const auto rotation = Turn(angle);
     for (size_t i = 0; i < ghost.size() && i < type.parts.size(); ++i) {
@@ -224,6 +258,7 @@ auto PlacementSystem::Update(const float deltaTime) -> void {
     } else
       mapSystem->Highlight({}, glm::vec3(1.f));
   }
+  FollowEconomy();
   Spin(deltaTime);
 }
 auto PlacementSystem::Demo() -> void {
@@ -235,15 +270,28 @@ auto PlacementSystem::Demo() -> void {
   Random random(map.seed, 91u);
   // Round where the camera starts, so a picture taken at once shows them.
   const auto middle = mapSystem->GetStart();
-  for (size_t type = 0; type < types.size(); ++type)
+  for (size_t type = 0; type < types.size(); ++type) {
+    // One that works something is put round the nearest of it, which may be off the picture.
+    auto around = middle;
+    auto reach = glm::vec2(9.f, 7.f);
+    if (const auto source = TRADES[static_cast<size_t>(types[type].kind)].source; source != Resource::None) {
+      auto nearest = 1e9f;
+      for (const auto &site : map.sites)
+        if (const auto distance = glm::distance(site.middle, middle); site.kind == source && distance < nearest) {
+          nearest = distance;
+          around = site.middle;
+        }
+      reach = glm::vec2(WORK_REACH);
+    }
     for (auto copy = 0, attempts = 0; copy < 2 && attempts < 400; ++attempts) {
-      const auto at = middle + glm::vec2(random.Range(-9.f, 9.f), random.Range(-7.f, 7.f));
+      const auto at = around + glm::vec2(random.Range(-reach.x, reach.x), random.Range(-reach.y, reach.y));
       const auto turn = random.Range(.0f, 6.2831853f);
       const auto cells = map.grid.Footprint(at, turn, types[type].shape);
-      if (cells.size() != types[type].shape.size() || !std::ranges::all_of(cells, [&](const CellIndex c) { return map.IsFree(c); }))
+      if (cells.size() != types[type].shape.size() || !std::ranges::all_of(cells, [&](const CellIndex c) { return map.IsFree(c); }) || !HasSource(map, types[type].kind, map.grid.Middle(cells)))
         continue;
       Build(static_cast<int>(type), cells, turn);
       ++copy;
     }
+  }
 }
 } // namespace frontier

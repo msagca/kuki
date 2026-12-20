@@ -35,6 +35,13 @@ enum class Resource : uint8_t {
   Berries
 };
 inline constexpr size_t RESOURCE_COUNT = 6;
+/// @brief What the buildings live on, gathered and grown, each kept in one pile on the map.
+enum class Good : uint8_t {
+  Wood,
+  Food,
+  Gold
+};
+inline constexpr size_t GOOD_COUNT = 3;
 struct TerrainInfo {
   std::string_view name;
   /// @brief The height of the cell's top, sea level being nought.
@@ -105,6 +112,11 @@ struct TerrainMap {
   std::vector<ResourceSite> sites;
   /// @brief The building on each cell, or minus one.
   std::vector<int> occupant;
+  /// @brief Where the game opens: the cell nearest the middle with the most free land round it.
+  glm::vec2 start{};
+  /// @brief The cells each good's pile stands on, by `Good`, side by side near the start. Empty only on
+  /// a map without three level cells together anywhere.
+  std::array<std::vector<kuki::CellIndex>, GOOD_COUNT> yards;
   kuki::NavMesh nav;
   /// @brief How the collapse went: the repairs it made and the attempts it took.
   uint32_t repairs{};
@@ -117,8 +129,10 @@ struct TerrainMap {
   /// @brief A cell's edge heights, from its side `i`'s start to its end: both its height for a
   /// terrace, the corners' for a peak.
   auto SideHeights(const kuki::CellIndex, const size_t side) const -> std::pair<float, float>;
+  /// @brief Whether a cell is under one of the piles.
+  auto IsYard(const kuki::CellIndex) const -> bool;
   /// @brief Whether a building may be put on a cell: buildable ground, nothing to gather, nothing
-  /// built, and not at the edge of the map.
+  /// built or piled there, and not at the edge of the map.
   auto IsFree(const kuki::CellIndex) const -> bool;
   /// @brief What walking across a cell costs now, buildings and deposits included; nought where it
   /// cannot be crossed.

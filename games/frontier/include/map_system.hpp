@@ -91,7 +91,6 @@ private:
   Layer layer{Layer::None};
   bool layersDirty{true};
   std::vector<kuki::EntityID> entities;
-  glm::vec2 start{};
   std::optional<glm::vec3> cursor;
   /// @brief Whether the cursor follows the pointer rather than the camera's focus, and where the
   /// pointer was last frame, to tell when it moves. The keys' until the mouse moves, so a player on

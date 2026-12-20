@@ -188,6 +188,9 @@ namespace {
       Place(Prop(kind, v, "crown"), pine ? "prop/pine" : "prop/leaves", at, yaw, scale, !pine && random.Chance(.12f) ? AUTUMN : glm::vec3(1.f));
     };
     for (CellIndex c = 0; c < grid.CellCount(); ++c) {
+      // Nothing grows where the piles are kept.
+      if (map.IsYard(c))
+        continue;
       const auto terrain = map.terrain[c];
       const auto top = map.height[c];
       const auto At = [&](const glm::vec2 &p) { return ToWorld(p, top); };
