@@ -58,12 +58,12 @@ struct Village {
 };
 } // namespace
 TEST(FrontierUnits, WorkersFillEveryPileFromEmptyOnEveryMap) {
-  // With nothing but the first three workers: no map may be short of wood, food or gold to walk to.
+  // With nothing but the first three workers and no building at all, so no farm: no map may be short of
+  // wood, food or gold to walk to.
   for (auto seed = 1ull; seed <= 12ull; ++seed) {
     Village village(seed);
     Settle(village.crew, village.map);
     EXPECT_EQ(village.crew.units.size(), static_cast<size_t>(FIRST_WORKERS));
-    village.Put(Building::Farm, village.map.start);
     village.Run(5 * MINUTE);
     for (size_t g = 0; g < GOOD_COUNT; ++g)
       EXPECT_GE(village.economy.stores[g], LOAD * 2) << "good " << g << ", seed " << seed;
@@ -305,21 +305,24 @@ TEST(FrontierUnits, NobodyComesFromAHouseThatIsNotUpYet) {
   EXPECT_EQ(Call(village.crew, village.economy, village.map, UnitKind::Worker, {}).first, Answer::Came);
 }
 TEST(FrontierUnits, WorkersBringWhatIsUsed) {
-  // Gold is spent as fast as it comes, and the others not at all. All three are as far to walk to on
-  // both runs, so only the use of it tells them apart.
-  std::array<int, 2> loads{};
-  for (const auto spending : {false, true}) {
+  // One good is spent and the others are not, each in turn, so that it is not how far there is to walk
+  // that tells them apart.
+  for (size_t spent = 0; spent < GOOD_COUNT; ++spent) {
     Village village(7, {20, 20, 20});
     village.Workers(6);
+    Goods price{};
+    price[spent] = 2;
+    Goods brought{};
     for (auto i = 0; i < 4 * MINUTE; ++i) {
-      const auto before = village.economy.stores[static_cast<size_t>(Good::Gold)];
+      const auto before = village.economy.stores;
       village.Tick();
-      loads[spending] += village.economy.stores[static_cast<size_t>(Good::Gold)] > before;
-      if (spending && i % 300 == 0)
-        Pay(village.economy, {0, 0, 2});
+      for (size_t g = 0; g < GOOD_COUNT; ++g)
+        brought[g] += village.economy.stores[g] - before[g];
+      if (i % 300 == 0)
+        Pay(village.economy, price);
     }
+    EXPECT_GT(brought[spent], brought[0] + brought[1] + brought[2] - brought[spent]) << "more of good " << spent << " than of both the others";
   }
-  EXPECT_GT(loads[1], loads[0] * 3 / 2);
 }
 TEST(FrontierUnits, AHouseIsAWayBackAndNoHouseWithoutGoldIsNot) {
   // Every worker gone and the piles empty, but a house left: one comes all the same, and the rest as

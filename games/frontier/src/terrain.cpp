@@ -128,6 +128,12 @@ namespace {
     }
     return start;
   }
+  /// @brief Whether a site is a short way from the start and can be walked up to.
+  auto IsNearStart(const TerrainMap &map, const ResourceSite &site) -> bool {
+    return glm::distance(site.middle, map.start) <= PATCHES_REACH && std::ranges::any_of(site.cells, [&](const CellIndex cell) {
+      return std::ranges::any_of(map.grid.GetCell(cell).neighbours, [&](const CellIndex n) { return map.reachable[n] && map.nav.IsCrossable(cell, n); });
+    });
+  }
   /// @brief Gives each good three free, level cells round a corner for its pile, the piles in a row
   /// beyond the start, so that they are in the picture the game opens on and the land before them is
   /// left to build on.
@@ -387,6 +393,28 @@ auto GenerateMap(const MapSettings &settings) -> TerrainMap {
   MarkReach(map, reach);
   map.start = FindStart(map);
   LayYards(map, reach);
+  // Berries by the start, wherever chance has left too few: two cells of them at a time on the grass,
+  // and one at a time on any open land where that is not to be had.
+  auto patches = std::ranges::count_if(map.sites, [&](const ResourceSite &site) { return site.kind == Resource::Berries && IsNearStart(map, site); });
+  for (const auto size : {2, 1})
+    for (const auto c : order) {
+      // Not so near that the first buildings have nowhere to go.
+      constexpr auto CLEAR = 3.5f;
+      if (patches >= FIRST_PATCHES)
+        break;
+      const auto distance = glm::distance(grid.GetCell(c).centroid, map.start);
+      if (distance < CLEAR || distance > PATCHES_REACH - 1.f || !map.IsFree(c))
+        continue;
+      const auto cells = grid.Footprint(grid.GetCell(c).centroid, random.Range(.0f, 6.2831853f), ShapeOf(size));
+      const auto Grows = [&](const CellIndex cell) { return map.IsFree(cell) && (size == 1 || map.terrain[cell] == Terrain::Grass || map.terrain[cell] == Terrain::Meadow); };
+      if (cells.empty() || !std::ranges::all_of(cells, Grows) || !KeepsReach(map, cells, reach))
+        continue;
+      AddSite(Resource::Berries, cells);
+      for (const auto cell : cells)
+        map.RefreshNavigation(cell);
+      MarkReach(map, reach);
+      patches += IsNearStart(map, map.sites.back());
+    }
   map.elapsed = std::chrono::duration<float>(std::chrono::steady_clock::now() - started).count();
   return map;
 }

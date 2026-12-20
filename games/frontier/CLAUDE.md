@@ -42,14 +42,14 @@ goes for the pile that would run out soonest at what has lately been used, wante
 for (`RunsOut`), gathers it from the nearest forest, ore, berries or farm's field (`GoodOn`), and it
 counts once carried to the nearest of its piles with room. A worker steps into what they gather from,
 off the open cell beside it, and no further; a soldier never does. No source is ever used up, and ore
-and berries cannot be walled in (`KeepsReach`). Stone and fish are not gathered. A map begins with
-`FIRST_WORKERS`. There is no base building: `HOMES` says which buildings send workers (the cottage, the
-town hall) or soldiers (the watchtower) and how many each has room for. A key calls one, who comes at
-once and is paid for at once (`Call`, `UNIT_COSTS`). With no worker left a house sends one even from an
-empty pile, so only who has neither a house nor the gold for one is left with soldiers alone. Soldiers
-walk from post to post round their tower; nobody fights yet. `UnitSystem` steps and draws them all, and
-answers a key on the map: the building's cells green or red, and a pile that falls short red
-(`ShowLack`).
+and berries cannot be walled in (`KeepsReach`). Every map opens with berries nearby (`FIRST_PATCHES`),
+so nobody needs a farm to eat. Stone and fish are not gathered. A map begins with `FIRST_WORKERS`. There
+is no base building: `HOMES` says which buildings send workers (the cottage, the town hall) or soldiers
+(the watchtower) and how many each has room for. A key calls one, who comes at once and is paid for at
+once (`Call`, `UNIT_COSTS`). With no worker left a house sends one even from an empty pile, so only who
+has neither a house nor the gold for one is left with soldiers alone. Soldiers walk from post to post
+round their tower; nobody fights yet. `UnitSystem` steps and draws them all, and answers a key on the
+map: the building's cells green or red, and a pile that falls short red (`ShowLack`).
 
 It is not a game of bookkeeping. How much there is of a good is seen in the size of its pile and
 never written: no counters and no income. Resource management is not strict, and armies move without
