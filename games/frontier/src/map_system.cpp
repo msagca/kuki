@@ -46,6 +46,12 @@ auto MapSystem::GetMap() -> TerrainMap & {
 auto MapSystem::GetCursor() const -> const std::optional<glm::vec3> & {
   return cursor;
 }
+auto MapSystem::GetAim() const -> std::optional<glm::vec2> {
+  auto *frontier = dynamic_cast<Frontier *>(&app);
+  if (!cursor || !frontier)
+    return std::nullopt;
+  return pointerCursor ? glm::vec2(cursor->x, cursor->z) : frontier->GetSystem<StrategyCameraSystem>()->GetTarget();
+}
 auto MapSystem::GetHoveredCell() const -> CellIndex {
   return hovered;
 }
@@ -277,9 +283,10 @@ auto MapSystem::ClearGrowth(const std::span<const CellIndex> cells) -> void {
     return true;
   });
 }
-auto MapSystem::Highlight(const std::span<const CellIndex> cells, const glm::vec3 &colour) -> void {
-  if (std::ranges::equal(cells, highlighted) && colour == highlightColour)
+auto MapSystem::Highlight(const std::span<const CellIndex> cells, const glm::vec3 &colour, const bool joined) -> void {
+  if (std::ranges::equal(cells, highlighted) && colour == highlightColour && joined == highlightJoined)
     return;
+  highlightJoined = joined;
   highlighted.assign(cells.begin(), cells.end());
   highlightColour = colour;
   if (auto *material = app.GetAsset<MaterialAsset>(MaterialId("highlight")))
@@ -293,6 +300,9 @@ auto MapSystem::Highlight(const std::span<const CellIndex> cells, const glm::vec
     // Over the waves on the sea, which heave a little above nought, and just over the ground on land.
     const auto water = IsWater(map.terrain[cell]);
     for (size_t i = 0; i < shape.corners.size(); ++i) {
+      // The cells come in order where only the edge of them all is drawn, so each is found by halving.
+      if (joined && std::ranges::binary_search(cells, shape.across[i]))
+        continue;
       const auto j = (i + 1) % shape.corners.size();
       const auto p = grid.GetCorner(shape.corners[i]);
       const auto q = grid.GetCorner(shape.corners[j]);
@@ -544,7 +554,7 @@ auto MapSystem::Update(const float) -> void {
   // A cell at a press while something is being aimed, and several while only looking round.
   if (auto *frontier = dynamic_cast<Frontier *>(&app)) {
     const auto *placement = frontier->GetSystem<PlacementSystem>();
-    const auto aiming = placement && placement->IsHolding();
+    const auto aiming = (placement && placement->IsHolding()) || app.IsBindingHeld(SELECT);
     frontier->GetSystem<StrategyCameraSystem>()->SetStep(map.grid.GetSpacing() * static_cast<float>(aiming ? 1 : step));
   }
   // Whichever moved last has the cursor: the pointer when it moves, the keys when one of them sets

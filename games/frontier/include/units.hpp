@@ -5,6 +5,7 @@
 #include <economy.hpp>
 #include <glm/ext/vector_float2.hpp>
 #include <optional>
+#include <span>
 #include <terrain.hpp>
 #include <utility>
 #include <vector>
@@ -65,7 +66,7 @@ struct Unit {
   glm::vec2 position{};
   /// @brief Which way they face, of length one.
   glm::vec2 heading{.0f, 1.f};
-  /// @brief Where they came from, which a soldier keeps watch round.
+  /// @brief Where they came from, or where they have been sent since, which a soldier keeps watch round.
   glm::vec2 home{};
   /// @brief The cell a worker works in or is on the way to, which has open ground beside it.
   kuki::CellIndex source{kuki::INVALID_CELL};
@@ -117,6 +118,15 @@ auto Call(Crew &, Economy &, const TerrainMap &, const UnitKind, const glm::vec2
 auto Spawn(Crew &, const TerrainMap &, const UnitKind, const size_t id) -> bool;
 /// @brief Puts the first workers round where the map opens.
 auto Settle(Crew &, const TerrainMap &) -> void;
+/// @brief The cells of a rectangle between two opposite corners, its sides along and across a way of
+/// looking, `yaw` round the vertical as the camera's: always the cells the corners are in, and every one
+/// whose middle is in it or within half a cell of it.
+auto Between(const TerrainMap &, const glm::vec2 &from, const glm::vec2 &to, const float yaw) -> std::vector<kuki::CellIndex>;
+/// @brief Sends soldiers to keep watch round another place, whatever they were about. Each goes straight
+/// to a post of their own there, so they arrive spread out, and from then on does what any soldier does.
+/// Workers among them are left to their work.
+/// @return Whether there is anywhere near it they can stand; if not, they carry on as they were.
+auto Send(Crew &, const TerrainMap &, const std::span<const size_t> who, const glm::vec2 &to) -> bool;
 /// @brief One tick: everybody walks or works on, and one of those with nothing to do finds something.
 ///
 /// A worker goes for whichever pile would run out soonest as the goods have been used lately
@@ -125,7 +135,7 @@ auto Settle(Crew &, const TerrainMap &) -> void;
 /// alone it counts; what there is room for nowhere is thrown away. They step into what they gather from,
 /// forest, ore, berries or field, off the open ground beside it, and back out the same way: nobody walks
 /// on through one, and no soldier goes in. A soldier walks from one post to another round the building
-/// they came from. Only one looks for their way in a tick, the costly part, so that a tick costs about
+/// they came from, or where they were sent (`Send`). Only one looks for their way in a tick, the costly part, so that a tick costs about
 /// the same however many there are.
 auto Step(Crew &, Economy &, const TerrainMap &) -> void;
 } // namespace frontier

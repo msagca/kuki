@@ -364,6 +364,69 @@ TEST(FrontierUnits, AMillDoublesWhatIsCarriedFromTheTreesNearIt) {
   EXPECT_EQ(largest[0], LOAD);
   EXPECT_EQ(largest[1], LOAD * 2);
 }
+TEST(FrontierUnits, AnAreaHoldsItsCornersAndGrowsWithThem) {
+  const auto map = GenerateMap({.seed = 4});
+  const auto start = map.start;
+  const auto one = Between(map, start, start, .6f);
+  EXPECT_TRUE(std::ranges::binary_search(one, map.grid.Locate(start)));
+  EXPECT_LE(one.size(), 4u);
+  // Whichever corner it is drawn from, and wider as it is drawn further.
+  const glm::vec2 far = start + glm::vec2(6.f, 4.f);
+  auto last = one;
+  for (const auto share : {.25f, .5f, 1.f}) {
+    const auto to = start + (far - start) * share;
+    const auto area = Between(map, start, to, .6f);
+    EXPECT_EQ(area, Between(map, to, start, .6f));
+    EXPECT_TRUE(std::ranges::is_sorted(area));
+    EXPECT_TRUE(std::ranges::includes(area, last));
+    EXPECT_GT(area.size(), last.size());
+    last = area;
+  }
+  EXPECT_LT(last.size(), map.CellCount() / 10);
+}
+TEST(FrontierUnits, SoldiersKeepWatchWhereTheyAreSent) {
+  for (const uint64_t seed : {4, 11, 23}) {
+    Village village(seed);
+    const auto &map = village.map;
+    const auto tower = village.Put(Building::Watchtower, map.start);
+    ASSERT_TRUE(tower);
+    village.Workers(1);
+    for (auto i = 0; i < 4; ++i)
+      ASSERT_TRUE(Spawn(village.crew, map, UnitKind::Soldier, *tower));
+    village.Run(10 * 60);
+    // To the open cell furthest off, with the worker and one soldier left out or not asked for.
+    auto there = map.start;
+    for (CellIndex c = 0; c < map.CellCount(); ++c)
+      if (map.reachable[c] && glm::distance(map.grid.GetCell(c).centroid, map.start) > glm::distance(there, map.start))
+        there = map.grid.GetCell(c).centroid;
+    const auto home = village.crew.units[0].home;
+    ASSERT_TRUE(Send(village.crew, map, std::vector<size_t>{0, 1, 2, 3}, there));
+    EXPECT_EQ(village.crew.units[0].home, home);
+    // All are on their way within a moment, and once there they stay about.
+    village.Run(30);
+    for (size_t i = 1; i <= 3; ++i)
+      EXPECT_EQ(village.crew.units[i].task, Task::Walking);
+    village.Run(3 * MINUTE);
+    const auto reach = 5.f * map.grid.GetSpacing();
+    for (auto i = 0; i < 60; ++i) {
+      village.Run(60);
+      for (size_t j = 1; j <= 3; ++j)
+        EXPECT_LT(glm::distance(village.crew.units[j].position, there), reach) << "seed " << seed;
+      EXPECT_LT(glm::distance(village.crew.units[4].position, map.start), glm::distance(village.crew.units[4].position, there));
+    }
+  }
+}
+TEST(FrontierUnits, SoldiersAreNotSentWhereNobodyCanStand) {
+  Village village(4);
+  const auto tower = village.Put(Building::Watchtower, village.map.start);
+  ASSERT_TRUE(tower);
+  ASSERT_TRUE(Spawn(village.crew, village.map, UnitKind::Soldier, *tower));
+  const auto home = village.crew.units[0].home;
+  // Off the map, and at its corner, which is sea.
+  for (const auto to : {glm::vec2(-50.f), glm::vec2(1.f)})
+    EXPECT_FALSE(Send(village.crew, village.map, std::vector<size_t>{0}, to));
+  EXPECT_EQ(village.crew.units[0].home, home);
+}
 TEST(FrontierUnits, TheSameStepsGiveTheSameVillage) {
   std::array<Village, 2> villages{Village(5, {20, 20, 20}), Village(5, {20, 20, 20})};
   for (auto &village : villages) {

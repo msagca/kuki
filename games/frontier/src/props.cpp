@@ -84,6 +84,7 @@ namespace {
       {"build/window", {.albedo = {.95f, .78f, .48f}, .roughness = .4f, .emissive = {.7f, .45f, .2f}}},
       {"build/window_dark", {.albedo = {.2f, .21f, .26f}, .roughness = .4f}},
       {YARD_MATERIAL, {.albedo = {1.f, 1.f, 1.f}, .roughness = .75f}},
+      {RING, {.albedo = {1.f, .9f, .45f}, .toon = .0f, .unlit = true}},
       {"pile/gold", {.albedo = {1.f, 1.f, 1.f}, .roughness = .3f, .emissive = {.3f, .13f, .0f}}},
       // The birds.
       {"bird/gull", {.albedo = {.95f, .95f, .96f}, .roughness = .8f}},
@@ -308,6 +309,16 @@ namespace {
     constexpr glm::vec3 STRAW{.9f, .74f, .38f};
     constexpr glm::vec3 SHAFT{.5f, .36f, .24f};
     constexpr glm::vec3 STEEL{.72f, .74f, .78f};
+    constexpr auto SIDES = 18;
+    auto ring = Builder();
+    for (auto i = 0; i < SIDES; ++i) {
+      const auto At = [](const int side, const float radius) {
+        const auto angle = 6.2831853f * static_cast<float>(side) / static_cast<float>(SIDES);
+        return glm::vec3(std::cos(angle) * radius, .03f, std::sin(angle) * radius);
+      };
+      ring.OrientedQuad(At(i, .16f), At(i + 1, .16f), At(i + 1, .21f), At(i, .21f), {.0f, 1.f, .0f});
+    }
+    AddMesh(app, RING, ring.Take());
     for (const auto kind : {UnitKind::Worker, UnitKind::Soldier}) {
       const auto soldier = kind == UnitKind::Soldier;
       const auto cloth = soldier ? glm::vec3(.28f, .4f, .68f) : glm::vec3(.8f, .42f, .28f);

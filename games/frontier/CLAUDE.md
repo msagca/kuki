@@ -15,8 +15,9 @@ flies gulls and swallows; `AmbienceSystem` moves the foam and the sun (the day p
 or setting), and the engine's `WeatherSystem` the wind and the clouds, in `CALM_WEATHER`. Every key
 is a binding in `controls.hpp`, registered in order by `RegisterControls` and laid out for both hands: the
 right moves the map on H, J, K and L, as in vi, some cells at a press (a setting) or one with a building in
-hand, and zooms and tilts on the row above; the left goes through the
-buildings on D and F, calls people on A and S, and turns the view on the row above; Space puts down.
+hand or an area being drawn out, and zooms and tilts on the row above; the left goes through the
+buildings on D and F, calls people on A and S, sends soldiers on G, and turns the view on the row above;
+Space puts down.
 
 Whatever can be built on can be walked to (`reach.cpp`, windowless and tested in
 `tests/reach_test.cpp`). A path keeps off forest, lone trees (`TerrainMap::tree`), deposits, piles and
@@ -51,7 +52,9 @@ is no base building: `HOMES` says which buildings send workers (the cottage, the
 (the watchtower) and how many each has room for. A key calls one, who comes at once and is paid for at
 once (`Call`, `UNIT_COSTS`). With no worker left a house sends one even from an empty pile, so only who
 has neither a house nor the gold for one is left with soldiers alone. Soldiers walk from post to post
-round their tower; nobody fights yet. `UnitSystem` steps and draws them all, and answers a key on the
+round their tower, or round wherever they were last sent (`Send`); nobody fights yet. Sending is all the
+player does with them: `SELECT` held with the movement keys, or a drag, draws out an area (`Between`) and
+chooses the soldiers in it, and `GO` or a right click sends them to the cursor. `UnitSystem` steps and draws them all, and answers a key on the
 map: the building's cells green or red, and a pile that falls short red (`ShowLack`).
 
 It is not a game of bookkeeping. How much there is of a good is seen in the size of its pile and

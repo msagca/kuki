@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cmath>
 #include <functional>
 #include <glm/common.hpp>
 #include <glm/geometric.hpp>
@@ -172,10 +173,18 @@ namespace {
     }
     return false;
   }
+  /// @brief The cells round a point a soldier may be posted to.
+  auto PostsRound(const TerrainMap &map, const glm::vec2 &point) -> std::vector<CellIndex> {
+    const auto middle = CellAt(map, point);
+    if (middle == INVALID_CELL)
+      return {};
+    auto posts = map.grid.Within(middle, WATCH_STEPS);
+    std::erase_if(posts, [&](const CellIndex cell) { return !map.reachable[cell]; });
+    return posts;
+  }
   auto FindPost(Crew &crew, const TerrainMap &map, const size_t index) -> bool {
     auto &unit = crew.units[index];
-    auto posts = map.grid.Within(CellAt(map, unit.home), WATCH_STEPS);
-    std::erase_if(posts, [&](const CellIndex cell) { return !map.reachable[cell]; });
+    const auto posts = PostsRound(map, unit.home);
     if (posts.empty())
       return false;
     const auto post = posts[HashPoint(static_cast<int>(index), ++unit.rounds) % posts.size()];
@@ -326,6 +335,33 @@ auto Settle(Crew &crew, const TerrainMap &map) -> void {
     const auto at = map.grid.GetCell(around[i]).centroid;
     crew.units.push_back({.position = at, .home = at});
   }
+}
+auto Between(const TerrainMap &map, const glm::vec2 &from, const glm::vec2 &to, const float yaw) -> std::vector<CellIndex> {
+  const glm::vec2 across{std::cos(yaw), -std::sin(yaw)};
+  const glm::vec2 along{std::sin(yaw), std::cos(yaw)};
+  const auto middle = (from + to) * .5f;
+  const auto margin = map.grid.GetSpacing() * .5f;
+  const auto width = std::abs(glm::dot(to - from, across)) * .5f + margin;
+  const auto depth = std::abs(glm::dot(to - from, along)) * .5f + margin;
+  const auto first = CellAt(map, from);
+  const auto last = CellAt(map, to);
+  std::vector<CellIndex> cells;
+  for (CellIndex cell = 0; cell < map.CellCount(); ++cell) {
+    const auto off = map.grid.GetCell(cell).centroid - middle;
+    if (cell == first || cell == last || (std::abs(glm::dot(off, across)) <= width && std::abs(glm::dot(off, along)) <= depth))
+      cells.push_back(cell);
+  }
+  return cells;
+}
+auto Send(Crew &crew, const TerrainMap &map, const std::span<const size_t> who, const glm::vec2 &to) -> bool {
+  if (PostsRound(map, to).empty())
+    return false;
+  for (const auto index : who)
+    if (index < crew.units.size() && crew.units[index].kind == UnitKind::Soldier) {
+      crew.units[index].home = to;
+      Rest(crew.units[index], 0);
+    }
+  return true;
 }
 auto Step(Crew &crew, Economy &economy, const TerrainMap &map) -> void {
   const auto count = crew.units.size();

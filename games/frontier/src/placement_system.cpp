@@ -17,6 +17,7 @@
 #include <strategy_camera_system.hpp>
 #include <tint.hpp>
 #include <transform.hpp>
+#include <unit_system.hpp>
 #include <wind.hpp>
 using namespace kuki;
 namespace frontier {
@@ -343,6 +344,7 @@ auto PlacementSystem::Update(const float deltaTime) -> void {
     Demo();
   auto *frontier = dynamic_cast<Frontier *>(&app);
   auto *economy = frontier ? frontier->GetSystem<EconomySystem>() : nullptr;
+  const auto *units = frontier ? frontier->GetSystem<UnitSystem>() : nullptr;
   auto &map = mapSystem->GetMap();
   const auto &types = Buildings(app);
   for (size_t i = 0; i < types.size() && i < BUILD_KEYS; ++i)
@@ -405,6 +407,8 @@ auto PlacementSystem::Update(const float deltaTime) -> void {
       else if (stands && economy)
         Miss(economy->GetEconomy(), cost);
     }
+  } else if (units && units->IsSelecting()) {
+    // The area being chosen is outlined in place of what is under the cursor.
   } else if (flashing > .0f) {
     mapSystem->Highlight(flashed, agreed ? GOOD : BAD);
     flashing -= deltaTime;

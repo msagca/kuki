@@ -2,6 +2,8 @@
 #include <cstdint>
 #include <glm/ext/vector_float2.hpp>
 #include <id.hpp>
+#include <irregular_grid.hpp>
+#include <optional>
 #include <system.hpp>
 #include <units.hpp>
 #include <vector>
@@ -14,8 +16,12 @@ namespace frontier {
 /// The rules are `units.hpp`'s, stepped once a tick after the economy's. A key calls a worker and
 /// another a soldier, who steps out at once of the nearest building to the cursor that takes them in,
 /// and what they cost is gone from the piles. The building's cells light up green if one came and red
-/// if not, and a pile that does not hold what it costs turns red (`EconomySystem::ShowLack`). Nobody is
-/// given orders: what the player builds, and where, is what sends them.
+/// if not, and a pile that does not hold what it costs turns red (`EconomySystem::ShowLack`). What the
+/// player builds, and where, is what sends the workers. Soldiers are moved by hand, and know what to do
+/// once they are there: with `SELECT` held the movement keys draw an area out from the middle of the
+/// picture, a drag with the left button draws one under the pointer, and the soldiers in it get a ring
+/// round their feet; `GO` or a right click sends them to the cursor (`Send`). They stay chosen until
+/// others are, and an area with nobody in it lets them go.
 ///
 /// Everybody is a body with two legs and an arm as its children, swung as they walk and work, and a
 /// worker carries a piece of the very pile they are bringing it to. They are drawn between where the
@@ -28,6 +34,8 @@ public:
   explicit UnitSystem(kuki::Application &);
   auto Tick() -> void override;
   auto Update(const float) -> void override;
+  /// @brief Whether an area is being drawn out.
+  auto IsSelecting() const -> bool;
 private:
   /// @brief What one is drawn with, and how far through their stride or swing they are.
   struct Figure {
@@ -36,6 +44,9 @@ private:
     kuki::EntityID right{};
     kuki::EntityID arm{};
     kuki::EntityID load{};
+    /// Round their feet, while they are chosen.
+    kuki::EntityID ring{};
+    bool chosen{};
     /// Where they were last drawn, and which way they were turned.
     glm::vec2 at{};
     float yaw{};
@@ -47,12 +58,29 @@ private:
   std::vector<glm::vec2> before;
   std::vector<Figure> figures;
   uint32_t generation{};
+  /// @brief What draws out the area soldiers are chosen in, if anything.
+  enum class Selecting : uint8_t {
+    No,
+    Keys,
+    Pointer
+  } selecting{};
+  /// @brief The corner it began at, the other as it last was, and the cells between.
+  glm::vec2 anchor{};
+  std::optional<glm::vec2> corner;
+  std::vector<kuki::CellIndex> area;
+  std::vector<size_t> chosen;
+  /// @brief Whether a building was in hand last frame, when the mouse's buttons were its own.
+  bool holding{};
   /// @brief Whether `--demo` has yet to fill every house and tower.
   bool filling{};
   /// @brief Takes the last map's people away and puts this one's first down.
   auto Begin() -> void;
   /// @brief Calls one of a kind, and shows what came of it.
   auto Summon(const UnitKind) -> void;
+  /// @brief Draws out the area, and chooses the soldiers in it.
+  auto Select() -> void;
+  /// @brief Sends whoever is chosen to a place, and shows whether they go.
+  auto Order(const glm::vec2 &) -> void;
   /// @brief Makes what one is drawn with.
   auto MakeFigure(const size_t) -> Figure;
   auto Draw(const size_t, const float deltaTime) -> void;

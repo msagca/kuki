@@ -15,6 +15,7 @@
 #include <mesh_asset.hpp>
 #include <placement_system.hpp>
 #include <props.hpp>
+#include <strategy_camera_system.hpp>
 #include <tint.hpp>
 #include <transform.hpp>
 #include <unit_system.hpp>
@@ -81,11 +82,13 @@ auto UnitSystem::Tick() -> void {
 }
 auto UnitSystem::Begin() -> void {
   for (const auto &figure : figures)
-    for (const auto id : {figure.load, figure.arm, figure.left, figure.right, figure.body})
+    for (const auto id : {figure.ring, figure.load, figure.arm, figure.left, figure.right, figure.body})
       if (id)
         app.DeleteEntity(id);
   figures.clear();
+  chosen.clear();
   before.clear();
+  selecting = Selecting::No;
   crew = {};
   Settle(crew, dynamic_cast<Frontier &>(app).GetSystem<MapSystem>()->GetMap());
   filling = HasFlag(GetCommandLineArguments(), MapSystem::DEMO_FLAG);
@@ -104,6 +107,66 @@ auto UnitSystem::Summon(const UnitKind kind) -> void {
     placement->Flash(placed[id]->cells, answer == Answer::Came);
   else if (const auto cell = map->GetHoveredCell(); cell != INVALID_CELL)
     placement->Flash({cell}, false);
+}
+auto UnitSystem::IsSelecting() const -> bool {
+  return selecting != Selecting::No;
+}
+auto UnitSystem::Select() -> void {
+  auto &frontier = dynamic_cast<Frontier &>(app);
+  auto *map = frontier.GetSystem<MapSystem>();
+  const auto *camera = frontier.GetSystem<StrategyCameraSystem>();
+  // Where the pointer is even while the keys have the cursor, since a drag is the pointer's from the start.
+  const auto Pointed = [&]() -> std::optional<glm::vec2> {
+    const auto ray = app.GetPointerRay();
+    const auto point = ray ? map->Raycast(ray->origin, ray->direction) : std::nullopt;
+    return point ? std::optional(glm::vec2(point->x, point->z)) : std::nullopt;
+  };
+  const auto busy = holding;
+  holding = frontier.GetSystem<PlacementSystem>()->IsHolding();
+  if (busy || holding) {
+    selecting = Selecting::No;
+    return;
+  }
+  if (app.IsMousePressed(MouseButton::Right))
+    if (const auto point = Pointed())
+      Order(*point);
+  if (selecting == Selecting::No) {
+    if (app.IsBindingPressed(SELECT)) {
+      selecting = Selecting::Keys;
+      anchor = camera->GetTarget();
+    } else if (const auto point = app.IsMousePressed(MouseButton::Left) ? Pointed() : std::nullopt) {
+      selecting = Selecting::Pointer;
+      anchor = *point;
+    }
+    corner.reset();
+  }
+  if (selecting == Selecting::No)
+    return;
+  // Where the map is gliding to, so letting go early still takes in all that the presses asked for.
+  if (const auto to = selecting == Selecting::Keys ? std::optional(camera->GetTarget()) : Pointed(); to && to != corner) {
+    corner = to;
+    area = Between(map->GetMap(), anchor, *to, camera->GetYaw());
+  }
+  map->Highlight(area, {1.f, .9f, .45f}, true);
+  // Anew each frame, since they walk in and out of it until it is let go of.
+  chosen.clear();
+  for (size_t i = 0; i < crew.units.size(); ++i)
+    if (crew.units[i].kind == UnitKind::Soldier && std::ranges::binary_search(area, map->GetMap().grid.Locate(crew.units[i].position)))
+      chosen.push_back(i);
+  for (auto &figure : figures)
+    figure.chosen = false;
+  for (const auto index : chosen)
+    if (index < figures.size())
+      figures[index].chosen = true;
+  if (!(selecting == Selecting::Keys ? app.IsBindingHeld(SELECT) : app.IsMouseHeld(MouseButton::Left)))
+    selecting = Selecting::No;
+}
+auto UnitSystem::Order(const glm::vec2 &to) -> void {
+  auto &frontier = dynamic_cast<Frontier &>(app);
+  const auto &map = frontier.GetSystem<MapSystem>()->GetMap();
+  const auto went = !chosen.empty() && Send(crew, map, chosen, to);
+  if (const auto cell = map.grid.Locate(to); cell != INVALID_CELL)
+    frontier.GetSystem<PlacementSystem>()->Flash({cell}, went);
 }
 auto UnitSystem::MakeFigure(const size_t index) -> Figure {
   const auto &unit = crew.units[index];
@@ -143,6 +206,15 @@ auto UnitSystem::Draw(const size_t index, const float deltaTime) -> void {
       figure.load = {};
     }
   }
+  if (figure.chosen != static_cast<bool>(figure.ring)) {
+    if (figure.chosen) {
+      figure.ring = MakePart(app, RING, RING);
+      app.AddChildEntity(figure.body, figure.ring);
+    } else {
+      app.DeleteEntity(figure.ring);
+      figure.ring = {};
+    }
+  }
   const auto at = index < before.size() ? glm::mix(before[index], unit.position, app.TickAlpha()) : unit.position;
   const auto walked = glm::distance(at, figure.at);
   figure.at = at;
@@ -174,6 +246,10 @@ auto UnitSystem::Update(const float deltaTime) -> void {
     Summon(UnitKind::Worker);
   if (app.IsBindingPressed(CALL_SOLDIER))
     Summon(UnitKind::Soldier);
+  Select();
+  if (app.IsBindingPressed(GO))
+    if (const auto aim = map->GetAim())
+      Order(*aim);
   for (size_t i = 0; i < crew.units.size(); ++i)
     Draw(i, deltaTime);
 }

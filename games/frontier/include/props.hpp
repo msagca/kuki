@@ -89,6 +89,8 @@ inline constexpr const char *YARD_MATERIAL = "pile";
 /// is in its hand, from where it is hinged. They face +Z.
 auto UnitMesh(const UnitKind, const std::string_view part) -> std::string;
 /// @brief Where the right leg and the right arm are hinged.
+/// @brief The mesh and the material of the ring on the ground round somebody who is chosen.
+inline constexpr const char *RING = "unit/ring";
 inline constexpr glm::vec3 HIP{.035f, .15f, .0f};
 inline constexpr glm::vec3 SHOULDER{.08f, .29f, .0f};
 /// @brief Every kind of building there is, its meshes made and registered on the first call.

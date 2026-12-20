@@ -21,7 +21,7 @@ auto RegisterControls(kuki::Application &app) -> void {
   app.RegisterBinding(BACK, Key::J, Key::Down, GamepadButton::Down, "Move back");
   app.RegisterBinding(FORWARD, Key::K, Key::Up, GamepadButton::Up, "Move forward");
   app.RegisterBinding(RIGHT, Key::L, Key::Right, GamepadButton::Right, "Move right");
-  app.RegisterBinding(MODIFIER, Key::W, GamepadButton::LeftTrigger, "Hold to move faster, turn a building finely, or turn the view by dragging");
+  app.RegisterBinding(MODIFIER, Key::W, "Hold to move faster, turn a building finely, or turn the view by dragging");
   app.RegisterBinding(TURN_LEFT, Key::E, GamepadButton::RightStickLeft, "Turn left");
   app.RegisterBinding(TURN_RIGHT, Key::R, GamepadButton::RightStickRight, "Turn right");
   app.RegisterBinding(TILT_UP, Key::Y, GamepadButton::RightStickUp, "Tilt up");
@@ -38,6 +38,8 @@ auto RegisterControls(kuki::Application &app) -> void {
   app.RegisterBinding(DEMOLISH, Key::X, GamepadButton::X, "Put away the building in hand, or pull down the one under the cursor");
   app.RegisterBinding(CALL_WORKER, Key::S, GamepadButton::LeftBumper, "Call a worker out of the house nearest the cursor");
   app.RegisterBinding(CALL_SOLDIER, Key::A, GamepadButton::RightBumper, "Call a soldier out of the watchtower nearest the cursor");
+  app.RegisterBinding(SELECT, Key::LeftShift, GamepadButton::LeftTrigger, "Hold and move to choose the soldiers in an area");
+  app.RegisterBinding(GO, Key::G, GamepadButton::B, "Send the chosen soldiers to the cursor");
   app.RegisterBinding(LAYER, Key::Tab, GamepadButton::Y, "Next layer");
   // Away from the hands, since it takes everything built with it.
   app.RegisterBinding(NEW_MAP, Key::F5, "New map");

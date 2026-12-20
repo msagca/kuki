@@ -69,9 +69,13 @@ public:
   /// @brief Where the cursor meets the ground or the sea, and the cell there.
   auto GetCursor() const -> const std::optional<glm::vec3> &;
   auto GetHoveredCell() const -> kuki::CellIndex;
+  /// @brief Where the player is pointing on the ground: the cursor's place, or with the keys where the
+  /// map is gliding to, so that an order given right after a movement is about where it ends.
+  auto GetAim() const -> std::optional<glm::vec2>;
   /// @brief Draws an outline round cells, in a colour: a building's footprint, the cell under the
-  /// cursor. Lasts until it is asked for again; an empty list clears it.
-  auto Highlight(const std::span<const kuki::CellIndex>, const glm::vec3 &colour) -> void;
+  /// cursor. Lasts until it is asked for again; an empty list clears it. `joined` draws the one edge of
+  /// them all in place of each one's, and takes them in ascending order.
+  auto Highlight(const std::span<const kuki::CellIndex>, const glm::vec3 &colour, const bool joined = false) -> void;
   /// @brief Says the building or movement layers have changed, so the drawn layer is made again.
   auto RefreshLayers() -> void;
   /// @brief Takes away the grass and pebbles on cells something has been put down on. They do not come
@@ -106,6 +110,7 @@ private:
   kuki::CellIndex hovered{kuki::INVALID_CELL};
   std::vector<kuki::CellIndex> highlighted;
   glm::vec3 highlightColour{1.f};
+  bool highlightJoined{};
   std::optional<glm::vec2> pathStart;
   std::vector<glm::vec2> path;
   /// @brief The map being generated on a worker, and whether the seed changed again meanwhile, in
