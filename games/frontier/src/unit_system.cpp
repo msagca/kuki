@@ -28,8 +28,26 @@ namespace {
   /// How fast a step goes round, in radians for each unit walked, and how far a leg swings.
   constexpr float STRIDE = 16.f;
   constexpr float LEG_SWING = .6f;
-  /// Strokes of a tool, in radians a second.
-  constexpr float STROKE = 7.f;
+  /// @brief How an arm goes at a kind of work: how fast, in radians a second, how high it is held and how
+  /// far it swings either way.
+  struct Stroke {
+    float speed{};
+    float raised{};
+    float swing{};
+  };
+  /// Blows with an axe or a pick, a hand going in and out among the leaves, a low sweep, and the net
+  /// thrown and hauled, twice in a catch.
+  constexpr std::array<Stroke, WORK_COUNT> STROKES{{
+    {7.f, -.9f, .8f},
+    {6.f, -1.f, .9f},
+    {4.5f, -1.15f, .3f},
+    {5.f, -.45f, .5f},
+    {3.1415927f, -1.1f, .9f},
+  }};
+  /// How far out a net is cast, how wide it opens, and how high the sea stands.
+  constexpr float CAST = .85f;
+  constexpr float NET_WIDTH = .75f;
+  constexpr float SEA = .09f;
   /// @brief How a piece of a pile is carried: how large, and where from between the feet.
   struct Carry {
     float scale{};
@@ -82,7 +100,7 @@ auto UnitSystem::Tick() -> void {
 }
 auto UnitSystem::Begin() -> void {
   for (const auto &figure : figures)
-    for (const auto id : {figure.ring, figure.load, figure.arm, figure.left, figure.right, figure.body})
+    for (const auto id : {figure.ring, figure.load, figure.net, figure.tool, figure.arm, figure.left, figure.right, figure.body})
       if (id)
         app.DeleteEntity(id);
   figures.clear();
@@ -194,16 +212,27 @@ auto UnitSystem::Draw(const size_t index, const float deltaTime) -> void {
   if (const auto carrying = unit.load > 0; carrying != static_cast<bool>(figure.load)) {
     if (carrying) {
       const auto &carry = CARRIES[static_cast<size_t>(unit.good)];
-      figure.load = MakePart(app, PieceMesh(unit.good), PieceMaterial(unit.good));
+      const auto fish = unit.work == Work::Fish;
+      figure.load = fish ? MakePart(app, CARRIED_FISH, YARD_MATERIAL) : MakePart(app, PieceMesh(unit.good), PieceMaterial(unit.good));
       if (auto *transform = app.GetEntityComponent<Transform>(figure.load))
-        transform->scale = glm::vec3(carry.scale);
+        transform->scale = glm::vec3(fish ? 1.f : carry.scale);
       if (auto *tint = app.GetEntityComponent<Tint>(figure.load))
-        tint->color = glm::vec4(carry.tint, 1.f);
-      Pose(app, figure.load, carry.at, glm::angleAxis(carry.yaw, UP));
+        tint->color = glm::vec4(fish ? glm::vec3(1.f) : carry.tint, 1.f);
+      Pose(app, figure.load, carry.at, glm::angleAxis(fish ? 1.2f : carry.yaw, UP));
       app.AddChildEntity(figure.body, figure.load);
     } else {
       app.DeleteEntity(figure.load);
       figure.load = {};
+    }
+  }
+  if (figure.work != unit.work) {
+    figure.work = unit.work;
+    if (figure.tool)
+      app.DeleteEntity(figure.tool);
+    figure.tool = {};
+    if (unit.work && *unit.work != Work::Pluck) {
+      figure.tool = MakePart(app, ToolMesh(*unit.work), YARD_MATERIAL);
+      app.AddChildEntity(figure.arm, figure.tool);
     }
   }
   if (figure.chosen != static_cast<bool>(figure.ring)) {
@@ -226,12 +255,52 @@ auto UnitSystem::Draw(const size_t index, const float deltaTime) -> void {
   Pose(app, figure.left, {-HIP.x, HIP.y, HIP.z}, glm::angleAxis(step * LEG_SWING, ACROSS));
   Pose(app, figure.right, HIP, glm::angleAxis(-step * LEG_SWING, ACROSS));
   auto raised = unit.kind == UnitKind::Worker ? step * .4f : .0f;
-  if (unit.task == Task::Working) {
-    figure.swing = std::fmod(figure.swing + deltaTime * STROKE, TURN);
-    raised = -.9f + std::sin(figure.swing) * .8f;
+  const auto fishing = unit.task == Task::Working && unit.work == Work::Fish;
+  if (unit.task == Task::Working && unit.work) {
+    const auto &stroke = STROKES[static_cast<size_t>(*unit.work)];
+    figure.swing = std::fmod(figure.swing + deltaTime * stroke.speed, TURN);
+    raised = stroke.raised + std::sin(figure.swing) * stroke.swing;
+    if (fishing)
+      DrawNet(figure, map.GroundAt(at));
   } else if (unit.load > 0)
     raised = -1.2f;
   Pose(app, figure.arm, SHOULDER, glm::angleAxis(raised, ACROSS));
+  if (!fishing) {
+    figure.swing = unit.task == Task::Working ? figure.swing : .0f;
+    if (figure.net) {
+      app.DeleteEntity(figure.net);
+      figure.net = {};
+    }
+  }
+  // The bundle is in the water while the net is.
+  if (auto *transform = fishing || (figure.tool && unit.work == Work::Fish) ? app.GetEntityComponent<Transform>(figure.tool) : nullptr) {
+    transform->scale = glm::vec3(fishing ? .0f : 1.f);
+    app.MarkTransformDirty(figure.tool);
+  }
+}
+auto UnitSystem::DrawNet(Figure &figure, const float ground) -> void {
+  if (!figure.net) {
+    figure.net = MakePart(app, CAST_NET, YARD_MATERIAL);
+    app.AddChildEntity(figure.body, figure.net);
+  }
+  // Thrown out in an arc, opening as it goes, left to sink a little, and hauled in along the water.
+  const auto phase = figure.swing / TURN;
+  constexpr auto THROWN = .22f;
+  constexpr auto HAULED = .65f;
+  const auto water = SEA - ground;
+  auto out = 1.f;
+  auto high = water;
+  if (phase < THROWN) {
+    out = phase / THROWN;
+    high = glm::mix(.3f, water, out) + .35f * std::sin(out * TURN * .5f);
+  } else if (phase > HAULED) {
+    const auto in = (phase - HAULED) / (1.f - HAULED);
+    out = 1.f - in * in;
+    high = glm::mix(water, .15f, in * in * in);
+  }
+  Pose(app, figure.net, {.0f, high, .1f + CAST * out}, glm::angleAxis(figure.swing * .3f, UP));
+  if (auto *transform = app.GetEntityComponent<Transform>(figure.net))
+    transform->scale = glm::vec3(glm::mix(.2f, 1.f, std::sqrt(out)) * NET_WIDTH);
 }
 auto UnitSystem::Update(const float deltaTime) -> void {
   auto *frontier = dynamic_cast<Frontier *>(&app);

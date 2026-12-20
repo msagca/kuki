@@ -60,6 +60,20 @@ enum class Task : uint8_t {
   /// @brief Gathering from `Unit::source`.
   Working
 };
+/// @brief What a worker does at what they gather from, which says what they hold and how they move.
+enum class Work : uint8_t {
+  /// @brief Wood from a forest.
+  Chop,
+  /// @brief Gold from ore.
+  Dig,
+  /// @brief Food from berries, with their bare hands.
+  Pluck,
+  /// @brief Food from a farm's field.
+  Reap,
+  /// @brief Food from a shoal, with a net cast from the shore beside it.
+  Fish
+};
+inline constexpr size_t WORK_COUNT = 5;
 struct Unit {
   UnitKind kind{};
   Task task{};
@@ -72,6 +86,8 @@ struct Unit {
   kuki::CellIndex source{kuki::INVALID_CELL};
   /// @brief The pile a worker is carrying to.
   kuki::CellIndex pile{kuki::INVALID_CELL};
+  /// @brief What a worker last went to do, if anything yet.
+  std::optional<Work> work;
   /// @brief What a worker gathers, and how much of it they carry.
   Good good{};
   int load{};
@@ -104,8 +120,12 @@ enum class Answer : uint8_t {
   /// @brief The piles do not hold what they cost.
   TooDear
 };
+/// @brief What work there is in a cell, if any. Nothing that is gathered from is ever used up.
+auto WorkOn(const TerrainMap &, const Economy &, const kuki::CellIndex) -> std::optional<Work>;
+/// @brief What a kind of work brings in.
+auto GoodOf(const Work) -> Good;
 /// @brief What can be gathered from a cell, if anything: wood from a forest, gold from ore, and food
-/// from berries or a farm's field. None of them is ever used up.
+/// from berries, a farm's field or a shoal by the shore.
 auto GoodOn(const TerrainMap &, const Economy &, const kuki::CellIndex) -> std::optional<Good>;
 /// @brief How many of a kind there is room for in all.
 auto RoomFor(const Economy &, const UnitKind) -> int;
@@ -134,7 +154,7 @@ auto Send(Crew &, const TerrainMap &, const std::span<const size_t> who, const g
 /// nearest place to gather it, and carry it to the nearest of the good's piles with room on it, where
 /// alone it counts; what there is room for nowhere is thrown away. They step into what they gather from,
 /// forest, ore, berries or field, off the open ground beside it, and back out the same way: nobody walks
-/// on through one, and no soldier goes in. A soldier walks from one post to another round the building
+/// on through one, and no soldier goes in. Whoever fishes stays on the shore. A soldier walks from one post to another round the building
 /// they came from, or where they were sent (`Send`). Only one looks for their way in a tick, the costly part, so that a tick costs about
 /// the same however many there are.
 auto Step(Crew &, Economy &, const TerrainMap &) -> void;

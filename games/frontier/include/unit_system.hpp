@@ -24,7 +24,9 @@ namespace frontier {
 /// others are, and an area with nobody in it lets them go.
 ///
 /// Everybody is a body with two legs and an arm as its children, swung as they walk and work, and a
-/// worker carries a piece of the very pile they are bringing it to. They are drawn between where the
+/// worker carries a piece of the very pile they are bringing it to, or a fish. They hold what their work
+/// takes (`Work`): an axe, a pick, a sickle or a net, which is cast on the water and hauled in, and nothing
+/// to pluck berries with. They are drawn between where the
 /// last two ticks left them.
 class UnitSystem final : public kuki::System {
 public:
@@ -44,6 +46,10 @@ private:
     kuki::EntityID right{};
     kuki::EntityID arm{};
     kuki::EntityID load{};
+    /// What is in their hand, and what work it is for; and the net on the water, while there is one.
+    kuki::EntityID tool{};
+    std::optional<Work> work;
+    kuki::EntityID net{};
     /// Round their feet, while they are chosen.
     kuki::EntityID ring{};
     bool chosen{};
@@ -84,5 +90,7 @@ private:
   /// @brief Makes what one is drawn with.
   auto MakeFigure(const size_t) -> Figure;
   auto Draw(const size_t, const float deltaTime) -> void;
+  /// @brief Places a net being cast, as far as the stroke has got, from ground of a height.
+  auto DrawNet(Figure &, const float ground) -> void;
 };
 } // namespace frontier

@@ -136,12 +136,41 @@ TEST(FrontierUnits, WorkersStandInWhatTheyGatherFrom) {
     village.Tick();
     for (const auto &unit : village.crew.units)
       if (unit.task == Task::Working) {
-        ASSERT_EQ(village.map.grid.Locate(unit.position), unit.source);
+        // But in no water: a net is cast from the shore.
+        if (unit.work == Work::Fish)
+          ASSERT_TRUE(!village.map.nav.IsBlocked(village.map.grid.Locate(unit.position)) && village.map.grid.AreNeighbours(village.map.grid.Locate(unit.position), unit.source));
+        else
+          ASSERT_EQ(village.map.grid.Locate(unit.position), unit.source);
         ++gathered[static_cast<size_t>(unit.good)];
       }
   }
   for (size_t g = 0; g < GOOD_COUNT; ++g)
     EXPECT_GT(gathered[g], 0) << "good " << g;
+}
+TEST(FrontierUnits, AShoalFeedsWhoeverLivesByIt) {
+  auto fished = 0;
+  for (auto seed = 1ull; seed <= 6ull; ++seed) {
+    Village village(seed);
+    auto &map = village.map;
+    // Nothing to eat but fish.
+    for (auto &site : map.sites)
+      if (site.kind == Resource::Berries)
+        site.kind = Resource::Stone;
+    const auto Ashore = [&](const ResourceSite &site) {
+      const auto &around = map.grid.GetCell(site.cells[0]).neighbours;
+      return site.kind == Resource::Fish && std::ranges::any_of(around, [&](const CellIndex n) { return map.reachable[n] != 0; });
+    };
+    if (std::ranges::none_of(map.sites, Ashore))
+      continue;
+    ++fished;
+    village.Workers(3);
+    village.economy.stores = {PILE_CAPACITY, 0, PILE_CAPACITY};
+    village.Run(2 * MINUTE);
+    EXPECT_GT(Held(village.economy)[static_cast<size_t>(Good::Food)], 0) << "seed " << seed;
+    EXPECT_TRUE(std::ranges::any_of(village.crew.units, [](const Unit &unit) { return unit.work == Work::Fish; }));
+  }
+  // Most maps have a shoal that can be reached.
+  EXPECT_GE(fished, 4);
 }
 TEST(FrontierUnits, AFarmIsWorkedInItsFieldAndNotInItsHouse) {
   Village village(7);

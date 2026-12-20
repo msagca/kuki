@@ -88,6 +88,12 @@ inline constexpr const char *YARD_MATERIAL = "pile";
 /// @brief A part of a worker or a soldier: the `body`, from its feet, or a `leg` or the `arm` with what
 /// is in its hand, from where it is hinged. They face +Z.
 auto UnitMesh(const UnitKind, const std::string_view part) -> std::string;
+/// @brief The mesh of what a worker holds for a kind of work, made to hang from their arm. There is none
+/// for `Work::Pluck`.
+auto ToolMesh(const Work) -> std::string;
+/// @brief The meshes of a net spread on the water, one unit across, and of a fish as it is carried.
+inline constexpr const char *CAST_NET = "unit/net";
+inline constexpr const char *CARRIED_FISH = "unit/fish";
 /// @brief Where the right leg and the right arm are hinged.
 /// @brief The mesh and the material of the ring on the ground round somebody who is chosen.
 inline constexpr const char *RING = "unit/ring";

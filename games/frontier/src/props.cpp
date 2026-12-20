@@ -302,7 +302,7 @@ namespace {
     for (const auto good : {Good::Wood, Good::Food, Good::Gold})
       AddMesh(app, YardMesh(good), LayGround(good, 0, YARD_STEPS - 1).Take());
   }
-  /// @brief The people: a worker in a straw hat with a pick in hand, and a soldier with a helmet, a
+  /// @brief The people: a worker in a straw hat, with a tool for each kind of work but plucking, and a soldier with a helmet, a
   /// shield and a spear. Larger than the doors are, so that they are seen from where the map is.
   auto MakePeople(Application &app) -> void {
     constexpr glm::vec3 SKIN{.86f, .62f, .46f};
@@ -346,12 +346,70 @@ namespace {
       if (soldier) {
         arm.SetColor(SHAFT).Block({.0f, .02f, .045f}, {.009f, .3f, .009f});
         arm.SetColor(STEEL).Frustum({.0f, .32f, .045f}, .022f, .0f, .07f, 4);
-      } else {
-        arm.SetColor(SHAFT).Block({.0f, -.11f, .09f}, {.01f, .01f, .13f});
-        arm.SetColor(STEEL).Block({.0f, -.11f, .2f}, {.012f, .06f, .016f});
       }
       AddMesh(app, UnitMesh(kind, "arm"), arm.Take());
     }
+    // What a worker holds, in the hand at the end of the arm.
+    constexpr glm::vec3 HAND{.0f, -.11f, .0f};
+    const auto Handle = [&](const float length) {
+      auto tool = Builder();
+      tool.SetColor(SHAFT).Block(HAND + glm::vec3(.0f, .0f, length - .04f), {.01f, .01f, length});
+      return tool;
+    };
+    auto axe = Handle(.13f);
+    axe.SetColor(STEEL).Block(HAND + glm::vec3(.0f, -.035f, .195f), {.008f, .045f, .03f});
+    AddMesh(app, ToolMesh(Work::Chop), axe.Take());
+    auto pick = Handle(.13f);
+    pick.SetColor(STEEL).Block(HAND + glm::vec3(.0f, .0f, .21f), {.012f, .035f, .014f});
+    for (const auto side : {-1.f, 1.f}) {
+      pick.SetTransform(Turned(side * .45f, {1.f, .0f, .0f}, HAND + glm::vec3(.0f, side * .06f, .2f)));
+      pick.Block({}, {.009f, .04f, .01f});
+    }
+    pick.ResetTransform();
+    AddMesh(app, ToolMesh(Work::Dig), pick.Take());
+    auto sickle = Handle(.05f);
+    sickle.SetColor(STEEL);
+    for (auto i = 0; i < 4; ++i) {
+      const auto angle = -.5f + .75f * static_cast<float>(i);
+      sickle.SetTransform(Turned(-angle, {1.f, .0f, .0f}, HAND + glm::vec3(.0f, -.06f + std::cos(angle) * .06f, .11f + std::sin(angle) * .06f)));
+      sickle.Block({}, {.006f, .007f, .026f});
+    }
+    sickle.ResetTransform();
+    AddMesh(app, ToolMesh(Work::Reap), sickle.Take());
+    // A net in the hand is a bundle, with its floats hanging out of it.
+    constexpr glm::vec3 CORD{.88f, .82f, .64f};
+    constexpr glm::vec3 FLOAT{.85f, .4f, .25f};
+    auto bundle = Builder();
+    bundle.SetColor(CORD).Rock(HAND + glm::vec3(.0f, -.05f, .03f), {.035f, .07f, .035f}, .2f, 5u);
+    bundle.SetColor(FLOAT).Block(HAND + glm::vec3(.02f, -.11f, .05f), glm::vec3(.013f));
+    bundle.Block(HAND + glm::vec3(-.02f, -.1f, .01f), glm::vec3(.013f));
+    AddMesh(app, ToolMesh(Work::Fish), bundle.Take());
+    // Cast, it is a wheel of cords, with a float at the end of each, of one unit across.
+    constexpr auto SPOKES = 10;
+    constexpr auto HALF = .007f;
+    auto net = Builder();
+    const auto Cord = [&](const glm::vec3 &a, const glm::vec3 &b) {
+      const auto across = glm::normalize(glm::cross(b - a, {.0f, 1.f, .0f})) * HALF;
+      net.OrientedQuad(a - across, b - across, b + across, a + across, {.0f, 1.f, .0f});
+    };
+    for (auto i = 0; i < SPOKES; ++i) {
+      const auto At = [](const int spoke, const float radius) {
+        const auto angle = 6.2831853f * static_cast<float>(spoke) / static_cast<float>(SPOKES);
+        return glm::vec3(std::cos(angle) * radius, .06f * (1.f - radius * 2.f), std::sin(angle) * radius);
+      };
+      net.SetColor(CORD);
+      Cord(At(i, .02f), At(i, .5f));
+      for (const auto radius : {.14f, .26f, .38f, .5f})
+        Cord(At(i, radius), At(i + 1, radius));
+      net.SetColor(FLOAT).Block(At(i, .5f), glm::vec3(.02f));
+    }
+    AddMesh(app, CAST_NET, net.Take());
+    auto fish = Builder();
+    fish.SetColor(glm::vec3(.5f, .64f, .74f)).Rock({}, {.045f, .06f, .13f}, .06f, 3u, 1);
+    fish.SetTransform(Turned(1.5707963f, {1.f, .0f, .0f}, {.0f, .0f, -.1f}));
+    fish.SetColor(glm::vec3(.38f, .52f, .64f)).Frustum({.0f, -.09f, .0f}, .06f, .01f, .09f, 4);
+    fish.ResetTransform();
+    AddMesh(app, CARRIED_FISH, fish.Take());
   }
   /// Half the thickness of a timber.
   constexpr float TIMBER = .022f;
@@ -747,6 +805,9 @@ auto PieceMesh(const Good good) -> std::string {
 }
 auto PieceMaterial(const Good good) -> std::string {
   return good == Good::Gold ? "pile/gold" : YARD_MATERIAL;
+}
+auto ToolMesh(const Work work) -> std::string {
+  return std::format("unit/tool/{}", static_cast<int>(work));
 }
 auto UnitMesh(const UnitKind kind, const std::string_view part) -> std::string {
   return std::format("unit/{}/{}", kind == UnitKind::Soldier ? "soldier" : "worker", part);

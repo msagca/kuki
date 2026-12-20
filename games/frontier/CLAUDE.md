@@ -43,11 +43,12 @@ sails stopping. No building makes anything. A mill, which can only be put near t
 
 Goods come from the workers alone (`units.cpp`, windowless and tested in `tests/units_test.cpp`): one
 goes for the pile that would run out soonest at what has lately been used, wanted and not had, or waited
-for (`RunsOut`), gathers it from the nearest forest, ore, berries or farm's field (`GoodOn`), and it
+for (`RunsOut`), gathers it from the nearest forest, ore, berries, farm's field or shoal (`WorkOn`), and it
 counts once carried to the nearest of its piles with room. A worker steps into what they gather from,
-off the open cell beside it, and no further; a soldier never does. No source is ever used up, and ore
-and berries cannot be walled in (`KeepsReach`). Every map opens with berries nearby (`FIRST_PATCHES`),
-so nobody needs a farm to eat. Stone and fish are not gathered. A map begins with `FIRST_WORKERS`. There
+off the open cell beside it, and no further, but fishes from the shore; a soldier never does. The kind of
+`Work` says what they hold: an axe, a pick, a sickle, a net that is cast, or nothing for berries. No source is ever used up, and ore,
+berries and shoals cannot be walled in (`KeepsReach`). Every map opens with berries nearby (`FIRST_PATCHES`),
+so nobody needs a farm to eat. Stone is not gathered. A map begins with `FIRST_WORKERS`. There
 is no base building: `HOMES` says which buildings send workers (the cottage, the town hall) or soldiers
 (the watchtower) and how many each has room for. A key calls one, who comes at once and is paid for at
 once (`Call`, `UNIT_COSTS`). With no worker left a house sends one even from an empty pile, so only who

@@ -27,7 +27,7 @@ auto OpenWays(TerrainMap &, const uint64_t seed) -> void;
 /// what can be reached: only there may anything be built.
 auto MarkReach(TerrainMap &, Reach &) -> void;
 /// @brief Whether taking cells, all of them free, leaves everything within reach that is now: no land
-/// cut off behind them, and a way still open to the building itself, to the buildings, the ore and the
-/// berries beside it and to the piles.
+/// cut off behind them, and a way still open to the building itself, to the buildings, the ore, the
+/// berries and the shoals beside it and to the piles.
 auto KeepsReach(const TerrainMap &, const std::span<const kuki::CellIndex>, Reach &) -> bool;
 } // namespace frontier

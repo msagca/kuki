@@ -84,11 +84,12 @@ namespace {
     }
     return INVALID_CELL;
   }
-  /// @brief The first neighbour of a cell, no cliff between, that `wanted` is content with.
+  /// @brief The first neighbour of a cell that `wanted` is content with, and that can be stepped into or is
+  /// water: the shore stands higher over the sea than a step, and a net is cast down from it.
   template <typename Wanted>
   auto Beside(const TerrainMap &map, const CellIndex cell, Wanted &&wanted) -> CellIndex {
     for (const auto n : map.grid.GetCell(cell).neighbours)
-      if (map.nav.IsCrossable(cell, n) && wanted(n))
+      if ((map.nav.IsCrossable(cell, n) || IsWater(map.terrain[n])) && wanted(n))
         return n;
     return INVALID_CELL;
   }
@@ -166,7 +167,12 @@ namespace {
         continue;
       unit.good = good;
       unit.source = Beside(map, stand, IsSource);
-      // They step in from the open cell beside it, among the trees or the crops.
+      unit.work = WorkOn(map, economy, unit.source);
+      // They step in from the open cell beside it, among the trees or the crops, but not into the sea.
+      if (unit.work == Work::Fish) {
+        SetOff(crew, map, unit, StandBy(map, stand, unit.source, index));
+        return true;
+      }
       crew.corridor.push_back(unit.source);
       SetOff(crew, map, unit, StandBy(map, unit.source, stand, index));
       return true;
@@ -252,7 +258,7 @@ namespace {
     Rest(unit, 0);
   }
 } // namespace
-auto GoodOn(const TerrainMap &map, const Economy &economy, const CellIndex cell) -> std::optional<Good> {
+auto WorkOn(const TerrainMap &map, const Economy &economy, const CellIndex cell) -> std::optional<Work> {
   if (const auto building = map.occupant[cell]; building >= 0) {
     const auto id = static_cast<size_t>(building);
     if (id >= economy.places.size() || !IsUp(economy.places[id]) || economy.places[id].kind != Building::Farm)
@@ -261,20 +267,29 @@ auto GoodOn(const TerrainMap &map, const Economy &economy, const CellIndex cell)
     // way to it.
     const auto field = economy.places[id].field;
     const auto hemmed = field == INVALID_CELL || Beside(map, field, [&](const CellIndex n) { return !map.nav.IsBlocked(n); }) == INVALID_CELL;
-    return cell == field || hemmed ? std::optional(Good::Food) : std::nullopt;
+    return cell == field || hemmed ? std::optional(Work::Reap) : std::nullopt;
   }
   if (map.resource[cell] < 0)
     return std::nullopt;
   switch (map.sites[static_cast<size_t>(map.resource[cell])].kind) {
   case Resource::Timber:
-    return Good::Wood;
+    return Work::Chop;
   case Resource::Berries:
-    return Good::Food;
+    return Work::Pluck;
   case Resource::Ore:
-    return Good::Gold;
+    return Work::Dig;
+  case Resource::Fish:
+    return Work::Fish;
   default:
     return std::nullopt;
   }
+}
+auto GoodOf(const Work work) -> Good {
+  return work == Work::Chop ? Good::Wood : (work == Work::Dig ? Good::Gold : Good::Food);
+}
+auto GoodOn(const TerrainMap &map, const Economy &economy, const CellIndex cell) -> std::optional<Good> {
+  const auto work = WorkOn(map, economy, cell);
+  return work ? std::optional(GoodOf(*work)) : std::nullopt;
 }
 auto RoomFor(const Economy &economy, const UnitKind kind) -> int {
   auto room = 0;
