@@ -37,7 +37,7 @@ struct OrbitCameraSettings {
 /// for something under the pointer rather than for the camera; it lasts while the button is held,
 /// taking hold of the scene rather than of the camera, so dragging right turns it right. The pointer
 /// is held meanwhile (`Application::HoldPointer`), so a turn never stops at the edge of the screen.
-/// The keys turn it whenever no drag has it. Where it stands is read off the camera each time either starts,
+/// The keys turn it whenever no drag has it, any player's on this machine, since they share the view. Where it stands is read off the camera each time either starts,
 /// so anything else that moved it is picked up rather than fought.
 ///
 /// It moves the scene's camera entity, in `Update`; a game lists it after the system that starts

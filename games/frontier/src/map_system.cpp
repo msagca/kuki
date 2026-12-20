@@ -22,6 +22,8 @@
 #include <mesh_builder.hpp>
 #include <optional>
 #include <particle_emitter.hpp>
+#include <placement_system.hpp>
+#include <preferences.hpp>
 #include <props.hpp>
 #include <settings_menu.hpp>
 #include <spdlog/spdlog.h>
@@ -32,6 +34,7 @@ using namespace kuki;
 namespace frontier {
 namespace {
 constexpr glm::vec3 UP{.0f, 1.f, .0f};
+constexpr const char *STEP_PREFERENCE = "frontier.step";
 /// How many classes a layer can colour cells in, each a mesh and a material of its own.
 constexpr int LAYER_CLASSES = 6;
 } // namespace
@@ -42,6 +45,12 @@ auto MapSystem::GetMap() -> TerrainMap & {
 }
 auto MapSystem::GetCursor() const -> const std::optional<glm::vec3> & {
   return cursor;
+}
+auto MapSystem::GetAim() const -> std::optional<glm::vec2> {
+  auto *frontier = dynamic_cast<Frontier *>(&app);
+  if (!cursor || !frontier)
+    return std::nullopt;
+  return pointerCursor ? glm::vec2(cursor->x, cursor->z) : frontier->GetSystem<StrategyCameraSystem>()->GetTarget();
 }
 auto MapSystem::GetHoveredCell() const -> CellIndex {
   return hovered;
@@ -54,9 +63,6 @@ auto MapSystem::GetGeneration() const -> uint32_t {
 }
 auto MapSystem::IsChanging() const -> bool {
   return building;
-}
-auto MapSystem::SetPathEnabled(const bool enabled) -> void {
-  pathEnabled = enabled;
 }
 auto MapSystem::RefreshLayers() -> void {
   layersDirty = true;
@@ -88,12 +94,13 @@ auto MapSystem::PostStart() -> void {
   AddMesh(app, "highlight", {});
   AddMaterial(app, "path", {.albedo = {1.f, .85f, .3f}, .toon = .0f, .alpha = .9f, .unlit = true});
   AddMesh(app, "path", {});
+  step = std::clamp(app.GetPreferences().GetInt(STEP_PREFERENCE, step), 1, 12);
   AddSettings();
   // The engine's strategy camera with its own numbers, which are the frontier's, on the frontier's
   // bindings, riding the ground the map says is under it.
   if (auto *frontier = dynamic_cast<Frontier *>(&app)) {
     auto *camera = frontier->GetSystem<StrategyCameraSystem>();
-    camera->Configure({}, {.forward = FORWARD, .back = BACK, .left = LEFT, .right = RIGHT, .turnLeft = TURN_LEFT, .turnRight = TURN_RIGHT, .tiltUp = TILT_UP, .tiltDown = TILT_DOWN, .fast = MODIFIER});
+    camera->Configure({}, {.forward = FORWARD, .back = BACK, .left = LEFT, .right = RIGHT, .turnLeft = TURN_LEFT, .turnRight = TURN_RIGHT, .nearer = NEARER, .further = FURTHER, .fast = MODIFIER});
     camera->SetGroundHeight([this](const glm::vec2 &point) { return map.GroundAt(point); });
     if (const auto value = GetFlagValue(arguments, DISTANCE_FLAG)) {
       try {
@@ -174,6 +181,8 @@ auto MapSystem::Build(MapScene laid) -> void {
   building = true;
   scene = std::move(laid);
   cleared = std::exchange(entities, {});
+  growth.clear();
+  growth.reserve(scene.props.size());
   entities.reserve(scene.meshes.size() + scene.props.size() + scene.emitters.size() + LAYER_CLASSES + 2);
   // An entity at a time, as many as each frame has room for, and in this order: the ground, which
   // takes the place of the last map's as each mesh of it is uploaded, so the screen is never left
@@ -194,7 +203,7 @@ auto MapSystem::Build(MapScene laid) -> void {
     Place(part.name, part.material);
   });
   Each("map clearing", cleared, [this](const EntityID id) { app.DeleteEntity(id); });
-  Each("map prop", scene.props, [this](const MapProp &prop) { Place({.mesh = prop.mesh, .material = prop.material}, prop.position, prop.yaw, prop.scale, prop.tint); });
+  Each("map prop", scene.props, [this](const MapProp &prop) { growth.emplace_back(glm::vec2(prop.position.x, prop.position.z), Place({.mesh = prop.mesh, .material = prop.material}, prop.position, prop.yaw, prop.scale, prop.tint)); });
   Each("map emitter", scene.emitters, [this](const MapEmitter &placed) {
     const auto id = FrontierWorld::Create<ParticleObject>(app);
     if (auto *emitter = app.GetEntityComponent<ParticleEmitter>(id))
@@ -262,9 +271,22 @@ auto MapSystem::Place(const PoolKey &pool, const glm::vec3 &position, const floa
   entities.push_back(id);
   return id;
 }
-auto MapSystem::Highlight(const std::span<const CellIndex> cells, const glm::vec3 &colour) -> void {
-  if (std::ranges::equal(cells, highlighted) && colour == highlightColour)
+auto MapSystem::ClearGrowth(const std::span<const CellIndex> cells) -> void {
+  // No corner of a cell is further from its middle, so that only what is near is looked up in the grid.
+  constexpr float NEAR = 2.f;
+  std::erase_if(growth, [&](const auto &prop) {
+    const auto &[at, id] = prop;
+    if (std::ranges::none_of(cells, [&](const CellIndex cell) { return glm::distance(map.grid.GetCell(cell).centroid, at) < NEAR; }) || std::ranges::find(cells, map.grid.Locate(at)) == cells.end())
+      return false;
+    app.DeleteEntity(id);
+    std::erase(entities, id);
+    return true;
+  });
+}
+auto MapSystem::Highlight(const std::span<const CellIndex> cells, const glm::vec3 &colour, const bool joined) -> void {
+  if (std::ranges::equal(cells, highlighted) && colour == highlightColour && joined == highlightJoined)
     return;
+  highlightJoined = joined;
   highlighted.assign(cells.begin(), cells.end());
   highlightColour = colour;
   if (auto *material = app.GetAsset<MaterialAsset>(MaterialId("highlight")))
@@ -278,6 +300,9 @@ auto MapSystem::Highlight(const std::span<const CellIndex> cells, const glm::vec
     // Over the waves on the sea, which heave a little above nought, and just over the ground on land.
     const auto water = IsWater(map.terrain[cell]);
     for (size_t i = 0; i < shape.corners.size(); ++i) {
+      // The cells come in order where only the edge of them all is drawn, so each is found by halving.
+      if (joined && std::ranges::binary_search(cells, shape.across[i]))
+        continue;
       const auto j = (i + 1) % shape.corners.size();
       const auto p = grid.GetCorner(shape.corners[i]);
       const auto q = grid.GetCorner(shape.corners[j]);
@@ -513,6 +538,9 @@ auto MapSystem::AddSettings() -> void {
   menu.AddChoice(SettingsPage::Game, "Layer", std::move(layers), [this] { return static_cast<size_t>(layer); }, [this](const size_t index) {
     layer = static_cast<Layer>(index);
     layersDirty = true; });
+  menu.AddNumber(SettingsPage::Game, "Cells moved by a press", {.min = 1.f, .max = 12.f, .step = 1.f, .decimals = 0}, [this] { return static_cast<float>(step); }, [this](const float value) {
+    step = static_cast<int>(std::lround(value));
+    app.GetPreferences().Set(STEP_PREFERENCE, step); });
   menu.AddAction(SettingsPage::Game, "New map", [this] { NextMap(); });
 }
 auto MapSystem::Update(const float) -> void {
@@ -522,6 +550,12 @@ auto MapSystem::Update(const float) -> void {
   if (app.IsBindingPressed(LAYER)) {
     layer = static_cast<Layer>((static_cast<size_t>(layer) + 1) % LAYER_NAMES.size());
     layersDirty = true;
+  }
+  // A cell at a press while something is being aimed, and several while only looking round.
+  if (auto *frontier = dynamic_cast<Frontier *>(&app)) {
+    const auto *placement = frontier->GetSystem<PlacementSystem>();
+    const auto aiming = (placement && placement->IsHolding()) || app.IsBindingHeld(SELECT);
+    frontier->GetSystem<StrategyCameraSystem>()->SetStep(map.grid.GetSpacing() * static_cast<float>(aiming ? 1 : step));
   }
   // Whichever moved last has the cursor: the pointer when it moves, the keys when one of them sets
   // the map moving under the middle of the picture. Pressed rather than held, so a player panning
@@ -536,7 +570,7 @@ auto MapSystem::Update(const float) -> void {
   // Nothing to point at before the first map is in.
   cursor = generation > 0 ? Raycast(origin, direction) : std::nullopt;
   hovered = cursor ? map.grid.Locate({cursor->x, cursor->z}) : INVALID_CELL;
-  if (pathEnabled && (app.IsMousePressed(MouseButton::Right) || app.IsBindingPressed(PATH)) && cursor) {
+  if (app.IsBindingPressed(PATH) && cursor) {
     const glm::vec2 point{cursor->x, cursor->z};
     if (!pathStart || !path.empty()) {
       pathStart = point;

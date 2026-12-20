@@ -1,10 +1,12 @@
 #include <algorithm>
+#include <cmath>
 #include <functional>
 #include <glm/common.hpp>
 #include <glm/geometric.hpp>
 #include <limits>
 #include <random.hpp>
 #include <units.hpp>
+#include <utility>
 using namespace kuki;
 namespace frontier {
 namespace {
@@ -83,11 +85,12 @@ namespace {
     }
     return INVALID_CELL;
   }
-  /// @brief The first neighbour of a cell, no cliff between, that `wanted` is content with.
+  /// @brief The first neighbour of a cell that `wanted` is content with, and that can be stepped into or is
+  /// water: the shore stands higher over the sea than a step, and a net is cast down from it.
   template <typename Wanted>
   auto Beside(const TerrainMap &map, const CellIndex cell, Wanted &&wanted) -> CellIndex {
     for (const auto n : map.grid.GetCell(cell).neighbours)
-      if (map.nav.IsCrossable(cell, n) && wanted(n))
+      if ((map.nav.IsCrossable(cell, n) || IsWater(map.terrain[n])) && wanted(n))
         return n;
     return INVALID_CELL;
   }
@@ -111,22 +114,37 @@ namespace {
   auto Rest(Unit &unit, const int ticks) -> void {
     unit.task = Task::Idle;
     unit.source = INVALID_CELL;
+    unit.pile = INVALID_CELL;
     unit.path.clear();
     unit.left = ticks;
   }
-  auto FindPile(Crew &crew, const TerrainMap &map, const size_t index) -> bool {
+  /// @brief How much lies on the pile of a good that a cell is part of, and nothing where it is none.
+  auto PileOn(const TerrainMap &map, Economy &economy, const Good good, const CellIndex cell) -> int * {
+    if (cell == INVALID_CELL)
+      return nullptr;
+    if (const auto building = map.occupant[cell]; building >= 0) {
+      const auto id = static_cast<size_t>(building);
+      return id < economy.places.size() && Keeps(economy.places[id], good) ? &economy.places[id].held : nullptr;
+    }
+    const auto &yard = map.yards[static_cast<size_t>(good)];
+    return std::ranges::find(yard, cell) != yard.end() ? &economy.stores[static_cast<size_t>(good)] : nullptr;
+  }
+  auto FindPile(Crew &crew, Economy &economy, const TerrainMap &map, const size_t index) -> bool {
     auto &unit = crew.units[index];
-    const auto &yard = map.yards[static_cast<size_t>(unit.good)];
-    const auto IsPile = [&](const CellIndex n) { return std::ranges::find(yard, n) != yard.end(); };
+    const auto IsPile = [&](const CellIndex n) { return PileOn(map, economy, unit.good, n) != nullptr; };
     const auto stand = Search(crew, map, unit.kind, CellAt(map, unit.position), [&](const CellIndex cell) { return Beside(map, cell, IsPile) != INVALID_CELL; });
-    if (stand == INVALID_CELL)
-      return false;
-    SetOff(crew, map, unit, StandBy(map, stand, Beside(map, stand, IsPile), index));
+    if (stand == INVALID_CELL) {
+      unit.load = 0;
+      Rest(unit, 0);
+      return true;
+    }
+    unit.pile = Beside(map, stand, IsPile);
+    SetOff(crew, map, unit, StandBy(map, stand, unit.pile, index));
     return true;
   }
   auto FindWork(Crew &crew, const Economy &economy, const TerrainMap &map, const size_t index) -> bool {
     // What each pile will hold once everyone has brought what they are about.
-    auto expected = economy.stores;
+    auto expected = Held(economy);
     crew.crowd.assign(map.CellCount(), 0);
     for (const auto &other : crew.units) {
       if (other.source != INVALID_CELL)
@@ -136,30 +154,41 @@ namespace {
       else if (other.source != INVALID_CELL)
         expected[static_cast<size_t>(other.good)] += LOAD;
     }
-    std::array<size_t, GOOD_COUNT> order{0, 1, 2};
-    std::ranges::sort(order, {}, [&](const size_t g) { return std::pair(expected[g], g); });
     auto &unit = crew.units[index];
-    for (const auto g : order) {
-      if (expected[g] >= PILE_CAPACITY || map.yards[g].empty())
+    for (const auto good : RunsOut(economy, expected)) {
+      const auto g = static_cast<size_t>(good);
+      if (map.yards[g].empty() && std::ranges::none_of(economy.places, [&](const Workplace &place) { return Keeps(place, good); }))
         continue;
-      const auto good = static_cast<Good>(g);
       const auto IsSource = [&](const CellIndex n) { return crew.crowd[n] < WORKERS_A_CELL && GoodOn(map, economy, n) == good; };
       const auto stand = Search(crew, map, unit.kind, CellAt(map, unit.position), [&](const CellIndex cell) { return Beside(map, cell, IsSource) != INVALID_CELL; });
       if (stand == INVALID_CELL)
         continue;
       unit.good = good;
       unit.source = Beside(map, stand, IsSource);
-      // They step in from the open cell beside it, among the trees or the crops.
+      unit.work = WorkOn(map, economy, unit.source);
+      // They step in from the open cell beside it, among the trees or the crops, but not into the sea.
+      if (unit.work == Work::Fish) {
+        SetOff(crew, map, unit, StandBy(map, stand, unit.source, index));
+        return true;
+      }
       crew.corridor.push_back(unit.source);
       SetOff(crew, map, unit, StandBy(map, unit.source, stand, index));
       return true;
     }
     return false;
   }
+  /// @brief The cells round a point a soldier may be posted to.
+  auto PostsRound(const TerrainMap &map, const glm::vec2 &point) -> std::vector<CellIndex> {
+    const auto middle = CellAt(map, point);
+    if (middle == INVALID_CELL)
+      return {};
+    auto posts = map.grid.Within(middle, WATCH_STEPS);
+    std::erase_if(posts, [&](const CellIndex cell) { return !map.reachable[cell]; });
+    return posts;
+  }
   auto FindPost(Crew &crew, const TerrainMap &map, const size_t index) -> bool {
     auto &unit = crew.units[index];
-    auto posts = map.grid.Within(CellAt(map, unit.home), WATCH_STEPS);
-    std::erase_if(posts, [&](const CellIndex cell) { return !map.reachable[cell]; });
+    const auto posts = PostsRound(map, unit.home);
     if (posts.empty())
       return false;
     const auto post = posts[HashPoint(static_cast<int>(index), ++unit.rounds) % posts.size()];
@@ -200,9 +229,9 @@ namespace {
       return;
     }
     if (unit.load > 0) {
-      auto &store = economy.stores[static_cast<size_t>(unit.good)];
-      store = std::min(store + unit.load, PILE_CAPACITY);
-      unit.load = 0;
+      // The yard may have been pulled down meanwhile: then it goes to the next.
+      if (auto *pile = PileOn(map, economy, unit.good, unit.pile))
+        *pile += std::exchange(unit.load, 0);
       Rest(unit, 0);
       return;
     }
@@ -224,28 +253,43 @@ namespace {
     Rest(unit, 0);
   }
 } // namespace
-auto GoodOn(const TerrainMap &map, const Economy &economy, const CellIndex cell) -> std::optional<Good> {
+auto WorkOn(const TerrainMap &map, const Economy &economy, const CellIndex cell) -> std::optional<Work> {
   if (const auto building = map.occupant[cell]; building >= 0) {
     const auto id = static_cast<size_t>(building);
-    return id < economy.places.size() && economy.places[id].open && economy.places[id].kind == Building::Farm ? std::optional(Good::Food) : std::nullopt;
+    if (id >= economy.places.size() || !IsUp(economy.places[id]) || economy.places[id].kind != Building::Farm)
+      return std::nullopt;
+    // In the field and not in the farmhouse, but where the field is hemmed in and the house is the only
+    // way to it.
+    const auto field = economy.places[id].field;
+    const auto hemmed = field == INVALID_CELL || Beside(map, field, [&](const CellIndex n) { return !map.nav.IsBlocked(n); }) == INVALID_CELL;
+    return cell == field || hemmed ? std::optional(Work::Reap) : std::nullopt;
   }
   if (map.resource[cell] < 0)
     return std::nullopt;
   switch (map.sites[static_cast<size_t>(map.resource[cell])].kind) {
   case Resource::Timber:
-    return Good::Wood;
+    return Work::Chop;
   case Resource::Berries:
-    return Good::Food;
+    return Work::Pluck;
   case Resource::Ore:
-    return Good::Gold;
+    return Work::Dig;
+  case Resource::Fish:
+    return Work::Fish;
   default:
     return std::nullopt;
   }
 }
+auto GoodOf(const Work work) -> Good {
+  return work == Work::Chop ? Good::Wood : (work == Work::Dig ? Good::Gold : Good::Food);
+}
+auto GoodOn(const TerrainMap &map, const Economy &economy, const CellIndex cell) -> std::optional<Good> {
+  const auto work = WorkOn(map, economy, cell);
+  return work ? std::optional(GoodOf(*work)) : std::nullopt;
+}
 auto RoomFor(const Economy &economy, const UnitKind kind) -> int {
   auto room = 0;
   for (const auto &place : economy.places)
-    if (const auto &home = HOMES[static_cast<size_t>(place.kind)]; place.open && home.kind == kind)
+    if (const auto &home = HOMES[static_cast<size_t>(place.kind)]; IsUp(place) && home.kind == kind)
       room += home.room;
   return room;
 }
@@ -256,7 +300,7 @@ auto Call(Crew &crew, Economy &economy, const TerrainMap &map, const UnitKind ki
   for (size_t id = 0; id < none; ++id) {
     const auto &place = economy.places[id];
     const auto &home = HOMES[static_cast<size_t>(place.kind)];
-    if (!place.open || home.room == 0 || home.kind != kind)
+    if (!IsUp(place) || home.room == 0 || home.kind != kind)
       continue;
     if (const auto distance = glm::distance(place.middle, near); distance < nearest) {
       nearest = distance;
@@ -270,8 +314,10 @@ auto Call(Crew &crew, Economy &economy, const TerrainMap &map, const UnitKind ki
     return {Answer::NoRoom, found};
   const auto &cost = UNIT_COSTS[static_cast<size_t>(kind)];
   const auto last = kind == UnitKind::Worker && count == 0;
-  if (!CanPay(economy, cost) && !last)
+  if (!CanPay(economy, cost) && !last) {
+    Miss(economy, cost);
     return {Answer::TooDear, found};
+  }
   if (!Spawn(crew, map, kind, found))
     return {Answer::NoRoom, found};
   // The one a house sends when no worker is left costs nothing where the pile falls short.
@@ -300,6 +346,33 @@ auto Settle(Crew &crew, const TerrainMap &map) -> void {
     crew.units.push_back({.position = at, .home = at});
   }
 }
+auto Between(const TerrainMap &map, const glm::vec2 &from, const glm::vec2 &to, const float yaw) -> std::vector<CellIndex> {
+  const glm::vec2 across{std::cos(yaw), -std::sin(yaw)};
+  const glm::vec2 along{std::sin(yaw), std::cos(yaw)};
+  const auto middle = (from + to) * .5f;
+  const auto margin = map.grid.GetSpacing() * .5f;
+  const auto width = std::abs(glm::dot(to - from, across)) * .5f + margin;
+  const auto depth = std::abs(glm::dot(to - from, along)) * .5f + margin;
+  const auto first = CellAt(map, from);
+  const auto last = CellAt(map, to);
+  std::vector<CellIndex> cells;
+  for (CellIndex cell = 0; cell < map.CellCount(); ++cell) {
+    const auto off = map.grid.GetCell(cell).centroid - middle;
+    if (cell == first || cell == last || (std::abs(glm::dot(off, across)) <= width && std::abs(glm::dot(off, along)) <= depth))
+      cells.push_back(cell);
+  }
+  return cells;
+}
+auto Send(Crew &crew, const TerrainMap &map, const std::span<const size_t> who, const glm::vec2 &to) -> bool {
+  if (PostsRound(map, to).empty())
+    return false;
+  for (const auto index : who)
+    if (index < crew.units.size() && crew.units[index].kind == UnitKind::Soldier) {
+      crew.units[index].home = to;
+      Rest(crew.units[index], 0);
+    }
+  return true;
+}
 auto Step(Crew &crew, Economy &economy, const TerrainMap &map) -> void {
   const auto count = crew.units.size();
   const auto first = count > 0 ? crew.turn % count : 0;
@@ -321,7 +394,7 @@ auto Step(Crew &crew, Economy &economy, const TerrainMap &map) -> void {
       if (unit.kind == UnitKind::Soldier)
         found = FindPost(crew, map, index);
       else if (unit.load > 0)
-        found = FindPile(crew, map, index);
+        found = FindPile(crew, economy, map, index);
       else
         found = FindWork(crew, economy, map, index);
       if (!found)

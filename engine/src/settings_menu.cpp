@@ -236,6 +236,8 @@ auto SettingsMenu::OnKey(const int key, const int action, const int mods) -> boo
     if (!OpensSettings(key, mods))
       return false;
     Open();
+    // The controls of what it was opened with, which is what the player is holding.
+    ShowControlsOf(InputManager::IsGamepadInput(key));
     return open;
   }
   if (action == GLFW_PRESS || action == GLFW_REPEAT)
@@ -275,7 +277,7 @@ auto SettingsMenu::BuildRows() const -> std::vector<Row> {
   if (page == SettingsPage::Controls) {
     // The menu's own binding heads the list by its name, whenever it was registered: it is the one
     // every game has, and the one a player who has lost their way looks for.
-    // Who is playing and whose keys are shown come first, where more than one may play.
+    // Whose controls are shown, and for which device, come first.
     for (size_t index = 0; index < entries.size(); ++index)
       if (entries[index].page == page && (!entries[index].visible || entries[index].visible()))
         rows.push_back({Row::Kind::Entry, index});
@@ -283,9 +285,10 @@ auto SettingsMenu::BuildRows() const -> std::vector<Row> {
     if (controlsPlayer == 0 && std::ranges::contains(names, BINDING))
       rows.push_back({Row::Kind::Binding, 0, BINDING});
     // Another player's page lists what is theirs alone: the settings and the screenshot are
-    // everyone's, on the first player's keys.
+    // everyone's, on the first player's keys. A pad's leaves out what only the keyboard has, a quicker
+    // way to what a pad reaches otherwise (`KeyboardShortcut`).
     for (const auto &name : names)
-      if (name != BINDING && (controlsPlayer == 0 || !app.inputManager.IsShared(name)))
+      if (const auto shortcut = app.inputManager.GetBinding(name, InputManager::PAD_SLOT, controlsPlayer).key == 0 && app.inputManager.GetDefaultBinding(name, InputManager::PAD_SLOT, controlsPlayer).key == 0; name != BINDING && (controlsPlayer == 0 || !app.inputManager.IsShared(name)) && !(controlsPad && shortcut && !app.inputManager.IsShared(name)))
         rows.push_back({Row::Kind::Binding, 0, name});
     rows.push_back({Row::Kind::ResetBindings});
     return rows;
@@ -315,10 +318,16 @@ auto SettingsMenu::Start() -> void {
       players.push_back({std::format("Player {}", count)});
     }
     AddChoice(SettingsPage::Controls, "Players", std::move(counts), [this] { return app.GetLocalPlayers() - 1; }, [this](const size_t index) { app.SetLocalPlayers(index + 1); });
-    AddChoice(SettingsPage::Controls, "Keys of", std::move(players), [this] { return controlsPlayer; }, [this](const size_t index) {
+    AddChoice(SettingsPage::Controls, "Controls of", std::move(players), [this] { return controlsPlayer; }, [this](const size_t index) {
       controlsPlayer = index;
-      capturing.clear(); });
+      // On what they are playing with, which for a player on a pad is not the keyboard.
+      ShowControlsOf(app.HasGamepad(index)); });
   }
+  // One device at a time: nobody plays with both at once, and the columns of the one put away only
+  // stand between the player and what they are looking for.
+  AddChoice(SettingsPage::Controls, "Device", {{"Keyboard"}, {"Gamepad"}}, [this] { return controlsPad ? size_t{1} : size_t{0}; }, [this](const size_t index) { ShowControlsOf(index == 1); });
+  // Shown with no pad there too, for one that will be: its buttons can be chosen all the same.
+  entries.back().warns = [this] { return controlsPad && !app.inputManager.IsGamepadConnected(); };
   if (const auto name = GetFlagValue(GetCommandLineArguments(), SETTINGS_FLAG); name) {
     Open();
     for (const auto each : Pages()) {
@@ -633,6 +642,23 @@ auto SettingsMenu::ShowNotice(std::string text) -> void {
   notice = std::move(text);
   noticeLeft = NOTICE_LENGTH;
 }
+auto SettingsMenu::PickButton(const int delta) -> void {
+  // Start is the menu's way out and Guide the system's, so neither is there to be chosen.
+  constexpr auto FIRST = std::to_underlying(GamepadButton::A);
+  constexpr auto COUNT = std::to_underlying(GamepadButton::RightTrigger) - FIRST + 1;
+  auto index = pickedButton != 0 ? pickedButton - FIRST : delta > 0 ? COUNT - 1
+                                                                    : 0;
+  do {
+    index = (index + delta + COUNT) % COUNT;
+    pickedButton = FIRST + index;
+  } while (pickedButton == std::to_underlying(GamepadButton::Start) || pickedButton == std::to_underlying(GamepadButton::Guide));
+}
+auto SettingsMenu::ShowControlsOf(const bool pad) -> void {
+  controlsPad = pad;
+  bindingSlot = ShownSlots().first;
+  capturing.clear();
+  pendingModifier = 0;
+}
 auto SettingsMenu::SwitchPage(const SettingsPage next) -> void {
   if (next == page)
     return;
@@ -768,6 +794,13 @@ auto SettingsMenu::Activate(const int id, const std::vector<Row> &rows) -> void 
     capturing = row.binding;
     capturingSlot = bindingSlot;
     pendingModifier = 0;
+    pickedButton = 0;
+    // With no pad to press, the choosing starts at once, from the button it has.
+    if (controlsPad && !app.inputManager.IsGamepadConnected()) {
+      pickedButton = app.inputManager.GetBinding(capturing, capturingSlot, controlsPlayer).key;
+      if (pickedButton == 0)
+        PickButton(1);
+    }
     return;
   case Row::Kind::ResetBindings: {
     auto &input = app.inputManager;
@@ -804,13 +837,17 @@ auto SettingsMenu::Handle(const Event &event, const std::vector<Row> &rows) -> v
       // Escape lets go of the binding as it was, and so does Start, the pad's way out; B too, while
       // a key's slot waits, since B could not be put there. A modifier waits to see whether it is
       // being held for another key or is the key wanted. A key's slot takes only a key and the pad's
-      // only a pad's button, so the columns say what they hold.
+      // only a pad's button, pressed there or chosen here with Left, Right and Enter.
       const auto padSlot = capturingSlot == InputManager::PAD_SLOT;
       const auto start = event.key == std::to_underlying(GamepadButton::Start);
       if (event.key == GLFW_KEY_ESCAPE || start || (!padSlot && event.key == std::to_underlying(GamepadButton::B))) {
         capturing.clear();
         pendingModifier = 0;
-      } else if (pad != padSlot)
+      } else if (padSlot && (event.key == GLFW_KEY_LEFT || event.key == GLFW_KEY_RIGHT))
+        PickButton(event.key == GLFW_KEY_RIGHT ? 1 : -1);
+      else if (padSlot && pickedButton != 0 && (event.key == GLFW_KEY_ENTER || event.key == GLFW_KEY_KP_ENTER || event.key == GLFW_KEY_SPACE))
+        Capture({pickedButton, 0});
+      else if (pad != padSlot)
         return;
       else if (IsModifier(event.key))
         pendingModifier = event.key;
@@ -838,7 +875,7 @@ auto SettingsMenu::Handle(const Event &event, const std::vector<Row> &rows) -> v
       if (focus == TAB_ROW)
         CyclePage(key == GLFW_KEY_RIGHT ? 1 : -1);
       else if (focus < rowCount && rows[static_cast<size_t>(focus)].kind == Row::Kind::Binding)
-        bindingSlot = key == GLFW_KEY_RIGHT ? std::min(bindingSlot + 1, ShownSlots() - 1) : bindingSlot - (bindingSlot > 0 ? 1 : 0);
+        bindingSlot = key == GLFW_KEY_RIGHT ? std::min(bindingSlot + 1, ShownSlots().second) : std::max(bindingSlot, ShownSlots().first + 1) - 1;
       else if (focus < rowCount)
         Step(rows[static_cast<size_t>(focus)], key == GLFW_KEY_RIGHT ? 1 : -1, (mods & GLFW_MOD_SHIFT) != 0);
       else
@@ -936,17 +973,14 @@ auto SettingsMenu::ValueText(const Row &row) const -> std::string {
     return "";
   }
 }
-auto SettingsMenu::ShownSlots() const -> size_t {
-  // The pad's column while a pad is there to press, or while any binding has a pad's button, as it
-  // does whenever the game named one; otherwise it would be a column of dashes for a pad nobody has.
-  const auto &input = app.inputManager;
-  const auto any = input.IsGamepadConnected() || std::ranges::any_of(input.GetBindingNames(), [&](const std::string &name) { return name != BINDING && (input.GetBinding(name, InputManager::PAD_SLOT).key != 0 || input.GetDefaultBinding(name, InputManager::PAD_SLOT).key != 0); });
-  return any ? InputManager::SLOTS : InputManager::PAD_SLOT;
+auto SettingsMenu::ShownSlots() const -> std::pair<size_t, size_t> {
+  return controlsPad ? std::pair{InputManager::PAD_SLOT, InputManager::PAD_SLOT} : std::pair{size_t{0}, InputManager::PAD_SLOT - 1};
 }
 auto SettingsMenu::KeyText(const Row &row, const size_t slot) const -> std::string {
   const auto &input = app.inputManager;
   if (capturing == row.binding && capturingSlot == slot)
-    return slot == InputManager::PAD_SLOT ? "Press a button" : "Press a key";
+    return slot != InputManager::PAD_SLOT ? "Press a key" : pickedButton == 0 ? "Press a button"
+                                                                              : std::format("< {} >", input.GetTriggerName({pickedButton, 0}));
   const auto trigger = input.GetBinding(row.binding, slot, controlsPlayer);
   // A dash for an alternate left empty, which most are: a column of "Unbound" down the right would
   // say the same thing on every row as loudly as the keys that are there.
@@ -1000,8 +1034,6 @@ auto SettingsMenu::Update(const float deltaTime) -> void {
       focus = rowCount + 1;
   }
   focus = std::clamp(focus, TAB_ROW, rowCount + 1);
-  // Off the pad's column if it went while the keyboard was on it.
-  bindingSlot = std::min(bindingSlot, ShownSlots() - 1);
   // The pages are above the rows, so reaching them shows the rows from the top.
   if (revealFocus && focus == TAB_ROW)
     scroll = 0;
@@ -1027,7 +1059,7 @@ auto SettingsMenu::Draw(const std::vector<Row> &rows) -> void {
   const auto height = static_cast<float>(surfaceHeight);
   const auto unit = height / 1080.f;
   const auto rowCount = static_cast<int>(rows.size());
-  const auto slots = ShownSlots();
+  const auto [firstSlot, lastSlot] = ShownSlots();
   // Text is placed by its baseline rather than by its ink, so that a line with a descender in it
   // sits level with one without; and measured by its ink, which is what the eye lines up.
   enum class Align : uint8_t { Left,
@@ -1136,14 +1168,14 @@ auto SettingsMenu::Draw(const std::vector<Row> &rows) -> void {
     Text(label, left + SIDE * unit, baseline, size, focused ? TEXT : isAction ? glm::vec4(1.f, 1.f, 1.f, .75f)
                                                                               : glm::vec4(1.f, 1.f, 1.f, .82f),
       Align::Left);
-    // A binding's keys and its pad's button, each in a column of its own and each answering a click;
-    // the one the keyboard is on is lit while the row has the focus.
+    // A binding's key and its alternate, each in a column of its own, or its pad's button, each
+    // answering a click; the one the keyboard is on is lit while the row has the focus.
     if (row.kind == Row::Kind::Binding) {
-      for (size_t slot = 0; slot < slots; ++slot) {
+      for (auto slot = firstSlot; slot <= lastSlot; ++slot) {
         const auto text = KeyText(row, slot);
         const auto waiting = capturing == row.binding && capturingSlot == slot;
         const auto unbound = !waiting && app.inputManager.GetBinding(row.binding, slot, controlsPlayer).key == 0;
-        const auto edge = right - SIDE * unit - static_cast<float>(slots - 1 - slot) * KEY_COLUMN * unit;
+        const auto edge = right - SIDE * unit - static_cast<float>(lastSlot - slot) * KEY_COLUMN * unit;
         const auto lit = focused && slot == bindingSlot;
         const auto colour = waiting ? ACCENT : unbound ? FAINT
                                              : lit     ? TEXT
@@ -1163,6 +1195,11 @@ auto SettingsMenu::Draw(const std::vector<Row> &rows) -> void {
       const auto arrow = focused ? TEXT : FAINT;
       Text(">", edge, baseline, size, arrow, Align::Right, RowId(index, PART_NEXT));
       edge -= Ink(">", size) + 18.f * unit;
+    }
+    // A mark in the notices' amber says that what is chosen has nothing there to act on it.
+    if (row.kind == Row::Kind::Entry && entries[row.entry].warns && entries[row.entry].warns()) {
+      Text("!", edge, baseline, size, ACCENT, Align::Right);
+      edge -= Ink("!", size) + 10.f * unit;
     }
     Text(value, edge, baseline, size, focused ? TEXT : DIM, Align::Right);
     edge -= Ink(value, size);
@@ -1200,9 +1237,11 @@ auto SettingsMenu::Draw(const std::vector<Row> &rows) -> void {
   if (noticeLeft > .0f)
     Text(notice, centre, hintBaseline, NOTICE_SIZE * unit, {ACCENT.r, ACCENT.g, ACCENT.b, std::min(1.f, noticeLeft * 2.f)}, Align::Centre);
   else if (page == SettingsPage::Controls)
-    Text(!capturing.empty() ? capturingSlot == InputManager::PAD_SLOT ? "Press the new button, or Start to keep the old one" : "Press the new key, or Escape to keep the old one"
-         : pointerLast      ? "Click a key to change it, right click to clear it"
-         : padLast          ? "A changes a button, Left and Right pick which, X clears it, Y restores it"
+    Text(!capturing.empty() ? pickedButton != 0 ? "Left and Right choose a button, Enter takes it, Escape keeps the old one" : capturingSlot == InputManager::PAD_SLOT ? "Press the new button, or Start to keep the old one"
+                                                                                                                                                                       : "Press the new key, or Escape to keep the old one"
+         : pointerLast      ? controlsPad ? "Click a button to change it, right click to clear it" : "Click a key to change it, right click to clear it"
+         : padLast          ? controlsPad ? "A changes a button, X clears it, Y restores it" : "A changes a key, Left and Right pick which, X clears it, Y restores it"
+         : controlsPad      ? "Enter changes a button, Delete clears it, Backspace restores it"
                             : "Enter changes a key, Left and Right pick which, Delete clears it, Backspace restores it",
       centre,
       hintBaseline,

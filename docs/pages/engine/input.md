@@ -27,12 +27,23 @@ gamepad's button.
 
 ## Gamepads
 
-A binding can name a gamepad's button as well as its keys
-([`GamepadButton`](../api/key.md#gamepadbutton)), so a player on a pad plays without rebinding
-anything:
+Every game is played from a gamepad as well as from the keyboard, so a binding names a pad's button
+([`GamepadButton`](../api/key.md#gamepadbutton)) beside its keys:
 
 ```cpp
 app.RegisterButton("Duel.Punch", Key::D, GamepadButton::X, "Punch");
+```
+
+A binding registered without one does not compile. A pad has nineteen inputs for a game to give, and a
+game that puts two bindings on one of them stops as it starts, naming both. That does not bound what a
+player can do: the same button pressed, held, pressed with another or in a sequence makes as many actions,
+which a [`GestureRecognizer`](../api/gesture.md#gesturerecognizer) tells apart, and it may do another thing
+in another mode. Only a key that is a quicker way to something a pad reaches by other bindings or the settings menu
+goes without, and says so
+([`KeyboardShortcut`](../api/key.md#keyboardshortcut)):
+
+```cpp
+app.RegisterBinding("Frontier.NewMap", Key::F5, KeyboardShortcut{}, "New map");
 ```
 
 Every pad is read in the same standard layout, with the names printed on an Xbox pad, whatever pad
@@ -47,6 +58,10 @@ frame. When one is pulled out, everything it held is let go.
 
 Start opens the settings menu on every pad. The menu is worked from the pad: the d-pad moves, A
 chooses, B goes back, the bumpers turn the page, X clears a binding and Y restores it.
+
+The controls page shows the keyboard's keys or the pad's buttons, starting with whichever opened the
+menu, and turns from one to the other at its top. With no pad connected a mark stands beside the pad's,
+and its buttons can still be changed: Left and Right go through them while one waits, and Enter takes it.
 
 A button's state is latched for each tick. A tap that starts and ends between two ticks still shows as
 pressed for one of them, so no press is lost.
@@ -103,7 +118,7 @@ but every player has the same pad buttons, each on their own pad.
 A pad belongs to nobody until a button is pressed on it. It goes to the first player playing who has
 no pad yet. The second player joins by pressing Start on a pad nobody holds, once the first player
 is on a pad of their own or has pressed a key. They can also join from the controls page, which
-shows each player's keys, or with `--players 2`. A pad that is pulled out belongs to nobody again.
+shows each player's controls, or with `--players 2`. A pad that is pulled out belongs to nobody again.
 
 While the second player plays, the network system gives them the second seat in place of the
 computer's player. A game's rules see nothing new: a mask for each seat, as before.

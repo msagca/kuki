@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <array>
+#include <glm/geometric.hpp>
 #include <gtest/gtest.h>
 #include <ranges>
 #include <set>
@@ -113,5 +114,19 @@ TEST(FrontierTerrain, GroundIsFlatOnATerraceAndRisesToAPeak) {
       EXPECT_NEAR(map.GroundAt(middle), map.height[c] + map.peak[c], 1e-3f);
     else
       EXPECT_FLOAT_EQ(map.GroundAt(middle), map.height[c]);
+  }
+}
+TEST(FrontierTerrain, EveryMapOpensWithBerriesNearby) {
+  for (auto seed = 1ull; seed <= 24ull; ++seed) {
+    const auto map = GenerateMap({.seed = seed});
+    auto patches = 0;
+    for (const auto &site : map.sites) {
+      if (site.kind != Resource::Berries || glm::distance(site.middle, map.start) > PATCHES_REACH)
+        continue;
+      patches += std::ranges::any_of(site.cells, [&](const CellIndex cell) {
+        return std::ranges::any_of(map.grid.GetCell(cell).neighbours, [&](const CellIndex n) { return map.reachable[n] && map.nav.IsCrossable(cell, n); });
+      });
+    }
+    EXPECT_GE(patches, FIRST_PATCHES) << "seed " << seed;
   }
 }

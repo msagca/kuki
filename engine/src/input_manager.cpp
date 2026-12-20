@@ -326,6 +326,10 @@ auto InputManager::RegisterBinding(const std::string &name, const Triggers &trig
       AssignBinding(name, triggers[PAD_SLOT], PAD_SLOT, player);
     }
 }
+auto InputManager::FindPadDefault(const int button) const -> std::string {
+  const auto found = std::ranges::find_if(bindings, [&](const auto &entry) { return entry.second.defaults[0][PAD_SLOT].key == button; });
+  return found == bindings.end() ? std::string{} : found->first;
+}
 auto InputManager::SetPlayerDefaults(const std::string &name, const size_t player, const Triggers &triggers, const SavedTriggers &saved) -> void {
   const auto it = bindings.find(name);
   if (it == bindings.end() || it->second.shared || player == 0 || player >= PLAYERS)

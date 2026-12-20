@@ -2,6 +2,7 @@
 #include <application.hpp>
 #include <camera.hpp>
 #include <cmath>
+#include <cstddef>
 #include <glm/geometric.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <orbit_camera_system.hpp>
@@ -18,7 +19,11 @@ auto OrbitCameraSystem::IsDragging() const -> bool {
   return dragging;
 }
 auto OrbitCameraSystem::Held(const char *binding) const -> bool {
-  return binding && app.IsBindingHeld(binding);
+  if (binding)
+    for (size_t player = 0; player < app.GetLocalPlayers(); ++player)
+      if (app.IsBindingHeld(binding, player))
+        return true;
+  return false;
 }
 auto OrbitCameraSystem::Read() -> bool {
   const auto *camera = app.GetCamera();

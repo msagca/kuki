@@ -247,14 +247,15 @@ auto KeepsReach(const TerrainMap &map, const std::span<const CellIndex> cells, R
   const auto taken = static_cast<size_t>(std::ranges::count_if(cells, [&](const CellIndex cell) { return map.reachable[cell] != 0; }));
   if (left + taken != static_cast<size_t>(std::ranges::count(map.reachable, uint8_t{1})))
     return false;
-  // Whatever stands beside it keeps a way in.
-  const auto HasWayIn = [&](const CellIndex cell) { return std::ranges::any_of(map.grid.GetCell(cell).neighbours, [&](const CellIndex n) { return reach.labels[n] != 0 && map.nav.IsCrossable(cell, n); }); };
+  // Whatever stands beside it keeps a way in, or a shore to fish it from.
+  const auto Opens = [&](const CellIndex cell, const CellIndex n) { return map.nav.IsCrossable(cell, n) || IsWater(map.terrain[cell]); };
+  const auto HasWayIn = [&](const CellIndex cell) { return std::ranges::any_of(map.grid.GetCell(cell).neighbours, [&](const CellIndex n) { return reach.labels[n] != 0 && Opens(cell, n); }); };
   for (const auto cell : cells)
     for (const auto n : map.grid.GetCell(cell).neighbours) {
       // What there is little of on a map is not to be walled in. There is always more forest.
       if (const auto site = map.resource[n]; site >= 0)
-        if (const auto &deposit = map.sites[static_cast<size_t>(site)]; deposit.kind == Resource::Ore || deposit.kind == Resource::Berries) {
-          const auto HadWayIn = [&](const CellIndex c) { return std::ranges::any_of(map.grid.GetCell(c).neighbours, [&](const CellIndex m) { return map.reachable[m] != 0 && map.nav.IsCrossable(c, m); }); };
+        if (const auto &deposit = map.sites[static_cast<size_t>(site)]; deposit.kind == Resource::Ore || deposit.kind == Resource::Berries || deposit.kind == Resource::Fish) {
+          const auto HadWayIn = [&](const CellIndex c) { return std::ranges::any_of(map.grid.GetCell(c).neighbours, [&](const CellIndex m) { return map.reachable[m] != 0 && Opens(c, m); }); };
           if (std::ranges::any_of(deposit.cells, HadWayIn) && std::ranges::none_of(deposit.cells, HasWayIn))
             return false;
         }

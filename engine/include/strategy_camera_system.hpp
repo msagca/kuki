@@ -16,9 +16,13 @@ struct StrategyCameraBindings {
   const char *right{};
   const char *turnLeft{};
   const char *turnRight{};
+  /// @brief Left out, the camera tilts by `nearer` and `further` with `fast` held, which is two actions
+  /// fewer to find a key and a gamepad's button for.
   const char *tiltUp{};
   const char *tiltDown{};
-  /// @brief Held to move faster.
+  const char *nearer{};
+  const char *further{};
+  /// @brief Held to move faster, and for the middle-button drag to turn it rather than move it.
   const char *fast{};
 };
 /// @brief How a strategy camera moves: its limits, speeds and easing, all a game's to tune. The
@@ -46,12 +50,18 @@ struct StrategyCameraSettings {
   /// crosses as quickly on screen as one close in; and how much faster with `fast` held.
   float pan{.9f};
   float fastFactor{2.5f};
+  /// @brief How far one press moves the point, whatever the distance back, so a tap goes somewhere; held
+  /// past `stepDelay` seconds it moves on at `pan`. Nought has a key held move it at `pan` from the start.
+  float step{};
+  float stepDelay{.22f};
   /// @brief Radians a second the keys turn and tilt it.
   float turnSpeed{1.6f};
   float tiltSpeed{.5f};
-  /// @brief What one notch of the wheel takes off the distance, as a factor.
+  /// @brief What one notch of the wheel takes off the distance, as a factor, and how fast the keys do:
+  /// in a second, as many times over as e to this.
   float zoomStep{.88f};
-  /// @brief Radians a pixel of the middle-button drag turns and tilts it.
+  float zoomSpeed{1.4f};
+  /// @brief Radians a pixel of the middle-button drag turns and tilts it, with `fast` held.
   float dragTurn{.006f};
   float dragTilt{.004f};
   /// @brief The longest frame it moves by, so a hitch does not throw it across the map.
@@ -60,12 +70,14 @@ struct StrategyCameraSettings {
 /// @brief The camera a strategy game is looked at through: over a plane, tilted down at a point on
 /// it, turned and zoomed about that point.
 ///
-/// The movement bindings move the point over the plane, relative to which way the camera faces;
-/// the wheel brings it nearer or further; the turn bindings turn it about the point -- while
-/// turning is on, which a game turns off to give the keys to something else -- and the tilt
-/// bindings and a middle-button drag, which holds the pointer (`Application::HoldPointer`), tilt it.
-/// Every value is eased towards where the input put it,
-/// so the camera glides rather than steps, and the point is kept within the bounds and rides the
+/// The movement bindings move the point over the plane, relative to which way the camera faces, by a step
+/// a press where the game sets one (`SetStep`) and on and on while held; the wheel and the zoom bindings
+/// bring it nearer or further; the turn bindings turn it about the point -- while turning is on, which a
+/// game turns off to give the keys to something else -- and the tilt bindings,
+/// or the zoom ones with `fast` held, tilt it. A middle-button
+/// drag takes the ground along with the pointer, or turns and tilts the camera with `fast` held, and
+/// holds the pointer meanwhile (`Application::HoldPointer`). Every value is eased towards where the input
+/// put it, so the camera glides rather than steps, and the point is kept within the bounds and rides the
 /// ground as the game's `SetGroundHeight` says it lies.
 ///
 /// It moves the scene's camera entity, which it does in `Update`; a game lists it after whatever
@@ -84,6 +96,9 @@ public:
   auto LookAt(const glm::vec2 &) -> void;
   /// @brief Puts it this far back at once, within the settings' limits.
   auto SetDistance(const float) -> void;
+  /// @brief How far a press moves the point from now on (`StrategyCameraSettings::step`): a game makes it
+  /// small while the player is aiming at something and large while they travel.
+  auto SetStep(const float) -> void;
   /// @brief Lets the turn bindings turn the camera, or leaves them to something else.
   auto SetTurning(const bool) -> void;
   /// @brief How high the ground is under a point of the plane, asked each frame for the point it
@@ -91,6 +106,8 @@ public:
   auto SetGroundHeight(std::function<float(const glm::vec2 &)>) -> void;
   /// @brief The point it is looking at, its turn, and how far back it is, as they are this frame.
   auto GetFocus() const -> glm::vec3;
+  /// @brief The point of the plane it is gliding to, where what the player has pressed so far takes it.
+  auto GetTarget() const -> glm::vec2;
   auto GetYaw() const -> float;
   auto GetDistance() const -> float;
 private:
@@ -111,6 +128,8 @@ private:
   float targetHeight{};
   bool turning{true};
   bool dragging{};
+  /// How long a movement key has been held.
+  float moving{};
   auto Held(const char *) const -> bool;
 };
 } // namespace kuki

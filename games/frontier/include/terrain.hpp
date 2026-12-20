@@ -66,6 +66,10 @@ inline constexpr std::array<TerrainInfo, TERRAIN_COUNT> TERRAIN{{
   {"Rock", 1.3f, .0f, false, .95f},
   {"Snow", 1.6f, .0f, false, .99f},
 }};
+/// @brief How many patches of berries there are at least so near where a map opens, so that there is food
+/// to gather from the first minute and a farm is never needed to begin.
+inline constexpr int FIRST_PATCHES = 3;
+inline constexpr float PATCHES_REACH = 8.f;
 inline constexpr std::array<std::string_view, RESOURCE_COUNT> RESOURCE_NAMES{"None", "Timber", "Stone", "Ore", "Fish", "Berries"};
 auto Info(const Terrain) -> const TerrainInfo &;
 auto IsWater(const Terrain) -> bool;

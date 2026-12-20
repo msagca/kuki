@@ -33,10 +33,10 @@ inline constexpr std::array LAYER_NAMES{"None", "Cells", "Resources", "Movement"
 /// On starting, a map is made from the seed `--seed` gives, or one from the clock, and built:
 /// a mesh a terrain for the ground, the faces of the steps between cells, the sea in three depths
 /// and its foam along the shore, and the props -- trees, grass, stones, crystals -- each an
-/// entity. G makes another map from a new seed in its place. Tab steps through the layers drawn over
-/// the ground: the cells' outlines, the resources, what it costs to walk where, and where a building
-/// can go. A right click, or P, marks one end of a path and a second the other, and the path the navigation
-/// mesh finds between them is drawn on the ground: the movement layer at work.
+/// entity. `NEW_MAP` makes another map from a new seed in its place. `LAYER` steps through the layers
+/// drawn over the ground: the cells' outlines, the resources, what it costs to walk where, and where a
+/// building can go. `PATH` marks one end of a path and then the other, and the path the navigation mesh
+/// finds between them is drawn on the ground: the movement layer at work.
 ///
 /// A map is generated and laid out (`LayOutMap`) on a worker thread, which takes most of a tenth of a
 /// second in a release build and more in a debug one, while the old map stays on screen; the work
@@ -58,7 +58,7 @@ public:
   static constexpr float CPU_SHARE = 1.f;
   static constexpr kuki::Flag SEED_FLAG{"--seed", kuki::FlagKind::Value, "<number>", "the seed the first map is made from; the same seed makes the same map"};
   static constexpr kuki::Flag LAYER_FLAG{"--layer", kuki::FlagKind::Value, "<name>", "the layer drawn over the ground to begin with: cells, resources, movement or building"};
-  /// @brief Lays a path across the map on starting, as a right click at each end would.
+  /// @brief Lays a path across the map on starting, as `PATH` at each end would.
   static constexpr kuki::Flag DEMO_FLAG{"--demo", kuki::FlagKind::Switch, "", "start with a path across the map, a few buildings put down and everyone they have room for"};
   static constexpr kuki::Flag DISTANCE_FLAG{"--distance", kuki::FlagKind::Value, "<units>", "how far back the camera starts from the middle of the map, from 6 to 70"};
   static constexpr std::array FLAGS{SEED_FLAG, LAYER_FLAG, DEMO_FLAG, DISTANCE_FLAG};
@@ -69,14 +69,18 @@ public:
   /// @brief Where the cursor meets the ground or the sea, and the cell there.
   auto GetCursor() const -> const std::optional<glm::vec3> &;
   auto GetHoveredCell() const -> kuki::CellIndex;
+  /// @brief Where the player is pointing on the ground: the cursor's place, or with the keys where the
+  /// map is gliding to, so that an order given right after a movement is about where it ends.
+  auto GetAim() const -> std::optional<glm::vec2>;
   /// @brief Draws an outline round cells, in a colour: a building's footprint, the cell under the
-  /// cursor. Lasts until it is asked for again; an empty list clears it.
-  auto Highlight(const std::span<const kuki::CellIndex>, const glm::vec3 &colour) -> void;
+  /// cursor. Lasts until it is asked for again; an empty list clears it. `joined` draws the one edge of
+  /// them all in place of each one's, and takes them in ascending order.
+  auto Highlight(const std::span<const kuki::CellIndex>, const glm::vec3 &colour, const bool joined = false) -> void;
   /// @brief Says the building or movement layers have changed, so the drawn layer is made again.
   auto RefreshLayers() -> void;
-  /// @brief Whether the cursor is held by something else -- a building being placed -- so right
-  /// clicks are not taken for the ends of a path.
-  auto SetPathEnabled(const bool) -> void;
+  /// @brief Takes away the grass and pebbles on cells something has been put down on. They do not come
+  /// back with the cells.
+  auto ClearGrowth(const std::span<const kuki::CellIndex>) -> void;
   /// @brief Counts the maps made, so a system that places things on one can tell a new one has come.
   auto GetGeneration() const -> uint32_t;
   /// @brief Whether a new map has taken the last one's place and is not yet all in the scene. What
@@ -92,7 +96,11 @@ private:
   uint32_t generation{};
   Layer layer{Layer::None};
   bool layersDirty{true};
+  /// @brief How many cells a press of a movement key goes, unless something is being aimed.
+  int step{4};
   std::vector<kuki::EntityID> entities;
+  /// @brief Every prop and where it stands, of those in `entities`.
+  std::vector<std::pair<glm::vec2, kuki::EntityID>> growth;
   std::optional<glm::vec3> cursor;
   /// @brief Whether the cursor follows the pointer rather than the camera's focus, and where the
   /// pointer was last frame, to tell when it moves. The keys' until the mouse moves, so a player on
@@ -102,7 +110,7 @@ private:
   kuki::CellIndex hovered{kuki::INVALID_CELL};
   std::vector<kuki::CellIndex> highlighted;
   glm::vec3 highlightColour{1.f};
-  bool pathEnabled{true};
+  bool highlightJoined{};
   std::optional<glm::vec2> pathStart;
   std::vector<glm::vec2> path;
   /// @brief The map being generated on a worker, and whether the seed changed again meanwhile, in

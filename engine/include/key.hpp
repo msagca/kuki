@@ -154,8 +154,12 @@ enum class GamepadButton : int16_t {
   LeftTrigger,
   RightTrigger,
 };
+/// @brief In the place of a binding's gamepad button, says that its key is only a quicker way to something
+/// a pad reaches by others of the game's bindings or the settings menu: a square typed beside
+/// the cursor, a new map that the menu makes too. Whatever has no other way takes a button.
+struct KeyboardShortcut {};
 /// @brief A mouse button, read directly: unlike a key it cannot be rebound, and nothing a game
-/// does may need one, because every game plays from the keyboard alone and the mouse is a second
+/// does may need one, because every game plays from the keyboard alone, and from a pad, and the mouse is a second
 /// way. Numbered as GLFW numbers them, as `Key` is.
 enum class MouseButton : uint8_t { Left,
   Right,

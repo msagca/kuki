@@ -195,10 +195,14 @@ game shows are in `games/CLAUDE.md`.
   its tests (`duel_sim.cpp`, `terrain.cpp`): the same state and buttons, or seed, give the same
   result on every machine, which rollback and shared maps stand on. No clock, `<random>`
   distribution, unordered iteration or anything drawn reaches a rule.
-- **Every game plays from the keyboard alone.** Every action is a named binding
+- **Every game plays from the keyboard alone, and from a gamepad alone.** Every action is a named binding
   (`RegisterBinding`/`RegisterButton`); the mouse is a second way, never the only one. Its default keys
   are laid out as a whole, under hands at rest with the index fingers on F and J, unless players of its
-  kind of game know a scheme already (`games/CLAUDE.md`).
+  kind of game know a scheme already (`games/CLAUDE.md`). A standard pad has nineteen inputs to give
+  a binding each, and more actions than that are made of the same ones: held, pressed together or in
+  sequence (`GestureRecognizer`), or meaning another thing in another mode. A binding without a
+  `GamepadButton` does not compile, unless it is a `KeyboardShortcut` to what a pad reaches otherwise, and
+  two on one button stop the game as it starts.
 - **Refuse mistakes at compile time**, by a `static_assert` or constraint whose message says what to
   do instead, each with a check in `tests/compile_fail/`.
 - **Content is made by code, on the player's machine** -- `MeshBuilder`, the generators, or a script
@@ -292,7 +296,8 @@ closes the open menu. Its pages are the game's (`games/CLAUDE.md`), graphics (sa
 defaulting to `ApplicationDescription::lowestLatency`) and controls (every binding's primary key
 and alternate and its gamepad's button, each rebindable, saved in `Preferences` as `input.<name>`,
 `input.<name>.alternate` and `input.<name>.pad`, and a second local player's after `input.<name>.p2`;
-the menu is worked from a pad too, opened by Start). Quitting is the menu's. While it is open the game hears
+the page shows the keyboard's or the pad's, starting with whichever opened the menu; the menu is worked
+from a pad too, opened by Start). Quitting is the menu's. While it is open the game hears
 no input and held input is released. `--settings <page>` opens it for a capture. The engine's other
 binding is the screenshot (`RenderingSystem::SCREENSHOT_BINDING`), on the game's
 `ApplicationDescription::screenshotKey`, and absent when it names none: the frame is read back

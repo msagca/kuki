@@ -246,6 +246,15 @@ TEST(InputPlayers, TakesAKeyButNotAPadButtonFromTheOtherPlayer) {
   EXPECT_EQ(input.GetBinding("Forward", InputManager::PAD_SLOT, 1), PAD_A);
   EXPECT_EQ(input.GetDefaultBinding("Forward", 0, 1), UP);
 }
+// What a game starts with and not what the player made of it, who may put two actions on one button.
+TEST(InputPlayers, KnowsWhichBindingAPadsButtonWasGivenTo) {
+  kuki::Application app(kuki::ApplicationDescription{.settingsKey = kuki::Key::Escape});
+  InputManager input(app);
+  EXPECT_EQ(input.FindPadDefault(PAD_A.key), "");
+  input.RegisterBinding("Forward", {W, UP, PAD_A});
+  input.RegisterBinding("Jump", {J}, "", {std::nullopt, std::nullopt, PAD_A});
+  EXPECT_EQ(input.FindPadDefault(PAD_A.key), "Forward");
+}
 // The engine's bindings are everyone's, on the first player's triggers alone.
 TEST(InputPlayers, LeavesSharedBindingsToTheFirstPlayer) {
   kuki::Application app(kuki::ApplicationDescription{.settingsKey = kuki::Key::Escape});

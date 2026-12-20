@@ -6,6 +6,7 @@
 #include <camera.hpp>
 #include <component_type.hpp>
 #include <concepts.hpp>
+#include <concepts>
 #include <cstddef>
 #include <engine_archetypes.hpp>
 #include <entity_manager.hpp>
@@ -29,6 +30,7 @@
 #include <system.hpp>
 #include <thread>
 #include <tick_clock.hpp>
+#include <type_traits>
 #include <utility>
 #include <vector>
 #include <work_queue.hpp>
@@ -44,6 +46,9 @@ class RenderingSystem;
 /// then it is `Paused`, and no tick is run. A clock a game keeps in `Update` looks here.
 enum class PlayState : uint8_t { Playing,
   Paused };
+/// @brief Whether what a binding is registered with, past its name and key, says how a pad works it.
+template <typename... Rest>
+concept NamesPad = (... || (std::same_as<std::remove_cvref_t<Rest>, GamepadButton> || std::same_as<std::remove_cvref_t<Rest>, KeyboardShortcut>));
 /// @brief What a game is given: its time, its input, its assets, its scene, and the few services
 /// every game has.
 ///
@@ -93,25 +98,40 @@ public:
   /// @brief Registers a named binding, on the key the player last rebound it to if they did.
   ///
   /// The key given is the default, which the settings menu's reset puts back. A rebinding is kept in
-  /// the preferences under `input.` and the name; see `SettingsMenu::SaveBindings`. A default is a
-  /// key alone: the player may rebind it to a key with modifiers, but a game does not start one
-  /// there, since a chord is a tool's kind of shortcut and not a game's kind of action.
-  auto RegisterBinding(const std::string &, const Key, std::string = "") -> void;
+  /// the preferences under `input.` and the name; see `SettingsMenu::SaveBindings`. A default is one
+  /// key, and a combination is made of two bindings, one held while the other is pressed: each can then
+  /// be rebound on its own, and a pad's buttons combine the same way. The player may still rebind a
+  /// binding to a key with Control, Alt or Shift.
+  ///
+  /// Every game is played from a gamepad as well as from the keyboard, so a default names the pad's
+  /// button after the key, rebound and saved on its own as a key is; without one it does not compile.
+  /// There are nineteen for a game to give, every `GamepadButton` but Start, which opens the settings,
+  /// and Guide, which is the system's, and a button given to a second binding stops the application as
+  /// it starts. That bounds the bindings and not what is done with them: a press, a hold, a chord and a
+  /// sequence of the same few are each an action of their own (`GestureRecognizer`), and what one does
+  /// may depend on the mode the game is in, which is one binding read in both.
+  auto RegisterBinding(const std::string &, const Key, const GamepadButton, std::string = "") -> void;
   /// @brief `RegisterBinding` with an alternate default beside the primary, either of which works
   /// the binding, as the arrow keys beside WASD. Each is rebound and saved on its own.
-  auto RegisterBinding(const std::string &, const Key, const Key alternate, std::string = "") -> void;
+  auto RegisterBinding(const std::string &, const Key, const Key alternate, const GamepadButton, std::string = "") -> void;
+  /// @brief Registers a key that is only a quicker way to something a pad reaches otherwise.
+  auto RegisterBinding(const std::string &, const Key, const KeyboardShortcut, std::string = "") -> void;
   /// @brief Registers a binding that is also one of the game's buttons, on a rebound key as
   /// `RegisterBinding` is. See `InputManager::RegisterButton`.
-  auto RegisterButton(const std::string &, const Key, std::string = "") -> int;
-  /// @brief `RegisterButton` with an alternate default, as `RegisterBinding` takes one.
-  auto RegisterButton(const std::string &, const Key, const Key alternate, std::string = "") -> int;
-  /// @brief `RegisterBinding` with a gamepad's button as well as a key, so a player on a pad plays
-  /// without rebinding anything. The pad's button is rebound and saved on its own, as a key is.
-  auto RegisterBinding(const std::string &, const Key, const GamepadButton, std::string = "") -> void;
-  auto RegisterBinding(const std::string &, const Key, const Key alternate, const GamepadButton, std::string = "") -> void;
-  /// @brief `RegisterButton` with a gamepad's button as well as a key, as `RegisterBinding` takes one.
   auto RegisterButton(const std::string &, const Key, const GamepadButton, std::string = "") -> int;
   auto RegisterButton(const std::string &, const Key, const Key alternate, const GamepadButton, std::string = "") -> int;
+  /// @brief Refuses a binding that a player on a pad could not work.
+  template <typename... Rest>
+  requires(!NamesPad<Rest...>)
+  auto RegisterBinding(const std::string &, const Key, Rest &&...) -> void {
+    static_assert(NamesPad<Rest...>, "a binding names no gamepad button: give a GamepadButton after its keys, or KeyboardShortcut if a pad reaches the same thing another way");
+  }
+  template <typename... Rest>
+  requires(!NamesPad<Rest...>)
+  auto RegisterButton(const std::string &, const Key, Rest &&...) -> int {
+    static_assert(NamesPad<Rest...>, "a button names no gamepad button: give a GamepadButton after its keys");
+    return -1;
+  }
   /// @brief A second player's keys for a binding, beside the first player's that registering it
   /// named: player 1 is the second player. Their pad's button is the first player's, on their own
   /// pad. A key belongs to one player, so these must be keys the first player's do not use.
@@ -130,6 +150,9 @@ public:
   /// leaves lets go of their pad.
   auto GetLocalPlayers() const -> size_t;
   auto SetLocalPlayers(const size_t) -> void;
+  /// @brief Whether a player has a pad in hand: one connected, or where more than one may play, one
+  /// they have pressed a button on.
+  auto HasGamepad(const size_t player = 0) const -> bool;
   /// @brief Whether a mouse button is down now, went down this frame, or came up this frame.
   ///
   /// Read directly, since a mouse button cannot be rebound. There is no counterpart for keys: a key

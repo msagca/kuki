@@ -55,6 +55,8 @@ each point to the middle of its cell and starting again, two or three times, eve
 without making them regular (Lloyd's relaxation). Sides too short to see are then closed up.
 
 Most cells end up with five to seven neighbours, and no direction on the map is special.
+Each cell has a `radius`, that of a circle as large as it is, and `IrregularGrid::Radius` gives the same for
+several together: scale what stands on them by it, so that nothing looks too big for its ground.
 
 ## Filling it in
 

@@ -23,6 +23,9 @@ struct GridCell {
   /// @brief The middle of the polygon by area, which is where something placed "in the cell" goes.
   glm::vec2 centroid{};
   float area{};
+  /// @brief The radius of the circle as large as the cell: how big it is as a length, to size what stands in
+  /// it by.
+  float radius{};
   /// @brief Indices into the grid's corners, counter-clockwise.
   std::vector<uint32_t> corners;
   /// @brief The cell across each side, side `i` running from `corners[i]` to `corners[i + 1]`, or
@@ -143,6 +146,8 @@ public:
   auto Footprint(const glm::vec2 &anchor, const float angle, const std::span<const glm::vec2> shape) const -> std::vector<CellIndex>;
   /// @brief The middle of several cells by area: where something that covers them stands.
   auto Middle(const std::span<const CellIndex>) const -> glm::vec2;
+  /// @brief The radius of the circle as large as several cells together.
+  auto Radius(const std::span<const CellIndex>) const -> float;
   /// @brief The fewest and the most neighbours any cell has, cells on the rim left out.
   auto NeighbourRange() const -> std::pair<uint32_t, uint32_t>;
 private:

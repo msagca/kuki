@@ -409,6 +409,12 @@ private:
   /// The notation says what the board cannot once a move is over: which piece went where, and
   /// what it took, so a player who looked away can follow the exchange that led here.
   auto DrawMoves(kuki::Application &) -> void;
+  /// @brief Whether the player whose turn it is pressed a binding.
+  ///
+  /// One alone moves both sides. With a second playing, the first has White and the second Black, each
+  /// heard only on their own turn; one with no pad of their own shares the first player's controls, as
+  /// two at one keyboard do. The mouse is always whoever's turn it is.
+  auto IsPressed(const kuki::Application &, const char *binding) const -> bool;
   /// @brief Reads the bindings: the cursor, acting on its square, putting a piece back, and a
   /// square typed as its file and rank. Turning the camera is the engine's `OrbitCameraSystem`'s,
   /// on the bindings named here.
