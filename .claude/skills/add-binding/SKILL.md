@@ -17,7 +17,11 @@ even where the mouse or a pad is another.
    header (`games/frontier/include/controls.hpp`) so every system reads it by the same name. The
    description is the last argument, in the words the controls page shows ("Pull down the
    building under the cursor").
-3. **The default key.** A `Key` alone (`key.hpp`), never a chord: a game's action is one key. A
+3. **Which key.** By the rules in `games/CLAUDE.md` ("Where the keys go"): list the game's actions with
+   how often and how urgently each is pressed and what is held meanwhile, place the new one among
+   them, and move others if it deserves their key more. Not the next letter that happens to be free, nor
+   the first letter of its name.
+4. **The default key.** A `Key` alone (`key.hpp`), never a chord: a game's action is one key. A
    movement may name an alternate after it, which works it too and is rebound on its own (the
    frontier's `Key::W, Key::Up`); a binding holds `InputManager::SLOTS` triggers. A `GamepadButton`
    after the keys is its pad's default (`Key::D, GamepadButton::X`), in `InputManager::PAD_SLOT`:
@@ -28,17 +32,17 @@ even where the mouse or a pad is another.
    one slot of one binding, so a second binding on the same key takes it from the first. One
    key meaning two things in two modes (the frontier's turn keys turn a building in hand, the
    camera otherwise) is one binding read by two systems, not two bindings.
-4. **Where.** Registered once, before any system reads it, in the order the controls page should
+5. **Where.** Registered once, before any system reads it, in the order the controls page should
    list them: the game's `RegisterControls` from its setup (the frontier), or a system's
    `PostStart` for buttons, whose order is their bits (the duel's `DuelSystem::PostStart`).
    Settings and Screenshot are registered by the engine, on the keys the game names in its
    `ApplicationDescription` (`settingsKey`, required; `screenshotKey`, optional).
-5. **Reading it.** `app.IsBindingPressed(name)` / `app.IsBindingHeld(name)` in `Update`; in `Tick`,
+6. **Reading it.** `app.IsBindingPressed(name)` / `app.IsBindingHeld(name)` in `Update`; in `Tick`,
    the button's bit in `app.GetButtons()`, or a `GestureRecognizer` over the masks. A second local
    player's are the same with their number after the name (`IsBindingPressed(name, 1)`,
    `GetButtons(1)`). Never a key
    directly, and nothing that takes a callback.
-6. A mouse action needs a binding too: the mouse is a second way, never the only one.
+7. A mouse action needs a binding too: the mouse is a second way, never the only one.
 
 Then rebind it in the controls page and check the new key works and survives a restart (the
 preferences are written on shutdown).
