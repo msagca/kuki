@@ -22,6 +22,8 @@
 #include <mesh_builder.hpp>
 #include <optional>
 #include <particle_emitter.hpp>
+#include <placement_system.hpp>
+#include <preferences.hpp>
 #include <props.hpp>
 #include <settings_menu.hpp>
 #include <spdlog/spdlog.h>
@@ -32,6 +34,7 @@ using namespace kuki;
 namespace frontier {
 namespace {
 constexpr glm::vec3 UP{.0f, 1.f, .0f};
+constexpr const char *STEP_PREFERENCE = "frontier.step";
 /// How many classes a layer can colour cells in, each a mesh and a material of its own.
 constexpr int LAYER_CLASSES = 6;
 } // namespace
@@ -54,9 +57,6 @@ auto MapSystem::GetGeneration() const -> uint32_t {
 }
 auto MapSystem::IsChanging() const -> bool {
   return building;
-}
-auto MapSystem::SetPathEnabled(const bool enabled) -> void {
-  pathEnabled = enabled;
 }
 auto MapSystem::RefreshLayers() -> void {
   layersDirty = true;
@@ -88,12 +88,13 @@ auto MapSystem::PostStart() -> void {
   AddMesh(app, "highlight", {});
   AddMaterial(app, "path", {.albedo = {1.f, .85f, .3f}, .toon = .0f, .alpha = .9f, .unlit = true});
   AddMesh(app, "path", {});
+  step = std::clamp(app.GetPreferences().GetInt(STEP_PREFERENCE, step), 1, 12);
   AddSettings();
   // The engine's strategy camera with its own numbers, which are the frontier's, on the frontier's
   // bindings, riding the ground the map says is under it.
   if (auto *frontier = dynamic_cast<Frontier *>(&app)) {
     auto *camera = frontier->GetSystem<StrategyCameraSystem>();
-    camera->Configure({}, {.forward = FORWARD, .back = BACK, .left = LEFT, .right = RIGHT, .turnLeft = TURN_LEFT, .turnRight = TURN_RIGHT, .tiltUp = TILT_UP, .tiltDown = TILT_DOWN, .fast = MODIFIER});
+    camera->Configure({}, {.forward = FORWARD, .back = BACK, .left = LEFT, .right = RIGHT, .turnLeft = TURN_LEFT, .turnRight = TURN_RIGHT, .tiltUp = TILT_UP, .tiltDown = TILT_DOWN, .nearer = NEARER, .further = FURTHER, .fast = MODIFIER});
     camera->SetGroundHeight([this](const glm::vec2 &point) { return map.GroundAt(point); });
     if (const auto value = GetFlagValue(arguments, DISTANCE_FLAG)) {
       try {
@@ -527,6 +528,9 @@ auto MapSystem::AddSettings() -> void {
   menu.AddChoice(SettingsPage::Game, "Layer", std::move(layers), [this] { return static_cast<size_t>(layer); }, [this](const size_t index) {
     layer = static_cast<Layer>(index);
     layersDirty = true; });
+  menu.AddNumber(SettingsPage::Game, "Cells moved by a press", {.min = 1.f, .max = 12.f, .step = 1.f, .decimals = 0}, [this] { return static_cast<float>(step); }, [this](const float value) {
+    step = static_cast<int>(std::lround(value));
+    app.GetPreferences().Set(STEP_PREFERENCE, step); });
   menu.AddAction(SettingsPage::Game, "New map", [this] { NextMap(); });
 }
 auto MapSystem::Update(const float) -> void {
@@ -536,6 +540,12 @@ auto MapSystem::Update(const float) -> void {
   if (app.IsBindingPressed(LAYER)) {
     layer = static_cast<Layer>((static_cast<size_t>(layer) + 1) % LAYER_NAMES.size());
     layersDirty = true;
+  }
+  // A cell at a press while something is being aimed, and several while only looking round.
+  if (auto *frontier = dynamic_cast<Frontier *>(&app)) {
+    const auto *placement = frontier->GetSystem<PlacementSystem>();
+    const auto aiming = placement && placement->IsHolding();
+    frontier->GetSystem<StrategyCameraSystem>()->SetStep(map.grid.GetSpacing() * static_cast<float>(aiming ? 1 : step));
   }
   // Whichever moved last has the cursor: the pointer when it moves, the keys when one of them sets
   // the map moving under the middle of the picture. Pressed rather than held, so a player panning
@@ -550,7 +560,7 @@ auto MapSystem::Update(const float) -> void {
   // Nothing to point at before the first map is in.
   cursor = generation > 0 ? Raycast(origin, direction) : std::nullopt;
   hovered = cursor ? map.grid.Locate({cursor->x, cursor->z}) : INVALID_CELL;
-  if (pathEnabled && (app.IsMousePressed(MouseButton::Right) || app.IsBindingPressed(PATH)) && cursor) {
+  if (app.IsBindingPressed(PATH) && cursor) {
     const glm::vec2 point{cursor->x, cursor->z};
     if (!pathStart || !path.empty()) {
       pathStart = point;

@@ -14,14 +14,15 @@ class Application;
 namespace frontier {
 /// @brief Putting buildings on the map: choosing one, turning it, and setting it down on free cells.
 ///
-/// A number key picks a building and shows it under the cursor, see-through: green where it can go
+/// A building is taken in hand by its own key, or by going through them all from the one last held
+/// (`NEXT_BUILDING`, `PREVIOUS_BUILDING`), and shown under the cursor, see-through: green where it can go
 /// and red where it cannot -- a cell is taken, a mill has no trees near it or a mine no ore, or it would
 /// wall off land or another building (`KeepsReach`), or the piles do not hold what it costs, and those
-/// that do not turn red too -- with its cells outlined on the ground. Q and E turn it -- to any angle,
-/// since a cell has no sides to line up with -- and which cells it covers follows the turn: the
-/// grid's `Footprint` finds the cells nearest where each of its own lies. A left click, Space or
-/// Enter sets it down if every cell is free; a right click or its number key again puts it away. X
-/// over a building takes it down.
+/// that do not turn red too -- with its cells outlined on the ground. The turn keys turn it -- to any
+/// angle, since a cell has no sides to line up with -- and which cells it covers follows the turn: the
+/// grid's `Footprint` finds the cells nearest where each of its own lies. A left click or `PLACE` sets it
+/// down if every cell is free; a right click, its own key again or `DEMOLISH` puts it away. `DEMOLISH`
+/// with nothing in hand takes down the building under the cursor.
 ///
 /// Setting one down takes its cells in the building layer, blocks them in the movement layer and
 /// in the navigation mesh, and a windmill's sails turn from then on as hard as the wind blows.
@@ -67,6 +68,8 @@ public:
   };
   /// @brief Whether `--demo` has more buildings to put down.
   auto IsShowing() const -> bool;
+  /// @brief Whether there is a building in hand.
+  auto IsHolding() const -> bool;
   auto GetPlaced() const -> const std::vector<std::optional<Placed>> &;
   /// @brief Lights up cells for a moment in answer to something asked of them: green for yes, red for no.
   auto Flash(std::vector<kuki::CellIndex>, const bool yes) -> void;
@@ -74,6 +77,8 @@ private:
   std::vector<std::optional<Placed>> placed;
   /// The building being placed, or minus one.
   int selected{-1};
+  /// The one last in hand, which is where going through them begins.
+  int held{};
   float angle{};
   std::vector<kuki::EntityID> ghost;
   std::vector<kuki::CellIndex> footprint;

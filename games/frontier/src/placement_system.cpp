@@ -50,6 +50,9 @@ auto Systems(Application &app) -> std::pair<MapSystem *, StrategyCameraSystem *>
 } // namespace
 PlacementSystem::PlacementSystem(Application &app)
   : System(std::in_place_type<PlacementSystem>, app) {}
+auto PlacementSystem::IsHolding() const -> bool {
+  return selected >= 0;
+}
 auto PlacementSystem::GetPlaced() const -> const std::vector<std::optional<Placed>> & {
   return placed;
 }
@@ -83,6 +86,7 @@ auto PlacementSystem::Select(const int type) -> void {
   footprint.clear();
   if (type < 0)
     return;
+  held = type;
   AddMaterial(app, "ghost/good", {.albedo = GOOD, .toon = .0f, .alpha = .5f, .unlit = true});
   AddMaterial(app, "ghost/bad", {.albedo = BAD, .toon = .0f, .alpha = .5f, .unlit = true});
   // As it will stand, and not as it is raised: none for a part the finished building does not show.
@@ -344,11 +348,20 @@ auto PlacementSystem::Update(const float deltaTime) -> void {
   for (size_t i = 0; i < types.size() && i < BUILD_KEYS; ++i)
     if (app.IsBindingPressed(BuildBinding(i)))
       Select(selected == static_cast<int>(i) ? -1 : static_cast<int>(i));
+  // Through all of them, for whoever does not know their keys, from the one last held.
+  const auto last = static_cast<int>(types.size()) - 1;
+  if (app.IsBindingPressed(NEXT_BUILDING))
+    Select(selected < 0 ? held : (selected == last ? 0 : selected + 1));
+  if (app.IsBindingPressed(PREVIOUS_BUILDING))
+    Select(selected < 0 ? held : (selected == 0 ? last : selected - 1));
+  // One key puts away what is in hand and pulls down what stands, and not both at one press.
+  const auto putAway = selected >= 0 && app.IsBindingPressed(DEMOLISH);
+  if (putAway)
+    Select(-1);
   // A right click puts the building down again, as its key does. Escape is the settings menu's, the key the frontier names for it.
   if (selected >= 0 && app.IsMousePressed(MouseButton::Right))
     Select(-1);
   camera->SetTurning(selected < 0);
-  mapSystem->SetPathEnabled(selected < 0);
   const auto &cursor = mapSystem->GetCursor();
   const auto hovered = mapSystem->GetHoveredCell();
   if (selected >= 0) {
@@ -400,7 +413,7 @@ auto PlacementSystem::Update(const float deltaTime) -> void {
     const auto occupant = hovered != INVALID_CELL ? map.occupant[hovered] : -1;
     if (occupant >= 0 && placed[static_cast<size_t>(occupant)]) {
       mapSystem->Highlight(placed[static_cast<size_t>(occupant)]->cells, {.4f, .7f, 1.f});
-      if (app.IsBindingPressed(DEMOLISH))
+      if (!putAway && app.IsBindingPressed(DEMOLISH))
         Demolish(occupant);
     } else if (hovered != INVALID_CELL) {
       const std::vector one{hovered};

@@ -6,14 +6,17 @@ island field and ridges rising from the shore, raises terraces and peaks, lays r
 and ore over two or three cells), and opens the ways between the parts of the land. `LayOutMap`
 (`map_scene.cpp`, windowless too) lays the scene out as data (a mesh per terrain, step faces, the
 sea in three tints, shore foam, props, weather). Both run on a worker; `MapSystem` has the work
-queue place what they made, an entity a step, and draws the layers and a debug path, dashed (two right
-clicks, or P twice). The map has one cursor, the pointer's once the mouse moves and the middle of
+queue place what they made, an entity a step, and draws the layers and a debug path, dashed (`PATH`
+at either end). The map has one cursor, the pointer's once the mouse moves and the middle of
 the picture once a movement key is pressed (`MapSystem::CursorRay`), so every action on a cell is
 played from the keys as well. Nothing is drawn over the picture but the settings menu.
 `PlacementSystem` places `props.cpp`'s buildings, freely rotated, through `Footprint`; `FlockSystem`
 flies gulls and swallows; `AmbienceSystem` moves the foam and the sun (the day passes on a binding
 or setting), and the engine's `WeatherSystem` the wind and the clouds, in `CALM_WEATHER`. Every key
-is a binding in `controls.hpp`, registered in order by `RegisterControls`.
+is a binding in `controls.hpp`, registered in order by `RegisterControls` and laid out for both hands: the
+right moves the map on H, J, K and L, as in vi, some cells at a press (a setting) or one with a building in
+hand, and zooms and tilts on the row above; the left goes through the
+buildings on D and F, calls people on A and S, and turns the view on the row above; Space puts down.
 
 Whatever can be built on can be walked to (`reach.cpp`, windowless and tested in
 `tests/reach_test.cpp`). A path keeps off forest, lone trees (`TerrainMap::tree`), deposits, piles and

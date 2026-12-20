@@ -12,6 +12,10 @@ namespace frontier {
 /// building in hand the keys turn it rather than the view. That is one binding read by two systems
 /// rather than two bindings, because a key belongs to one binding and two on the same key would take
 /// it from each other.
+///
+/// The keys are laid out as a whole (`games/CLAUDE.md`): the right hand on H, J, K and L moves the map and
+/// the keys over them zoom; the left takes buildings in hand, calls people and turns the view; Space puts
+/// down. The mouse alone moves, zooms, turns and places as well.
 inline constexpr const char *FORWARD = "Frontier.Forward";
 inline constexpr const char *BACK = "Frontier.Back";
 inline constexpr const char *LEFT = "Frontier.Left";
@@ -20,7 +24,11 @@ inline constexpr const char *TURN_LEFT = "Frontier.TurnLeft";
 inline constexpr const char *TURN_RIGHT = "Frontier.TurnRight";
 inline constexpr const char *TILT_UP = "Frontier.TiltUp";
 inline constexpr const char *TILT_DOWN = "Frontier.TiltDown";
+inline constexpr const char *NEARER = "Frontier.Nearer";
+inline constexpr const char *FURTHER = "Frontier.Further";
 inline constexpr const char *MODIFIER = "Frontier.Modifier";
+inline constexpr const char *NEXT_BUILDING = "Frontier.NextBuilding";
+inline constexpr const char *PREVIOUS_BUILDING = "Frontier.PreviousBuilding";
 inline constexpr const char *PLACE = "Frontier.Place";
 inline constexpr const char *DEMOLISH = "Frontier.Demolish";
 inline constexpr const char *CALL_WORKER = "Frontier.CallWorker";
