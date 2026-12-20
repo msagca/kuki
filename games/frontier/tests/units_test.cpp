@@ -164,7 +164,7 @@ TEST(FrontierUnits, AShoalFeedsWhoeverLivesByIt) {
       continue;
     ++fished;
     village.Workers(3);
-    village.economy.stores = {PILE_CAPACITY, 0, PILE_CAPACITY};
+    village.economy.stores = {55, 0, 55};
     village.Run(2 * MINUTE);
     EXPECT_GT(Held(village.economy)[static_cast<size_t>(Good::Food)], 0) << "seed " << seed;
     EXPECT_TRUE(std::ranges::any_of(village.crew.units, [](const Unit &unit) { return unit.work == Work::Fish; }));
@@ -196,7 +196,7 @@ TEST(FrontierUnits, AFarmIsWorkedInItsFieldAndNotInItsHouse) {
   Close(village.economy, farm);
   EXPECT_FALSE(GoodOn(village.map, village.economy, cells[1]));
 }
-TEST(FrontierUnits, ALoadGoesToTheNearestPileWithRoom) {
+TEST(FrontierUnits, ALoadGoesToTheNearestPileHoweverHighItIs) {
   // A yard well away from the map's own pile, and a worker beside it with a load of wood.
   constexpr auto WOOD = static_cast<size_t>(Good::Wood);
   const auto Carry = [](Village &village, const size_t beside) {
@@ -220,18 +220,11 @@ TEST(FrontierUnits, ALoadGoesToTheNearestPileWithRoom) {
   Deliver(village);
   EXPECT_EQ(held, LOAD);
   EXPECT_EQ(stores[WOOD], 4);
-  // With room for one more piece there, the other goes on to the next pile.
-  held = PILE_CAPACITY - 1;
+  held = 5000;
   Carry(village, *yard);
   Deliver(village);
-  EXPECT_EQ(held, PILE_CAPACITY);
-  EXPECT_EQ(stores[WOOD], 4 + LOAD - 1);
-  // With room nowhere, they let go of it rather than stand about with it.
-  village.economy.stores[WOOD] = PILE_CAPACITY;
-  Carry(village, *yard);
-  village.Run(2);
-  EXPECT_EQ(village.crew.units.front().load, 0);
-  EXPECT_EQ(Held(village.economy)[WOOD], 2 * PILE_CAPACITY);
+  EXPECT_EQ(held, 5000 + LOAD);
+  EXPECT_EQ(stores[WOOD], 4);
   // And with the yard pulled down before they get there, it goes to the map's own.
   village.economy.stores[WOOD] = 4;
   held = 0;

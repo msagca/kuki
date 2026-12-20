@@ -46,6 +46,8 @@ public:
     std::vector<kuki::CellIndex> cells;
     glm::vec3 position{};
     float angle{};
+    /// How large its base is, by the cells it stands on (`RoomOn`).
+    float radius{1.f};
     /// One for each part of its kind, none for a part its stage does not show.
     std::vector<kuki::EntityID> parts;
     Stage stage{Stage::Foundation};

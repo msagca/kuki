@@ -18,6 +18,7 @@ file(
 kuki_add_game_tests(
   ${PROJECT_NAME}
   SOURCES ${TEST_SOURCES} "${CMAKE_CURRENT_SOURCE_DIR}/src/economy.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/fit.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/reach.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/terrain.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/units.cpp"

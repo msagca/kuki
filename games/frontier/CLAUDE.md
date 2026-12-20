@@ -31,8 +31,18 @@ would wall off land, the piles or another building is refused (`KeepsReach`).
 
 Everything is paid in wood, food and gold, and each good's store is the piles of it on the map:
 `LayYards` gives the three a yard each beyond the start, and a yard for more of one is a building like
-any other (`Trade::keeps`). `EconomySystem` heaps a piece on each for each of what it holds, up to
-`PILE_CAPACITY`, so whatever is spent is seen to go. What is spent comes off the fullest pile wherever
+any other (`Trade::keeps`). `EconomySystem` heaps a piece on each for each of what it holds, so
+whatever is spent is seen to go. A pile is never full: it is heaped up to about a tree's height,
+and what there is above that is shown by dotted lines going up from its corners, a dot for each layer (`PILE_DOT`), which hide nothing
+and are not taken for a path's dashes.
+
+Whatever stands on cells is as large as they are (`fit.cpp`, windowless and tested in `tests/fit_test.cpp`): its
+base has `FILL` of their radius, that of a circle as large as they are together (`IrregularGrid::Radius`), so
+that it hangs over their edges little, in steps of `SIZE_STEP`, so that a building comes in a few sizes. A building is scaled whole. A yard's ground is, but a log or a bar is of
+one size everywhere, so its pile has as many rows and columns as fit (`LayOut`), and what holds it fits round
+them.
+
+What is spent comes off the fullest pile wherever
 it is (`Pay`), and what lies on a yard is lost with it. `TRADES` (`economy.cpp`, windowless and tested
 in `tests/economy_test.cpp`) says what each building costs and what it takes from the piles for a shift
 (`SHIFT_TICKS`). A building is placed and paid for at once and raises itself in three seconds, with no
@@ -46,7 +56,7 @@ sails stopping. No building makes anything. A mill, which can only be put near t
 Goods come from the workers alone (`units.cpp`, windowless and tested in `tests/units_test.cpp`): one
 goes for the pile that would run out soonest at what has lately been used, wanted and not had, or waited
 for (`RunsOut`), gathers it from the nearest forest, ore, berries, farm's field or shoal (`WorkOn`), and it
-counts once carried to the nearest of its piles with room. A worker steps into what they gather from,
+counts once carried to the nearest of its piles. A worker steps into what they gather from,
 off the open cell beside it, and no further, but fishes from the shore; a soldier never does. The kind of
 `Work` says what they hold: an axe, a pick, a sickle, a net that is cast, or nothing for berries. No source is ever used up, and ore,
 berries and shoals cannot be walled in (`KeepsReach`). Every map opens with berries nearby (`FIRST_PATCHES`),

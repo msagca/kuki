@@ -4,6 +4,7 @@
 #include <command_line.hpp>
 #include <controls.hpp>
 #include <economy_system.hpp>
+#include <fit.hpp>
 #include <frontier.hpp>
 #include <frontier_world.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -76,7 +77,7 @@ auto PlacementSystem::CanStand(const TerrainMap &map, const int type, const std:
   if (cells.size() != kind.shape.size())
     return false;
   if (IsYard(app, type))
-    if (const auto [low, high] = LandUnder(map, map.grid.Middle(cells)); high - low > MAX_STEP)
+    if (const auto [low, high] = LandUnder(map, map.grid.Middle(cells), RoomOn(map.grid, cells)); high - low > MAX_STEP)
       return false;
   return std::ranges::all_of(cells, [&](const CellIndex c) { return map.IsFree(c); }) && HasSource(map, kind.kind, map.grid.Middle(cells)) && KeepsReach(map, cells, reach);
 }
@@ -103,7 +104,7 @@ auto PlacementSystem::Stand(const int type, const std::vector<CellIndex> &cells)
   for (const auto cell : cells)
     top = std::max(top, ground.height[cell]);
   if (IsYard(app, type))
-    top = std::max(top, LandUnder(ground, ground.grid.Middle(cells)).second);
+    top = std::max(top, LandUnder(ground, ground.grid.Middle(cells), RoomOn(ground.grid, cells)).second);
   return ToWorld(ground.grid.Middle(cells), top);
 }
 auto PlacementSystem::Build(const int type, const std::vector<CellIndex> &cells, const float turn, const bool whole) -> void {
@@ -113,7 +114,7 @@ auto PlacementSystem::Build(const int type, const std::vector<CellIndex> &cells,
   auto &map = mapSystem->GetMap();
   const auto id = static_cast<int>(placed.size());
   const auto &kind = Buildings(app)[static_cast<size_t>(type)];
-  Placed building{.type = type, .cells = cells, .position = Stand(type, cells), .angle = turn, .whole = whole};
+  Placed building{.type = type, .cells = cells, .position = Stand(type, cells), .angle = turn, .radius = RoomOn(map.grid, cells), .whole = whole};
   building.parts.resize(kind.parts.size());
   for (const auto cell : cells) {
     map.occupant[cell] = id;
@@ -150,7 +151,8 @@ auto PlacementSystem::DrawStage(const size_t id, const Stage stage) -> void {
       if (auto *structure = app.GetEntityComponent<Structure>(entity))
         structure->id = static_cast<int>(id);
       if (auto *transform = app.GetEntityComponent<Transform>(entity)) {
-        transform->position = building.position + (part.spins ? rotation * part.pivot : glm::vec3(.0f));
+        transform->scale = kind.ScaleOf(part, building.radius);
+        transform->position = building.position + (part.spins ? rotation * (transform->scale * part.pivot) : glm::vec3(.0f));
         transform->rotation = rotation;
       }
       app.MarkTransformDirty(entity);
@@ -176,20 +178,22 @@ auto PlacementSystem::Rise(Placed &building, const float dt) -> void {
     return;
   building.risen = std::min(building.risen + dt / RISE_SECONDS, 1.f);
   const auto left = 1.f - building.risen;
-  const auto &parts = Buildings(app)[static_cast<size_t>(building.type)].parts;
+  const auto &kind = Buildings(app)[static_cast<size_t>(building.type)];
+  const auto &parts = kind.parts;
   const auto rotation = Turn(building.angle);
   for (size_t i = 0; i < parts.size(); ++i) {
     const auto &part = parts[i];
     auto *transform = part.from == building.stage && building.parts[i] ? app.GetEntityComponent<Transform>(building.parts[i]) : nullptr;
     if (!transform)
       continue;
-    transform->position = building.position + (part.spins ? rotation * part.pivot : glm::vec3(.0f));
+    const auto scale = kind.ScaleOf(part, building.radius);
+    transform->position = building.position + (part.spins ? rotation * (scale * part.pivot) : glm::vec3(.0f));
     // What stands on the ground grows out of it, a little too far and back; what goes on top is let
     // down onto the walls, or it would pass up through them.
     if (building.stage == Stage::Finished)
       transform->position.y += DROP * left * left;
     else
-      transform->scale.y = 1.f - left * left * (1.f - OVERSHOOT * building.risen);
+      transform->scale.y = scale.y * (1.f - left * left * (1.f - OVERSHOOT * building.risen));
     app.MarkTransformDirty(building.parts[i]);
   }
 }
@@ -215,8 +219,10 @@ auto PlacementSystem::MakeSmoke(const Placed &building) -> EntityID {
     smoke->endColor = {.6f, .62f, .66f};
     smoke->intensity = 1.f;
   }
-  if (auto *transform = app.GetEntityComponent<Transform>(id))
-    transform->position = building.position + Turn(building.angle) * Buildings(app)[static_cast<size_t>(building.type)].chimney;
+  if (auto *transform = app.GetEntityComponent<Transform>(id)) {
+    const auto &kind = Buildings(app)[static_cast<size_t>(building.type)];
+    transform->position = building.position + Turn(building.angle) * (kind.chimney * (building.radius / kind.radius));
+  }
   app.MarkTransformDirty(id);
   return id;
 }
@@ -227,7 +233,7 @@ auto PlacementSystem::MakeDust(const Placed &building) -> EntityID {
     dust->rate = 26.f;
     dust->blend = ParticleBlend::Alpha;
     dust->opacity = .3f;
-    dust->radius = .35f * std::sqrt(static_cast<float>(building.cells.size()));
+    dust->radius = building.radius * .77f;
     dust->lifetime = 1.4f;
     dust->speed = .45f;
     dust->spread = 70.f;
@@ -382,11 +388,13 @@ auto PlacementSystem::Update(const float deltaTime) -> void {
       economy->ShowLack(cost, .1f);
     const auto at = footprint.empty() ? (cursor ? *cursor : glm::vec3(.0f, -100.f, .0f)) : Stand(selected, footprint);
     const auto rotation = Turn(angle);
+    const auto room = footprint.empty() ? type.radius : RoomOn(map.grid, footprint);
     for (size_t i = 0; i < ghost.size() && i < type.parts.size(); ++i) {
       if (!ghost[i])
         continue;
       if (auto *transform = app.GetEntityComponent<Transform>(ghost[i])) {
-        transform->position = at + (type.parts[i].spins ? rotation * type.parts[i].pivot : glm::vec3(.0f));
+        transform->scale = type.ScaleOf(type.parts[i], room);
+        transform->position = at + (type.parts[i].spins ? rotation * (transform->scale * type.parts[i].pivot) : glm::vec3(.0f));
         transform->rotation = rotation;
         app.MarkTransformDirty(ghost[i]);
       }

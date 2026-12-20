@@ -57,6 +57,8 @@ struct BuildingPart {
   glm::vec3 pivot{};
   /// @brief A window or a lantern, which goes dark while the building has nothing to work with.
   bool lit{};
+  /// @brief What holds a yard's pile, which is as large as the pile on it and not as the ground.
+  bool holds{};
   /// @brief The first and the last stage it is drawn at.
   Stage from{Stage::Finished};
   Stage until{Stage::Finished};
@@ -76,15 +78,28 @@ struct BuildingType {
   /// @brief Where its chimney smokes, in its own space, if it has one.
   bool smokes{};
   glm::vec3 chimney{};
+  /// @brief The radius of the circle as large as its base, as its meshes are made. It is drawn larger or
+  /// smaller, by how much room its cells have (`RoomOn`).
+  float radius{1.f};
+  /// @brief How large one of its parts is drawn where its base has a radius: all ways alike, but for a
+  /// yard's, whose ground is widened and what holds its pile fitted round it (`LayOut`).
+  auto ScaleOf(const BuildingPart &, const float radius) const -> glm::vec3;
 };
 /// @brief The mesh of one piece of a good's pile -- a log, something to eat, a bar of gold -- and of the
-/// ground the pile stands on, which is all there is to see of an empty one.
+/// ground the pile stands on and what holds it there, which are all there is to see of an empty one. Both are
+/// made for a yard of radius one, and sized as `BuildingType::ScaleOf` sizes a yard's.
 auto PieceMesh(const Good) -> std::string;
 auto YardMesh(const Good) -> std::string;
+auto RackMesh(const Good) -> std::string;
+/// @brief How large what holds a pile is drawn on a yard of a radius.
+auto RackScale(const Good, const float radius) -> glm::vec3;
 /// @brief What each is painted with: white, the colours being the vertices', and with a glint to it
 /// for the gold.
 auto PieceMaterial(const Good) -> std::string;
 inline constexpr const char *YARD_MATERIAL = "pile";
+/// @brief The mesh and the material of one dot of the lines that go up from a pile with more on it than is
+/// heaped up: white, for its tint.
+inline constexpr const char *PILE_DOT = "pile/dot";
 /// @brief A part of a worker or a soldier: the `body`, from its feet, or a `leg` or the `arm` with what
 /// is in its hand, from where it is hinged. They face +Z.
 auto UnitMesh(const UnitKind, const std::string_view part) -> std::string;

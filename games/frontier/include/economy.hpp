@@ -53,10 +53,6 @@ inline constexpr std::array<Trade, BUILDING_COUNT> TRADES{{
   {.cost = {5, 0, 0}, .keeps = Good::Food},
   {.cost = {5, 0, 0}, .keeps = Good::Gold},
 }};
-/// @brief The most a pile holds, which is also how many pieces it is drawn with: one each. The number
-/// makes a whole pile of either kind, ten logs under nine and so on up, or five by five under four
-/// by four.
-inline constexpr int PILE_CAPACITY = 55;
 /// @brief What a map begins with: enough for a house, a farm and a mill, and what they live on at first.
 inline constexpr Goods FIRST_STORES{28, 28, 28};
 /// @brief How many ticks a building works for what it took, half a minute of them. It is also the
@@ -83,13 +79,14 @@ inline constexpr int USAGE_TICKS = 2 * 60 * 60;
 /// @brief What one piece counts for in `Economy::usage`: enough for a tick to fade a small part of it
 /// in whole numbers.
 inline constexpr int USAGE_PIECE = USAGE_TICKS * 8;
+/// @brief The most of a good that counts as used at once, in pieces, so that one dear thing does not
+/// have the workers bring nothing else for the rest of the day.
+inline constexpr int USAGE_MOST = 55;
 /// @brief What every good is taken to be used at least, in pieces, so that one nobody has needed yet is
 /// still laid by.
 inline constexpr int USAGE_LEAST = 4;
 /// @brief How near a building has to be to what it works, and to whatever it helps with.
 inline constexpr float WORK_REACH = 4.5f;
-/// @brief How far a yard's ground reaches from its middle, which is past the cells it takes in places.
-inline constexpr float YARD_RADIUS = 1.2f;
 /// @brief One building, as the economy knows it.
 struct Workplace {
   Building kind{};
@@ -104,7 +101,7 @@ struct Workplace {
   /// @brief A farm's field, where its food is gathered, and none of any other building. The farmhouse is
   /// the other of its cells.
   kuki::CellIndex field{kuki::INVALID_CELL};
-  /// @brief How much lies on a yard, up to `PILE_CAPACITY`.
+  /// @brief How much lies on a yard.
   int held{};
   /// @brief Whether it stands. A building pulled down leaves its place empty, so that the ids of the
   /// others stay theirs.
@@ -134,8 +131,6 @@ auto StageOf(const int condition) -> Stage;
 auto IsUp(const Workplace &) -> bool;
 /// @brief What all the piles hold between them, which is what there is to spend.
 auto Held(const Economy &) -> Goods;
-/// @brief How much of a good there is room for on all its piles.
-auto Capacity(const Economy &, const Good) -> int;
 /// @brief Whether a building is a yard a good can be brought to.
 auto Keeps(const Workplace &, const Good) -> bool;
 /// @brief Whether the piles hold all of a price.
@@ -162,7 +157,7 @@ auto IsHelped(const Economy &, const Good, const glm::vec2 &) -> bool;
 /// @brief Whether what a building works is near enough to a place: trees for a mill, ore for a mine.
 /// True anywhere of one that needs neither.
 auto HasSource(const TerrainMap &, const Building, const glm::vec2 &middle) -> bool;
-/// @brief The lowest and the highest land under a yard round a point. It lies flat on the highest, and
+/// @brief The lowest and the highest land under a yard of a radius round a point. It lies flat on the highest, and
 /// may not be put down where the two are more than a step apart (`MAX_STEP`).
-auto LandUnder(const TerrainMap &, const glm::vec2 &middle) -> std::pair<float, float>;
+auto LandUnder(const TerrainMap &, const glm::vec2 &middle, const float reach) -> std::pair<float, float>;
 } // namespace frontier

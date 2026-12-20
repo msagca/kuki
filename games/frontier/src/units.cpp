@@ -6,6 +6,7 @@
 #include <limits>
 #include <random.hpp>
 #include <units.hpp>
+#include <utility>
 using namespace kuki;
 namespace frontier {
 namespace {
@@ -130,17 +131,14 @@ namespace {
   }
   auto FindPile(Crew &crew, Economy &economy, const TerrainMap &map, const size_t index) -> bool {
     auto &unit = crew.units[index];
-    const auto HasRoom = [&](const CellIndex n) {
-      const auto *pile = PileOn(map, economy, unit.good, n);
-      return pile && *pile < PILE_CAPACITY;
-    };
-    const auto stand = Search(crew, map, unit.kind, CellAt(map, unit.position), [&](const CellIndex cell) { return Beside(map, cell, HasRoom) != INVALID_CELL; });
+    const auto IsPile = [&](const CellIndex n) { return PileOn(map, economy, unit.good, n) != nullptr; };
+    const auto stand = Search(crew, map, unit.kind, CellAt(map, unit.position), [&](const CellIndex cell) { return Beside(map, cell, IsPile) != INVALID_CELL; });
     if (stand == INVALID_CELL) {
       unit.load = 0;
       Rest(unit, 0);
       return true;
     }
-    unit.pile = Beside(map, stand, HasRoom);
+    unit.pile = Beside(map, stand, IsPile);
     SetOff(crew, map, unit, StandBy(map, stand, unit.pile, index));
     return true;
   }
@@ -159,7 +157,7 @@ namespace {
     auto &unit = crew.units[index];
     for (const auto good : RunsOut(economy, expected)) {
       const auto g = static_cast<size_t>(good);
-      if (expected[g] >= Capacity(economy, good) || (map.yards[g].empty() && std::ranges::none_of(economy.places, [&](const Workplace &place) { return Keeps(place, good); })))
+      if (map.yards[g].empty() && std::ranges::none_of(economy.places, [&](const Workplace &place) { return Keeps(place, good); }))
         continue;
       const auto IsSource = [&](const CellIndex n) { return crew.crowd[n] < WORKERS_A_CELL && GoodOn(map, economy, n) == good; };
       const auto stand = Search(crew, map, unit.kind, CellAt(map, unit.position), [&](const CellIndex cell) { return Beside(map, cell, IsSource) != INVALID_CELL; });
@@ -231,12 +229,9 @@ namespace {
       return;
     }
     if (unit.load > 0) {
-      // The yard may have been pulled down or filled up meanwhile: what is left over goes to the next.
-      if (auto *pile = PileOn(map, economy, unit.good, unit.pile)) {
-        const auto put = std::min(unit.load, PILE_CAPACITY - *pile);
-        *pile += put;
-        unit.load -= put;
-      }
+      // The yard may have been pulled down meanwhile: then it goes to the next.
+      if (auto *pile = PileOn(map, economy, unit.good, unit.pile))
+        *pile += std::exchange(unit.load, 0);
       Rest(unit, 0);
       return;
     }

@@ -84,14 +84,14 @@ TEST(FrontierEconomy, WhatIsWantedAndMissingCountsAsUsed) {
   Step(idle);
   EXPECT_EQ(RunsOut(idle, idle.stores)[0], Good::Gold) << "four shrines stand idle for want of it";
 }
-TEST(FrontierEconomy, AYardKeepsMoreAndAnyPileIsSpentFrom) {
+TEST(FrontierEconomy, AYardIsAnotherPileAndAnyPileIsSpentFrom) {
   Economy economy{.stores = {10, 10, 10}};
   Open(economy, 0, Building::WoodYard, {});
-  EXPECT_EQ(Capacity(economy, Good::Wood), PILE_CAPACITY) << "not until it is up";
+  EXPECT_FALSE(Keeps(economy.places[0], Good::Wood)) << "not until it is up";
   Finish(economy, 0);
   Step(economy);
-  EXPECT_EQ(Capacity(economy, Good::Wood), 2 * PILE_CAPACITY);
-  EXPECT_EQ(Capacity(economy, Good::Food), PILE_CAPACITY);
+  EXPECT_TRUE(Keeps(economy.places[0], Good::Wood));
+  EXPECT_FALSE(Keeps(economy.places[0], Good::Food));
   EXPECT_TRUE(IsWorking(economy, 0)) << "it lives on nothing";
   economy.places[0].held = 14;
   EXPECT_EQ(Held(economy), (Goods{24, 10, 10}));
@@ -111,7 +111,7 @@ TEST(FrontierEconomy, TheLandUnderAYardIsLookedAtPastItsMiddle) {
     for (const auto n : map.grid.GetCell(c).neighbours) {
       if (map.nav.IsBlocked(c) || map.nav.IsBlocked(n) || map.nav.IsCrossable(c, n))
         continue;
-      const auto [low, high] = LandUnder(map, (map.grid.GetCell(c).centroid + map.grid.GetCell(n).centroid) * .5f);
+      const auto [low, high] = LandUnder(map, (map.grid.GetCell(c).centroid + map.grid.GetCell(n).centroid) * .5f, 1.f);
       EXPECT_GT(high - low, MAX_STEP);
       ++steps;
     }

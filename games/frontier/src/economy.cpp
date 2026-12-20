@@ -21,7 +21,7 @@ namespace {
     return *fullest;
   }
   auto Use(Economy &economy, const size_t good, const int pieces) -> void {
-    economy.usage[good] = std::min(economy.usage[good] + pieces * USAGE_PIECE, PILE_CAPACITY * USAGE_PIECE);
+    economy.usage[good] = std::min(economy.usage[good] + pieces * USAGE_PIECE, USAGE_MOST * USAGE_PIECE);
   }
 } // namespace
 auto Held(const Economy &economy) -> Goods {
@@ -33,10 +33,6 @@ auto Held(const Economy &economy) -> Goods {
 }
 auto Keeps(const Workplace &place, const Good good) -> bool {
   return IsUp(place) && TradeOf(place.kind).keeps == good;
-}
-auto Capacity(const Economy &economy, const Good good) -> int {
-  const auto yards = std::ranges::count_if(economy.places, [&](const Workplace &place) { return Keeps(place, good); });
-  return PILE_CAPACITY * (1 + static_cast<int>(yards));
 }
 auto CanPay(const Economy &economy, const Goods &price) -> bool {
   const auto held = Held(economy);
@@ -137,12 +133,12 @@ auto HasSource(const TerrainMap &map, const Building kind, const glm::vec2 &midd
   const auto source = TradeOf(kind).source;
   return source == Resource::None || std::ranges::any_of(map.sites, [&](const ResourceSite &site) { return site.kind == source && IsNear(site.middle, middle); });
 }
-auto LandUnder(const TerrainMap &map, const glm::vec2 &middle) -> std::pair<float, float> {
+auto LandUnder(const TerrainMap &map, const glm::vec2 &middle, const float reach) -> std::pair<float, float> {
   auto low = std::numeric_limits<float>::max();
   auto high = std::numeric_limits<float>::lowest();
   // At its middle, and round it half way out and at its edge.
   constexpr auto ROUND = 16;
-  for (const auto radius : {.0f, YARD_RADIUS * .5f, YARD_RADIUS})
+  for (const auto radius : {.0f, reach * .5f, reach})
     for (auto i = 0; i < ROUND; ++i) {
       const auto angle = static_cast<float>(i) / ROUND * 6.2831853f;
       const auto point = middle + glm::vec2(std::cos(angle), std::sin(angle)) * radius;

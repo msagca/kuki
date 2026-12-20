@@ -2,6 +2,7 @@
 #include <application.hpp>
 #include <array>
 #include <cmath>
+#include <fit.hpp>
 #include <format>
 #include <glm/ext/matrix_transform.hpp>
 #include <id.hpp>
@@ -86,6 +87,8 @@ namespace {
       {YARD_MATERIAL, {.albedo = {1.f, 1.f, 1.f}, .roughness = .75f}},
       {RING, {.albedo = {1.f, .9f, .45f}, .toon = .0f, .unlit = true}},
       {"pile/gold", {.albedo = {1.f, 1.f, 1.f}, .roughness = .3f, .emissive = {.3f, .13f, .0f}}},
+      // Blended, though it is nearly solid, for what is blended casts no shadow.
+      {PILE_DOT, {.albedo = {1.f, 1.f, 1.f}, .toon = .0f, .alpha = .9f, .unlit = true}},
       // The birds.
       {"bird/gull", {.albedo = {.95f, .95f, .96f}, .roughness = .8f}},
       {"bird/gull_tip", {.albedo = {.3f, .3f, .33f}, .roughness = .8f}},
@@ -233,11 +236,12 @@ namespace {
     constexpr glm::vec3 PLANK{.58f, .42f, .28f};
     constexpr glm::vec3 PAVING{.68f, .65f, .62f};
     constexpr std::array GROUNDS{glm::vec3(.5f, .38f, .27f), glm::vec3(.56f, .46f, .32f), PAVING};
+    const auto pile = LayOut(good, 1.f).half;
     auto yard = Builder();
     for (auto step = from; step <= to; ++step) {
       if (step == 0) {
         // Sunk far enough to meet the lowest of the cells it lies over.
-        yard.SetColor(GROUNDS[static_cast<size_t>(good)]).Frustum({.0f, -MAX_STEP - .05f, .0f}, YARD_RADIUS + .03f, YARD_RADIUS - .02f, MAX_STEP + .1f, 12);
+        yard.SetColor(GROUNDS[static_cast<size_t>(good)]).Frustum({.0f, -MAX_STEP - .05f, .0f}, 1.02f, .98f, MAX_STEP + .1f, 12);
         continue;
       }
       yard.SetColor(PLANK);
@@ -247,28 +251,28 @@ namespace {
         // The bearers, then the posts at one end and at the other.
         for (const auto x : {-.38f, .38f})
           if (step == 1)
-            yard.Block({x, .07f, .0f}, {.05f, .03f, .86f});
+            yard.Block({x, .07f, .0f}, {.05f, .03f, pile.y + .08f});
           else
-            yard.Block({x, .3f, side * .86f}, {.04f, .28f, .035f});
+            yard.Block({x, .3f, side * (pile.y + .06f)}, {.04f, .28f, .035f});
         break;
       case Good::Food:
         // Two sides, then the third and the fourth.
         if (step == 1)
-          for (const auto x : {-.86f, .86f})
-            yard.Block({x, .13f, .0f}, {.03f, .1f, .89f});
+          for (const auto x : {-1.f, 1.f})
+            yard.Block({x * (pile.x + .03f), .13f, .0f}, {.03f, .1f, pile.y + .06f});
         else
-          yard.Block({.0f, .13f, side * .86f}, {.89f, .1f, .03f});
+          yard.Block({.0f, .13f, side * (pile.y + .03f)}, {pile.x + .06f, .1f, .03f});
         break;
       default:
         // A step of stone, the cloth over it, and a low post at each corner.
         if (step == 1)
-          yard.SetColor(PAVING * .86f).Block({.0f, .05f, .0f}, {1.02f, .012f, .66f});
+          yard.SetColor(PAVING * .86f).Block({.0f, .05f, .0f}, {pile.x + .09f, .012f, pile.y + .09f});
         else if (step == 2)
-          yard.SetColor(glm::vec3(.7f, .2f, .2f)).Block({.0f, .06f, .0f}, {.98f, .015f, .62f});
+          yard.SetColor(glm::vec3(.7f, .2f, .2f)).Block({.0f, .06f, .0f}, {pile.x + .06f, .015f, pile.y + .06f});
         else
-          for (const auto x : {-.96f, .96f})
-            for (const auto z : {-.64f, .64f})
-              yard.Block({x, .13f, z}, {.035f, .09f, .035f});
+          for (const auto x : {-1.f, 1.f})
+            for (const auto z : {-1.f, 1.f})
+              yard.Block({x * (pile.x + .05f), .13f, z * (pile.y + .05f)}, {.03f, .09f, .03f});
         break;
       }
     }
@@ -299,8 +303,13 @@ namespace {
       bar.OrientedQuad(bottom[i], bottom[j], top[j], top[i], (bottom[i] + bottom[j]) * .5f);
     }
     AddMesh(app, PieceMesh(Good::Gold), bar.Take());
-    for (const auto good : {Good::Wood, Good::Food, Good::Gold})
-      AddMesh(app, YardMesh(good), LayGround(good, 0, YARD_STEPS - 1).Take());
+    auto dot = Builder();
+    dot.SetColor(glm::vec3(1.f)).Rock({}, glm::vec3(.036f), .0f, 1u);
+    AddMesh(app, PILE_DOT, dot.Take());
+    for (const auto good : {Good::Wood, Good::Food, Good::Gold}) {
+      AddMesh(app, YardMesh(good), LayGround(good, 0, 0).Take());
+      AddMesh(app, RackMesh(good), LayGround(good, 1, YARD_STEPS - 1).Take());
+    }
   }
   /// @brief The people: a worker in a straw hat, with a tool for each kind of work but plucking, and a soldier with a helmet, a
   /// shield and a spear. Larger than the doors are, so that they are seen from where the map is.
@@ -413,6 +422,10 @@ namespace {
   }
   /// Half the thickness of a timber.
   constexpr float TIMBER = .022f;
+  /// @brief The radius of the circle as large as a rectangle, by half its sides.
+  auto RadiusOf(const glm::vec2 &half) -> float {
+    return std::sqrt(4.f * half.x * half.y / 3.1415927f);
+  }
   /// @brief Stakes at the corners of a footing, and the planks for the building stacked upon it.
   auto StakeOut(const glm::vec2 &middle, const glm::vec2 &half) -> MeshBuilder {
     MeshBuilder site;
@@ -517,6 +530,7 @@ namespace {
       cottage.parts.back().lit = true;
       cottage.smokes = true;
       cottage.chimney = {.2f, .9f, -.12f};
+      cottage.radius = RadiusOf({.44f, .36f});
       types.push_back(std::move(cottage));
     }
     {
@@ -560,6 +574,7 @@ namespace {
       Add(farm, "wheat", wheat, "build/wheat");
       Add(farm, "fence", wood, "build/wood", Stage::Frame);
       Add(farm, "door", door, "build/wood", Stage::Walls);
+      farm.radius = RadiusOf({1.16f, .56f});
       types.push_back(std::move(farm));
     }
     {
@@ -589,6 +604,7 @@ namespace {
       mill.parts.back().lit = true;
       mill.smokes = true;
       mill.chimney = {-.6f, .75f, .0f};
+      mill.radius = RadiusOf({.95f, .4f});
       types.push_back(std::move(mill));
     }
     {
@@ -617,6 +633,7 @@ namespace {
       fire.Frustum({.0f, 1.48f, .0f}, .13f, .06f, .2f, 6);
       Add(tower, "fire", fire, "build/window");
       tower.parts.back().lit = true;
+      tower.radius = .44f;
       types.push_back(std::move(tower));
     }
     {
@@ -649,6 +666,7 @@ namespace {
       Add(windmill, "sails", sails, "build/sail");
       windmill.parts.back().spins = true;
       windmill.parts.back().pivot = {.0f, 1.0f, .3f};
+      windmill.radius = .38f;
       types.push_back(std::move(windmill));
     }
     {
@@ -679,6 +697,7 @@ namespace {
       hall.parts.back().lit = true;
       hall.smokes = true;
       hall.chimney = {.5f, 1.f, -.3f};
+      hall.radius = RadiusOf({.85f, .62f});
       types.push_back(std::move(hall));
     }
     {
@@ -706,6 +725,7 @@ namespace {
         lanterns.Frustum({x, .4f, .3f}, .035f, .045f, .1f, 6);
       Add(shrine, "lanterns", lanterns, "build/window");
       shrine.parts.back().lit = true;
+      shrine.radius = RadiusOf({.38f, .36f});
       types.push_back(std::move(shrine));
     }
     {
@@ -736,6 +756,7 @@ namespace {
       Add(mine, "ore", ore, "prop/crystal");
       Add(mine, "lantern", lantern, "build/window");
       mine.parts.back().lit = true;
+      mine.radius = RadiusOf({.5f, .58f});
       types.push_back(std::move(mine));
     }
     for (const auto &[name, kind] : {std::pair{"Wood Yard", Building::WoodYard}, std::pair{"Food Yard", Building::FoodYard}, std::pair{"Gold Yard", Building::GoldYard}}) {
@@ -747,6 +768,7 @@ namespace {
       for (auto step = 0; step < YARD_STEPS; ++step) {
         auto ground = LayGround(good, step, step);
         Add(yard, std::format("ground/{}", step), ground, YARD_MATERIAL, static_cast<Stage>(step));
+        yard.parts.back().holds = step > 0;
       }
       types.push_back(std::move(yard));
     }
@@ -807,6 +829,19 @@ auto Prop(const std::string_view kind, const int variant, const std::string_view
 }
 auto PieceMesh(const Good good) -> std::string {
   return std::format("pile/piece/{}", static_cast<int>(good));
+}
+auto RackMesh(const Good good) -> std::string {
+  return std::format("pile/rack/{}", static_cast<int>(good));
+}
+auto RackScale(const Good good, const float radius) -> glm::vec3 {
+  const auto scale = LayOut(good, radius).half / LayOut(good, 1.f).half;
+  return {scale.x, 1.f, scale.y};
+}
+auto BuildingType::ScaleOf(const BuildingPart &part, const float room) const -> glm::vec3 {
+  const auto keeps = TRADES[static_cast<size_t>(kind)].keeps;
+  if (!keeps)
+    return glm::vec3(room / radius);
+  return part.holds ? RackScale(*keeps, room) : glm::vec3(room, 1.f, room);
 }
 auto PieceMaterial(const Good good) -> std::string {
   return good == Good::Gold ? "pile/gold" : YARD_MATERIAL;
