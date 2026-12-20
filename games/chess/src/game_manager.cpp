@@ -489,7 +489,8 @@ auto GameManager::AddSettings(Application &application) -> void {
   menu.AddAction(SettingsPage::Game, "New game", [this] { Restart(); });
 }
 auto GameManager::Frame(Application &application) -> void {
-  if (application.IsBindingPressed(RESTART_BINDING))
+  // Either player's, as turning the board is.
+  if (application.IsBindingPressed(RESTART_BINDING) || application.IsBindingPressed(RESTART_BINDING, 1))
     Restart();
   UpdateClocks(application);
   UpdateClock(application);
@@ -616,6 +617,12 @@ auto GameManager::UpdateClock(Application &application) -> void {
     rockerAngle = target;
   Builder().Entity<MeshObject>(rocker).RotateEuler({.0f, .0f, rockerAngle});
 }
+auto GameManager::IsPressed(const Application &application, const char *binding) const -> bool {
+  const auto side = SideIndex(board.ToMove());
+  if (application.GetLocalPlayers() < 2)
+    return application.IsBindingPressed(binding);
+  return application.IsBindingPressed(binding, side) || (!application.HasGamepad(side) && application.IsBindingPressed(binding));
+}
 auto GameManager::ReadKeys(Application &application) -> void {
   // A click puts the cursor away: the pointer is pointing, and a frame left on another square would
   // say two things at once.
@@ -646,15 +653,15 @@ auto GameManager::ReadKeys(Application &application) -> void {
   };
   auto moved = false;
   for (const auto &[binding, by, sign] : {std::tuple{CURSOR_UP_BINDING, forward, 1}, std::tuple{CURSOR_DOWN_BINDING, forward, -1}, std::tuple{CURSOR_RIGHT_BINDING, right, 1}, std::tuple{CURSOR_LEFT_BINDING, right, -1}})
-    if (application.IsBindingPressed(binding)) {
+    if (IsPressed(application, binding)) {
       // The first press only shows the cursor where it was, so nothing is acted on unseen and the
       // player sees where it starts before it goes anywhere.
       if (cursorShown)
         Add(by, sign);
       moved = true;
     }
-  const auto choose = application.IsBindingPressed(CHOOSE_BINDING);
-  const auto cancel = application.IsBindingPressed(CANCEL_BINDING);
+  const auto choose = IsPressed(application, CHOOSE_BINDING);
+  const auto cancel = IsPressed(application, CANCEL_BINDING);
   // A half-typed square is the board's keys' alone: any other of them starts over, and so does the
   // settings menu, so a player coming back from it is not met by the file they typed before it.
   if (moved || choose || cancel || application.GetSettingsMenu().IsOpen())
@@ -670,12 +677,12 @@ auto GameManager::ReadKeys(Application &application) -> void {
   // The file goes to the cursor at once, which is what shows it typed; the rank after it completes
   // the square and acts on it.
   for (auto file = 0; file < Board::Size; ++file)
-    if (application.IsBindingPressed(FILE_BINDINGS[file])) {
+    if (IsPressed(application, FILE_BINDINGS[file])) {
       MoveCursor(Board::SquareOf(file, Board::RankOf(cursor)));
       fileTyped = true;
     }
   for (auto rank = 0; rank < Board::Size; ++rank)
-    if (application.IsBindingPressed(RANK_BINDINGS[rank])) {
+    if (IsPressed(application, RANK_BINDINGS[rank])) {
       const auto named = std::exchange(fileTyped, false);
       MoveCursor(Board::SquareOf(Board::FileOf(cursor), rank));
       if (!playable)

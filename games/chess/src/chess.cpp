@@ -42,7 +42,7 @@ constexpr glm::vec3 CAMERA_PLACE{.0f, 10.8f, 9.67f};
 // Lowest latency, because a frame of chess is cheap enough on the CPU and GPU together to fit one
 // refresh: on the reference machine a click reached the screen in one refresh instead of two.
 Chess::Chess()
-  : SystemApplication(ApplicationDescription{.name = "Kuki Chess", .settingsKey = Key::Escape, .screenshotKey = Key::F12, .lowestLatency = true}) {}
+  : SystemApplication(ApplicationDescription{.name = "Kuki Chess", .settingsKey = Key::Escape, .screenshotKey = Key::F12, .lowestLatency = true, .localPlayers = 2}) {}
 auto Chess::Start() -> void {
   SetupChess(*this);
 }
