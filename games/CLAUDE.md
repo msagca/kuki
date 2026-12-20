@@ -42,6 +42,35 @@ game is put together. Each game's own `CLAUDE.md` says what it is.
   than a word, it is an icon the game brings as an SVG on a transparent background (`FontIcon`),
   with its licence beside it in the game's assets, and written into a label like a letter.
 
+## Where the keys go
+
+The more a game is played from the keyboard, the more its layout is a part of its design: it is
+decided for all of a game's actions together, and again when one is added, not a free key at a time.
+
+- **A scheme players know comes first**, where the kind of game has one: WASD with the mouse for
+  whatever is walked or looked around in, the arrows for a cursor. The rest is laid round it, in reach
+  of the hands as that scheme holds them. With the right hand on the mouse, whatever is done in the
+  heat of play is under the left.
+- **Otherwise the hands rest on the home row**, the left index finger on F and the right on J, the
+  thumbs on Space, and what a key costs is how far a finger leaves that: the eight keys under the
+  fingers and Space first, then the row above them, then G and H between the hands and the row below,
+  then the digits. The edges, the function keys and the navigation block take the hand away.
+- **The best keys go to what is pressed most and soonest**, the index and middle fingers before the
+  little one. What is rare, or cannot be undone, goes where no finger falls by chance.
+- **What is held leaves the other fingers free.** Movement and modifiers are held by one hand, and
+  what is pressed meanwhile is the other's, or a finger's that is not holding. No two things done
+  together are one finger's.
+- **What belongs together sits together**: opposites on neighbouring keys (next and previous, nearer
+  and further), a family along a row, and the same shape under either hand where both have it.
+- **A long list is gone through as well as picked from.** Next and previous under the fingers reach
+  every one, and the digits, where there are enough of them, are the short way for whoever knows them.
+- **A second key is for the other way of holding the hands**: the first in reach with a hand on the
+  mouse, the alternate on the home row for both hands on the keyboard.
+- **A `Key` is a place, not a letter**: where it is on a US keyboard, whatever is printed there. The
+  letters A to Z, but for a few, and the digits are the same on most. The marks are not: `Key::Minus`
+  is printed `*` on a Turkish Q keyboard. So a mark is a key's default for where it is, and never for
+  what it says.
+
 ## How a game is made
 
 A game is one executable, with the engine linked in, made by
