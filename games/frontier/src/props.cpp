@@ -750,6 +750,11 @@ namespace {
       }
       types.push_back(std::move(yard));
     }
+    // In the order the player goes through them: where people live, then each good's works and yards, and
+    // last what is there for the rest.
+    static constexpr std::array ORDER{Building::Cottage, Building::TownHall, Building::Farm, Building::Windmill, Building::FoodYard, Building::LumberMill, Building::WoodYard, Building::Mine, Building::GoldYard, Building::Watchtower, Building::Shrine};
+    static_assert(ORDER.size() == BUILDING_COUNT, "every building has its place in the order they are gone through");
+    std::ranges::sort(types, {}, [&](const BuildingType &type) { return std::ranges::find(ORDER, type.kind) - ORDER.begin(); });
     // Each drawn about the middle of its own shape, which the meshes above were placed round by hand
     // for the one-cell buildings and by the half-spacing offsets for the others.
     return types;

@@ -16,6 +16,8 @@ struct StrategyCameraBindings {
   const char *right{};
   const char *turnLeft{};
   const char *turnRight{};
+  /// @brief Left out, the camera tilts by `nearer` and `further` with `fast` held, which is two actions
+  /// fewer to find a key and a gamepad's button for.
   const char *tiltUp{};
   const char *tiltDown{};
   const char *nearer{};
@@ -71,7 +73,8 @@ struct StrategyCameraSettings {
 /// The movement bindings move the point over the plane, relative to which way the camera faces, by a step
 /// a press where the game sets one (`SetStep`) and on and on while held; the wheel and the zoom bindings
 /// bring it nearer or further; the turn bindings turn it about the point -- while turning is on, which a
-/// game turns off to give the keys to something else -- and the tilt bindings tilt it. A middle-button
+/// game turns off to give the keys to something else -- and the tilt bindings,
+/// or the zoom ones with `fast` held, tilt it. A middle-button
 /// drag takes the ground along with the pointer, or turns and tilts the camera with `fast` held, and
 /// holds the pointer meanwhile (`Application::HoldPointer`). Every value is eased towards where the input
 /// put it, so the camera glides rather than steps, and the point is kept within the bounds and rides the

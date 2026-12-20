@@ -141,6 +141,9 @@ public:
   /// `SetPlayerDefaults` gives them keys. A `shared` binding is the engine's and has the first
   /// player's triggers alone.
   auto RegisterBinding(const std::string &, const Triggers &, std::string = "", const SavedTriggers & = {}, const bool shared = false) -> void;
+  /// @brief The name of the binding a gamepad's button is the default of, or nothing. The default and not
+  /// what the player has put there since.
+  auto FindPadDefault(const int button) const -> std::string;
   /// @brief A player's defaults for a binding, and what was saved for them: the triggers that player
   /// starts on, as `RegisterBinding` gives the first player theirs. For any player but the first,
   /// after the binding is registered.

@@ -15,9 +15,11 @@ flies gulls and swallows; `AmbienceSystem` moves the foam and the sun (the day p
 or setting), and the engine's `WeatherSystem` the wind and the clouds, in `CALM_WEATHER`. Every key
 is a binding in `controls.hpp`, registered in order by `RegisterControls` and laid out for both hands: the
 right moves the map on H, J, K and L, as in vi, some cells at a press (a setting) or one with a building in
-hand or an area being drawn out, and zooms and tilts on the row above; the left goes through the
+hand or an area being drawn out, and zooms on the row above; the left goes through the
 buildings on D and F, calls people on A and S, sends soldiers on G, and turns the view on the row above;
-Space puts down.
+Space puts down. A pad works all of it, with Back to spare: the left stick moves and the right turns and zooms, pressing the left in is the modifier (faster, finer,
+tilting), the bumpers go through the buildings, the triggers choose soldiers and send them, A puts down, X
+puts away or pulls down, Y calls a worker and B a soldier.
 
 Whatever can be built on can be walked to (`reach.cpp`, windowless and tested in
 `tests/reach_test.cpp`). A path keeps off forest, lone trees (`TerrainMap::tree`), deposits, piles and

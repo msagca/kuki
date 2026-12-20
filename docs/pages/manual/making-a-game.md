@@ -146,15 +146,17 @@ and builds the scene.
 ### Controls
 
 Every action is a named binding, rebindable on the settings menu's controls page, which lists them
-in the order they are registered. The key given is only its default. The gamepad's button after it
-is optional, and lets a player on a pad play without rebinding anything.
+in the order they are registered. The key given is only its default, and so is the gamepad's
+button after it, without which the game does not compile.
 
 ```cpp
 app.RegisterBinding(REVERSE, Key::R, GamepadButton::A, "Spin the other way");
 ```
 
-Every game can be played from the keyboard alone. The mouse is a second way to do something, never
-the only one.
+Every game can be played from the keyboard alone, and from a gamepad alone: a pad has nineteen inputs to
+give a binding each, and held, combined or pressed in sequence they make many more actions. The mouse is a second way to do something, never the only one.
+A key that is only a quicker way to something the pad reaches otherwise is registered with
+`KeyboardShortcut{}` in the button's place.
 
 ### Assets
 

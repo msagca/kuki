@@ -195,10 +195,14 @@ game shows are in `games/CLAUDE.md`.
   its tests (`duel_sim.cpp`, `terrain.cpp`): the same state and buttons, or seed, give the same
   result on every machine, which rollback and shared maps stand on. No clock, `<random>`
   distribution, unordered iteration or anything drawn reaches a rule.
-- **Every game plays from the keyboard alone.** Every action is a named binding
+- **Every game plays from the keyboard alone, and from a gamepad alone.** Every action is a named binding
   (`RegisterBinding`/`RegisterButton`); the mouse is a second way, never the only one. Its default keys
   are laid out as a whole, under hands at rest with the index fingers on F and J, unless players of its
-  kind of game know a scheme already (`games/CLAUDE.md`).
+  kind of game know a scheme already (`games/CLAUDE.md`). A standard pad has nineteen inputs to give
+  a binding each, and more actions than that are made of the same ones: held, pressed together or in
+  sequence (`GestureRecognizer`), or meaning another thing in another mode. A binding without a
+  `GamepadButton` does not compile, unless it is a `KeyboardShortcut` to what a pad reaches otherwise, and
+  two on one button stop the game as it starts.
 - **Refuse mistakes at compile time**, by a `static_assert` or constraint whose message says what to
   do instead, each with a check in `tests/compile_fail/`.
 - **Content is made by code, on the player's machine** -- `MeshBuilder`, the generators, or a script

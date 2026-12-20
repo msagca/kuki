@@ -473,12 +473,6 @@ auto Application::SetTickRate(const int rate) -> void {
 auto Application::GetButtons(const size_t player) const -> uint32_t {
   return inputManager.GetButtons(player);
 }
-auto Application::RegisterButton(const std::string &name, const Key key, std::string description) -> int {
-  return AddBinding(name, DefaultTriggers(key, {}, {}), std::move(description), true);
-}
-auto Application::RegisterButton(const std::string &name, const Key key, const Key alternate, std::string description) -> int {
-  return AddBinding(name, DefaultTriggers(key, alternate, {}), std::move(description), true);
-}
 auto Application::RegisterButton(const std::string &name, const Key key, const GamepadButton pad, std::string description) -> int {
   return AddBinding(name, DefaultTriggers(key, {}, pad), std::move(description), true);
 }
@@ -502,6 +496,14 @@ auto Application::SavedBinding(const std::string &name, const size_t player) con
   return saved;
 }
 auto Application::AddBinding(const std::string &name, const InputManager::Triggers &triggers, std::string description, const bool button) -> int {
+  // The second would take the button from the first, which no player on a pad could work then: a mistake in
+  // the game, so it stops here.
+  if (const auto pad = triggers[InputManager::PAD_SLOT].key; pad != 0)
+    if (const auto owner = inputManager.FindPadDefault(pad); (!owner.empty() && owner != name) || pad == std::to_underlying(GamepadButton::Guide)) {
+      spdlog::error("[App] {} is on a gamepad button {} has already: give it another, or make the action of one binding by a mode or a gesture", name, owner.empty() ? "the system" : owner);
+      exitCode = 1;
+      Quit();
+    }
   auto bit = -1;
   if (button)
     bit = inputManager.RegisterButton(name, triggers, std::move(description), SavedBinding(name));
@@ -579,11 +581,8 @@ auto Application::IsBindingHeld(const std::string &name, const size_t player) co
 auto Application::IsBindingPressed(const std::string &name, const size_t player) const -> bool {
   return inputManager.IsBindingPressed(name, player);
 }
-auto Application::RegisterBinding(const std::string &name, const Key key, std::string description) -> void {
+auto Application::RegisterBinding(const std::string &name, const Key key, const KeyboardShortcut, std::string description) -> void {
   AddBinding(name, DefaultTriggers(key, {}, {}), std::move(description), false);
-}
-auto Application::RegisterBinding(const std::string &name, const Key key, const Key alternate, std::string description) -> void {
-  AddBinding(name, DefaultTriggers(key, alternate, {}), std::move(description), false);
 }
 auto Application::RegisterBinding(const std::string &name, const Key key, const GamepadButton pad, std::string description) -> void {
   AddBinding(name, DefaultTriggers(key, {}, pad), std::move(description), false);

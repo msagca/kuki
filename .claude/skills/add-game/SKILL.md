@@ -66,5 +66,5 @@ not for its look.
    its systems' shares of the frame budget (the root `CLAUDE.md`), and the flags that set up what a
    `--capture` shows. How things are, not plans: those are issues.
 8. Build the game: `cmake --build --preset Debug --target Kuki<Name>`. Then look at it with the
-   `capture` skill, and play it from the keyboard alone -- every action a binding, its keys laid out as a
-   whole (`games/CLAUDE.md`).
+   `capture` skill, and play it from the keyboard alone and from a gamepad alone -- every action a binding,
+   its keys and buttons laid out as a whole (`games/CLAUDE.md`).

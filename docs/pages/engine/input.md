@@ -27,12 +27,23 @@ gamepad's button.
 
 ## Gamepads
 
-A binding can name a gamepad's button as well as its keys
-([`GamepadButton`](../api/key.md#gamepadbutton)), so a player on a pad plays without rebinding
-anything:
+Every game is played from a gamepad as well as from the keyboard, so a binding names a pad's button
+([`GamepadButton`](../api/key.md#gamepadbutton)) beside its keys:
 
 ```cpp
 app.RegisterButton("Duel.Punch", Key::D, GamepadButton::X, "Punch");
+```
+
+A binding registered without one does not compile. A pad has nineteen inputs for a game to give, and a
+game that puts two bindings on one of them stops as it starts, naming both. That does not bound what a
+player can do: the same button pressed, held, pressed with another or in a sequence makes as many actions,
+which a [`GestureRecognizer`](../api/gesture.md#gesturerecognizer) tells apart, and it may do another thing
+in another mode. Only a key that is a quicker way to something a pad reaches by other bindings or the settings menu
+goes without, and says so
+([`KeyboardShortcut`](../api/key.md#keyboardshortcut)):
+
+```cpp
+app.RegisterBinding("Frontier.NewMap", Key::F5, KeyboardShortcut{}, "New map");
 ```
 
 Every pad is read in the same standard layout, with the names printed on an Xbox pad, whatever pad

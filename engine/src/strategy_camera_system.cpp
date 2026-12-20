@@ -93,13 +93,14 @@ auto StrategyCameraSystem::Update(const float deltaTime) -> void {
     if (Held(bindings.turnRight))
       targetYaw += settings.turnSpeed * dt;
   }
-  if (Held(bindings.tiltUp))
+  const auto tilts = Held(bindings.fast) && !bindings.tiltUp && !bindings.tiltDown;
+  if (Held(bindings.tiltUp) || (tilts && Held(bindings.nearer)))
     targetTilt = std::clamp(targetTilt - settings.tiltSpeed * dt, -settings.tiltLimit, settings.tiltLimit);
-  if (Held(bindings.tiltDown))
+  if (Held(bindings.tiltDown) || (tilts && Held(bindings.further)))
     targetTilt = std::clamp(targetTilt + settings.tiltSpeed * dt, -settings.tiltLimit, settings.tiltLimit);
-  if (Held(bindings.nearer))
+  if (!tilts && Held(bindings.nearer))
     targetDistance = std::max(targetDistance * std::exp(-settings.zoomSpeed * dt), settings.nearest);
-  if (Held(bindings.further))
+  if (!tilts && Held(bindings.further))
     targetDistance = std::min(targetDistance * std::exp(settings.zoomSpeed * dt), settings.furthest);
   if (const auto scroll = app.GetScrollOffset().y; scroll != .0f)
     targetDistance = std::clamp(targetDistance * std::pow(settings.zoomStep, scroll), settings.nearest, settings.furthest);

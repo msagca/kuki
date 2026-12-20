@@ -100,7 +100,7 @@ auto MapSystem::PostStart() -> void {
   // bindings, riding the ground the map says is under it.
   if (auto *frontier = dynamic_cast<Frontier *>(&app)) {
     auto *camera = frontier->GetSystem<StrategyCameraSystem>();
-    camera->Configure({}, {.forward = FORWARD, .back = BACK, .left = LEFT, .right = RIGHT, .turnLeft = TURN_LEFT, .turnRight = TURN_RIGHT, .tiltUp = TILT_UP, .tiltDown = TILT_DOWN, .nearer = NEARER, .further = FURTHER, .fast = MODIFIER});
+    camera->Configure({}, {.forward = FORWARD, .back = BACK, .left = LEFT, .right = RIGHT, .turnLeft = TURN_LEFT, .turnRight = TURN_RIGHT, .nearer = NEARER, .further = FURTHER, .fast = MODIFIER});
     camera->SetGroundHeight([this](const glm::vec2 &point) { return map.GroundAt(point); });
     if (const auto value = GetFlagValue(arguments, DISTANCE_FLAG)) {
       try {

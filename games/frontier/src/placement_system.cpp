@@ -347,10 +347,7 @@ auto PlacementSystem::Update(const float deltaTime) -> void {
   const auto *units = frontier ? frontier->GetSystem<UnitSystem>() : nullptr;
   auto &map = mapSystem->GetMap();
   const auto &types = Buildings(app);
-  for (size_t i = 0; i < types.size() && i < BUILD_KEYS; ++i)
-    if (app.IsBindingPressed(BuildBinding(i)))
-      Select(selected == static_cast<int>(i) ? -1 : static_cast<int>(i));
-  // Through all of them, for whoever does not know their keys, from the one last held.
+  // Through them all, from the one last held.
   const auto last = static_cast<int>(types.size()) - 1;
   if (app.IsBindingPressed(NEXT_BUILDING))
     Select(selected < 0 ? held : (selected == last ? 0 : selected + 1));
@@ -360,7 +357,7 @@ auto PlacementSystem::Update(const float deltaTime) -> void {
   const auto putAway = selected >= 0 && app.IsBindingPressed(DEMOLISH);
   if (putAway)
     Select(-1);
-  // A right click puts the building down again, as its key does. Escape is the settings menu's, the key the frontier names for it.
+  // So does a right click. Escape is the settings menu's, the key the frontier names for it.
   if (selected >= 0 && app.IsMousePressed(MouseButton::Right))
     Select(-1);
   camera->SetTurning(selected < 0);

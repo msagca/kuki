@@ -428,10 +428,10 @@ auto GameManager::Begin(Application &application) -> void {
   // so nothing else here is on them, and the board turns on the keys marked < and >.
   for (auto i = 0; i < Board::Size; ++i) {
     const auto file = static_cast<char>('a' + i);
-    app->RegisterBinding(FILE_BINDINGS[i], static_cast<Key>(std::to_underlying(Key::A) + i), std::format("Type file {}", file));
+    app->RegisterBinding(FILE_BINDINGS[i], static_cast<Key>(std::to_underlying(Key::A) + i), KeyboardShortcut{}, std::format("Type file {}", file));
   }
   for (auto i = 0; i < Board::Size; ++i)
-    app->RegisterBinding(RANK_BINDINGS[i], static_cast<Key>(std::to_underlying(Key::Digit1) + i), std::format("Type rank {}", i + 1));
+    app->RegisterBinding(RANK_BINDINGS[i], static_cast<Key>(std::to_underlying(Key::Digit1) + i), KeyboardShortcut{}, std::format("Type rank {}", i + 1));
   app->RegisterBinding(TURN_LEFT_BINDING, Key::Comma, GamepadButton::LeftBumper, "Turn the board left");
   app->RegisterBinding(TURN_RIGHT_BINDING, Key::Period, GamepadButton::RightBumper, "Turn the board right");
   app->RegisterBinding(RAISE_BINDING, Key::Z, GamepadButton::RightStickUp, "Look from higher");

@@ -73,7 +73,7 @@ auto StageSystem::PostStart() -> void {
   Build(opening);
   built = true;
   for (const auto &stageKey : STAGE_KEYS)
-    app.RegisterBinding(stageKey.binding, stageKey.key, stageKey.description);
+    app.RegisterBinding(stageKey.binding, stageKey.key, KeyboardShortcut{}, stageKey.description);
   std::vector<SettingsOption> stages;
   for (const auto *name : STAGE_NAMES) {
     std::string label(name);

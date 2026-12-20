@@ -57,19 +57,48 @@ decided for all of a game's actions together, and again when one is added, not a
   then the digits. The edges, the function keys and the navigation block take the hand away.
 - **The best keys go to what is pressed most and soonest**, the index and middle fingers before the
   little one. What is rare, or cannot be undone, goes where no finger falls by chance.
+- **Keys combine.** One held while another is pressed is an action of its own, and the same key held means
+  the same kind of thing with each: finer, faster, choosing rather than moving.
 - **What is held leaves the other fingers free.** Movement and modifiers are held by one hand, and
   what is pressed meanwhile is the other's, or a finger's that is not holding. No two things done
   together are one finger's.
 - **What belongs together sits together**: opposites on neighbouring keys (next and previous, nearer
   and further), a family along a row, and the same shape under either hand where both have it.
-- **A long list is gone through as well as picked from.** Next and previous under the fingers reach
-  every one, and the digits, where there are enough of them, are the short way for whoever knows them.
+- **What is picked from a list has no key of its own**, such as each building or each weapon: next and
+  previous under the fingers go through them all, from the one last held and with what belongs together
+  side by side. Keys by number are many to learn, far from the hands, and more with each thing added.
 - **A second key is for the other way of holding the hands**: the first in reach with a hand on the
   mouse, the alternate on the home row for both hands on the keyboard.
 - **A `Key` is a place, not a letter**: where it is on a US keyboard, whatever is printed there. The
   letters A to Z, but for a few, and the digits are the same on most. The marks are not: `Key::Minus`
   is printed `*` on a Turkish Q keyboard. So a mark is a key's default for where it is, and never for
   what it says.
+
+## What a pad has room for
+
+Every game is played from start to finish on a standard gamepad, and none of it needs a keyboard.
+There are nineteen inputs for a game: the four directions (the d-pad and the left stick
+are one), the right stick's four, A, B, X and Y, the two bumpers, the two triggers, the two sticks pressed
+in, and Back. Start is the settings menu's and Guide the system's.
+
+- **The pad is laid out with the keys**, before either is settled, and by the same rules: the sticks for
+  moving and looking, as players of the kind of game know them, the triggers for what is held or pressed in
+  the heat of play, A for the main thing, what is rare on Back and the pressed sticks, and nothing that is
+  needed while a thumb is moving on a button that thumb would have to leave its stick for.
+- **An input is not an action.** The nineteen bound the bindings, not what a player can do: one button
+  pressed, held, pressed with another, pressed twice or in a sequence is as many actions
+  (`GestureRecognizer`, whose `"left right punch"` reads the same from keys and a pad), and in a game with
+  modes it is as many again, such as with a building in hand and without. No game limits itself to one key
+  or motion for each action, and one with depth is built on their combinations.
+- **What is combined is chosen as the keys are.** The plain press is what is done most, the longer gesture
+  what is rarer or stronger. A press answers at once even where a longer gesture begins with it: the
+  longer one carries on from it or takes its place, and nobody waits for the game to make up its mind. A
+  mode shows in the world which it is, is entered and left by one press, and gives a button a meaning next
+  to the one it had (put away what is in hand, or pull down what stands), never an opposite one.
+- **A list, or what is set once in a while, is not a button each**: a list is gone through with two, and
+  settings are on the settings menu, which a pad works.
+- **Only a shortcut goes without**, a key that is a quicker way to what a pad reaches by other bindings or
+  the menu. It is registered as a `KeyboardShortcut`, with nothing in the game that only it can do.
 
 ## How a game is made
 
