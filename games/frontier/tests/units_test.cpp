@@ -1,0 +1,279 @@
+#include <algorithm>
+#include <array>
+#include <glm/geometric.hpp>
+#include <gtest/gtest.h>
+#include <optional>
+#include <reach.hpp>
+#include <terrain.hpp>
+#include <units.hpp>
+#include <vector>
+using namespace frontier;
+using namespace kuki;
+namespace {
+constexpr int MINUTE = 60 * 60;
+/// @brief A map, its piles and its people, and buildings put on it as the game does.
+struct Village {
+  TerrainMap map;
+  Economy economy;
+  Crew crew;
+  Reach reach;
+  size_t built{};
+  explicit Village(const uint64_t seed, const Goods &stores = {})
+    : map(GenerateMap({.seed = seed})), economy{.stores = stores} {}
+  auto Put(const Building kind, const std::vector<CellIndex> &cells) -> size_t {
+    const auto id = built++;
+    for (const auto cell : cells) {
+      map.occupant[cell] = static_cast<int>(id);
+      map.RefreshNavigation(cell);
+    }
+    MarkReach(map, reach);
+    Open(economy, id, kind, map.grid.Middle(cells));
+    return id;
+  }
+  /// @brief Puts a building of one cell down near a point, wherever it may stand.
+  auto Put(const Building kind, const glm::vec2 &near) -> std::optional<size_t> {
+    auto nearest = 1e9f;
+    auto found = INVALID_CELL;
+    for (CellIndex c = 0; c < map.CellCount(); ++c)
+      if (const auto distance = glm::distance(map.grid.GetCell(c).centroid, near); distance < nearest && map.IsFree(c) && KeepsReach(map, std::array{c}, reach)) {
+        nearest = distance;
+        found = c;
+      }
+    return found == INVALID_CELL ? std::nullopt : std::optional(Put(kind, std::vector{found}));
+  }
+  auto Tick() -> void {
+    Step(economy);
+    Step(crew, economy, map);
+  }
+  auto Run(const int ticks) -> void {
+    for (auto i = 0; i < ticks; ++i)
+      Tick();
+  }
+  auto Workers(const int count) -> void {
+    while (static_cast<int>(crew.units.size()) < count)
+      Settle(crew, map);
+    crew.units.resize(static_cast<size_t>(count));
+  }
+};
+} // namespace
+TEST(FrontierUnits, WorkersFillEveryPileFromEmptyOnEveryMap) {
+  // With nothing but the first three workers: no map may be short of wood, food or gold to walk to.
+  for (auto seed = 1ull; seed <= 12ull; ++seed) {
+    Village village(seed);
+    Settle(village.crew, village.map);
+    EXPECT_EQ(village.crew.units.size(), static_cast<size_t>(FIRST_WORKERS));
+    village.Put(Building::Farm, village.map.start);
+    village.Run(5 * MINUTE);
+    for (size_t g = 0; g < GOOD_COUNT; ++g)
+      EXPECT_GE(village.economy.stores[g], LOAD * 2) << "good " << g << ", seed " << seed;
+    RecordProperty("seed" + std::to_string(seed), std::to_string(village.economy.stores[0]) + " " + std::to_string(village.economy.stores[1]) + " " + std::to_string(village.economy.stores[2]));
+  }
+}
+TEST(FrontierUnits, GoodsCountOnlyOnceCarriedToTheirPile) {
+  Village village(7);
+  village.Workers(6);
+  village.Put(Building::Farm, village.map.start);
+  auto brought = 0;
+  for (auto i = 0; i < 4 * MINUTE; ++i) {
+    const auto before = village.economy.stores;
+    const auto units = village.crew.units;
+    village.Tick();
+    for (size_t g = 0; g < GOOD_COUNT; ++g) {
+      auto carried = 0;
+      for (size_t u = 0; u < units.size(); ++u) {
+        if (units[u].load == 0 || static_cast<size_t>(units[u].good) != g || village.crew.units[u].load > 0)
+          continue;
+        carried += units[u].load;
+        const auto &yard = village.map.yards[g];
+        EXPECT_TRUE(std::ranges::any_of(yard, [&](const CellIndex c) { return glm::distance(village.map.grid.GetCell(c).centroid, village.crew.units[u].position) < 2.f; }));
+      }
+      ASSERT_EQ(village.economy.stores[g], before[g] + carried);
+      brought += carried;
+    }
+  }
+  EXPECT_GT(brought, 20);
+}
+TEST(FrontierUnits, NobodyWalksThroughWhatStandsThereOrOffACliff) {
+  Village village(3, {55, 55, 55});
+  const auto tower = village.Put(Building::Watchtower, village.map.start);
+  ASSERT_TRUE(tower);
+  for (auto i = 0; i < 4; ++i)
+    ASSERT_TRUE(Spawn(village.crew, village.map, UnitKind::Soldier, *tower));
+  Settle(village.crew, village.map);
+  Settle(village.crew, village.map);
+  village.economy.stores = {};
+  auto within = 0;
+  for (auto i = 0; i < 4 * MINUTE; ++i) {
+    const auto before = village.crew.units;
+    village.Tick();
+    for (size_t u = 0; u < before.size(); ++u) {
+      const auto &unit = village.crew.units[u];
+      const auto from = village.map.grid.Locate(before[u].position);
+      const auto to = village.map.grid.Locate(unit.position);
+      ASSERT_LT(glm::distance(before[u].position, unit.position), .05f) << "nobody jumps";
+      if (from == INVALID_CELL || to == INVALID_CELL)
+        continue;
+      // But for a worker in what they gather from, straight off open ground beside it.
+      if (village.map.nav.IsBlocked(to)) {
+        ASSERT_EQ(unit.kind, UnitKind::Worker);
+        ASSERT_TRUE(GoodOn(village.map, village.economy, to));
+        ASSERT_TRUE(from == to || !village.map.nav.IsBlocked(from)) << "nobody walks on through a forest";
+        ++within;
+      }
+      if (from != to)
+        ASSERT_TRUE(village.map.nav.IsCrossable(from, to));
+    }
+  }
+  EXPECT_GT(within, 0);
+}
+TEST(FrontierUnits, WorkersStandInWhatTheyGatherFrom) {
+  Village village(7);
+  village.Workers(6);
+  village.Put(Building::Farm, village.map.start);
+  std::array<int, GOOD_COUNT> gathered{};
+  for (auto i = 0; i < 3 * MINUTE; ++i) {
+    village.Tick();
+    for (const auto &unit : village.crew.units)
+      if (unit.task == Task::Working) {
+        ASSERT_EQ(village.map.grid.Locate(unit.position), unit.source);
+        ++gathered[static_cast<size_t>(unit.good)];
+      }
+  }
+  for (size_t g = 0; g < GOOD_COUNT; ++g)
+    EXPECT_GT(gathered[g], 0) << "good " << g;
+}
+TEST(FrontierUnits, ASoldierNeverStepsIntoWhatIsGathered) {
+  Village village(7);
+  const auto tower = village.Put(Building::Watchtower, village.map.start);
+  ASSERT_TRUE(tower);
+  for (auto i = 0; i < 4; ++i)
+    ASSERT_TRUE(Spawn(village.crew, village.map, UnitKind::Soldier, *tower));
+  auto walked = 0;
+  for (auto i = 0; i < 3 * MINUTE; ++i) {
+    // Farms go up round them, and over them, which they may only walk out of.
+    if (i < MINUTE && i % 300 == 0)
+      village.Put(Building::Farm, village.crew.units[static_cast<size_t>(i / 300) % 4].position);
+    const auto before = village.crew.units;
+    village.Tick();
+    for (size_t u = 0; u < before.size(); ++u) {
+      const auto from = village.map.grid.Locate(before[u].position);
+      const auto to = village.map.grid.Locate(village.crew.units[u].position);
+      if (from == INVALID_CELL || to == INVALID_CELL || from == to)
+        continue;
+      ++walked;
+      ASSERT_FALSE(GoodOn(village.map, village.economy, to));
+    }
+  }
+  EXPECT_GT(walked, 0);
+}
+TEST(FrontierUnits, AWorkerShutInTheForestStillGetsOut) {
+  Village village(7);
+  village.Workers(1);
+  auto &unit = village.crew.units.front();
+  const auto IsCutting = [&] { return unit.task == Task::Working && village.map.terrain[unit.source] == Terrain::Forest; };
+  for (auto i = 0; i < 2 * MINUTE && !IsCutting(); ++i)
+    village.Tick();
+  ASSERT_TRUE(IsCutting());
+  // Every open cell beside the trees they are in is built on.
+  const auto forest = unit.source;
+  for (const auto n : village.map.grid.GetCell(forest).neighbours)
+    if (!village.map.nav.IsBlocked(n))
+      village.Put(Building::Shrine, std::vector{n});
+  for (auto i = 0; i < 2 * MINUTE; ++i)
+    Step(village.crew, village.economy, village.map);
+  EXPECT_GT(village.economy.stores[0] + village.economy.stores[1] + village.economy.stores[2], 0);
+}
+TEST(FrontierUnits, ABuildingAcrossTheWayIsGoneRound) {
+  Village village(7);
+  village.Workers(8);
+  // Put down in front of people, and over them, for as long as there is room.
+  for (auto i = 0; i < 40; ++i) {
+    village.Run(120);
+    const auto &unit = village.crew.units[static_cast<size_t>(i) % village.crew.units.size()];
+    const auto ahead = unit.leg < unit.path.size() ? unit.path[unit.leg] : unit.position;
+    village.Put(i % 2 == 0 ? Building::Shrine : Building::Windmill, i % 4 < 2 ? ahead : unit.position);
+  }
+  village.Run(MINUTE);
+  for (const auto &unit : village.crew.units)
+    EXPECT_LT(village.map.occupant[village.map.grid.Locate(unit.position)], 0) << "walked out of what was built over them";
+  // They go on bringing, counted with the buildings taking nothing: so many live from hand to mouth.
+  village.economy.stores = {};
+  for (auto i = 0; i < 4 * MINUTE; ++i)
+    Step(village.crew, village.economy, village.map);
+  EXPECT_GT(village.economy.stores[0] + village.economy.stores[1] + village.economy.stores[2], 40);
+}
+TEST(FrontierUnits, WhoComesDependsOnTheBuildingAndItsRoom) {
+  Village village(7, {20, 20, 20});
+  const auto near = village.map.start;
+  village.Put(Building::Shrine, near);
+  EXPECT_EQ(Call(village.crew, village.economy, village.map, UnitKind::Worker, near).first, Answer::NoHome);
+  EXPECT_EQ(Call(village.crew, village.economy, village.map, UnitKind::Soldier, near).first, Answer::NoHome);
+  village.Put(Building::Cottage, near);
+  EXPECT_EQ(Call(village.crew, village.economy, village.map, UnitKind::Soldier, near).first, Answer::NoHome) << "no soldiers live in a cottage";
+  for (auto i = 0; i < HOMES[static_cast<size_t>(Building::Cottage)].room; ++i)
+    EXPECT_EQ(Call(village.crew, village.economy, village.map, UnitKind::Worker, near).first, Answer::Came);
+  EXPECT_EQ(Call(village.crew, village.economy, village.map, UnitKind::Worker, near).first, Answer::NoRoom);
+  EXPECT_EQ(village.economy.stores, (Goods{20, 20 - 4 * UNIT_COSTS[0][1], 20})) << "each is paid for as they come";
+  EXPECT_EQ(std::ranges::count(village.crew.units, UnitKind::Worker, &Unit::kind), 4);
+  // The more buildings, the more there is room for.
+  village.Put(Building::Cottage, near);
+  EXPECT_EQ(Call(village.crew, village.economy, village.map, UnitKind::Worker, near).first, Answer::Came);
+  village.Put(Building::Watchtower, near);
+  village.economy.stores = {0, 1, 2};
+  EXPECT_EQ(Call(village.crew, village.economy, village.map, UnitKind::Soldier, near).first, Answer::Came);
+  EXPECT_EQ(village.economy.stores, (Goods{})) << "a soldier is paid for";
+  EXPECT_EQ(Call(village.crew, village.economy, village.map, UnitKind::Soldier, near).first, Answer::TooDear);
+}
+TEST(FrontierUnits, AHouseIsAWayBackAndNoHouseWithoutGoldIsNot) {
+  // Every worker gone and the piles empty, but a house left: one comes all the same, and the rest as
+  // the food for them is brought.
+  Village village(7);
+  const auto house = village.Put(Building::Cottage, village.map.start);
+  ASSERT_TRUE(house);
+  village.Tick();
+  EXPECT_FALSE(IsWorking(village.economy, *house));
+  EXPECT_EQ(Call(village.crew, village.economy, village.map, UnitKind::Worker, {}).first, Answer::Came);
+  EXPECT_EQ(Call(village.crew, village.economy, village.map, UnitKind::Worker, {}).first, Answer::TooDear);
+  for (auto i = 0; i < 10 * 60; ++i) {
+    village.Run(60);
+    Call(village.crew, village.economy, village.map, UnitKind::Worker, {});
+  }
+  EXPECT_EQ(static_cast<int>(village.crew.units.size()), RoomFor(village.economy, UnitKind::Worker));
+  EXPECT_TRUE(CanPay(village.economy, TRADES[static_cast<size_t>(Building::Cottage)].cost));
+  // And without one, nor the gold for it, nobody comes.
+  Village lost(7, {55, 55, TRADES[static_cast<size_t>(Building::Cottage)].cost[static_cast<size_t>(Good::Gold)] - 1});
+  EXPECT_FALSE(CanPay(lost.economy, TRADES[static_cast<size_t>(Building::Cottage)].cost));
+  EXPECT_EQ(Call(lost.crew, lost.economy, lost.map, UnitKind::Worker, {}).first, Answer::NoHome);
+}
+TEST(FrontierUnits, AMillDoublesWhatIsCarriedFromTheTreesNearIt) {
+  auto largest = std::array{0, 0};
+  for (const auto helped : {false, true}) {
+    Village village(7, {0, 55, 55});
+    if (helped)
+      for (const auto &site : village.map.sites)
+        if (site.kind == Resource::Timber && glm::distance(site.middle, village.map.start) < 8.f)
+          village.Put(Building::LumberMill, site.middle);
+    village.Workers(3);
+    for (auto i = 0; i < MINUTE; ++i) {
+      village.Tick();
+      village.economy.stores[static_cast<size_t>(Good::Food)] = 55;
+      for (const auto &unit : village.crew.units)
+        largest[helped] = std::max(largest[helped], unit.load);
+    }
+  }
+  EXPECT_EQ(largest[0], LOAD);
+  EXPECT_EQ(largest[1], LOAD * 2);
+}
+TEST(FrontierUnits, TheSameStepsGiveTheSameVillage) {
+  std::array<Village, 2> villages{Village(5, {20, 20, 20}), Village(5, {20, 20, 20})};
+  for (auto &village : villages) {
+    Settle(village.crew, village.map);
+    village.Put(Building::Cottage, village.map.start);
+    Call(village.crew, village.economy, village.map, UnitKind::Worker, village.map.start);
+    village.Run(3 * MINUTE);
+  }
+  EXPECT_EQ(villages[0].economy.stores, villages[1].economy.stores);
+  ASSERT_EQ(villages[0].crew.units.size(), villages[1].crew.units.size());
+  for (size_t u = 0; u < villages[0].crew.units.size(); ++u)
+    EXPECT_EQ(villages[0].crew.units[u].position, villages[1].crew.units[u].position);
+}

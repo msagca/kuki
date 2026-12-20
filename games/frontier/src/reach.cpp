@@ -251,6 +251,13 @@ auto KeepsReach(const TerrainMap &map, const std::span<const CellIndex> cells, R
   const auto HasWayIn = [&](const CellIndex cell) { return std::ranges::any_of(map.grid.GetCell(cell).neighbours, [&](const CellIndex n) { return reach.labels[n] != 0 && map.nav.IsCrossable(cell, n); }); };
   for (const auto cell : cells)
     for (const auto n : map.grid.GetCell(cell).neighbours) {
+      // What there is little of on a map is not to be walled in. There is always more forest.
+      if (const auto site = map.resource[n]; site >= 0)
+        if (const auto &deposit = map.sites[static_cast<size_t>(site)]; deposit.kind == Resource::Ore || deposit.kind == Resource::Berries) {
+          const auto HadWayIn = [&](const CellIndex c) { return std::ranges::any_of(map.grid.GetCell(c).neighbours, [&](const CellIndex m) { return map.reachable[m] != 0 && map.nav.IsCrossable(c, m); }); };
+          if (std::ranges::any_of(deposit.cells, HadWayIn) && std::ranges::none_of(deposit.cells, HasWayIn))
+            return false;
+        }
       const auto building = map.occupant[n];
       if (building < 0)
         continue;

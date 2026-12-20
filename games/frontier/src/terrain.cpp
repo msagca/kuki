@@ -329,8 +329,8 @@ auto GenerateMap(const MapSettings &settings) -> TerrainMap {
   map.resource.assign(count, -1);
   map.occupant.assign(count, -1);
   Random random(settings.seed, 0x1f83d9abfb41bd6bull);
-  const auto AddSite = [&](const Resource kind, const std::vector<CellIndex> &cells, const int amount) {
-    ResourceSite site{.kind = kind, .cells = cells, .middle = grid.Middle(cells), .angle = random.Range(.0f, 6.2831853f), .amount = amount};
+  const auto AddSite = [&](const Resource kind, const std::vector<CellIndex> &cells) {
+    ResourceSite site{.kind = kind, .cells = cells, .middle = grid.Middle(cells), .angle = random.Range(.0f, 6.2831853f)};
     if (cells.size() > 1) {
       const auto along = grid.GetCell(cells[1]).centroid - grid.GetCell(cells[0]).centroid;
       site.angle = std::atan2(along.y, along.x);
@@ -358,17 +358,17 @@ auto GenerateMap(const MapSettings &settings) -> TerrainMap {
     if (terrain == Terrain::Hills && Neighbouring(c, Terrain::Rock) && random.Chance(.1f)) {
       const auto shape = ShapeOf(random.Chance(.5f) ? 2 : 1);
       if (const auto cells = grid.Footprint(grid.GetCell(c).centroid, random.Range(.0f, 6.2831853f), shape); Fits(cells, {Terrain::Hills}))
-        AddSite(Resource::Ore, cells, 300 + static_cast<int>(random.Below(300)));
+        AddSite(Resource::Ore, cells);
     } else if (terrain == Terrain::Hills && random.Chance(.16f)) {
       const auto shape = ShapeOf(random.Chance(.5f) ? 3 : 2);
       if (const auto cells = grid.Footprint(grid.GetCell(c).centroid, random.Range(.0f, 6.2831853f), shape); Fits(cells, {Terrain::Hills, Terrain::Grass}))
-        AddSite(Resource::Stone, cells, 400 + static_cast<int>(random.Below(400)));
+        AddSite(Resource::Stone, cells);
     } else if (terrain == Terrain::Shallows && std::ranges::any_of(grid.GetCell(c).neighbours, [&](const CellIndex n) { return !IsWater(map.terrain[n]); }) && random.Chance(.12f)) {
       // Not beside another shoal: two together read as one.
       if (std::ranges::none_of(grid.GetCell(c).neighbours, [&](const CellIndex n) { return map.resource[n] >= 0; }))
-        AddSite(Resource::Fish, {c}, 200 + static_cast<int>(random.Below(200)));
+        AddSite(Resource::Fish, {c});
     } else if (terrain == Terrain::Meadow && random.Chance(.1f))
-      AddSite(Resource::Berries, {c}, 80 + static_cast<int>(random.Below(80)));
+      AddSite(Resource::Berries, {c});
   }
   // The trees that stand alone: a broadleaf here and there on the grass, and pines on the hills.
   map.tree.assign(count, false);
@@ -382,7 +382,7 @@ auto GenerateMap(const MapSettings &settings) -> TerrainMap {
   // Once the ways through it are felled, the rest of the forest is there to be worked.
   for (CellIndex c = 0; c < count; ++c)
     if (map.terrain[c] == Terrain::Forest)
-      AddSite(Resource::Timber, {c}, 120 + static_cast<int>(random.Below(120)));
+      AddSite(Resource::Timber, {c});
   Reach reach;
   MarkReach(map, reach);
   map.start = FindStart(map);

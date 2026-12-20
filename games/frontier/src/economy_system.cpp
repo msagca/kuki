@@ -111,6 +111,13 @@ auto EconomySystem::PostStart() -> void {
   }
   firstStores = stores;
 }
+auto EconomySystem::GetEconomy() -> Economy & {
+  return economy;
+}
+auto EconomySystem::ShowLack(const Goods &goods, const float seconds) -> void {
+  price = goods;
+  lacking = seconds;
+}
 auto EconomySystem::IsWorking(const size_t id) const -> bool {
   return frontier::IsWorking(economy, id);
 }
@@ -189,7 +196,7 @@ auto EconomySystem::Heap(const Good good) -> void {
     pile.push_back(id);
   }
 }
-auto EconomySystem::Update(const float) -> void {
+auto EconomySystem::Update(const float deltaTime) -> void {
   auto *frontier = dynamic_cast<Frontier *>(&app);
   const auto *map = frontier ? frontier->GetSystem<MapSystem>() : nullptr;
   if (!map)
@@ -200,5 +207,9 @@ auto EconomySystem::Update(const float) -> void {
   }
   for (size_t g = 0; g < GOOD_COUNT; ++g)
     Heap(static_cast<Good>(g));
+  for (size_t g = 0; g < GOOD_COUNT; ++g)
+    if (auto *tint = app.GetEntityComponent<Tint>(yards[g]))
+      tint->color = lacking > .0f && economy.stores[g] < price[g] ? glm::vec4(2.2f, .35f, .3f, 1.f) : glm::vec4(1.f);
+  lacking = std::max(lacking - deltaTime, .0f);
 }
 } // namespace frontier

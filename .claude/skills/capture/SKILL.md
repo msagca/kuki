@@ -38,7 +38,7 @@ build/games/frontier/KukiFrontier.exe --capture "<scratchpad>/frontier.png" --se
 What sets up the picture (`--help` on any executable lists everything it reads):
 
 - frontier: `--seed <n>` (same seed, same map), `--layer cells|resources|movement|building`,
-  `--distance <6..70>` (camera distance), `--demo` (a path and a few buildings),
+  `--distance <6..70>` (camera distance), `--demo` (a path, buildings, workers and soldiers),
   `--stores <wood,food,gold>` (what is in the piles, 0 to 55 each).
 - duel: `--stage alley|temple|rooftop|shrine`, `--no-flash`, `--no-ik`, `--seed <n>` (same seed,
   same two fighters, which are otherwise drawn at random). It opens in a fight, where the opponent

@@ -35,6 +35,11 @@ public:
   auto PostStart() -> void override;
   auto Tick() -> void override;
   auto Update(const float) -> void override;
+  /// @brief The piles and the buildings, for the workers who fill the ones and come from the others.
+  auto GetEconomy() -> Economy &;
+  /// @brief Turns the ground of every pile that holds less than a price red for so many seconds: what
+  /// is missing, shown where it is missing.
+  auto ShowLack(const Goods &, const float seconds) -> void;
   /// @brief Whether a building, by its place in `PlacementSystem::GetPlaced`, has what it lives on.
   auto IsWorking(const size_t) const -> bool;
 private:
@@ -42,6 +47,9 @@ private:
   Goods firstStores{FIRST_STORES};
   uint32_t generation{};
   std::array<kuki::EntityID, GOOD_COUNT> yards{};
+  /// @brief The price `ShowLack` was last given, and for how much longer it is shown.
+  Goods price{};
+  float lacking{};
   /// @brief Where every piece of a full pile goes, in the order they come, and those there now.
   std::array<std::vector<PilePiece>, GOOD_COUNT> layouts;
   std::array<std::vector<kuki::EntityID>, GOOD_COUNT> pieces;

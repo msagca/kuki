@@ -6,6 +6,7 @@
 #include <mesh.hpp>
 #include <string>
 #include <string_view>
+#include <units.hpp>
 #include <vector>
 namespace kuki {
 class Application;
@@ -78,6 +79,12 @@ auto YardMesh(const Good) -> std::string;
 /// for the gold.
 auto PieceMaterial(const Good) -> std::string;
 inline constexpr const char *YARD_MATERIAL = "pile";
+/// @brief A part of a worker or a soldier: the `body`, from its feet, or a `leg` or the `arm` with what
+/// is in its hand, from where it is hinged. They face +Z.
+auto UnitMesh(const UnitKind, const std::string_view part) -> std::string;
+/// @brief Where the right leg and the right arm are hinged.
+inline constexpr glm::vec3 HIP{.035f, .15f, .0f};
+inline constexpr glm::vec3 SHOULDER{.08f, .29f, .0f};
 /// @brief Every kind of building there is, its meshes made and registered on the first call.
 auto Buildings(kuki::Application &) -> const std::vector<BuildingType> &;
 /// @brief The spacing the buildings were drawn to: a building one cell across is about this wide.

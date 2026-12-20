@@ -71,14 +71,14 @@ auto Info(const Terrain) -> const TerrainInfo &;
 auto IsWater(const Terrain) -> bool;
 /// @brief Whether the top of a cell of this terrain is a peak rather than a flat terrace.
 auto IsPeaked(const Terrain) -> bool;
-/// @brief A deposit of something to gather, over one cell or several that are neighbours.
+/// @brief A deposit of something to gather, over one cell or several that are neighbours. It is never
+/// used up.
 struct ResourceSite {
   Resource kind{};
   std::vector<kuki::CellIndex> cells;
   /// @brief Where the deposit's middle is and which way it lies, for whatever draws it.
   glm::vec2 middle{};
   float angle{};
-  int amount{};
 };
 /// @brief How a map is made.
 struct MapSettings {

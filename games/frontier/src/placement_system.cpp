@@ -45,6 +45,11 @@ PlacementSystem::PlacementSystem(Application &app)
 auto PlacementSystem::GetPlaced() const -> const std::vector<std::optional<Placed>> & {
   return placed;
 }
+auto PlacementSystem::Flash(std::vector<CellIndex> cells, const bool yes) -> void {
+  flashed = std::move(cells);
+  flashing = .35f;
+  agreed = yes;
+}
 auto PlacementSystem::ClearGhost() -> void {
   for (const auto id : ghost)
     app.DeleteEntity(id);
@@ -216,6 +221,8 @@ auto PlacementSystem::Update(const float deltaTime) -> void {
     if (HasFlag(GetCommandLineArguments(), MapSystem::DEMO_FLAG))
       Demo();
   }
+  auto *frontier = dynamic_cast<Frontier *>(&app);
+  auto *economy = frontier ? frontier->GetSystem<EconomySystem>() : nullptr;
   auto &map = mapSystem->GetMap();
   const auto &types = Buildings(app);
   for (size_t i = 0; i < types.size() && i < BUILD_KEYS; ++i)
@@ -237,10 +244,14 @@ auto PlacementSystem::Update(const float deltaTime) -> void {
     const auto &type = types[static_cast<size_t>(selected)];
     footprint = cursor ? map.grid.Footprint({cursor->x, cursor->z}, angle, type.shape) : std::vector<CellIndex>{};
     if (stale || footprint != judged) {
-      valid = CanStand(map, selected, footprint);
+      stands = CanStand(map, selected, footprint);
       judged = footprint;
       stale = false;
     }
+    const auto &cost = TRADES[static_cast<size_t>(type.kind)].cost;
+    valid = stands && economy && CanPay(economy->GetEconomy(), cost);
+    if (economy)
+      economy->ShowLack(cost, .1f);
     const auto at = footprint.empty() ? (cursor ? *cursor : glm::vec3(.0f, -100.f, .0f)) : Stand(footprint);
     const auto rotation = Turn(angle);
     for (size_t i = 0; i < ghost.size() && i < type.parts.size(); ++i) {
@@ -257,8 +268,11 @@ auto PlacementSystem::Update(const float deltaTime) -> void {
       }
     }
     mapSystem->Highlight(footprint, valid ? GOOD : BAD);
-    if (valid && (app.IsMousePressed(MouseButton::Left) || app.IsBindingPressed(PLACE)))
+    if (valid && (app.IsMousePressed(MouseButton::Left) || app.IsBindingPressed(PLACE)) && Pay(economy->GetEconomy(), cost))
       Build(selected, footprint, angle);
+  } else if (flashing > .0f) {
+    mapSystem->Highlight(flashed, agreed ? GOOD : BAD);
+    flashing -= deltaTime;
   } else {
     // Over a building, its cells; over anything else, the one cell.
     const auto occupant = hovered != INVALID_CELL ? map.occupant[hovered] : -1;

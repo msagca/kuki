@@ -50,6 +50,9 @@ auto MapSystem::GetStart() const -> glm::vec2 {
 auto MapSystem::GetGeneration() const -> uint32_t {
   return generation;
 }
+auto MapSystem::IsChanging() const -> bool {
+  return building;
+}
 auto MapSystem::SetPathEnabled(const bool enabled) -> void {
   pathEnabled = enabled;
 }

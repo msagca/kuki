@@ -272,6 +272,47 @@ namespace {
     plinth.SetColor(glm::vec3(.7f, .2f, .2f)).Block({.0f, .06f, .0f}, {.98f, .015f, .62f});
     AddMesh(app, YardMesh(Good::Gold), plinth.Take());
   }
+  /// @brief The people: a worker in a straw hat with a pick in hand, and a soldier with a helmet, a
+  /// shield and a spear. Larger than the doors are, so that they are seen from where the map is.
+  auto MakePeople(Application &app) -> void {
+    constexpr glm::vec3 SKIN{.86f, .62f, .46f};
+    constexpr glm::vec3 STRAW{.9f, .74f, .38f};
+    constexpr glm::vec3 SHAFT{.5f, .36f, .24f};
+    constexpr glm::vec3 STEEL{.72f, .74f, .78f};
+    for (const auto kind : {UnitKind::Worker, UnitKind::Soldier}) {
+      const auto soldier = kind == UnitKind::Soldier;
+      const auto cloth = soldier ? glm::vec3(.28f, .4f, .68f) : glm::vec3(.8f, .42f, .28f);
+      auto body = Builder();
+      body.SetColor(cloth).Frustum({.0f, .13f, .0f}, .085f, .055f, .19f, 7);
+      body.SetColor(SHAFT).Frustum({.0f, .19f, .0f}, .082f, .078f, .02f, 7);
+      body.SetColor(soldier ? cloth : SKIN).Block({-.085f, .24f, .01f}, {.018f, .065f, .02f});
+      body.SetColor(SKIN).Rock({.0f, .365f, .0f}, glm::vec3(.06f), .03f, 9u, 1);
+      if (soldier) {
+        body.SetColor(STEEL).Frustum({.0f, .375f, .0f}, .07f, .05f, .045f, 8);
+        body.Frustum({.0f, .42f, .0f}, .05f, .0f, .05f, 8);
+        body.SetTransform(Turned(1.5707963f, {1.f, .0f, .0f}, {-.1f, .23f, .03f}));
+        body.SetColor(glm::vec3(.8f, .32f, .24f)).Frustum({}, .085f, .085f, .02f, 8);
+        body.SetColor(STEEL).Frustum({.0f, .02f, .0f}, .03f, .015f, .015f, 6);
+      } else {
+        body.SetColor(STRAW).Frustum({.0f, .385f, .0f}, .12f, .11f, .012f, 9);
+        body.Frustum({.0f, .395f, .0f}, .062f, .04f, .05f, 9);
+      }
+      AddMesh(app, UnitMesh(kind, "body"), body.Take());
+      auto leg = Builder();
+      leg.SetColor(soldier ? glm::vec3(.3f, .3f, .36f) : glm::vec3(.42f, .34f, .28f)).Block({.0f, -.07f, .0f}, {.024f, .08f, .026f});
+      AddMesh(app, UnitMesh(kind, "leg"), leg.Take());
+      auto arm = Builder();
+      arm.SetColor(soldier ? cloth : SKIN).Block({.0f, -.055f, .0f}, {.018f, .065f, .02f});
+      if (soldier) {
+        arm.SetColor(SHAFT).Block({.0f, .02f, .045f}, {.009f, .3f, .009f});
+        arm.SetColor(STEEL).Frustum({.0f, .32f, .045f}, .022f, .0f, .07f, 4);
+      } else {
+        arm.SetColor(SHAFT).Block({.0f, -.11f, .09f}, {.01f, .01f, .13f});
+        arm.SetColor(STEEL).Block({.0f, -.11f, .2f}, {.012f, .06f, .016f});
+      }
+      AddMesh(app, UnitMesh(kind, "arm"), arm.Take());
+    }
+  }
   /// @brief The parts of every building, each drawn about the middle of the building's cells, with
   /// its long axis along +X and +Z the shape's second axis.
   auto MakeBuildings(Application &app) -> std::vector<BuildingType> {
@@ -557,6 +598,9 @@ auto PieceMesh(const Good good) -> std::string {
 auto PieceMaterial(const Good good) -> std::string {
   return good == Good::Gold ? "pile/gold" : YARD_MATERIAL;
 }
+auto UnitMesh(const UnitKind kind, const std::string_view part) -> std::string {
+  return std::format("unit/{}/{}", kind == UnitKind::Soldier ? "soldier" : "worker", part);
+}
 auto YardMesh(const Good good) -> std::string {
   return std::format("pile/yard/{}", static_cast<int>(good));
 }
@@ -567,6 +611,7 @@ auto LoadProps(Application &app) -> void {
   MakeUndergrowth(app);
   MakeBirds(app);
   MakePiles(app);
+  MakePeople(app);
   Buildings(app);
 }
 auto Buildings(Application &app) -> const std::vector<BuildingType> & {
