@@ -59,6 +59,10 @@ frame. When one is pulled out, everything it held is let go.
 Start opens the settings menu on every pad. The menu is worked from the pad: the d-pad moves, A
 chooses, B goes back, the bumpers turn the page, X clears a binding and Y restores it.
 
+The controls page shows the keyboard's keys or the pad's buttons, starting with whichever opened the
+menu, and turns from one to the other at its top. With no pad connected a mark stands beside the pad's,
+and its buttons can still be changed: Left and Right go through them while one waits, and Enter takes it.
+
 A button's state is latched for each tick. A tap that starts and ends between two ticks still shows as
 pressed for one of them, so no press is lost.
 
@@ -114,7 +118,7 @@ but every player has the same pad buttons, each on their own pad.
 A pad belongs to nobody until a button is pressed on it. It goes to the first player playing who has
 no pad yet. The second player joins by pressing Start on a pad nobody holds, once the first player
 is on a pad of their own or has pressed a key. They can also join from the controls page, which
-shows each player's keys, or with `--players 2`. A pad that is pulled out belongs to nobody again.
+shows each player's controls, or with `--players 2`. A pad that is pulled out belongs to nobody again.
 
 While the second player plays, the network system gives them the second seat in place of the
 computer's player. A game's rules see nothing new: a mask for each seat, as before.

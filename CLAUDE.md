@@ -296,7 +296,8 @@ closes the open menu. Its pages are the game's (`games/CLAUDE.md`), graphics (sa
 defaulting to `ApplicationDescription::lowestLatency`) and controls (every binding's primary key
 and alternate and its gamepad's button, each rebindable, saved in `Preferences` as `input.<name>`,
 `input.<name>.alternate` and `input.<name>.pad`, and a second local player's after `input.<name>.p2`;
-the menu is worked from a pad too, opened by Start). Quitting is the menu's. While it is open the game hears
+the page shows the keyboard's or the pad's, starting with whichever opened the menu; the menu is worked
+from a pad too, opened by Start). Quitting is the menu's. While it is open the game hears
 no input and held input is released. `--settings <page>` opens it for a capture. The engine's other
 binding is the screenshot (`RenderingSystem::SCREENSHOT_BINDING`), on the game's
 `ApplicationDescription::screenshotKey`, and absent when it names none: the frame is read back

@@ -132,6 +132,8 @@ private:
     SettingsRange range;
     std::function<float()> getNumber;
     std::function<void(float)> setNumber;
+    /// @brief Whether a mark beside its value says that something is amiss with it, if it ever is.
+    std::function<bool()> warns;
   };
   /// @brief A line of the page being shown: one of the entries, one of the bindings, or the line
   /// that puts every binding back.
@@ -185,13 +187,19 @@ private:
   /// in.
   std::string capturing;
   size_t capturingSlot{};
-  /// @brief Which slot of a binding's row the keyboard is on: the primary key, the alternate or the
-  /// pad's button. Moved by Left and Right, which a binding's row has no other use for, and kept
+  /// @brief The pad's button Left and Right have come to for the waiting binding, or 0 while it waits for
+  /// one to be pressed: how a button is chosen with no pad to press it on.
+  int pickedButton{};
+  /// @brief Which slot of a binding's row the keyboard is on, of those shown (`ShownSlots`). Moved by
+  /// Left and Right, which a binding's row has no other use for, and kept
   /// from row to row so going down a column of keys stays in it.
   size_t bindingSlot{};
   /// @brief Whose keys the controls page shows and changes: the first player's, or where more than
   /// one may play, another's.
   size_t controlsPlayer{};
+  /// @brief Whether it shows a pad's buttons rather than the keyboard's keys: what the menu was opened
+  /// with, until the player turns it over ("Device").
+  bool controlsPad{};
   /// @brief A modifier pressed while waiting for a key, which becomes the key itself if it comes back
   /// up with nothing pressed meanwhile -- the only way to bind Shift on its own.
   int pendingModifier{};
@@ -267,9 +275,13 @@ private:
   auto CyclePage(const int) -> void;
   auto Draw(const std::vector<Row> &) -> void;
   auto ValueText(const Row &) const -> std::string;
-  /// @brief How many of a binding's slots its row shows: the two keys, and the pad's button too
-  /// unless nothing has one and no pad is connected.
-  auto ShownSlots() const -> size_t;
+  /// @brief The first and the last of a binding's slots its row shows: the key and its alternate, or
+  /// the pad's button.
+  auto ShownSlots() const -> std::pair<size_t, size_t>;
+  /// @brief Goes to the next of a pad's buttons for the waiting binding, or the one before.
+  auto PickButton(const int delta) -> void;
+  /// @brief Shows the controls of a pad, or of the keyboard, letting go of a binding that waits for one.
+  auto ShowControlsOf(const bool pad) -> void;
   /// @brief What a binding's row shows for one of its slots: the key, "Press a key" while waiting
   /// for one, or that there is none.
   auto KeyText(const Row &, const size_t slot) const -> std::string;

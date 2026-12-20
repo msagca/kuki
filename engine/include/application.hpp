@@ -150,6 +150,9 @@ public:
   /// leaves lets go of their pad.
   auto GetLocalPlayers() const -> size_t;
   auto SetLocalPlayers(const size_t) -> void;
+  /// @brief Whether a player has a pad in hand: one connected, or where more than one may play, one
+  /// they have pressed a button on.
+  auto HasGamepad(const size_t player = 0) const -> bool;
   /// @brief Whether a mouse button is down now, went down this frame, or came up this frame.
   ///
   /// Read directly, since a mouse button cannot be rebound. There is no counterpart for keys: a key

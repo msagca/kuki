@@ -536,6 +536,11 @@ auto Application::SetLocalPlayers(const size_t players) -> void {
   inputManager.SetLocalPlayers(count);
   spdlog::info("[Input] {} playing on this machine", count);
 }
+auto Application::HasGamepad(const size_t player) const -> bool {
+  if (MaxLocalPlayers() == 1)
+    return player == 0 && inputManager.IsGamepadConnected();
+  return std::ranges::contains(padOwner, static_cast<uint8_t>(player + 1));
+}
 auto Application::GetEntityParent(const EntityID id) const -> EntityID {
   return scene->Entities().GetParent(id);
 }
