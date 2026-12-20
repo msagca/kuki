@@ -28,6 +28,8 @@ auto RegisterControls(kuki::Application &app) -> void {
     app.RegisterBinding(BuildBinding(i), static_cast<Key>(std::to_underlying(Key::Digit1) + i), std::format("Build {}", types[i].name));
   app.RegisterBinding(PLACE, Key::Space, Key::Enter, GamepadButton::A, "Put the building in hand down under the cursor");
   app.RegisterBinding(DEMOLISH, Key::X, GamepadButton::X, "Pull down the building under the cursor");
+  app.RegisterBinding(CALL_WORKER, Key::C, GamepadButton::LeftBumper, "Call a worker out of the house nearest the cursor");
+  app.RegisterBinding(CALL_SOLDIER, Key::V, GamepadButton::RightBumper, "Call a soldier out of the watchtower nearest the cursor");
   app.RegisterBinding(LAYER, Key::Tab, GamepadButton::Y, "Next layer");
   app.RegisterBinding(NEW_MAP, Key::G, "New map");
   app.RegisterBinding(TIME, Key::T, GamepadButton::Back, "Let the day pass, or stop it");

@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <application.hpp>
+#include <array>
 #include <bounding_box.hpp>
 #include <camera.hpp>
 #include <cctype>
@@ -10,6 +11,7 @@
 #include <format>
 #include <frontier.hpp>
 #include <frontier_world.hpp>
+#include <glm/common.hpp>
 #include <glm/geometric.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <glm/matrix.hpp>
@@ -45,10 +47,13 @@ auto MapSystem::GetHoveredCell() const -> CellIndex {
   return hovered;
 }
 auto MapSystem::GetStart() const -> glm::vec2 {
-  return start;
+  return map.start;
 }
 auto MapSystem::GetGeneration() const -> uint32_t {
   return generation;
+}
+auto MapSystem::IsChanging() const -> bool {
+  return building;
 }
 auto MapSystem::SetPathEnabled(const bool enabled) -> void {
   pathEnabled = enabled;
@@ -107,7 +112,7 @@ auto MapSystem::DemoPath() -> void {
   constexpr float REACH = 10.f;
   std::vector<CellIndex> walkable;
   for (CellIndex c = 0; c < map.CellCount(); ++c)
-    if (!map.nav.IsBlocked(c) && !map.grid.IsRim(c) && glm::distance(map.grid.GetCell(c).centroid, start) < REACH)
+    if (!map.nav.IsBlocked(c) && !map.grid.IsRim(c) && glm::distance(map.grid.GetCell(c).centroid, map.start) < REACH)
       walkable.push_back(c);
   if (walkable.size() < 2)
     return;
@@ -218,25 +223,10 @@ auto MapSystem::Finish() -> void {
   highlighted.clear();
   Highlight({}, glm::vec3(1.f));
   layersDirty = true;
-  // The cell nearest the middle with the most free land round it.
-  const auto middle = (map.grid.GetMin() + map.grid.GetMax()) * .5f;
-  start = middle;
-  auto best = -1e9f;
-  for (CellIndex c = 0; c < map.CellCount(); ++c) {
-    if (!map.IsFree(c))
-      continue;
-    const auto around = map.grid.Within(c, 2);
-    const auto free = static_cast<float>(std::ranges::count_if(around, [&](const CellIndex n) { return map.IsFree(n); }));
-    const auto score = free - glm::distance(map.grid.GetCell(c).centroid, middle) * .5f;
-    if (score > best) {
-      best = score;
-      start = map.grid.GetCell(c).centroid;
-    }
-  }
   if (auto *frontier = dynamic_cast<Frontier *>(&app)) {
     auto *camera = frontier->GetSystem<StrategyCameraSystem>();
     camera->SetBounds(map.grid.GetMin() + 4.f, map.grid.GetMax() - 4.f);
-    camera->LookAt(start);
+    camera->LookAt(map.start);
   }
   ++generation;
   if (generation == 1 && HasFlag(GetCommandLineArguments(), DEMO_FLAG))
@@ -334,7 +324,7 @@ auto MapSystem::BuildLayer() -> void {
     colours[0] = {.02f, .02f, .03f, .55f};
     break;
   case Layer::Resources:
-    colours = {glm::vec4(.2f, .9f, .2f, .5f), glm::vec4(.7f, .7f, .75f, .55f), glm::vec4(.3f, .9f, 1.f, .55f), glm::vec4(.2f, .4f, 1.f, .55f), glm::vec4(1.f, .2f, .3f, .55f), {}};
+    colours = {glm::vec4(.2f, .9f, .2f, .5f), glm::vec4(.7f, .7f, .75f, .55f), glm::vec4(1.f, .75f, .15f, .55f), glm::vec4(.2f, .4f, 1.f, .55f), glm::vec4(1.f, .2f, .3f, .55f), {}};
     break;
   case Layer::Movement:
     colours = {glm::vec4(.2f, .9f, .3f, .4f), glm::vec4(.95f, .9f, .2f, .45f), glm::vec4(1.f, .5f, .1f, .45f), glm::vec4(.9f, .1f, .1f, .5f), {}, {}};
@@ -383,7 +373,7 @@ auto MapSystem::BuildPath() -> void {
   MeshBuilder ribbon;
   constexpr float HALF = .07f;
   // Dashes and gaps, measured along the whole path rather than each leg, so a dash runs on round a
-  // turn instead of every leg starting a fresh one at its post. Long enough to read as a line from
+  // turn instead of every leg starting a fresh one. Long enough to read as a line from
   // the camera's usual distance, with gaps short enough that it still reads as one.
   constexpr float DASH = .5f;
   constexpr float GAP = .3f;
@@ -392,7 +382,25 @@ auto MapSystem::BuildPath() -> void {
   constexpr float PIECE = .3f;
   // The least a piece moves on by, so rounding can never hold the walk in place.
   constexpr float NUDGE = 1e-4f;
-  const auto Ground = [&](const glm::vec2 &p) { return std::max(map.GroundAt(p), .0f) + .08f; };
+  // Each cell's own ground, carried on past its sides. What stands at its edge is drawn at its height
+  // and not at that of the cell a step above or below.
+  const auto Ground = [&](const CellIndex cell, const glm::vec2 &p) {
+    const auto middle = map.grid.GetCell(cell).centroid;
+    const auto ground = IsPeaked(map.terrain[cell]) ? map.GroundAt(glm::mix(p, middle, .02f)) : map.height[cell] + glm::dot(map.slope[cell], p - middle);
+    return std::max(ground, .0f) + .08f;
+  };
+  // Half way round the turn at a point of the path: the line its two legs' dashes are both cut along,
+  // so one runs round the turn in one piece.
+  const auto Turn = [&](const size_t i) {
+    const auto Way = [&](const size_t from) {
+      const auto way = path[from + 1] - path[from];
+      const auto length = glm::length(way);
+      return length > 1e-4f ? way / length : glm::vec2(.0f);
+    };
+    const auto sum = (i > 0 ? Way(i - 1) : glm::vec2(.0f)) + (i + 1 < path.size() ? Way(i) : glm::vec2(.0f));
+    const auto length = glm::length(sum);
+    return length > 1e-4f ? sum / length : glm::vec2(.0f);
+  };
   auto travelled = .0f;
   for (size_t i = 1; i < path.size(); ++i) {
     const auto a = path[i - 1];
@@ -402,25 +410,62 @@ auto MapSystem::BuildPath() -> void {
       continue;
     const auto along = (b - a) / length;
     const glm::vec2 side{-along.y * HALF, along.x * HALF};
-    for (auto from = .0f; from < length;) {
-      const auto phase = std::fmod(travelled + from, PERIOD);
-      if (phase >= DASH) {
-        from += std::max(PERIOD - phase, NUDGE);
-        continue;
+    // One edge of the ribbon where it is cut along a line, given by what is square to the line.
+    const auto Edge = [&](const float at, const glm::vec2 &cut, const glm::vec2 &off) {
+      const auto facing = glm::dot(along, cut);
+      const auto shift = std::abs(facing) > .1f ? std::clamp(-glm::dot(off, cut) / facing, -2.f * HALF, 2.f * HALF) : .0f;
+      return a + along * (at + shift) + off;
+    };
+    // Cell by cell, each piece cut along the side it leaves by. One laid from a cell to the next would
+    // stand up the step between them.
+    auto cell = map.grid.Locate(a + along * std::min(.01f, length * .5f));
+    auto cut = Turn(i - 1);
+    for (auto from = .0f; from < length && cell != INVALID_CELL;) {
+      const auto &shape = map.grid.GetCell(cell);
+      auto leaves = length;
+      auto leaving = Turn(i);
+      auto next = INVALID_CELL;
+      for (size_t s = 0; s < shape.corners.size(); ++s) {
+        const auto corner = map.grid.GetCorner(shape.corners[s]);
+        const auto run = map.grid.GetCorner(shape.corners[(s + 1) % shape.corners.size()]) - corner;
+        auto out = glm::normalize(glm::vec2(run.y, -run.x));
+        if (glm::dot(out, corner - shape.centroid) < .0f)
+          out = -out;
+        if (const auto facing = glm::dot(along, out); facing > 1e-4f)
+          if (const auto at = std::max(glm::dot(corner - a, out) / facing, from); at < leaves) {
+            leaves = at;
+            leaving = out;
+            next = shape.across[s];
+          }
       }
-      const auto to = std::min({length, from + std::max(DASH - phase, NUDGE), from + PIECE});
-      const auto p = a + along * from;
-      const auto q = a + along * to;
-      ribbon.OrientedQuad(ToWorld(p - side, Ground(p)), ToWorld(p + side, Ground(p)), ToWorld(q + side, Ground(q)), ToWorld(q - side, Ground(q)), UP);
-      from = to;
+      while (from < leaves) {
+        const auto phase = std::fmod(travelled + from, PERIOD);
+        if (phase >= DASH) {
+          from = std::min(leaves, from + std::max(PERIOD - phase, NUDGE));
+          cut = from < leaves ? along : leaving;
+          continue;
+        }
+        const auto to = std::min({leaves, from + std::max(DASH - phase, NUDGE), from + PIECE});
+        const auto ends = to < leaves ? along : leaving;
+        const std::array corners{Edge(from, cut, -side), Edge(from, cut, side), Edge(to, ends, side), Edge(to, ends, -side)};
+        ribbon.OrientedQuad(ToWorld(corners[0], Ground(cell, corners[0])), ToWorld(corners[1], Ground(cell, corners[1])), ToWorld(corners[2], Ground(cell, corners[2])), ToWorld(corners[3], Ground(cell, corners[3])), UP);
+        from = to;
+        cut = ends;
+      }
+      cut = leaving;
+      cell = next;
     }
     travelled += length;
   }
-  // A post at each end and at every turn.
-  for (const auto &point : path)
-    ribbon.Frustum(ToWorld(point, Ground(point) - .08f), .06f, .03f, .45f, 5);
+  // A post at each end. Not at the turns, which are all at the corners of cells: one standing at each
+  // looks like a fence along their sides and not like a way.
+  const auto Post = [&](const glm::vec2 &point) { ribbon.Frustum(ToWorld(point, std::max(map.GroundAt(point), .0f)), .06f, .03f, .45f, 5); };
+  if (!path.empty()) {
+    Post(path.front());
+    Post(path.back());
+  }
   if (pathStart && path.empty())
-    ribbon.Frustum(ToWorld(*pathStart, Ground(*pathStart) - .08f), .06f, .03f, .45f, 5);
+    Post(*pathStart);
   AddMesh(app, "path", ribbon.Take());
 }
 auto MapSystem::Raycast(const glm::vec3 &origin, const glm::vec3 &direction) const -> std::optional<glm::vec3> {

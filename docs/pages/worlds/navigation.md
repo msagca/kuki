@@ -7,7 +7,9 @@ How characters find their way over a map, and how birds fly over it.
 A [`NavMesh`](../api/nav_mesh.md#navmesh) is a map cut into convex polygons that share sides. In a
 convex polygon any two points can be joined by a straight line, so finding a way comes down to which
 polygons to go through. Each has a cost for crossing it, so a forest can be slower than a road, and any
-of them can be blocked.
+of them can be blocked. So can the side between two of them, with
+[`SetCrossable`](../api/nav_mesh.md#navmesh-setcrossable): a cliff has open ground above and below it
+and no way over its edge.
 
 The cells of an [irregular grid](index.md#an-irregular-grid) become one with `FromGrid`, polygon for
 cell. A building that takes a cell blocks that polygon, and nothing has to be worked out again.

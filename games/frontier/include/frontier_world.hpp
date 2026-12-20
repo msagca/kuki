@@ -15,9 +15,14 @@ struct Wing {
   /// Nought for the body, minus one for the left wing and one for the right.
   int side{};
 };
+/// @brief Marks a part of somebody, which makes them entities of a kind of their own.
+struct Limb {
+  uint8_t unused{};
+};
 } // namespace frontier
 KUKI_COMPONENT(frontier::Structure, 0);
 KUKI_COMPONENT(frontier::Wing, 1);
+KUKI_COMPONENT(frontier::Limb, 2);
 namespace frontier {
 /// @brief A building's mesh: drawn, and found again by its building when the building is removed.
 using StructureObject = kuki::Archetype<kuki::Transform, kuki::Renderable, Structure>;
@@ -28,5 +33,7 @@ using Lighting = kuki::Archetype<kuki::Transform, kuki::Sky, kuki::IndirectLight
 /// @brief How the picture is drawn, and the water's mirror: the sea is the one level surface. The
 /// shade in the creases and the shallow focus are what make it read as a model on a table.
 using Look = kuki::Archetype<kuki::Transform, kuki::Stylization, kuki::ScreenEffects, kuki::PlanarReflection, kuki::AmbientOcclusion, kuki::DepthOfField>;
-using FrontierWorld = kuki::World<StructureObject, BirdObject, Lighting, Look>;
+/// @brief A part of a worker or a soldier, or what one carries, posed by the unit system every frame.
+using UnitObject = kuki::Archetype<kuki::Transform, kuki::Renderable, Limb>;
+using FrontierWorld = kuki::World<StructureObject, BirdObject, UnitObject, Lighting, Look>;
 } // namespace frontier

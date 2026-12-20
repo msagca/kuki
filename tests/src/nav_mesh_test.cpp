@@ -48,6 +48,23 @@ TEST(NavMesh, CrossesOpenGroundInAStraightLine) {
   EXPECT_EQ(path.front(), glm::vec2(.5f, .5f));
   EXPECT_EQ(path.back(), glm::vec2(9.5f, .7f));
 }
+TEST(NavMesh, GoesRoundASideThatIsNotToBeCrossed) {
+  // A cliff down the middle of the board, between squares that are all open, with one way up it.
+  auto mesh = Board();
+  for (auto y = 0; y < SIDE - 1; ++y)
+    mesh.SetCrossable(Square(4, y), Square(5, y), false);
+  EXPECT_FALSE(mesh.IsCrossable(Square(5, 0), Square(4, 0))) << "closed from both sides";
+  EXPECT_TRUE(mesh.IsCrossable(Square(4, SIDE - 1), Square(5, SIDE - 1)));
+  EXPECT_FALSE(mesh.IsCrossable(Square(0, 0), Square(2, 0))) << "these share no side";
+  const auto corridor = mesh.FindCorridor(Square(4, 0), Square(5, 0));
+  ASSERT_EQ(corridor.size(), 20u);
+  for (size_t i = 1; i < corridor.size(); ++i)
+    EXPECT_TRUE(mesh.IsCrossable(corridor[i - 1], corridor[i]));
+  mesh.SetCrossable(Square(4, SIDE - 1), Square(5, SIDE - 1), false);
+  EXPECT_TRUE(mesh.FindCorridor(Square(4, 0), Square(5, 0)).empty());
+  mesh.SetCrossable(Square(5, 0), Square(4, 0), true);
+  EXPECT_EQ(mesh.FindCorridor(Square(4, 0), Square(5, 0)).size(), 2u);
+}
 TEST(NavMesh, PullsTheCorridorTight) {
   // Across the board corner to corner the cheapest corridor is a staircase of squares, and which
   // staircase is the search's to choose. Whichever it is, the line through it is far shorter than

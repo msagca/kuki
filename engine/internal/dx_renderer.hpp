@@ -136,6 +136,9 @@ struct DXPoolCache {
   ComPtr<ID3D12Resource> resident;
   D3D12_RESOURCE_STATES residentState{D3D12_RESOURCE_STATE_COMMON};
   uint32_t residentRows{};
+  /// @brief How many rows `resident` is wanted for, and whether the work queue is to make it so.
+  uint32_t wantedRows{};
+  bool queued{};
   /// @brief The table's version whose matrices `resident` holds.
   uint64_t residentVersion{~0ull};
   /// @brief The table's version the last frame drew: a pool whose version is not it has moved since,
@@ -978,9 +981,13 @@ private:
   auto ReleaseTexture(DXTexture &) -> void;
   /// @brief Hands a buffer to `retiredUploadBuffers` rather than releasing it outright.
   auto RetireUploadBuffer(ComPtr<ID3D12Resource>) -> void;
-  /// @brief Gives a pool a buffer in video memory with room for `rows` matrices and tints, a new one
-  /// if it had none or too small a one, which then holds nothing yet.
-  auto EnsureResident(DXPoolCache &, uint32_t rows) -> bool;
+  /// @brief Whether a pool has a buffer in video memory with room for `rows` matrices and tints. If
+  /// not, the work queue is asked for one, and the pool is drawn from upload memory until it is made:
+  /// every pool of a scene stands still for the first time in the same frame, and making all their
+  /// buffers in it took longer the more pools there were.
+  auto EnsureResident(DXPoolCache &, const uint64_t serial, const uint32_t rows) -> bool;
+  /// @brief Makes the buffer a pool wants, which holds nothing yet.
+  auto CreateResident(DXPoolCache &) -> void;
   /// @brief Gathers the frame's camera and its sun into the layout the shaders expect. The point and
   /// spot lights are `UploadLights`'s.
   ///

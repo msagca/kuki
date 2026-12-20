@@ -4,6 +4,7 @@
 #include <id.hpp>
 #include <irregular_grid.hpp>
 #include <optional>
+#include <reach.hpp>
 #include <system.hpp>
 #include <vector>
 namespace kuki {
@@ -13,7 +14,9 @@ namespace frontier {
 /// @brief Putting buildings on the map: choosing one, turning it, and setting it down on free cells.
 ///
 /// A number key picks a building and shows it under the cursor, see-through: green where it can go
-/// and red where it cannot, with its cells outlined on the ground. Q and E turn it -- to any angle,
+/// and red where it cannot -- a cell is taken, a mill has no trees near it or a mine no ore, or it would
+/// wall off land or another building (`KeepsReach`), or the piles do not hold what it costs, and those
+/// that do not turn red too -- with its cells outlined on the ground. Q and E turn it -- to any angle,
 /// since a cell has no sides to line up with -- and which cells it covers follows the turn: the
 /// grid's `Footprint` finds the cells nearest where each of its own lies. A left click, Space or
 /// Enter sets it down if every cell is free; a right click or its number key again puts it away. X
@@ -21,6 +24,9 @@ namespace frontier {
 ///
 /// Setting one down takes its cells in the building layer, blocks them in the movement layer and
 /// in the navigation mesh, and a windmill's sails turn from then on as hard as the wind blows.
+///
+/// A building shows whether it has what it lives on (`EconomySystem::IsWorking`): one without goes
+/// grey, its windows or lantern dark, its chimney cold and its sails slowing to a stop.
 class PlacementSystem final : public kuki::System {
 public:
   /// @brief Its share of the frame's CPU (`FRAME_BUDGET_MS`). Placing the preview under the cursor.
@@ -38,8 +44,13 @@ public:
     kuki::EntityID sails{};
     float spin{};
     kuki::EntityID smoke{};
+    /// Whether it is drawn at work, and how much of their speed the sails have.
+    bool working{true};
+    float pace{1.f};
   };
   auto GetPlaced() const -> const std::vector<std::optional<Placed>> &;
+  /// @brief Lights up cells for a moment in answer to something asked of them: green for yes, red for no.
+  auto Flash(std::vector<kuki::CellIndex>, const bool yes) -> void;
 private:
   std::vector<std::optional<Placed>> placed;
   /// The building being placed, or minus one.
@@ -48,14 +59,30 @@ private:
   std::vector<kuki::EntityID> ghost;
   std::vector<kuki::CellIndex> footprint;
   bool valid{};
+  /// Whether the ground lets it stand, and the cells that was last worked out for: it is a look over the whole map, so not for a ghost that
+  /// stays on its cells.
+  bool stands{};
+  std::vector<kuki::CellIndex> judged;
+  bool stale{true};
+  /// What `Flash` lights up, for how much longer, and which way.
+  std::vector<kuki::CellIndex> flashed;
+  float flashing{};
+  bool agreed{};
+  Reach reach;
   uint32_t generation{};
   auto Select(const int) -> void;
   auto ClearGhost() -> void;
   auto Build(const int type, const std::vector<kuki::CellIndex> &, const float) -> void;
   auto Demolish(const int) -> void;
+  /// @brief Whether a building of a type may stand on cells.
+  auto CanStand(const TerrainMap &, const int type, const std::vector<kuki::CellIndex> &) -> bool;
   /// @brief Where a building standing on cells goes: the middle of the cells, on the highest of them.
   auto Stand(const std::vector<kuki::CellIndex> &) const -> glm::vec3;
   auto Spin(const float) -> void;
+  /// @brief Draws a building at work or idle.
+  auto Show(Placed &, const bool working) -> void;
+  /// @brief Draws every building whose supplies have come or gone since the last frame as it now is.
+  auto FollowEconomy() -> void;
   /// @brief Puts down two of every building, wherever they fit, for `--demo`.
   auto Demo() -> void;
 };

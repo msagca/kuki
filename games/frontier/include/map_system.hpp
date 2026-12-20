@@ -36,8 +36,7 @@ inline constexpr std::array LAYER_NAMES{"None", "Cells", "Resources", "Movement"
 /// entity. G makes another map from a new seed in its place. Tab steps through the layers drawn over
 /// the ground: the cells' outlines, the resources, what it costs to walk where, and where a building
 /// can go. A right click, or P, marks one end of a path and a second the other, and the path the navigation
-/// mesh finds between them is drawn on the ground -- the movement layer at work, with nobody yet to
-/// walk it.
+/// mesh finds between them is drawn on the ground: the movement layer at work.
 ///
 /// A map is generated and laid out (`LayOutMap`) on a worker thread, which takes most of a tenth of a
 /// second in a release build and more in a debug one, while the old map stays on screen; the work
@@ -60,7 +59,7 @@ public:
   static constexpr kuki::Flag SEED_FLAG{"--seed", kuki::FlagKind::Value, "<number>", "the seed the first map is made from; the same seed makes the same map"};
   static constexpr kuki::Flag LAYER_FLAG{"--layer", kuki::FlagKind::Value, "<name>", "the layer drawn over the ground to begin with: cells, resources, movement or building"};
   /// @brief Lays a path across the map on starting, as a right click at each end would.
-  static constexpr kuki::Flag DEMO_FLAG{"--demo", kuki::FlagKind::Switch, "", "start with a path across the map and a few buildings put down"};
+  static constexpr kuki::Flag DEMO_FLAG{"--demo", kuki::FlagKind::Switch, "", "start with a path across the map, a few buildings put down and everyone they have room for"};
   static constexpr kuki::Flag DISTANCE_FLAG{"--distance", kuki::FlagKind::Value, "<units>", "how far back the camera starts from the middle of the map, from 6 to 70"};
   static constexpr std::array FLAGS{SEED_FLAG, LAYER_FLAG, DEMO_FLAG, DISTANCE_FLAG};
   explicit MapSystem(kuki::Application &);
@@ -80,6 +79,9 @@ public:
   auto SetPathEnabled(const bool) -> void;
   /// @brief Counts the maps made, so a system that places things on one can tell a new one has come.
   auto GetGeneration() const -> uint32_t;
+  /// @brief Whether a new map has taken the last one's place and is not yet all in the scene. What
+  /// stood on the last is still drawn, and means nothing on this one.
+  auto IsChanging() const -> bool;
   /// @brief Where the camera opens on a map: open land near the middle, room to build round it.
   auto GetStart() const -> glm::vec2;
   /// @brief The point where a line from `origin` along `direction` first meets the ground or the sea.
@@ -91,7 +93,6 @@ private:
   Layer layer{Layer::None};
   bool layersDirty{true};
   std::vector<kuki::EntityID> entities;
-  glm::vec2 start{};
   std::optional<glm::vec3> cursor;
   /// @brief Whether the cursor follows the pointer rather than the camera's focus, and where the
   /// pointer was last frame, to tell when it moves. The keys' until the mouse moves, so a player on
@@ -125,8 +126,8 @@ private:
   /// @brief Has the work queue put a map in the scene in place of the last.
   auto Build(MapScene) -> void;
   auto BuildLayer() -> void;
-  /// @brief Lays the path along the ground as a dashed ribbon, one mesh, with a post at each end and
-  /// at every turn.
+  /// @brief Lays the path along the ground as a dashed ribbon, one mesh, cut where it goes up or down a
+  /// step, with a post at each end.
   auto BuildPath() -> void;
   /// @brief Places one of the map's own meshes, or of what is drawn over it, where it was made.
   auto Place(const std::string &mesh, const std::string &material) -> void;

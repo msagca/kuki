@@ -47,6 +47,7 @@ namespace {
   auto LayGround(const TerrainMap &map, MapScene &scene) -> void {
     const auto &grid = map.grid;
     std::array<MeshBuilder, TERRAIN_COUNT> tops;
+    MeshBuilder ramps;
     std::vector<std::pair<std::string, MeshBuilder>> cliffs;
     const auto Cliff = [&](const std::string &name) -> MeshBuilder & {
       for (auto &[key, builder] : cliffs)
@@ -54,17 +55,26 @@ namespace {
           return builder;
       return cliffs.emplace_back(name, MeshBuilder{}).second;
     };
-    // The tops: a fan from each cell's middle to its corners, flat for a terrace and to a point for a peak.
+    // The tops: a fan from each cell's middle to its corners, flat for a terrace, tilted for a ramp and to
+    // a point for a peak.
     for (CellIndex c = 0; c < grid.CellCount(); ++c) {
       const auto &shape = grid.GetCell(c);
       const auto terrain = map.terrain[c];
       std::vector<glm::vec3> ring;
       for (size_t i = 0; i < shape.corners.size(); ++i)
         ring.push_back(ToWorld(grid.GetCorner(shape.corners[i]), map.SideHeights(c, i).first));
-      tops[static_cast<size_t>(terrain)].Fan(ToWorld(shape.centroid, map.height[c] + map.peak[c]), ring, UP);
+      (map.IsSloped(c) ? ramps : tops[static_cast<size_t>(terrain)]).Fan(ToWorld(shape.centroid, map.height[c] + map.peak[c]), ring, UP);
     }
     // The steps: across every side, the higher of the two cells faces down to the lower, and a cell
     // at the rim faces down to the floor.
+    const auto Step = [&](const GridEdge &edge, const glm::vec2 &p, const glm::vec2 &q, const std::pair<float, float> &a, const std::pair<float, float> &b) {
+      const auto leftHigher = a.first + a.second > b.first + b.second;
+      const auto high = leftHigher ? edge.left : edge.right;
+      const auto out = (p + q) * .5f - grid.GetCell(high).centroid;
+      const auto &[h0, h1] = leftHigher ? a : b;
+      const auto &[l0, l1] = leftHigher ? b : a;
+      Cliff(CliffOf(map.terrain[high])).OrientedQuad(ToWorld(p, h0), ToWorld(q, h1), ToWorld(q, l1), ToWorld(p, l0), {out.x, .0f, out.y});
+    };
     for (const auto &edge : grid.GetEdges()) {
       const auto &left = grid.GetCell(edge.left);
       const auto side = static_cast<size_t>(std::ranges::find(left.corners, edge.from) - left.corners.begin());
@@ -79,21 +89,25 @@ namespace {
         b0 = heights.second;
         b1 = heights.first;
       }
-      if (std::abs((a0 + a1) - (b0 + b1)) < .02f)
-        continue;
-      const auto leftHigher = a0 + a1 > b0 + b1;
-      const auto high = leftHigher ? edge.left : edge.right;
       const auto p = grid.GetCorner(edge.from);
       const auto q = grid.GetCorner(edge.to);
-      const auto out = (p + q) * .5f - grid.GetCell(high).centroid;
-      const auto [h0, h1] = leftHigher ? std::pair{a0, a1} : std::pair{b0, b1};
-      const auto [l0, l1] = leftHigher ? std::pair{b0, b1} : std::pair{a0, a1};
-      Cliff(CliffOf(map.terrain[high])).OrientedQuad(ToWorld(p, h0), ToWorld(q, h1), ToWorld(q, l1), ToWorld(p, l0), {out.x, .0f, out.y});
+      const auto d0 = a0 - b0;
+      const auto d1 = a1 - b1;
+      // The side of a ramp starts below its neighbour and ends above it: a step each way, from where they cross.
+      if (d0 * d1 < .0f && std::max(std::abs(d0), std::abs(d1)) >= .02f) {
+        const auto t = d0 / (d0 - d1);
+        const auto cross = p + (q - p) * t;
+        const auto level = a0 + (a1 - a0) * t;
+        Step(edge, p, cross, {a0, level}, {b0, level});
+        Step(edge, cross, q, {level, a1}, {level, b1});
+      } else if (std::abs(d0 + d1) >= .02f)
+        Step(edge, p, q, {a0, a1}, {b0, b1});
     }
     for (size_t t = 0; t < TERRAIN_COUNT; ++t) {
       const auto name = "map/top/" + TerrainName(static_cast<Terrain>(t));
       scene.meshes.push_back({.name = name, .material = "ground/" + TerrainName(static_cast<Terrain>(t)), .mesh = tops[t].Take()});
     }
+    scene.meshes.push_back({.name = "map/top/ramp", .material = "ground/ramp", .mesh = ramps.Take()});
     for (const auto material : {"cliff/seabed", "cliff/sand", "cliff/earth", "cliff/stone"}) {
       const auto name = std::string("map/") + material;
       scene.meshes.push_back({.name = name, .material = material, .mesh = Cliff(material).Take()});
@@ -188,6 +202,9 @@ namespace {
       Place(Prop(kind, v, "crown"), pine ? "prop/pine" : "prop/leaves", at, yaw, scale, !pine && random.Chance(.12f) ? AUTUMN : glm::vec3(1.f));
     };
     for (CellIndex c = 0; c < grid.CellCount(); ++c) {
+      // Nothing grows where the piles are kept, nor on a trodden ramp.
+      if (map.IsYard(c) || map.IsSloped(c))
+        continue;
       const auto terrain = map.terrain[c];
       const auto top = map.height[c];
       const auto At = [&](const glm::vec2 &p) { return ToWorld(p, top); };
@@ -207,7 +224,7 @@ namespace {
         const auto tufts = terrain == Terrain::Meadow ? 2 : static_cast<int>(random.Below(4));
         for (auto i = 0; i < tufts; ++i)
           Place(Prop("tuft", Variant()), "prop/grass", At(Scatter(map, c, random, .85f)), Yaw(), random.Range(.8f, 1.3f));
-        if (map.resource[c] < 0 && random.Chance(terrain == Terrain::Grass ? .07f : .03f))
+        if (map.tree[c])
           Tree(At(Scatter(map, c, random, .5f)), random.Chance(.3f), random.Range(.9f, 1.3f));
         break;
       }
@@ -215,7 +232,7 @@ namespace {
         if (map.resource[c] < 0) {
           if (random.Chance(.2f))
             Place(Prop("pebbles", Variant()), "prop/stone", At(Scatter(map, c, random)), Yaw(), random.Range(.7f, 1.2f));
-          if (random.Chance(.25f))
+          if (map.tree[c])
             Tree(At(Scatter(map, c, random, .5f)), true, random.Range(.8f, 1.1f));
           if (random.Chance(.5f))
             Place(Prop("tuft", Variant()), "prop/grass", At(Scatter(map, c, random)), Yaw(), .9f);

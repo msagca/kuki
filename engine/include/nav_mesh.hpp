@@ -22,7 +22,8 @@ struct NavPortal {
 ///
 /// The polygons are a grid's cells when the mesh is made `FromGrid`, with the same indices, so a
 /// map's movement layer is a cost and a flag per cell and nothing has to be traced or rasterised:
-/// a building that takes a cell blocks that polygon, and a forest makes it slower. Anything else
+/// a building that takes a cell blocks that polygon, a forest makes it slower, and a cliff closes the
+/// side between two. Anything else
 /// convex will do as well -- a mesh carved from a level, a room's floor plan.
 ///
 /// The search is in two dimensions. A map's heights are for the caller to put back under the path,
@@ -40,6 +41,11 @@ public:
   /// even at its start or end.
   auto SetBlocked(const uint32_t, const bool) -> void;
   auto IsBlocked(const uint32_t) const -> bool;
+  /// @brief Whether the side two polygons share may be crossed, either way: a cliff, a wall or a
+  /// closed gate between two that may each be walked through. Every side may until it is said not to;
+  /// two polygons that share none never may.
+  auto SetCrossable(const uint32_t, const uint32_t, const bool) -> void;
+  auto IsCrossable(const uint32_t, const uint32_t) const -> bool;
   /// @brief What crossing a polygon costs per unit of distance: one is open ground, two is ground
   /// that takes twice as long. Below a hundredth is taken as a hundredth.
   auto SetCost(const uint32_t, const float) -> void;
@@ -65,6 +71,14 @@ private:
   IrregularGrid polygons;
   std::vector<float> costs;
   std::vector<bool> blocked;
+  /// @brief Whether each polygon's side to each of its neighbours is closed, the polygons' neighbours
+  /// one list after another, and where in it each polygon's begin.
+  std::vector<bool> closed;
+  std::vector<uint32_t> firstNeighbour;
+  /// @brief Opens every side of the polygons, once they are there.
+  auto OpenSides() -> void;
+  /// @brief A polygon's side to a neighbour, by its place in `closed`, or `INVALID_CELL`.
+  auto FindSide(const uint32_t, const uint32_t) const -> uint32_t;
   float cheapest{1.f};
 };
 } // namespace kuki

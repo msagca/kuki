@@ -3,6 +3,7 @@
 #include <cmath>
 #include <command_line.hpp>
 #include <controls.hpp>
+#include <economy_system.hpp>
 #include <frontier.hpp>
 #include <frontier_world.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -14,6 +15,7 @@
 #include <random.hpp>
 #include <spdlog/spdlog.h>
 #include <strategy_camera_system.hpp>
+#include <tint.hpp>
 #include <transform.hpp>
 #include <wind.hpp>
 using namespace kuki;
@@ -22,6 +24,10 @@ namespace {
 constexpr glm::vec3 UP{.0f, 1.f, .0f};
 constexpr glm::vec3 GOOD{.3f, 1.f, .45f};
 constexpr glm::vec3 BAD{1.f, .25f, .2f};
+/// What an idle building's colours are multiplied by: dim and cold, beside neighbours in the sun.
+constexpr glm::vec4 IDLE{.42f, .45f, .54f, 1.f};
+/// How many puffs a second a chimney gives.
+constexpr float SMOKE_RATE = 9.f;
 /// @brief The turn a building is given for an angle on the map's plane. The plane's second axis is
 /// the world's Z, so a turn that is counter-clockwise on the plane is clockwise about the world's Y.
 auto Turn(const float angle) -> glm::quat {
@@ -39,13 +45,23 @@ PlacementSystem::PlacementSystem(Application &app)
 auto PlacementSystem::GetPlaced() const -> const std::vector<std::optional<Placed>> & {
   return placed;
 }
+auto PlacementSystem::Flash(std::vector<CellIndex> cells, const bool yes) -> void {
+  flashed = std::move(cells);
+  flashing = .35f;
+  agreed = yes;
+}
 auto PlacementSystem::ClearGhost() -> void {
   for (const auto id : ghost)
     app.DeleteEntity(id);
   ghost.clear();
 }
+auto PlacementSystem::CanStand(const TerrainMap &map, const int type, const std::vector<CellIndex> &cells) -> bool {
+  const auto &kind = Buildings(app)[static_cast<size_t>(type)];
+  return cells.size() == kind.shape.size() && std::ranges::all_of(cells, [&](const CellIndex c) { return map.IsFree(c); }) && HasSource(map, kind.kind, map.grid.Middle(cells)) && KeepsReach(map, cells, reach);
+}
 auto PlacementSystem::Select(const int type) -> void {
   ClearGhost();
+  stale = true;
   selected = type;
   footprint.clear();
   if (type < 0)
@@ -93,7 +109,7 @@ auto PlacementSystem::Build(const int type, const std::vector<CellIndex> &cells,
     building.smoke = FrontierWorld::Create<ParticleObject>(app);
     if (auto *smoke = app.GetEntityComponent<ParticleEmitter>(building.smoke)) {
       smoke->capacity = 192;
-      smoke->rate = 9.f;
+      smoke->rate = SMOKE_RATE;
       smoke->blend = ParticleBlend::Alpha;
       smoke->opacity = .35f;
       smoke->radius = .04f;
@@ -118,6 +134,8 @@ auto PlacementSystem::Build(const int type, const std::vector<CellIndex> &cells,
     map.occupant[cell] = id;
     map.RefreshNavigation(cell);
   }
+  MarkReach(map, reach);
+  stale = true;
   mapSystem->RefreshLayers();
   spdlog::info("[Frontier] Built a {} over {} cell{}", kind.name, cells.size(), cells.size() == 1 ? "" : "s");
   placed.push_back(std::move(building));
@@ -137,6 +155,8 @@ auto PlacementSystem::Demolish(const int id) -> void {
       map.occupant[cell] = -1;
       map.RefreshNavigation(cell);
     }
+    MarkReach(map, reach);
+    stale = true;
     mapSystem->RefreshLayers();
   }
   placed[static_cast<size_t>(id)].reset();
@@ -147,12 +167,40 @@ auto PlacementSystem::Spin(const float dt) -> void {
   for (auto &entry : placed) {
     if (!entry || !entry->sails)
       continue;
-    entry->spin = std::fmod(entry->spin + dt * (.4f + strength * 1.6f), 6.2831853f);
+    // Two seconds to stop, or to come up to speed again.
+    entry->pace = std::clamp(entry->pace + (entry->working ? dt : -dt) * .5f, .0f, 1.f);
+    if (entry->pace <= .0f)
+      continue;
+    entry->spin = std::fmod(entry->spin + dt * entry->pace * (.4f + strength * 1.6f), 6.2831853f);
     if (auto *transform = app.GetEntityComponent<Transform>(entry->sails)) {
       transform->rotation = Turn(entry->angle) * glm::angleAxis(entry->spin, glm::vec3(.0f, .0f, 1.f));
       app.MarkTransformDirty(entry->sails);
     }
   }
+}
+auto PlacementSystem::Show(Placed &building, const bool working) -> void {
+  building.working = working;
+  const auto &parts = Buildings(app)[static_cast<size_t>(building.type)].parts;
+  for (size_t i = 0; i < building.parts.size() && i < parts.size(); ++i) {
+    const auto entity = building.parts[i];
+    if (auto *tint = app.GetEntityComponent<Tint>(entity))
+      tint->color = working ? glm::vec4(1.f) : IDLE;
+    // The glow is the material's and not the tint's to dim, so a window goes dark in another pool.
+    if (parts[i].lit)
+      app.MoveEntityToPool(entity, {.mesh = MeshId(parts[i].mesh), .material = MaterialId(working ? parts[i].material : "build/window_dark")});
+  }
+  if (building.smoke)
+    if (auto *smoke = app.GetEntityComponent<ParticleEmitter>(building.smoke))
+      smoke->rate = working ? SMOKE_RATE : .0f;
+}
+auto PlacementSystem::FollowEconomy() -> void {
+  auto *frontier = dynamic_cast<Frontier *>(&app);
+  const auto *economy = frontier ? frontier->GetSystem<EconomySystem>() : nullptr;
+  if (!economy)
+    return;
+  for (size_t id = 0; id < placed.size(); ++id)
+    if (placed[id] && placed[id]->working != economy->IsWorking(id))
+      Show(*placed[id], !placed[id]->working);
 }
 auto PlacementSystem::Update(const float deltaTime) -> void {
   auto [mapSystem, camera] = Systems(app);
@@ -169,9 +217,12 @@ auto PlacementSystem::Update(const float deltaTime) -> void {
           app.DeleteEntity(placed[i]->smoke);
       }
     placed.clear();
+    stale = true;
     if (HasFlag(GetCommandLineArguments(), MapSystem::DEMO_FLAG))
       Demo();
   }
+  auto *frontier = dynamic_cast<Frontier *>(&app);
+  auto *economy = frontier ? frontier->GetSystem<EconomySystem>() : nullptr;
   auto &map = mapSystem->GetMap();
   const auto &types = Buildings(app);
   for (size_t i = 0; i < types.size() && i < BUILD_KEYS; ++i)
@@ -192,7 +243,15 @@ auto PlacementSystem::Update(const float deltaTime) -> void {
       angle -= rate * deltaTime;
     const auto &type = types[static_cast<size_t>(selected)];
     footprint = cursor ? map.grid.Footprint({cursor->x, cursor->z}, angle, type.shape) : std::vector<CellIndex>{};
-    valid = footprint.size() == type.shape.size() && std::ranges::all_of(footprint, [&](const CellIndex c) { return map.IsFree(c); });
+    if (stale || footprint != judged) {
+      stands = CanStand(map, selected, footprint);
+      judged = footprint;
+      stale = false;
+    }
+    const auto &cost = TRADES[static_cast<size_t>(type.kind)].cost;
+    valid = stands && economy && CanPay(economy->GetEconomy(), cost);
+    if (economy)
+      economy->ShowLack(cost, .1f);
     const auto at = footprint.empty() ? (cursor ? *cursor : glm::vec3(.0f, -100.f, .0f)) : Stand(footprint);
     const auto rotation = Turn(angle);
     for (size_t i = 0; i < ghost.size() && i < type.parts.size(); ++i) {
@@ -209,8 +268,11 @@ auto PlacementSystem::Update(const float deltaTime) -> void {
       }
     }
     mapSystem->Highlight(footprint, valid ? GOOD : BAD);
-    if (valid && (app.IsMousePressed(MouseButton::Left) || app.IsBindingPressed(PLACE)))
+    if (valid && (app.IsMousePressed(MouseButton::Left) || app.IsBindingPressed(PLACE)) && Pay(economy->GetEconomy(), cost))
       Build(selected, footprint, angle);
+  } else if (flashing > .0f) {
+    mapSystem->Highlight(flashed, agreed ? GOOD : BAD);
+    flashing -= deltaTime;
   } else {
     // Over a building, its cells; over anything else, the one cell.
     const auto occupant = hovered != INVALID_CELL ? map.occupant[hovered] : -1;
@@ -224,6 +286,7 @@ auto PlacementSystem::Update(const float deltaTime) -> void {
     } else
       mapSystem->Highlight({}, glm::vec3(1.f));
   }
+  FollowEconomy();
   Spin(deltaTime);
 }
 auto PlacementSystem::Demo() -> void {
@@ -235,15 +298,28 @@ auto PlacementSystem::Demo() -> void {
   Random random(map.seed, 91u);
   // Round where the camera starts, so a picture taken at once shows them.
   const auto middle = mapSystem->GetStart();
-  for (size_t type = 0; type < types.size(); ++type)
+  for (size_t type = 0; type < types.size(); ++type) {
+    // One that works something is put round the nearest of it, which may be off the picture.
+    auto around = middle;
+    auto reach = glm::vec2(9.f, 7.f);
+    if (const auto source = TRADES[static_cast<size_t>(types[type].kind)].source; source != Resource::None) {
+      auto nearest = 1e9f;
+      for (const auto &site : map.sites)
+        if (const auto distance = glm::distance(site.middle, middle); site.kind == source && distance < nearest) {
+          nearest = distance;
+          around = site.middle;
+        }
+      reach = glm::vec2(WORK_REACH);
+    }
     for (auto copy = 0, attempts = 0; copy < 2 && attempts < 400; ++attempts) {
-      const auto at = middle + glm::vec2(random.Range(-9.f, 9.f), random.Range(-7.f, 7.f));
+      const auto at = around + glm::vec2(random.Range(-reach.x, reach.x), random.Range(-reach.y, reach.y));
       const auto turn = random.Range(.0f, 6.2831853f);
       const auto cells = map.grid.Footprint(at, turn, types[type].shape);
-      if (cells.size() != types[type].shape.size() || !std::ranges::all_of(cells, [&](const CellIndex c) { return map.IsFree(c); }))
+      if (!CanStand(map, static_cast<int>(type), cells))
         continue;
       Build(static_cast<int>(type), cells, turn);
       ++copy;
     }
+  }
 }
 } // namespace frontier

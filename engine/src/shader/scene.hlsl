@@ -19,8 +19,8 @@ static const float SHADOW_FILTER_TAPS = (2 * SHADOW_FILTER_EXTENT + 1) * (2 * SH
 // a spiral turned by a different angle in every pixel rather than a grid, which trades the bands a
 // grid stretched that far would draw for a grain fine enough to pass for the penumbra's own texture.
 //
-// Sixteen is enough to find an occluder that covers any real part of the disc; missing one that
-// covers a sixteenth of it loses a sixteenth of the shadow, at an edge that is being blurred anyway.
+// Sixteen is enough to find what casts the shadow because they crowd towards the middle of the disc
+// (`BlockerDisc`), where anything small that hides the light here has to be.
 // Thirty-two is where the grain stops being visible at the widest radius allowed below.
 static const int SHADOW_BLOCKER_TAPS = 16;
 static const int SHADOW_PENUMBRA_TAPS = 32;
@@ -823,6 +823,20 @@ float2 ShadowDisc(int index, int count, float rotation) {
   float angle = index * 2.39996323 + rotation;
   return sqrt((index + 0.5) / count) * float2(cos(angle), sin(angle));
 }
+// A point of the same disc for the search, the `index`th of `count`: the spiral drawn in towards its
+// middle, half of the points within a quarter of its radius.
+//
+// The disc is as wide as the penumbra of the furthest thing that could be in the way, such as a
+// mountain at the map's edge, while most shadows are cast by something close, whose penumbra is narrow
+// and which is therefore nearly overhead in the map. Spread evenly, all of them can miss a figure that
+// covers a hundredth of the disc, and a search that finds nothing calls the point lit: the shadow
+// broke up into bright dots. What is large enough to matter from far off is large in the map too, and
+// the few points left further out find it.
+float2 BlockerDisc(int index, int count, float rotation) {
+  float angle = index * 2.39996323 + rotation;
+  float share = (index + 0.5) / count;
+  return share * share * float2(cos(angle), sin(angle));
+}
 // An angle for the spiral that differs from each pixel to its neighbours and averages out over any
 // few of them: interleaved gradient noise, which is built to have that property along both axes.
 float ShadowRotation(float2 pixel) {
@@ -855,7 +869,7 @@ float PenumbraShadowAmount(int layer, float3 projected, float2 gradient, float2 
   float blockers = 0.0;
   float blockerDepth = 0.0;
   for (int b = 0; b < SHADOW_BLOCKER_TAPS; ++b) {
-    float2 offset = ShadowDisc(b, SHADOW_BLOCKER_TAPS, rotation) * (search * texel);
+    float2 offset = BlockerDisc(b, SHADOW_BLOCKER_TAPS, rotation) * (search * texel);
     float mapDepth = ShadowMapDepth(layer, projected.xy + offset);
     // The same test the filter makes, plane and bias and all. A looser one here would find the
     // receiver's own surface as its occluder at a distance of nothing, and report no penumbra.
