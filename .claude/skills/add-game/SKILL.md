@@ -15,6 +15,11 @@ building. The steps below are the same there, with `game/` in place of `games/<n
 (step 6) are tested by the same call, once the repository's own `CMakeLists.txt` turns
 `KUKI_BUILD_TESTS` on and calls `enable_testing()`.
 
+Before anything else, ask the user how the game should look, unless they have said: how detailed its
+shapes are (low-poly or not), how they are shaded (cel-shaded and inked, soft, physically based) and
+coloured (by vertex or textured), and its mood. The frontier is copied for how it is put together,
+not for its look.
+
 1. `games/<name>/CMakeLists.txt` -- `project(Kuki<Name>)`, a glob of `src/*.cpp`, and
    `kuki_add_game(${PROJECT_NAME} SOURCES ${CPP_SOURCES} FONTS)` (`cmake/KukiGame.cmake`), which
    makes one executable with the engine linked in, takes `include/` as the game's headers, and
@@ -57,7 +62,8 @@ building. The steps below are the same there, with `game/` in place of `games/<n
    `kuki_add_game_tests(${PROJECT_NAME} SOURCES <the tests> <the rules' sources>)`, which makes
    `Kuki<Name>Test` when the tests are on (the frontier's is the one to copy). `tests/` is the
    engine's and the CLI's, and names no game.
-7. `games/<name>/CLAUDE.md` -- what the game is, what is in it and where, its systems' shares of
-   the frame budget (the root `CLAUDE.md`), and the flags that set up what a `--capture` shows. How things are, not plans: those are issues.
+7. `games/<name>/CLAUDE.md` -- what the game is, the look the user chose, what is in it and where,
+   its systems' shares of the frame budget (the root `CLAUDE.md`), and the flags that set up what a
+   `--capture` shows. How things are, not plans: those are issues.
 8. Build the game: `cmake --build --preset Debug --target Kuki<Name>`. Then look at it with the
    `capture` skill, and play it from the keyboard alone -- every action a binding.

@@ -9,6 +9,10 @@ external/kuki/games/CLAUDE.md (what a game is, shows and is made of) before a ch
 external/kuki/engine/CLAUDE.md for the renderer. Its skills, in external/kuki/.claude/skills/, say
 how a binding, a component or a graphics setting is added.
 
+The game's look is not chosen yet. Ask the user before making anything it draws (how detailed the
+shapes are, how they are shaded and coloured, the mood), and write the answer here in place of this
+paragraph.
+
 - `kuki build` builds (`kuki build --release`), `kuki run` runs, and `kuki run --capture <file.png>`
   saves a frame and quits -- how to see what a change draws.
 - `kuki update` moves the engine to its latest main and stages it; build and run before committing.
