@@ -242,7 +242,7 @@ The site's `docs/pages/worlds/` tells a game's maker which algorithms these are,
 
 `Random` (`random.hpp`) is a PCG32 written out because `<random>`'s distributions differ between
 standard libraries; `noise.hpp` hashes its lattice. `IrregularGrid` (`irregular_grid.hpp`, grown by
-`Voronoi`) is a plane of convex cells with point location, sides, and `Footprint` (the cells a shape
+`Voronoi`) is a plane of convex cells with point location, sides, a `radius` for each cell (a circle as large), and `Footprint` (the cells a shape
 covers at any angle). `WaveFunctionCollapse` runs over any `WaveGraph` with `Restrict` and `Bias`,
 mending contradictions by local repair. `NavMesh` is A* and a funnel over convex polygons with a
 cost each (`FromGrid`: polygon `i` is cell `i`), any polygon blocked (`SetBlocked`) or the side

@@ -4,6 +4,7 @@
 #include <glm/ext/vector_double2.hpp>
 #include <glm/geometric.hpp>
 #include <irregular_grid.hpp>
+#include <numbers>
 #include <numeric>
 #include <random.hpp>
 #include <unordered_map>
@@ -460,6 +461,7 @@ auto IrregularGrid::Build() -> void {
       ++cornerCount[from];
     }
     cell.area = area * .5f;
+    cell.radius = std::sqrt(std::abs(cell.area) / std::numbers::pi_v<float>);
     cell.centroid = std::abs(area) > 1e-9f ? sum / (3.f * area) : (n ? corners[list[0]] : glm::vec2{});
     cell.site = cell.centroid;
     totalArea += std::abs(cell.area);
@@ -645,6 +647,12 @@ auto IrregularGrid::Middle(const std::span<const CellIndex> list) const -> glm::
     area += cells[cell].area;
   }
   return area > .0f ? sum / area : glm::vec2{};
+}
+auto IrregularGrid::Radius(const std::span<const CellIndex> list) const -> float {
+  auto squares = .0f;
+  for (const auto cell : list)
+    squares += cells[cell].radius * cells[cell].radius;
+  return std::sqrt(squares);
 }
 auto IrregularGrid::NeighbourRange() const -> std::pair<uint32_t, uint32_t> {
   auto low = std::numeric_limits<uint32_t>::max();

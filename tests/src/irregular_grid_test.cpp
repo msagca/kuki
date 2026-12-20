@@ -84,6 +84,17 @@ TEST(IrregularGrid, LocatesEveryCellAtItsMiddle) {
     EXPECT_EQ(grid.Locate(grid.GetCell(c).centroid), c);
   EXPECT_EQ(grid.Locate({-50.f, -50.f}), INVALID_CELL);
 }
+TEST(IrregularGrid, HasTheRadiusOfACircleAsLargeAsEachCell) {
+  const auto grid = MakeGrid();
+  constexpr auto PI = 3.14159265f;
+  for (CellIndex c = 0; c < grid.CellCount(); ++c) {
+    const auto &cell = grid.GetCell(c);
+    EXPECT_NEAR(PI * cell.radius * cell.radius, cell.area, 1e-4f);
+    const std::vector both{c, cell.neighbours.front()};
+    const auto radius = grid.Radius(both);
+    EXPECT_NEAR(PI * radius * radius, cell.area + grid.GetCell(both[1]).area, 1e-4f);
+  }
+}
 TEST(IrregularGrid, IsTheSameForTheSameSeed) {
   const auto a = MakeGrid(3);
   const auto b = MakeGrid(3);
