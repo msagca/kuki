@@ -15,12 +15,15 @@ namespace {
   }
 } // namespace
 NavMesh::NavMesh(std::vector<glm::vec2> vertices, std::vector<std::vector<uint32_t>> list)
-  : polygons(std::move(vertices), std::move(list)), costs(polygons.CellCount(), 1.f), blocked(polygons.CellCount(), false) {}
+  : polygons(std::move(vertices), std::move(list)), costs(polygons.CellCount(), 1.f), blocked(polygons.CellCount(), false) {
+  OpenSides();
+}
 auto NavMesh::FromGrid(const IrregularGrid &grid) -> NavMesh {
   NavMesh mesh;
   mesh.polygons = grid;
   mesh.costs.assign(grid.CellCount(), 1.f);
   mesh.blocked.assign(grid.CellCount(), false);
+  mesh.OpenSides();
   return mesh;
 }
 auto NavMesh::PolygonCount() const -> size_t {
@@ -35,6 +38,34 @@ auto NavMesh::SetBlocked(const uint32_t polygon, const bool value) -> void {
 }
 auto NavMesh::IsBlocked(const uint32_t polygon) const -> bool {
   return polygon >= blocked.size() || blocked[polygon];
+}
+auto NavMesh::OpenSides() -> void {
+  firstNeighbour.resize(polygons.CellCount());
+  auto sides = uint32_t{};
+  for (uint32_t polygon = 0; polygon < polygons.CellCount(); ++polygon) {
+    firstNeighbour[polygon] = sides;
+    sides += static_cast<uint32_t>(polygons.GetCell(polygon).neighbours.size());
+  }
+  closed.assign(sides, false);
+}
+auto NavMesh::FindSide(const uint32_t from, const uint32_t to) const -> uint32_t {
+  if (from >= firstNeighbour.size())
+    return INVALID_CELL;
+  const auto &neighbours = polygons.GetCell(from).neighbours;
+  const auto found = std::ranges::find(neighbours, to);
+  return found == neighbours.end() ? INVALID_CELL : firstNeighbour[from] + static_cast<uint32_t>(found - neighbours.begin());
+}
+auto NavMesh::SetCrossable(const uint32_t a, const uint32_t b, const bool value) -> void {
+  const auto there = FindSide(a, b);
+  const auto back = FindSide(b, a);
+  if (there == INVALID_CELL || back == INVALID_CELL)
+    return;
+  closed[there] = !value;
+  closed[back] = !value;
+}
+auto NavMesh::IsCrossable(const uint32_t a, const uint32_t b) const -> bool {
+  const auto side = FindSide(a, b);
+  return side != INVALID_CELL && !closed[side];
 }
 auto NavMesh::SetCost(const uint32_t polygon, const float cost) -> void {
   if (polygon >= costs.size())
@@ -71,8 +102,9 @@ auto NavMesh::FindCorridor(const uint32_t from, const uint32_t to) const -> std:
     const auto &cell = polygons.GetCell(polygon);
     if (estimate - glm::distance(cell.centroid, goal) * cheapest > best[polygon] + 1e-4f)
       continue;
-    for (const auto next : cell.neighbours) {
-      if (blocked[next])
+    for (size_t side = 0; side < cell.neighbours.size(); ++side) {
+      const auto next = cell.neighbours[side];
+      if (blocked[next] || closed[firstNeighbour[polygon] + side])
         continue;
       const auto &other = polygons.GetCell(next);
       // Half the way in each polygon, at each one's own cost.

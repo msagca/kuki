@@ -6,6 +6,7 @@
 #include <noise.hpp>
 #include <numeric>
 #include <random.hpp>
+#include <reach.hpp>
 #include <spdlog/spdlog.h>
 #include <terrain.hpp>
 #include <wave_function_collapse.hpp>
@@ -130,7 +131,7 @@ namespace {
   /// @brief Gives each good three free, level cells round a corner for its pile, the piles in a row
   /// beyond the start, so that they are in the picture the game opens on and the land before them is
   /// left to build on.
-  auto LayYards(TerrainMap &map) -> void {
+  auto LayYards(TerrainMap &map, Reach &reach) -> void {
     constexpr auto APART = 3.4f;
     constexpr auto BEYOND = 3.2f;
     /// How far the three may differ in height. Two terraces of one terrain differ by less.
@@ -138,12 +139,9 @@ namespace {
     const auto shape = ShapeOf(3);
     for (size_t g = 0; g < GOOD_COUNT; ++g) {
       const auto wanted = map.start + glm::vec2((static_cast<float>(g) - 1.f) * APART, -BEYOND);
-      auto nearest = std::numeric_limits<float>::infinity();
-      std::vector<CellIndex> chosen;
+      std::vector<std::pair<float, std::vector<CellIndex>>> places;
       for (CellIndex c = 0; c < map.CellCount(); ++c) {
-        // The three cells' middle is within two cells of the first's, so one further than that cannot
-        // be nearer.
-        if (!map.IsFree(c) || glm::distance(map.grid.GetCell(c).centroid, wanted) > nearest + 3.f)
+        if (!map.IsFree(c))
           continue;
         auto cells = map.grid.Footprint(map.grid.GetCell(c).centroid, .0f, shape);
         if (cells.size() != shape.size() || !std::ranges::all_of(cells, [&](const CellIndex n) { return map.IsFree(n); }))
@@ -154,13 +152,19 @@ namespace {
           low = std::min(low, map.height[n]);
           high = std::max(high, map.height[n]);
         }
-        const auto distance = glm::distance(map.grid.Middle(cells), wanted);
-        if (high - low > LEVEL || distance >= nearest)
+        if (high - low > LEVEL)
           continue;
-        nearest = distance;
-        chosen = std::move(cells);
+        const auto distance = glm::distance(map.grid.Middle(cells), wanted);
+        places.emplace_back(distance, std::move(cells));
       }
-      map.yards[g] = std::move(chosen);
+      std::ranges::sort(places);
+      const auto place = std::ranges::find_if(places, [&](const auto &candidate) { return KeepsReach(map, candidate.second, reach); });
+      if (place == places.end())
+        continue;
+      map.yards[g] = place->second;
+      for (const auto cell : map.yards[g])
+        map.RefreshNavigation(cell);
+      MarkReach(map, reach);
     }
   }
 } // namespace
@@ -177,17 +181,22 @@ auto TerrainMap::CellCount() const -> size_t {
   return grid.CellCount();
 }
 auto TerrainMap::SideHeights(const CellIndex cell, const size_t side) const -> std::pair<float, float> {
-  if (!IsPeaked(terrain[cell]))
-    return {height[cell], height[cell]};
-  const auto &corners = grid.GetCell(cell).corners;
-  return {cornerHeight[corners[side]], cornerHeight[corners[(side + 1) % corners.size()]]};
+  const auto &shape = grid.GetCell(cell);
+  const auto from = shape.corners[side];
+  const auto to = shape.corners[(side + 1) % shape.corners.size()];
+  if (IsPeaked(terrain[cell]))
+    return {cornerHeight[from], cornerHeight[to]};
+  return {height[cell] + glm::dot(slope[cell], grid.GetCorner(from) - shape.centroid), height[cell] + glm::dot(slope[cell], grid.GetCorner(to) - shape.centroid)};
+}
+auto TerrainMap::IsSloped(const CellIndex cell) const -> bool {
+  return slope[cell] != glm::vec2(.0f);
 }
 auto TerrainMap::GroundAt(const glm::vec2 &point) const -> float {
   const auto cell = grid.Locate(point);
   if (cell == INVALID_CELL)
     return -std::numeric_limits<float>::infinity();
   if (!IsPeaked(terrain[cell]))
-    return height[cell];
+    return height[cell] + glm::dot(slope[cell], point - grid.GetCell(cell).centroid);
   // Which of the fan's triangles the point is in, and where in it.
   const auto &shape = grid.GetCell(cell);
   const auto middle = shape.centroid;
@@ -212,25 +221,18 @@ auto TerrainMap::GroundAt(const glm::vec2 &point) const -> float {
 auto TerrainMap::IsYard(const CellIndex cell) const -> bool {
   return std::ranges::any_of(yards, [&](const auto &cells) { return std::ranges::find(cells, cell) != cells.end(); });
 }
+auto TerrainMap::IsOpenLand(const CellIndex cell) const -> bool {
+  return cell < terrain.size() && Info(terrain[cell]).buildable && resource[cell] < 0 && occupant[cell] < 0 && !tree[cell] && !IsSloped(cell) && !grid.IsRim(cell) && !IsYard(cell);
+}
 auto TerrainMap::IsFree(const CellIndex cell) const -> bool {
-  return cell < terrain.size() && Info(terrain[cell]).buildable && resource[cell] < 0 && occupant[cell] < 0 && !grid.IsRim(cell) && !IsYard(cell);
+  return IsOpenLand(cell) && reachable[cell];
 }
 auto TerrainMap::MoveCost(const CellIndex cell) const -> float {
-  if (occupant[cell] >= 0 || IsYard(cell))
+  if (occupant[cell] >= 0 || resource[cell] >= 0 || tree[cell] || IsYard(cell))
     return .0f;
-  auto cost = Info(terrain[cell]).cost;
-  if (const auto site = resource[cell]; site >= 0)
-    switch (sites[static_cast<size_t>(site)].kind) {
-    case Resource::Stone:
-    case Resource::Ore:
-      return .0f;
-    case Resource::Berries:
-      cost *= 1.25f;
-      break;
-    default:
-      break;
-    }
-  return cost;
+  // A climb is slow, so a way along the foot of a hill does not go up one ramp and down another.
+  constexpr auto CLIMB = 1.8f;
+  return Info(terrain[cell]).cost * (IsSloped(cell) ? CLIMB : 1.f);
 }
 auto TerrainMap::RefreshNavigation(const CellIndex cell) -> void {
   const auto cost = MoveCost(cell);
@@ -288,6 +290,7 @@ auto GenerateMap(const MapSettings &settings) -> TerrainMap {
   // apart where the ground is level; the hills higher where the field is; and a peak on every rock
   // and snow cell, as tall as the ridges are there.
   map.height.resize(count);
+  map.slope.assign(count, {});
   map.peak.assign(count, .0f);
   for (CellIndex c = 0; c < count; ++c) {
     const auto p = grid.GetCell(c).centroid;
@@ -344,9 +347,6 @@ auto GenerateMap(const MapSettings &settings) -> TerrainMap {
       return map.resource[cell] < 0 && !grid.IsRim(cell) && std::ranges::find(allowed, map.terrain[cell]) != allowed.end();
     });
   };
-  for (CellIndex c = 0; c < count; ++c)
-    if (map.terrain[c] == Terrain::Forest)
-      AddSite(Resource::Timber, {c}, 120 + static_cast<int>(random.Below(120)));
   std::vector<CellIndex> order(count);
   std::iota(order.begin(), order.end(), 0u);
   for (size_t i = order.size(); i > 1; --i)
@@ -370,11 +370,23 @@ auto GenerateMap(const MapSettings &settings) -> TerrainMap {
     } else if (terrain == Terrain::Meadow && random.Chance(.1f))
       AddSite(Resource::Berries, {c}, 80 + static_cast<int>(random.Below(80)));
   }
-  map.start = FindStart(map);
-  LayYards(map);
+  // The trees that stand alone: a broadleaf here and there on the grass, and pines on the hills.
+  map.tree.assign(count, false);
+  for (CellIndex c = 0; c < count; ++c) {
+    const auto terrain = map.terrain[c];
+    const auto chance = terrain == Terrain::Grass ? .07f : (terrain == Terrain::Meadow ? .03f : (terrain == Terrain::Hills ? .25f : .0f));
+    map.tree[c] = chance > .0f && map.resource[c] < 0 && random.Chance(chance);
+  }
   map.nav = NavMesh::FromGrid(grid);
+  OpenWays(map, settings.seed);
+  // Once the ways through it are felled, the rest of the forest is there to be worked.
   for (CellIndex c = 0; c < count; ++c)
-    map.RefreshNavigation(c);
+    if (map.terrain[c] == Terrain::Forest)
+      AddSite(Resource::Timber, {c}, 120 + static_cast<int>(random.Below(120)));
+  Reach reach;
+  MarkReach(map, reach);
+  map.start = FindStart(map);
+  LayYards(map, reach);
   map.elapsed = std::chrono::duration<float>(std::chrono::steady_clock::now() - started).count();
   return map;
 }

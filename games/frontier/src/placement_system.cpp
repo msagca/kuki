@@ -50,8 +50,13 @@ auto PlacementSystem::ClearGhost() -> void {
     app.DeleteEntity(id);
   ghost.clear();
 }
+auto PlacementSystem::CanStand(const TerrainMap &map, const int type, const std::vector<CellIndex> &cells) -> bool {
+  const auto &kind = Buildings(app)[static_cast<size_t>(type)];
+  return cells.size() == kind.shape.size() && std::ranges::all_of(cells, [&](const CellIndex c) { return map.IsFree(c); }) && HasSource(map, kind.kind, map.grid.Middle(cells)) && KeepsReach(map, cells, reach);
+}
 auto PlacementSystem::Select(const int type) -> void {
   ClearGhost();
+  stale = true;
   selected = type;
   footprint.clear();
   if (type < 0)
@@ -124,6 +129,8 @@ auto PlacementSystem::Build(const int type, const std::vector<CellIndex> &cells,
     map.occupant[cell] = id;
     map.RefreshNavigation(cell);
   }
+  MarkReach(map, reach);
+  stale = true;
   mapSystem->RefreshLayers();
   spdlog::info("[Frontier] Built a {} over {} cell{}", kind.name, cells.size(), cells.size() == 1 ? "" : "s");
   placed.push_back(std::move(building));
@@ -143,6 +150,8 @@ auto PlacementSystem::Demolish(const int id) -> void {
       map.occupant[cell] = -1;
       map.RefreshNavigation(cell);
     }
+    MarkReach(map, reach);
+    stale = true;
     mapSystem->RefreshLayers();
   }
   placed[static_cast<size_t>(id)].reset();
@@ -203,6 +212,7 @@ auto PlacementSystem::Update(const float deltaTime) -> void {
           app.DeleteEntity(placed[i]->smoke);
       }
     placed.clear();
+    stale = true;
     if (HasFlag(GetCommandLineArguments(), MapSystem::DEMO_FLAG))
       Demo();
   }
@@ -226,7 +236,11 @@ auto PlacementSystem::Update(const float deltaTime) -> void {
       angle -= rate * deltaTime;
     const auto &type = types[static_cast<size_t>(selected)];
     footprint = cursor ? map.grid.Footprint({cursor->x, cursor->z}, angle, type.shape) : std::vector<CellIndex>{};
-    valid = footprint.size() == type.shape.size() && std::ranges::all_of(footprint, [&](const CellIndex c) { return map.IsFree(c); }) && HasSource(map, type.kind, map.grid.Middle(footprint));
+    if (stale || footprint != judged) {
+      valid = CanStand(map, selected, footprint);
+      judged = footprint;
+      stale = false;
+    }
     const auto at = footprint.empty() ? (cursor ? *cursor : glm::vec3(.0f, -100.f, .0f)) : Stand(footprint);
     const auto rotation = Turn(angle);
     for (size_t i = 0; i < ghost.size() && i < type.parts.size(); ++i) {
@@ -287,7 +301,7 @@ auto PlacementSystem::Demo() -> void {
       const auto at = around + glm::vec2(random.Range(-reach.x, reach.x), random.Range(-reach.y, reach.y));
       const auto turn = random.Range(.0f, 6.2831853f);
       const auto cells = map.grid.Footprint(at, turn, types[type].shape);
-      if (cells.size() != types[type].shape.size() || !std::ranges::all_of(cells, [&](const CellIndex c) { return map.IsFree(c); }) || !HasSource(map, types[type].kind, map.grid.Middle(cells)))
+      if (!CanStand(map, static_cast<int>(type), cells))
         continue;
       Build(static_cast<int>(type), cells, turn);
       ++copy;

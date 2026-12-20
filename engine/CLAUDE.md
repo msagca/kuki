@@ -244,10 +244,10 @@ standard libraries; `noise.hpp` hashes its lattice. `IrregularGrid` (`irregular_
 `Voronoi`) is a plane of convex cells with point location, sides, and `Footprint` (the cells a shape
 covers at any angle). `WaveFunctionCollapse` runs over any `WaveGraph` with `Restrict` and `Bias`,
 mending contradictions by local repair. `NavMesh` is A* and a funnel over convex polygons with a
-cost each (`FromGrid`: polygon `i` is cell `i`). `DistanceField` (`distance_field.hpp`) is an exact signed
-transform of a map of solid squares, read by `crowd.hlsl` as `DistanceField::Sample` reads it: change the
-two together. `Flock` is boids; `MeshBuilder` puts flat-shaded
-meshes together.
+cost each (`FromGrid`: polygon `i` is cell `i`), any polygon blocked (`SetBlocked`) or the side
+between two closed (`SetCrossable`). `DistanceField` (`distance_field.hpp`) is an exact signed
+transform of a map of solid squares, read by `crowd.hlsl` as `DistanceField::Sample` reads it:
+change the two together. `Flock` is boids; `MeshBuilder` puts flat-shaded meshes together.
 
 `curve.hpp` makes the curves roads and rivers run in: `SmoothLine` through points, `CurveBetween` two
 ways, `RoundCorners`, and `LineBeside` a line for its edge. A curve is kept as straight pieces that

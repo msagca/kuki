@@ -3,7 +3,7 @@
 A strategy map with no units yet, all made in code. `GenerateMap` (`terrain.cpp`, windowless and
 tested in `tests/terrain_test.cpp`) grows a grid, collapses nine terrains over it biased by an
 island field and ridges rising from the shore, raises terraces and peaks, lays resource sites (stone
-and ore over two or three cells), and builds the movement layer and navmesh. `LayOutMap`
+and ore over two or three cells), and opens the ways between the parts of the land. `LayOutMap`
 (`map_scene.cpp`, windowless too) lays the scene out as data (a mesh per terrain, step faces, the
 sea in three tints, shore foam, props, weather). Both run on a worker; `MapSystem` has the work
 queue place what they made, an entity a step, and draws the layers and a debug path, dashed (two right
@@ -14,6 +14,14 @@ played from the keys as well. Nothing is drawn over the picture but the settings
 flies gulls and swallows; `AmbienceSystem` moves the foam and the sun (the day passes on a binding
 or setting), and the engine's `WeatherSystem` the wind and the clouds, in `CALM_WEATHER`. Every key
 is a binding in `controls.hpp`, registered in order by `RegisterControls`.
+
+Whatever can be built on can be walked to (`reach.cpp`, windowless and tested in
+`tests/reach_test.cpp`). A path keeps off forest, lone trees (`TerrainMap::tree`), deposits, piles and
+buildings, and goes up no step higher than `MAX_STEP`, which is every side of the hills: the sides
+between cells are closed in the navmesh by `CanStep`. So `OpenWays` joins what is cut off, felling the
+forest in the way and making a ramp of a cell (`TerrainMap::slope`) where there is a step, and
+`MarkReach` gives up what the sea or the mountains cut off, which is then not `IsFree`. A building that
+would wall off land, the piles or another building is refused (`KeepsReach`).
 
 The buildings live on wood, food and gold (`economy.cpp`, windowless and tested in
 `tests/economy_test.cpp`). Each good is one store, and the store is a pile on the map: `LayYards`

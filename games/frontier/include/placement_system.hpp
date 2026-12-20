@@ -4,6 +4,7 @@
 #include <id.hpp>
 #include <irregular_grid.hpp>
 #include <optional>
+#include <reach.hpp>
 #include <system.hpp>
 #include <vector>
 namespace kuki {
@@ -13,8 +14,8 @@ namespace frontier {
 /// @brief Putting buildings on the map: choosing one, turning it, and setting it down on free cells.
 ///
 /// A number key picks a building and shows it under the cursor, see-through: green where it can go
-/// and red where it cannot -- a cell is taken, or a mill has no trees near it or a mine no ore -- with
-/// its cells outlined on the ground. Q and E turn it -- to any angle,
+/// and red where it cannot -- a cell is taken, a mill has no trees near it or a mine no ore, or it would
+/// wall off land or another building (`KeepsReach`) -- with its cells outlined on the ground. Q and E turn it -- to any angle,
 /// since a cell has no sides to line up with -- and which cells it covers follows the turn: the
 /// grid's `Footprint` finds the cells nearest where each of its own lies. A left click, Space or
 /// Enter sets it down if every cell is free; a right click or its number key again puts it away. X
@@ -55,11 +56,18 @@ private:
   std::vector<kuki::EntityID> ghost;
   std::vector<kuki::CellIndex> footprint;
   bool valid{};
+  /// What `valid` was last worked out for: it is a look over the whole map, so not for a ghost that
+  /// stays on its cells.
+  std::vector<kuki::CellIndex> judged;
+  bool stale{true};
+  Reach reach;
   uint32_t generation{};
   auto Select(const int) -> void;
   auto ClearGhost() -> void;
   auto Build(const int type, const std::vector<kuki::CellIndex> &, const float) -> void;
   auto Demolish(const int) -> void;
+  /// @brief Whether a building of a type may stand on cells.
+  auto CanStand(const TerrainMap &, const int type, const std::vector<kuki::CellIndex> &) -> bool;
   /// @brief Where a building standing on cells goes: the middle of the cells, on the highest of them.
   auto Stand(const std::vector<kuki::CellIndex> &) const -> glm::vec3;
   auto Spin(const float) -> void;

@@ -37,6 +37,8 @@ namespace {
       {"ground/hills", {.albedo = {.52f, .55f, .3f}, .roughness = .95f}},
       {"ground/rock", {.albedo = {.56f, .54f, .52f}, .roughness = .9f}},
       {"ground/snow", {.albedo = {.94f, .95f, .98f}, .roughness = .8f}},
+      // The trodden earth of the ramps, so that the way up a hill is seen from afar.
+      {"ground/ramp", {.albedo = {.7f, .55f, .36f}, .roughness = .95f}},
       {"cliff/earth", {.albedo = {.55f, .41f, .3f}, .roughness = .95f}},
       {"cliff/sand", {.albedo = {.76f, .65f, .49f}, .roughness = .95f}},
       {"cliff/stone", {.albedo = {.5f, .48f, .47f}, .roughness = .9f}},
