@@ -3577,7 +3577,7 @@ auto DXRenderer::PreparePools() -> std::span<const DXPoolDraw> {
     // A pool that moved since the last frame is drawn from upload memory, as it lies, and kept there
     // until it stands still for a frame: one that moves all the time -- birds, a crowd -- costs no
     // copy into video memory on top, and one that has stopped is copied there once.
-    if (!still || !commandList || !EnsureResident(cache, rows)) {
+    if (!still || !commandList || !EnsureResident(cache, draw.table->serial, rows)) {
       draw.matrices = AllocateUpload(worlds->components.data(), rows * sizeof(glm::mat4));
       if (tints)
         draw.tints = AllocateUpload(tints->components.data(), tints->components.size() * sizeof(Tint));
@@ -3627,21 +3627,35 @@ auto DXRenderer::PreparePools() -> std::span<const DXPoolDraw> {
     commandList->ResourceBarrier(static_cast<UINT>(barriers.size()), barriers.data());
   return poolDraws;
 }
-auto DXRenderer::EnsureResident(DXPoolCache &cache, const uint32_t rows) -> bool {
+auto DXRenderer::EnsureResident(DXPoolCache &cache, const uint64_t serial, const uint32_t rows) -> bool {
   if (cache.resident && cache.residentRows >= rows)
     return true;
+  cache.wantedRows = rows;
+  if (!cache.queued) {
+    cache.queued = true;
+    app.GetWorkQueue().Add("pool buffer", [this, serial] {
+      // Gone if its pool is.
+      if (const auto it = poolCache.find(serial); it != poolCache.end())
+        CreateResident(it->second);
+      return true;
+    });
+  }
+  return false;
+}
+auto DXRenderer::CreateResident(DXPoolCache &cache) -> void {
+  cache.queued = false;
   auto context = GetContext();
   if (!context || !context->GetDevice())
-    return false;
+    return;
   // Room to grow, so a pool gaining a few entities is not given a new buffer each time.
   auto capacity = std::max(cache.residentRows, 64u);
-  while (capacity < rows)
+  while (capacity < cache.wantedRows)
     capacity *= 2;
   const auto heapProperties = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_DEFAULT);
   const auto bufferDesc = CD3DX12_RESOURCE_DESC::Buffer(static_cast<uint64_t>(capacity) * (sizeof(glm::mat4) + sizeof(Tint)));
   ComPtr<ID3D12Resource> grown;
   if (DXFailed(context->GetDevice()->CreateCommittedResource(&heapProperties, D3D12_HEAP_FLAG_NONE, &bufferDesc, D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&grown)), "CreateCommittedResource for a pool's instances"))
-    return false;
+    return;
   // Frames still in flight may be drawing from the old one.
   RetireUploadBuffer(std::move(cache.resident));
   cache.resident = std::move(grown);
@@ -3649,7 +3663,6 @@ auto DXRenderer::EnsureResident(DXPoolCache &cache, const uint32_t rows) -> bool
   cache.residentRows = capacity;
   cache.residentVersion = ~0ull;
   cache.tints.clear();
-  return true;
 }
 auto DXRenderer::DrawPoolDepth(const bool culled, std::span<const uint8_t> casts, const uint32_t cascade, const std::span<const DXCullSlot> slots) -> void {
   auto context = GetContext();

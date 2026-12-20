@@ -123,7 +123,8 @@ they lie, and culls per pool. A pool whose table's `version` did not rise since 
 drawn from a buffer of its own in video memory (`DXPoolCache::resident`), copied into once and again
 only when the version rises or a tint differs from the copy held (a tint is written in place, which
 raises nothing); one that moved is drawn from upload memory that frame, so a pool that moves all the
-time costs no copy on top. A pool of `CULL_MIN_INSTANCES` entities and `CULL_MIN_TRIANGLES` that is
+time costs no copy on top. The work queue makes the buffer (`EnsureResident`), and until it has the
+pool is drawn from upload memory too. A pool of `CULL_MIN_INSTANCES` entities and `CULL_MIN_TRIANGLES` that is
 not wholly inside a view is culled entity by entity on the GPU (`CullPools`, `cull.hlsl`; the test
 is `SphereInView`, `internal/instance_culling.hpp`, tested windowless) into a list of rows and an
 indirect draw's arguments (`ExecuteIndirect`): the camera once a frame (`CullCamera`), for the
