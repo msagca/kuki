@@ -4,6 +4,7 @@
 #include <id.hpp>
 #include <irregular_grid.hpp>
 #include <optional>
+#include <random.hpp>
 #include <reach.hpp>
 #include <system.hpp>
 #include <vector>
@@ -30,7 +31,8 @@ namespace frontier {
 /// each part rising into place out of the dust. It needs nobody to raise it.
 ///
 /// A building shows whether it has what it lives on (`EconomySystem::IsWorking`): one without goes
-/// grey, its windows or lantern dark, its chimney cold and its sails slowing to a stop.
+/// grey, its windows or lantern dark, its chimney cold and its sails slowing to a stop. A yard is a
+/// building like any other, with the pile on it `EconomySystem`'s to heap.
 class PlacementSystem final : public kuki::System {
 public:
   /// @brief Its share of the frame's CPU (`FRAME_BUDGET_MS`). Placing the preview under the cursor.
@@ -59,8 +61,12 @@ public:
     kuki::EntityID smoke{};
     /// Whether it is drawn at work, and how much of their speed the sails have.
     bool working{true};
+    /// Whether a yard's ground shows that there is too little of what it keeps.
+    bool lacking{};
     float pace{1.f};
   };
+  /// @brief Whether `--demo` has more buildings to put down.
+  auto IsShowing() const -> bool;
   auto GetPlaced() const -> const std::vector<std::optional<Placed>> &;
   /// @brief Lights up cells for a moment in answer to something asked of them: green for yes, red for no.
   auto Flash(std::vector<kuki::CellIndex>, const bool yes) -> void;
@@ -83,6 +89,14 @@ private:
   bool agreed{};
   Reach reach;
   uint32_t generation{};
+  /// How far `--demo` has got: which building, which of the two, and how often a place was looked for.
+  struct Showing {
+    kuki::Random random;
+    size_t type{};
+    int copy{};
+    int attempts{};
+  };
+  std::optional<Showing> showing;
   auto Select(const int) -> void;
   auto ClearGhost() -> void;
   auto Build(const int type, const std::vector<kuki::CellIndex> &, const float, const bool whole = false) -> void;
@@ -97,15 +111,17 @@ private:
   auto Demolish(const int) -> void;
   /// @brief Whether a building of a type may stand on cells.
   auto CanStand(const TerrainMap &, const int type, const std::vector<kuki::CellIndex> &) -> bool;
-  /// @brief Where a building standing on cells goes: the middle of the cells, on the highest of them.
-  auto Stand(const std::vector<kuki::CellIndex> &) const -> glm::vec3;
+  /// @brief Where a building of a type standing on cells goes: the middle of the cells, on the highest
+  /// of them, or of all the land under it where it is a yard, whose ground reaches past them.
+  auto Stand(const int type, const std::vector<kuki::CellIndex> &) const -> glm::vec3;
   auto Spin(const float) -> void;
   /// @brief Draws a building at work or idle.
   auto Show(Placed &, const bool working) -> void;
   /// @brief Draws every building that has got on, or whose supplies have come or gone, since the last
   /// frame as it now is.
   auto FollowEconomy() -> void;
-  /// @brief Puts down two of every building, wherever they fit, for `--demo`.
+  /// @brief Puts down the next of two of every building, wherever it fits, for `--demo`: one a frame at
+  /// most, since each looks over the map for its place.
   auto Demo() -> void;
 };
 } // namespace frontier

@@ -29,8 +29,9 @@ inline constexpr const char *LAYER = "Frontier.Layer";
 inline constexpr const char *NEW_MAP = "Frontier.NewMap";
 inline constexpr const char *TIME = "Frontier.Time";
 inline constexpr const char *PATH = "Frontier.Path";
-/// @brief How many buildings have a key of their own, one to nine down the number row.
-inline constexpr size_t BUILD_KEYS = 9;
+/// @brief How many buildings have a key of their own, along the number row from one to nought and the
+/// minus after it.
+inline constexpr size_t BUILD_KEYS = 11;
 /// @brief The binding that picks up the building at a place in the catalogue.
 auto BuildBinding(const size_t) -> std::string;
 /// @brief Registers every binding above, and one per building, in the order the controls list them.

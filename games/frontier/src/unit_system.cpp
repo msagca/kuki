@@ -66,7 +66,8 @@ auto UnitSystem::Tick() -> void {
   if (!map || !economySystem || map->IsChanging() || map->GetGeneration() != generation)
     return;
   auto &economy = economySystem->GetEconomy();
-  if (filling && !economy.places.empty()) {
+  const auto *placement = frontier->GetSystem<PlacementSystem>();
+  if (filling && placement && !placement->IsShowing() && !economy.places.empty() && economy.places.size() == placement->GetPlaced().size()) {
     filling = false;
     for (size_t id = 0; id < economy.places.size(); ++id)
       if (const auto &home = HOMES[static_cast<size_t>(economy.places[id].kind)]; IsUp(economy.places[id]))

@@ -89,10 +89,8 @@ namespace {
 EconomySystem::EconomySystem(Application &app)
   : System(std::in_place_type<EconomySystem>, app) {}
 auto EconomySystem::PostStart() -> void {
-  for (size_t g = 0; g < GOOD_COUNT; ++g) {
+  for (size_t g = 0; g < GOOD_COUNT; ++g)
     layouts[g] = LayPile(static_cast<Good>(g));
-    pieces[g].reserve(layouts[g].size());
-  }
   const auto value = GetFlagValue(GetCommandLineArguments(), STORES_FLAG);
   if (!value)
     return;
@@ -117,6 +115,10 @@ auto EconomySystem::GetEconomy() -> Economy & {
 auto EconomySystem::ShowLack(const Goods &goods, const float seconds) -> void {
   price = goods;
   lacking = seconds;
+}
+auto EconomySystem::Lacks(const Good good) const -> bool {
+  const auto g = static_cast<size_t>(good);
+  return lacking > .0f && Held(economy)[g] < price[g];
 }
 auto EconomySystem::IsWorking(const size_t id) const -> bool {
   return frontier::IsWorking(economy, id);
@@ -148,13 +150,17 @@ auto EconomySystem::Tick() -> void {
 }
 auto EconomySystem::Begin() -> void {
   for (size_t g = 0; g < GOOD_COUNT; ++g) {
-    for (const auto id : pieces[g])
-      app.DeleteEntity(id);
-    pieces[g].clear();
+    if (first[g])
+      Heap(*first[g], 0);
+    first[g].reset();
     if (yards[g])
       app.DeleteEntity(yards[g]);
     yards[g] = {};
   }
+  for (auto &pile : others)
+    if (pile)
+      Heap(*pile, 0);
+  others.clear();
   economy = {.stores = firstStores};
   auto *frontier = dynamic_cast<Frontier *>(&app);
   if (!frontier)
@@ -168,39 +174,57 @@ auto EconomySystem::Begin() -> void {
     for (const auto cell : cells)
       top = std::max(top, map.height[cell]);
     yards[g] = FrontierWorld::Create<MeshObject>(app, {.mesh = MeshId(YardMesh(static_cast<Good>(g))), .material = MaterialId(YARD_MATERIAL)});
+    first[g] = Pile{.good = static_cast<Good>(g), .middle = ToWorld(map.grid.Middle(cells), top)};
     if (auto *transform = app.GetEntityComponent<Transform>(yards[g]))
-      transform->position = ToWorld(map.grid.Middle(cells), top);
+      transform->position = first[g]->middle;
     app.MarkTransformDirty(yards[g]);
   }
 }
-auto EconomySystem::Heap(const Good good) -> void {
-  const auto g = static_cast<size_t>(good);
-  auto &pile = pieces[g];
-  const auto wanted = std::min(static_cast<size_t>(economy.stores[g]), layouts[g].size());
-  if (!yards[g] || pile.size() == wanted)
-    return;
-  while (pile.size() > wanted) {
-    app.DeleteEntity(pile.back());
-    pile.pop_back();
+auto EconomySystem::Heap(Pile &pile, const int count) -> void {
+  const auto &layout = layouts[static_cast<size_t>(pile.good)];
+  const auto wanted = std::min(static_cast<size_t>(std::max(count, 0)), layout.size());
+  while (pile.pieces.size() > wanted) {
+    app.DeleteEntity(pile.pieces.back());
+    pile.pieces.pop_back();
   }
-  const auto *yard = app.GetEntityComponent<Transform>(yards[g]);
-  if (!yard)
-    return;
-  // By value: the yard is in a table that making a piece may move.
-  const auto middle = yard->position;
-  while (pile.size() < wanted) {
-    const auto id = FrontierWorld::Create<MeshObject>(app, {.mesh = MeshId(PieceMesh(good)), .material = MaterialId(PieceMaterial(good))});
+  while (pile.pieces.size() < wanted) {
+    const auto id = FrontierWorld::Create<MeshObject>(app, {.mesh = MeshId(PieceMesh(pile.good)), .material = MaterialId(PieceMaterial(pile.good))});
     if (!id)
       return;
-    const auto &piece = layouts[g][pile.size()];
+    const auto &piece = layout[pile.pieces.size()];
     if (auto *transform = app.GetEntityComponent<Transform>(id)) {
-      transform->position = middle + piece.position;
-      transform->rotation = glm::angleAxis(piece.yaw, UP);
+      transform->position = pile.middle + pile.turn * piece.position;
+      transform->rotation = pile.turn * glm::angleAxis(piece.yaw, UP);
     }
     if (auto *tint = app.GetEntityComponent<Tint>(id))
       tint->color = glm::vec4(piece.tint, 1.f);
     app.MarkTransformDirty(id);
-    pile.push_back(id);
+    pile.pieces.push_back(id);
+  }
+}
+auto EconomySystem::FollowYards() -> void {
+  auto *frontier = dynamic_cast<Frontier *>(&app);
+  const auto *placement = frontier ? frontier->GetSystem<PlacementSystem>() : nullptr;
+  if (!placement)
+    return;
+  const auto &placed = placement->GetPlaced();
+  if (others.size() < economy.places.size())
+    others.resize(economy.places.size());
+  for (size_t id = 0; id < others.size(); ++id) {
+    const auto &place = economy.places[id];
+    const auto keeps = TRADES[static_cast<size_t>(place.kind)].keeps;
+    auto &pile = others[id];
+    if (!place.open || !keeps || id >= placed.size() || !placed[id]) {
+      if (pile)
+        Heap(*pile, 0);
+      pile.reset();
+      continue;
+    }
+    if (!pile) {
+      pile = Pile{.good = *keeps, .middle = placed[id]->position, .turn = glm::angleAxis(-placed[id]->angle, UP)};
+      pile->pieces.reserve(PILE_CAPACITY);
+    }
+    Heap(*pile, place.held);
   }
 }
 auto EconomySystem::Update(const float deltaTime) -> void {
@@ -212,11 +236,13 @@ auto EconomySystem::Update(const float deltaTime) -> void {
     generation = map->GetGeneration();
     Begin();
   }
-  for (size_t g = 0; g < GOOD_COUNT; ++g)
-    Heap(static_cast<Good>(g));
-  for (size_t g = 0; g < GOOD_COUNT; ++g)
+  FollowYards();
+  for (size_t g = 0; g < GOOD_COUNT; ++g) {
+    if (first[g])
+      Heap(*first[g], economy.stores[g]);
     if (auto *tint = app.GetEntityComponent<Tint>(yards[g]))
-      tint->color = lacking > .0f && economy.stores[g] < price[g] ? glm::vec4(2.2f, .35f, .3f, 1.f) : glm::vec4(1.f);
+      tint->color = Lacks(static_cast<Good>(g)) ? LACKING : glm::vec4(1.f);
+  }
   lacking = std::max(lacking - deltaTime, .0f);
 }
 } // namespace frontier

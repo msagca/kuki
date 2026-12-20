@@ -74,6 +74,9 @@ public:
   auto Highlight(const std::span<const kuki::CellIndex>, const glm::vec3 &colour) -> void;
   /// @brief Says the building or movement layers have changed, so the drawn layer is made again.
   auto RefreshLayers() -> void;
+  /// @brief Takes away the grass and pebbles on cells something has been put down on. They do not come
+  /// back with the cells.
+  auto ClearGrowth(const std::span<const kuki::CellIndex>) -> void;
   /// @brief Whether the cursor is held by something else -- a building being placed -- so right
   /// clicks are not taken for the ends of a path.
   auto SetPathEnabled(const bool) -> void;
@@ -93,6 +96,8 @@ private:
   Layer layer{Layer::None};
   bool layersDirty{true};
   std::vector<kuki::EntityID> entities;
+  /// @brief Every prop and where it stands, of those in `entities`.
+  std::vector<std::pair<glm::vec2, kuki::EntityID>> growth;
   std::optional<glm::vec3> cursor;
   /// @brief Whether the cursor follows the pointer rather than the camera's focus, and where the
   /// pointer was last frame, to tell when it moves. The keys' until the mouse moves, so a player on

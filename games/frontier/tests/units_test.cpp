@@ -167,6 +167,52 @@ TEST(FrontierUnits, AFarmIsWorkedInItsFieldAndNotInItsHouse) {
   Close(village.economy, farm);
   EXPECT_FALSE(GoodOn(village.map, village.economy, cells[1]));
 }
+TEST(FrontierUnits, ALoadGoesToTheNearestPileWithRoom) {
+  // A yard well away from the map's own pile, and a worker beside it with a load of wood.
+  constexpr auto WOOD = static_cast<size_t>(Good::Wood);
+  const auto Carry = [](Village &village, const size_t beside) {
+    village.crew.units.clear();
+    EXPECT_TRUE(Spawn(village.crew, village.map, UnitKind::Worker, beside));
+    auto &unit = village.crew.units.front();
+    unit.good = Good::Wood;
+    unit.load = LOAD;
+  };
+  const auto Deliver = [](Village &village) {
+    for (auto i = 0; i < 2 * MINUTE && village.crew.units.front().load > 0; ++i)
+      village.Tick();
+    EXPECT_EQ(village.crew.units.front().load, 0);
+  };
+  Village village(7, {4, 4, 4});
+  const auto yard = village.Put(Building::WoodYard, village.map.start + glm::vec2(.0f, 8.f));
+  ASSERT_TRUE(yard);
+  auto &held = village.economy.places[*yard].held;
+  const auto &stores = village.economy.stores;
+  Carry(village, *yard);
+  Deliver(village);
+  EXPECT_EQ(held, LOAD);
+  EXPECT_EQ(stores[WOOD], 4);
+  // With room for one more piece there, the other goes on to the next pile.
+  held = PILE_CAPACITY - 1;
+  Carry(village, *yard);
+  Deliver(village);
+  EXPECT_EQ(held, PILE_CAPACITY);
+  EXPECT_EQ(stores[WOOD], 4 + LOAD - 1);
+  // With room nowhere, they let go of it rather than stand about with it.
+  village.economy.stores[WOOD] = PILE_CAPACITY;
+  Carry(village, *yard);
+  village.Run(2);
+  EXPECT_EQ(village.crew.units.front().load, 0);
+  EXPECT_EQ(Held(village.economy)[WOOD], 2 * PILE_CAPACITY);
+  // And with the yard pulled down before they get there, it goes to the map's own.
+  village.economy.stores[WOOD] = 4;
+  held = 0;
+  Carry(village, *yard);
+  village.Run(1);
+  ASSERT_EQ(village.crew.units.front().task, Task::Walking);
+  Close(village.economy, *yard);
+  Deliver(village);
+  EXPECT_EQ(stores[WOOD], 4 + LOAD);
+}
 TEST(FrontierUnits, ASoldierNeverStepsIntoWhatIsGathered) {
   Village village(7);
   const auto tower = village.Put(Building::Watchtower, village.map.start);

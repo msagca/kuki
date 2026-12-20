@@ -111,22 +111,40 @@ namespace {
   auto Rest(Unit &unit, const int ticks) -> void {
     unit.task = Task::Idle;
     unit.source = INVALID_CELL;
+    unit.pile = INVALID_CELL;
     unit.path.clear();
     unit.left = ticks;
   }
-  auto FindPile(Crew &crew, const TerrainMap &map, const size_t index) -> bool {
+  /// @brief How much lies on the pile of a good that a cell is part of, and nothing where it is none.
+  auto PileOn(const TerrainMap &map, Economy &economy, const Good good, const CellIndex cell) -> int * {
+    if (cell == INVALID_CELL)
+      return nullptr;
+    if (const auto building = map.occupant[cell]; building >= 0) {
+      const auto id = static_cast<size_t>(building);
+      return id < economy.places.size() && Keeps(economy.places[id], good) ? &economy.places[id].held : nullptr;
+    }
+    const auto &yard = map.yards[static_cast<size_t>(good)];
+    return std::ranges::find(yard, cell) != yard.end() ? &economy.stores[static_cast<size_t>(good)] : nullptr;
+  }
+  auto FindPile(Crew &crew, Economy &economy, const TerrainMap &map, const size_t index) -> bool {
     auto &unit = crew.units[index];
-    const auto &yard = map.yards[static_cast<size_t>(unit.good)];
-    const auto IsPile = [&](const CellIndex n) { return std::ranges::find(yard, n) != yard.end(); };
-    const auto stand = Search(crew, map, unit.kind, CellAt(map, unit.position), [&](const CellIndex cell) { return Beside(map, cell, IsPile) != INVALID_CELL; });
-    if (stand == INVALID_CELL)
-      return false;
-    SetOff(crew, map, unit, StandBy(map, stand, Beside(map, stand, IsPile), index));
+    const auto HasRoom = [&](const CellIndex n) {
+      const auto *pile = PileOn(map, economy, unit.good, n);
+      return pile && *pile < PILE_CAPACITY;
+    };
+    const auto stand = Search(crew, map, unit.kind, CellAt(map, unit.position), [&](const CellIndex cell) { return Beside(map, cell, HasRoom) != INVALID_CELL; });
+    if (stand == INVALID_CELL) {
+      unit.load = 0;
+      Rest(unit, 0);
+      return true;
+    }
+    unit.pile = Beside(map, stand, HasRoom);
+    SetOff(crew, map, unit, StandBy(map, stand, unit.pile, index));
     return true;
   }
   auto FindWork(Crew &crew, const Economy &economy, const TerrainMap &map, const size_t index) -> bool {
     // What each pile will hold once everyone has brought what they are about.
-    auto expected = economy.stores;
+    auto expected = Held(economy);
     crew.crowd.assign(map.CellCount(), 0);
     for (const auto &other : crew.units) {
       if (other.source != INVALID_CELL)
@@ -139,7 +157,7 @@ namespace {
     auto &unit = crew.units[index];
     for (const auto good : RunsOut(economy, expected)) {
       const auto g = static_cast<size_t>(good);
-      if (expected[g] >= PILE_CAPACITY || map.yards[g].empty())
+      if (expected[g] >= Capacity(economy, good) || (map.yards[g].empty() && std::ranges::none_of(economy.places, [&](const Workplace &place) { return Keeps(place, good); })))
         continue;
       const auto IsSource = [&](const CellIndex n) { return crew.crowd[n] < WORKERS_A_CELL && GoodOn(map, economy, n) == good; };
       const auto stand = Search(crew, map, unit.kind, CellAt(map, unit.position), [&](const CellIndex cell) { return Beside(map, cell, IsSource) != INVALID_CELL; });
@@ -198,9 +216,12 @@ namespace {
       return;
     }
     if (unit.load > 0) {
-      auto &store = economy.stores[static_cast<size_t>(unit.good)];
-      store = std::min(store + unit.load, PILE_CAPACITY);
-      unit.load = 0;
+      // The yard may have been pulled down or filled up meanwhile: what is left over goes to the next.
+      if (auto *pile = PileOn(map, economy, unit.good, unit.pile)) {
+        const auto put = std::min(unit.load, PILE_CAPACITY - *pile);
+        *pile += put;
+        unit.load -= put;
+      }
       Rest(unit, 0);
       return;
     }
@@ -327,7 +348,7 @@ auto Step(Crew &crew, Economy &economy, const TerrainMap &map) -> void {
       if (unit.kind == UnitKind::Soldier)
         found = FindPost(crew, map, index);
       else if (unit.load > 0)
-        found = FindPile(crew, map, index);
+        found = FindPile(crew, economy, map, index);
       else
         found = FindWork(crew, economy, map, index);
       if (!found)

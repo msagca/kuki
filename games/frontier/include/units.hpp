@@ -31,6 +31,9 @@ inline constexpr std::array<Home, BUILDING_COUNT> HOMES{{
   {UnitKind::Worker, 6},
   {},
   {},
+  {},
+  {},
+  {},
 }};
 /// @brief What one of each kind costs, by `UnitKind`.
 ///
@@ -66,6 +69,8 @@ struct Unit {
   glm::vec2 home{};
   /// @brief The cell a worker works in or is on the way to, which has open ground beside it.
   kuki::CellIndex source{kuki::INVALID_CELL};
+  /// @brief The pile a worker is carrying to.
+  kuki::CellIndex pile{kuki::INVALID_CELL};
   /// @brief What a worker gathers, and how much of it they carry.
   Good good{};
   int load{};
@@ -116,9 +121,11 @@ auto Settle(Crew &, const TerrainMap &) -> void;
 ///
 /// A worker goes for whichever pile would run out soonest as the goods have been used lately
 /// (`RunsOut`), counting what the others are bringing, and chooses anew after every load. They go to the
-/// nearest place to gather it; and carries it to the good's pile, where alone it counts. They step into
-/// what they gather from, forest, ore, berries or field, off the open ground beside it, and back out the
-/// same way: nobody walks on through one, and no soldier goes in. A soldier walks from one post to another round the building they came from. Only one looks for their way in a
-/// tick, the costly part, so that a tick costs about the same however many there are.
+/// nearest place to gather it, and carry it to the nearest of the good's piles with room on it, where
+/// alone it counts; what there is room for nowhere is thrown away. They step into what they gather from,
+/// forest, ore, berries or field, off the open ground beside it, and back out the same way: nobody walks
+/// on through one, and no soldier goes in. A soldier walks from one post to another round the building
+/// they came from. Only one looks for their way in a tick, the costly part, so that a tick costs about
+/// the same however many there are.
 auto Step(Crew &, Economy &, const TerrainMap &) -> void;
 } // namespace frontier

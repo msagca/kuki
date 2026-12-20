@@ -23,31 +23,33 @@ forest in the way and making a ramp of a cell (`TerrainMap::slope`) where there 
 `MarkReach` gives up what the sea or the mountains cut off, which is then not `IsFree`. A building that
 would wall off land, the piles or another building is refused (`KeepsReach`).
 
-Everything is paid in wood, food and gold, and each good's store is a pile on the map: `LayYards` gives
-the three a yard each beyond the start, and `EconomySystem` heaps a piece there for each of what is in
-store, up to `PILE_CAPACITY`, so whatever is spent is seen to go. `TRADES` (`economy.cpp`, windowless
-and tested in `tests/economy_test.cpp`) says what each building costs and what it takes from the piles
-for a shift (`SHIFT_TICKS`). A building is placed and paid for at once and raises itself in three
-seconds, with no worker, since there may be none left: one number, its `condition`, says which `Stage`
-it is drawn at, and it works and takes people in once it is `Finished` (`IsUp`). Each part of a
-`BuildingType` says from which stage to which it is drawn. Who finds too little waits in a queue, the
-longest waiting first, drawn idle by `PlacementSystem` (`Show`): greyed, its windows or lantern dark,
-its chimney cold, its sails stopping. No building makes anything. A mill, which can only be put near
-trees, a mine near ore (`HasSource`) and a windmill double what is carried away from near them while
-they work (`IsHelped`).
+Everything is paid in wood, food and gold, and each good's store is the piles of it on the map:
+`LayYards` gives the three a yard each beyond the start, and a yard for more of one is a building like
+any other (`Trade::keeps`). `EconomySystem` heaps a piece on each for each of what it holds, up to
+`PILE_CAPACITY`, so whatever is spent is seen to go. What is spent comes off the fullest pile wherever
+it is (`Pay`), and what lies on a yard is lost with it. `TRADES` (`economy.cpp`, windowless and tested
+in `tests/economy_test.cpp`) says what each building costs and what it takes from the piles for a shift
+(`SHIFT_TICKS`). A building is placed and paid for at once and raises itself in three seconds, with no
+worker, since there may be none left: one number, its `condition`, says which `Stage` it is drawn at,
+and it works and takes people in once it is `Finished` (`IsUp`). Each part of a `BuildingType` says from
+which stage to which it is drawn. Who finds too little waits in a queue, the longest waiting first,
+drawn idle by `PlacementSystem` (`Show`): greyed, its windows or lantern dark, its chimney cold, its
+sails stopping. No building makes anything. A mill, which can only be put near trees, a mine near ore
+(`HasSource`) and a windmill double what is carried away from near them while they work (`IsHelped`).
 
 Goods come from the workers alone (`units.cpp`, windowless and tested in `tests/units_test.cpp`): one
 goes for the pile that would run out soonest at what has lately been used, wanted and not had, or waited
 for (`RunsOut`), gathers it from the nearest forest, ore, berries or farm's field (`GoodOn`), and it
-counts once carried to its pile. A worker steps into what they gather from, off the open cell beside it,
-and no further; a soldier never does. No source is ever used up, and ore and berries cannot be walled in
-(`KeepsReach`). Stone and fish are not gathered. A map begins with `FIRST_WORKERS`. There is no base
-building: `HOMES` says which buildings send workers (the cottage, the town hall) or soldiers (the
-watchtower) and how many each has room for. A key calls one, who comes at once and is paid for at once
-(`Call`, `UNIT_COSTS`). With no worker left a house sends one even from an empty pile, so only who has
-neither a house nor the gold for one is left with soldiers alone. Soldiers walk from post to post round
-their tower; nobody fights yet. `UnitSystem` steps and draws them all, and answers a key on the map: the
-building's cells green or red, and a pile that falls short red (`ShowLack`).
+counts once carried to the nearest of its piles with room. A worker steps into what they gather from,
+off the open cell beside it, and no further; a soldier never does. No source is ever used up, and ore
+and berries cannot be walled in (`KeepsReach`). Stone and fish are not gathered. A map begins with
+`FIRST_WORKERS`. There is no base building: `HOMES` says which buildings send workers (the cottage, the
+town hall) or soldiers (the watchtower) and how many each has room for. A key calls one, who comes at
+once and is paid for at once (`Call`, `UNIT_COSTS`). With no worker left a house sends one even from an
+empty pile, so only who has neither a house nor the gold for one is left with soldiers alone. Soldiers
+walk from post to post round their tower; nobody fights yet. `UnitSystem` steps and draws them all, and
+answers a key on the map: the building's cells green or red, and a pile that falls short red
+(`ShowLack`).
 
 It is not a game of bookkeeping. How much there is of a good is seen in the size of its pile and
 never written: no counters and no income. Resource management is not strict, and armies move without

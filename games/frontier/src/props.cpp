@@ -11,6 +11,8 @@
 #include <mesh_builder.hpp>
 #include <props.hpp>
 #include <random.hpp>
+#include <reach.hpp>
+#include <utility>
 using namespace kuki;
 namespace frontier {
 namespace {
@@ -222,13 +224,59 @@ namespace {
       AddMesh(app, side < .0f ? "bird/wing_left" : "bird/wing_right", wing.Take());
     }
   }
-  /// @brief What the piles are made of, and the ground each is kept on: a rack for the logs, a crate
-  /// for the food and a cloth for the gold, so an empty one still says what is missing.
+  /// How many steps a pile's ground is laid in, one for each stage of a yard.
+  constexpr int YARD_STEPS = STAGE_COUNT;
+  /// @brief The ground a pile is kept on, from one step of laying it to another: a rack for the logs, a
+  /// crate for the food and a cloth for the gold, so an empty one still says what is missing.
+  auto LayGround(const Good good, const int from, const int to) -> MeshBuilder {
+    constexpr glm::vec3 PLANK{.58f, .42f, .28f};
+    constexpr glm::vec3 PAVING{.68f, .65f, .62f};
+    constexpr std::array GROUNDS{glm::vec3(.5f, .38f, .27f), glm::vec3(.56f, .46f, .32f), PAVING};
+    auto yard = Builder();
+    for (auto step = from; step <= to; ++step) {
+      if (step == 0) {
+        // Sunk far enough to meet the lowest of the cells it lies over.
+        yard.SetColor(GROUNDS[static_cast<size_t>(good)]).Frustum({.0f, -MAX_STEP - .05f, .0f}, YARD_RADIUS + .03f, YARD_RADIUS - .02f, MAX_STEP + .1f, 12);
+        continue;
+      }
+      yard.SetColor(PLANK);
+      const auto side = step == 2 ? -1.f : 1.f;
+      switch (good) {
+      case Good::Wood:
+        // The bearers, then the posts at one end and at the other.
+        for (const auto x : {-.38f, .38f})
+          if (step == 1)
+            yard.Block({x, .07f, .0f}, {.05f, .03f, .86f});
+          else
+            yard.Block({x, .3f, side * .86f}, {.04f, .28f, .035f});
+        break;
+      case Good::Food:
+        // Two sides, then the third and the fourth.
+        if (step == 1)
+          for (const auto x : {-.86f, .86f})
+            yard.Block({x, .13f, .0f}, {.03f, .1f, .89f});
+        else
+          yard.Block({.0f, .13f, side * .86f}, {.89f, .1f, .03f});
+        break;
+      default:
+        // A step of stone, the cloth over it, and a low post at each corner.
+        if (step == 1)
+          yard.SetColor(PAVING * .86f).Block({.0f, .05f, .0f}, {1.02f, .012f, .66f});
+        else if (step == 2)
+          yard.SetColor(glm::vec3(.7f, .2f, .2f)).Block({.0f, .06f, .0f}, {.98f, .015f, .62f});
+        else
+          for (const auto x : {-.96f, .96f})
+            for (const auto z : {-.64f, .64f})
+              yard.Block({x, .13f, z}, {.035f, .09f, .035f});
+        break;
+      }
+    }
+    return yard;
+  }
+  /// @brief What the piles are made of, and the ground each is kept on.
   auto MakePiles(Application &app) -> void {
     constexpr glm::vec3 BARK{.46f, .32f, .22f};
     constexpr glm::vec3 CUT{.86f, .7f, .47f};
-    constexpr glm::vec3 PLANK{.58f, .42f, .28f};
-    constexpr glm::vec3 PAVING{.68f, .65f, .62f};
     // A log along X, its cut ends standing a hair out of its bark.
     auto log = Builder();
     log.SetTransform(Turned(-1.5707963f, {.0f, .0f, 1.f}, {-.6f, .0f, .0f}));
@@ -250,30 +298,8 @@ namespace {
       bar.OrientedQuad(bottom[i], bottom[j], top[j], top[i], (bottom[i] + bottom[j]) * .5f);
     }
     AddMesh(app, PieceMesh(Good::Gold), bar.Take());
-    const auto Ground = [](const glm::vec3 &colour) {
-      auto ground = Builder();
-      // Sunk far enough to meet the lowest of the cells it lies over.
-      ground.SetColor(colour).Frustum({.0f, -.15f, .0f}, 1.22f, 1.18f, .2f, 12);
-      return ground;
-    };
-    auto rack = Ground({.5f, .38f, .27f});
-    rack.SetColor(PLANK);
-    for (const auto x : {-.38f, .38f}) {
-      rack.Block({x, .07f, .0f}, {.05f, .03f, .86f});
-      for (const auto z : {-.86f, .86f})
-        rack.Block({x, .3f, z}, {.04f, .28f, .035f});
-    }
-    AddMesh(app, YardMesh(Good::Wood), rack.Take());
-    auto crate = Ground({.56f, .46f, .32f});
-    crate.SetColor(PLANK);
-    for (const auto side : {-1.f, 1.f}) {
-      crate.Block({side * .86f, .13f, .0f}, {.03f, .1f, .89f});
-      crate.Block({.0f, .13f, side * .86f}, {.89f, .1f, .03f});
-    }
-    AddMesh(app, YardMesh(Good::Food), crate.Take());
-    auto plinth = Ground(PAVING);
-    plinth.SetColor(glm::vec3(.7f, .2f, .2f)).Block({.0f, .06f, .0f}, {.98f, .015f, .62f});
-    AddMesh(app, YardMesh(Good::Gold), plinth.Take());
+    for (const auto good : {Good::Wood, Good::Food, Good::Gold})
+      AddMesh(app, YardMesh(good), LayGround(good, 0, YARD_STEPS - 1).Take());
   }
   /// @brief The people: a worker in a straw hat with a pick in hand, and a soldier with a helmet, a
   /// shield and a spear. Larger than the doors are, so that they are seen from where the map is.
@@ -642,6 +668,18 @@ namespace {
       Add(mine, "lantern", lantern, "build/window");
       mine.parts.back().lit = true;
       types.push_back(std::move(mine));
+    }
+    for (const auto &[name, kind] : {std::pair{"Wood Yard", Building::WoodYard}, std::pair{"Food Yard", Building::FoodYard}, std::pair{"Gold Yard", Building::GoldYard}}) {
+      // A pile's ground over three cells round a corner, as the map's own are, its pile heaped on it by
+      // `EconomySystem`.
+      BuildingType yard{name, kind, {{.0f, .0f}, {1.f, .0f}, {.5f, .87f}}};
+      const auto good = *TRADES[static_cast<size_t>(kind)].keeps;
+      AddSite(yard, {.0f, .0f}, {.6f, .5f});
+      for (auto step = 0; step < YARD_STEPS; ++step) {
+        auto ground = LayGround(good, step, step);
+        Add(yard, std::format("ground/{}", step), ground, YARD_MATERIAL, static_cast<Stage>(step));
+      }
+      types.push_back(std::move(yard));
     }
     // Each drawn about the middle of its own shape, which the meshes above were placed round by hand
     // for the one-cell buildings and by the half-spacing offsets for the others.

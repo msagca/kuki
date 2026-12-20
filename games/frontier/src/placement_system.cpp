@@ -38,6 +38,9 @@ constexpr float OVERSHOOT = 1.4f;
 auto Turn(const float angle) -> glm::quat {
   return glm::angleAxis(-angle, UP);
 }
+auto IsYard(Application &app, const int type) -> bool {
+  return TRADES[static_cast<size_t>(Buildings(app)[static_cast<size_t>(type)].kind)].keeps.has_value();
+}
 auto Systems(Application &app) -> std::pair<MapSystem *, StrategyCameraSystem *> {
   auto *frontier = dynamic_cast<Frontier *>(&app);
   if (!frontier)
@@ -49,6 +52,9 @@ PlacementSystem::PlacementSystem(Application &app)
   : System(std::in_place_type<PlacementSystem>, app) {}
 auto PlacementSystem::GetPlaced() const -> const std::vector<std::optional<Placed>> & {
   return placed;
+}
+auto PlacementSystem::IsShowing() const -> bool {
+  return showing.has_value();
 }
 auto PlacementSystem::Flash(std::vector<CellIndex> cells, const bool yes) -> void {
   flashed = std::move(cells);
@@ -63,7 +69,12 @@ auto PlacementSystem::ClearGhost() -> void {
 }
 auto PlacementSystem::CanStand(const TerrainMap &map, const int type, const std::vector<CellIndex> &cells) -> bool {
   const auto &kind = Buildings(app)[static_cast<size_t>(type)];
-  return cells.size() == kind.shape.size() && std::ranges::all_of(cells, [&](const CellIndex c) { return map.IsFree(c); }) && HasSource(map, kind.kind, map.grid.Middle(cells)) && KeepsReach(map, cells, reach);
+  if (cells.size() != kind.shape.size())
+    return false;
+  if (IsYard(app, type))
+    if (const auto [low, high] = LandUnder(map, map.grid.Middle(cells)); high - low > MAX_STEP)
+      return false;
+  return std::ranges::all_of(cells, [&](const CellIndex c) { return map.IsFree(c); }) && HasSource(map, kind.kind, map.grid.Middle(cells)) && KeepsReach(map, cells, reach);
 }
 auto PlacementSystem::Select(const int type) -> void {
   ClearGhost();
@@ -78,7 +89,7 @@ auto PlacementSystem::Select(const int type) -> void {
   for (const auto &part : Buildings(app)[static_cast<size_t>(type)].parts)
     ghost.push_back(part.IsAt(Stage::Finished) ? FrontierWorld::Create<MeshObject>(app, {.mesh = MeshId(part.mesh), .material = MaterialId("ghost/good")}) : EntityID{});
 }
-auto PlacementSystem::Stand(const std::vector<CellIndex> &cells) const -> glm::vec3 {
+auto PlacementSystem::Stand(const int type, const std::vector<CellIndex> &cells) const -> glm::vec3 {
   auto [map, camera] = Systems(app);
   if (!map || cells.empty())
     return {};
@@ -86,6 +97,8 @@ auto PlacementSystem::Stand(const std::vector<CellIndex> &cells) const -> glm::v
   auto top = -1e9f;
   for (const auto cell : cells)
     top = std::max(top, ground.height[cell]);
+  if (IsYard(app, type))
+    top = std::max(top, LandUnder(ground, ground.grid.Middle(cells)).second);
   return ToWorld(ground.grid.Middle(cells), top);
 }
 auto PlacementSystem::Build(const int type, const std::vector<CellIndex> &cells, const float turn, const bool whole) -> void {
@@ -95,7 +108,7 @@ auto PlacementSystem::Build(const int type, const std::vector<CellIndex> &cells,
   auto &map = mapSystem->GetMap();
   const auto id = static_cast<int>(placed.size());
   const auto &kind = Buildings(app)[static_cast<size_t>(type)];
-  Placed building{.type = type, .cells = cells, .position = Stand(cells), .angle = turn, .whole = whole};
+  Placed building{.type = type, .cells = cells, .position = Stand(type, cells), .angle = turn, .whole = whole};
   building.parts.resize(kind.parts.size());
   for (const auto cell : cells) {
     map.occupant[cell] = id;
@@ -104,6 +117,7 @@ auto PlacementSystem::Build(const int type, const std::vector<CellIndex> &cells,
   MarkReach(map, reach);
   stale = true;
   mapSystem->RefreshLayers();
+  mapSystem->ClearGrowth(cells);
   spdlog::info("[Frontier] Built a {} over {} cell{}", kind.name, cells.size(), cells.size() == 1 ? "" : "s");
   placed.push_back(std::move(building));
   DrawStage(placed.size() - 1, whole ? Stage::Finished : Stage::Foundation);
@@ -278,7 +292,7 @@ auto PlacementSystem::Show(Placed &building, const bool working) -> void {
     if (!entity)
       continue;
     if (auto *tint = app.GetEntityComponent<Tint>(entity))
-      tint->color = working ? glm::vec4(1.f) : IDLE;
+      tint->color = building.lacking ? LACKING : (working ? glm::vec4(1.f) : IDLE);
     // The glow is the material's and not the tint's to dim, so a window goes dark in another pool.
     if (parts[i].lit)
       app.MoveEntityToPool(entity, {.mesh = MeshId(parts[i].mesh), .material = MaterialId(working ? parts[i].material : "build/window_dark")});
@@ -297,8 +311,12 @@ auto PlacementSystem::FollowEconomy() -> void {
       continue;
     if (const auto stage = economy->GetStage(id); stage && *stage != placed[id]->stage)
       DrawStage(id, *stage);
-    if (placed[id]->working != economy->IsWorking(id))
-      Show(*placed[id], !placed[id]->working);
+    const auto keeps = TRADES[static_cast<size_t>(Buildings(app)[static_cast<size_t>(placed[id]->type)].kind)].keeps;
+    const auto lacking = keeps && economy->Lacks(*keeps);
+    if (placed[id]->working != economy->IsWorking(id) || placed[id]->lacking != lacking) {
+      placed[id]->lacking = lacking;
+      Show(*placed[id], economy->IsWorking(id));
+    }
   }
 }
 auto PlacementSystem::Update(const float deltaTime) -> void {
@@ -313,9 +331,12 @@ auto PlacementSystem::Update(const float deltaTime) -> void {
         Clear(*placed[i]);
     placed.clear();
     stale = true;
+    showing.reset();
     if (HasFlag(GetCommandLineArguments(), MapSystem::DEMO_FLAG))
-      Demo();
+      showing.emplace(Random(mapSystem->GetMap().seed, 91u));
   }
+  if (showing)
+    Demo();
   auto *frontier = dynamic_cast<Frontier *>(&app);
   auto *economy = frontier ? frontier->GetSystem<EconomySystem>() : nullptr;
   auto &map = mapSystem->GetMap();
@@ -347,7 +368,7 @@ auto PlacementSystem::Update(const float deltaTime) -> void {
     valid = stands && economy && CanPay(economy->GetEconomy(), cost);
     if (economy)
       economy->ShowLack(cost, .1f);
-    const auto at = footprint.empty() ? (cursor ? *cursor : glm::vec3(.0f, -100.f, .0f)) : Stand(footprint);
+    const auto at = footprint.empty() ? (cursor ? *cursor : glm::vec3(.0f, -100.f, .0f)) : Stand(selected, footprint);
     const auto rotation = Turn(angle);
     for (size_t i = 0; i < ghost.size() && i < type.parts.size(); ++i) {
       if (!ghost[i])
@@ -395,35 +416,45 @@ auto PlacementSystem::Update(const float deltaTime) -> void {
 }
 auto PlacementSystem::Demo() -> void {
   auto [mapSystem, camera] = Systems(app);
-  if (!mapSystem)
-    return;
-  auto &map = mapSystem->GetMap();
   const auto &types = Buildings(app);
-  Random random(map.seed, 91u);
+  if (!mapSystem || showing->type >= types.size()) {
+    showing.reset();
+    return;
+  }
+  auto &map = mapSystem->GetMap();
+  auto &[random, type, copy, attempts] = *showing;
   // Round where the camera starts, so a picture taken at once shows them.
   const auto middle = mapSystem->GetStart();
-  for (size_t type = 0; type < types.size(); ++type) {
-    // One that works something is put round the nearest of it, which may be off the picture.
-    auto around = middle;
-    auto reach = glm::vec2(9.f, 7.f);
-    if (const auto source = TRADES[static_cast<size_t>(types[type].kind)].source; source != Resource::None) {
-      auto nearest = 1e9f;
-      for (const auto &site : map.sites)
-        if (const auto distance = glm::distance(site.middle, middle); site.kind == source && distance < nearest) {
-          nearest = distance;
-          around = site.middle;
-        }
-      reach = glm::vec2(WORK_REACH);
+  // One that works something is put round the nearest of it, which may be off the picture.
+  auto around = middle;
+  auto extent = glm::vec2(9.f, 7.f);
+  if (const auto source = TRADES[static_cast<size_t>(types[type].kind)].source; source != Resource::None) {
+    auto nearest = 1e9f;
+    for (const auto &site : map.sites)
+      if (const auto distance = glm::distance(site.middle, middle); site.kind == source && distance < nearest) {
+        nearest = distance;
+        around = site.middle;
+      }
+    extent = glm::vec2(WORK_REACH);
+  }
+  for (auto looked = 0; looked < 50; ++looked) {
+    if (copy == 2 || attempts == 400) {
+      ++type;
+      copy = 0;
+      attempts = 0;
+      return;
     }
-    for (auto copy = 0, attempts = 0; copy < 2 && attempts < 400; ++attempts) {
-      const auto at = around + glm::vec2(random.Range(-reach.x, reach.x), random.Range(-reach.y, reach.y));
-      const auto turn = random.Range(.0f, 6.2831853f);
-      const auto cells = map.grid.Footprint(at, turn, types[type].shape);
-      if (!CanStand(map, static_cast<int>(type), cells))
-        continue;
-      Build(static_cast<int>(type), cells, turn, true);
-      ++copy;
-    }
+    // Further and further out where there is no room left.
+    const auto spread = extent * (1.f + .5f * static_cast<float>(attempts / 100));
+    ++attempts;
+    const auto at = around + glm::vec2(random.Range(-spread.x, spread.x), random.Range(-spread.y, spread.y));
+    const auto turn = random.Range(.0f, 6.2831853f);
+    const auto cells = map.grid.Footprint(at, turn, types[type].shape);
+    if (!CanStand(map, static_cast<int>(type), cells))
+      continue;
+    Build(static_cast<int>(type), cells, turn, true);
+    ++copy;
+    return;
   }
 }
 } // namespace frontier

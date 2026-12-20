@@ -1,11 +1,11 @@
 #include <algorithm>
 #include <application.hpp>
+#include <array>
 #include <controls.hpp>
 #include <format>
 #include <key.hpp>
 #include <props.hpp>
 #include <string>
-#include <utility>
 namespace frontier {
 auto BuildBinding(const size_t index) -> std::string {
   return std::format("Frontier.Build{}", index + 1);
@@ -24,8 +24,9 @@ auto RegisterControls(kuki::Application &app) -> void {
   app.RegisterBinding(TILT_DOWN, Key::F, GamepadButton::RightStickDown, "Tilt down");
   app.RegisterBinding(MODIFIER, Key::LeftShift, GamepadButton::LeftTrigger, "Hold to move faster, or turn a building finely");
   const auto &types = Buildings(app);
+  constexpr std::array<Key, BUILD_KEYS> KEYS{Key::Digit1, Key::Digit2, Key::Digit3, Key::Digit4, Key::Digit5, Key::Digit6, Key::Digit7, Key::Digit8, Key::Digit9, Key::Digit0, Key::Minus};
   for (size_t i = 0; i < std::min(types.size(), BUILD_KEYS); ++i)
-    app.RegisterBinding(BuildBinding(i), static_cast<Key>(std::to_underlying(Key::Digit1) + i), std::format("Build {}", types[i].name));
+    app.RegisterBinding(BuildBinding(i), KEYS[i], std::format("Build {}", types[i].name));
   app.RegisterBinding(PLACE, Key::Space, Key::Enter, GamepadButton::A, "Put the building in hand down under the cursor");
   app.RegisterBinding(DEMOLISH, Key::X, GamepadButton::X, "Pull down the building under the cursor");
   app.RegisterBinding(CALL_WORKER, Key::C, GamepadButton::LeftBumper, "Call a worker out of the house nearest the cursor");

@@ -174,6 +174,8 @@ auto MapSystem::Build(MapScene laid) -> void {
   building = true;
   scene = std::move(laid);
   cleared = std::exchange(entities, {});
+  growth.clear();
+  growth.reserve(scene.props.size());
   entities.reserve(scene.meshes.size() + scene.props.size() + scene.emitters.size() + LAYER_CLASSES + 2);
   // An entity at a time, as many as each frame has room for, and in this order: the ground, which
   // takes the place of the last map's as each mesh of it is uploaded, so the screen is never left
@@ -194,7 +196,7 @@ auto MapSystem::Build(MapScene laid) -> void {
     Place(part.name, part.material);
   });
   Each("map clearing", cleared, [this](const EntityID id) { app.DeleteEntity(id); });
-  Each("map prop", scene.props, [this](const MapProp &prop) { Place({.mesh = prop.mesh, .material = prop.material}, prop.position, prop.yaw, prop.scale, prop.tint); });
+  Each("map prop", scene.props, [this](const MapProp &prop) { growth.emplace_back(glm::vec2(prop.position.x, prop.position.z), Place({.mesh = prop.mesh, .material = prop.material}, prop.position, prop.yaw, prop.scale, prop.tint)); });
   Each("map emitter", scene.emitters, [this](const MapEmitter &placed) {
     const auto id = FrontierWorld::Create<ParticleObject>(app);
     if (auto *emitter = app.GetEntityComponent<ParticleEmitter>(id))
@@ -261,6 +263,18 @@ auto MapSystem::Place(const PoolKey &pool, const glm::vec3 &position, const floa
   app.MarkTransformDirty(id);
   entities.push_back(id);
   return id;
+}
+auto MapSystem::ClearGrowth(const std::span<const CellIndex> cells) -> void {
+  // No corner of a cell is further from its middle, so that only what is near is looked up in the grid.
+  constexpr float NEAR = 2.f;
+  std::erase_if(growth, [&](const auto &prop) {
+    const auto &[at, id] = prop;
+    if (std::ranges::none_of(cells, [&](const CellIndex cell) { return glm::distance(map.grid.GetCell(cell).centroid, at) < NEAR; }) || std::ranges::find(cells, map.grid.Locate(at)) == cells.end())
+      return false;
+    app.DeleteEntity(id);
+    std::erase(entities, id);
+    return true;
+  });
 }
 auto MapSystem::Highlight(const std::span<const CellIndex> cells, const glm::vec3 &colour) -> void {
   if (std::ranges::equal(cells, highlighted) && colour == highlightColour)

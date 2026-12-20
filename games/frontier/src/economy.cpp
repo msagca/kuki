@@ -1,6 +1,8 @@
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <economy.hpp>
+#include <limits>
 namespace frontier {
 namespace {
   auto TradeOf(const Building kind) -> const Trade & {
@@ -10,13 +12,36 @@ namespace {
     const auto apart = a - b;
     return apart.x * apart.x + apart.y * apart.y <= WORK_REACH * WORK_REACH;
   }
+  /// @brief The pile of a good that holds most, the map's own before a yard that holds as much.
+  auto Fullest(Economy &economy, const size_t good) -> int & {
+    auto *fullest = &economy.stores[good];
+    for (auto &place : economy.places)
+      if (place.open && TradeOf(place.kind).keeps == static_cast<Good>(good) && place.held > *fullest)
+        fullest = &place.held;
+    return *fullest;
+  }
   auto Use(Economy &economy, const size_t good, const int pieces) -> void {
     economy.usage[good] = std::min(economy.usage[good] + pieces * USAGE_PIECE, PILE_CAPACITY * USAGE_PIECE);
   }
 } // namespace
+auto Held(const Economy &economy) -> Goods {
+  auto held = economy.stores;
+  for (const auto &place : economy.places)
+    if (const auto keeps = TradeOf(place.kind).keeps; place.open && keeps)
+      held[static_cast<size_t>(*keeps)] += place.held;
+  return held;
+}
+auto Keeps(const Workplace &place, const Good good) -> bool {
+  return IsUp(place) && TradeOf(place.kind).keeps == good;
+}
+auto Capacity(const Economy &economy, const Good good) -> int {
+  const auto yards = std::ranges::count_if(economy.places, [&](const Workplace &place) { return Keeps(place, good); });
+  return PILE_CAPACITY * (1 + static_cast<int>(yards));
+}
 auto CanPay(const Economy &economy, const Goods &price) -> bool {
+  const auto held = Held(economy);
   for (size_t g = 0; g < GOOD_COUNT; ++g)
-    if (economy.stores[g] < price[g])
+    if (held[g] < price[g])
       return false;
   return true;
 }
@@ -24,14 +49,16 @@ auto Pay(Economy &economy, const Goods &price) -> bool {
   if (!CanPay(economy, price))
     return false;
   for (size_t g = 0; g < GOOD_COUNT; ++g) {
-    economy.stores[g] -= price[g];
+    for (auto piece = 0; piece < price[g]; ++piece)
+      --Fullest(economy, g);
     Use(economy, g, price[g]);
   }
   return true;
 }
 auto Miss(Economy &economy, const Goods &price) -> void {
+  const auto held = Held(economy);
   for (size_t g = 0; g < GOOD_COUNT; ++g)
-    Use(economy, g, std::max(price[g] - economy.stores[g], 0));
+    Use(economy, g, std::max(price[g] - held[g], 0));
 }
 auto RunsOut(const Economy &economy, const Goods &stores) -> std::array<Good, GOOD_COUNT> {
   std::array<int64_t, GOOD_COUNT> rates{};
@@ -109,5 +136,23 @@ auto IsWorking(const Economy &economy, const size_t id) -> bool {
 auto HasSource(const TerrainMap &map, const Building kind, const glm::vec2 &middle) -> bool {
   const auto source = TradeOf(kind).source;
   return source == Resource::None || std::ranges::any_of(map.sites, [&](const ResourceSite &site) { return site.kind == source && IsNear(site.middle, middle); });
+}
+auto LandUnder(const TerrainMap &map, const glm::vec2 &middle) -> std::pair<float, float> {
+  auto low = std::numeric_limits<float>::max();
+  auto high = std::numeric_limits<float>::lowest();
+  // At its middle, and round it half way out and at its edge.
+  constexpr auto ROUND = 16;
+  for (const auto radius : {.0f, YARD_RADIUS * .5f, YARD_RADIUS})
+    for (auto i = 0; i < ROUND; ++i) {
+      const auto angle = static_cast<float>(i) / ROUND * 6.2831853f;
+      const auto point = middle + glm::vec2(std::cos(angle), std::sin(angle)) * radius;
+      const auto cell = map.grid.Locate(point);
+      if (cell == kuki::INVALID_CELL || IsWater(map.terrain[cell]))
+        continue;
+      const auto ground = map.GroundAt(point);
+      low = std::min(low, ground);
+      high = std::max(high, ground);
+    }
+  return {low, high};
 }
 } // namespace frontier

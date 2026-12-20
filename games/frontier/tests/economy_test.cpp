@@ -3,6 +3,7 @@
 #include <economy.hpp>
 #include <glm/geometric.hpp>
 #include <gtest/gtest.h>
+#include <reach.hpp>
 #include <terrain.hpp>
 #include <vector>
 using namespace frontier;
@@ -82,6 +83,39 @@ TEST(FrontierEconomy, WhatIsWantedAndMissingCountsAsUsed) {
     Stand(idle, id, Building::Shrine, {});
   Step(idle);
   EXPECT_EQ(RunsOut(idle, idle.stores)[0], Good::Gold) << "four shrines stand idle for want of it";
+}
+TEST(FrontierEconomy, AYardKeepsMoreAndAnyPileIsSpentFrom) {
+  Economy economy{.stores = {10, 10, 10}};
+  Open(economy, 0, Building::WoodYard, {});
+  EXPECT_EQ(Capacity(economy, Good::Wood), PILE_CAPACITY) << "not until it is up";
+  Finish(economy, 0);
+  Step(economy);
+  EXPECT_EQ(Capacity(economy, Good::Wood), 2 * PILE_CAPACITY);
+  EXPECT_EQ(Capacity(economy, Good::Food), PILE_CAPACITY);
+  EXPECT_TRUE(IsWorking(economy, 0)) << "it lives on nothing";
+  economy.places[0].held = 14;
+  EXPECT_EQ(Held(economy), (Goods{24, 10, 10}));
+  EXPECT_FALSE(CanPay(economy, {25, 0, 0}));
+  // More than either holds: four from the fuller first, and then by turns.
+  ASSERT_TRUE(Pay(economy, {20, 0, 0}));
+  EXPECT_EQ(economy.stores[WOOD], 2);
+  EXPECT_EQ(economy.places[0].held, 2);
+  Close(economy, 0);
+  EXPECT_EQ(Held(economy), (Goods{2, 10, 10})) << "what lay on it is lost with it";
+}
+TEST(FrontierEconomy, TheLandUnderAYardIsLookedAtPastItsMiddle) {
+  // Over the side between two cells that are more than a step apart, for every one on a map.
+  const auto map = GenerateMap({.seed = 5});
+  auto steps = 0;
+  for (kuki::CellIndex c = 0; c < map.CellCount(); ++c)
+    for (const auto n : map.grid.GetCell(c).neighbours) {
+      if (map.nav.IsBlocked(c) || map.nav.IsBlocked(n) || map.nav.IsCrossable(c, n))
+        continue;
+      const auto [low, high] = LandUnder(map, (map.grid.GetCell(c).centroid + map.grid.GetCell(n).centroid) * .5f);
+      EXPECT_GT(high - low, MAX_STEP);
+      ++steps;
+    }
+  EXPECT_GT(steps, 0);
 }
 TEST(FrontierEconomy, NoBuildingMakesAnything) {
   Economy economy{.stores = {20, 20, 20}};
