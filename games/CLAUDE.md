@@ -20,9 +20,10 @@ game is put together. Each game's own `CLAUDE.md` says what it is.
 - **Controls with depth, answered at once.** Characters are driven by many inputs combined, timed
   and held, as in a fighting or sports game, and a press shows on screen as soon as the frame
   allows. Responsiveness outranks looks.
-- **Low-poly, in an anime or cozy style.** Flat-shaded and coloured by vertex, cel-shaded and inked
-  or soft and warm. Not photorealistic, but never so far from life that a thing loses what it is
-  known by: a road or a river runs in smooth curves, not from corner to corner.
+- **A look of its own.** No style is shared or assumed: the user is asked for each new game's (how
+  detailed its shapes are, how they are shaded and coloured, its mood), and the game's `CLAUDE.md`
+  says what was chosen. Whatever it is, a thing keeps what it is known by: a road or a river runs in
+  smooth curves, not from corner to corner.
 
 ## What a game shows
 

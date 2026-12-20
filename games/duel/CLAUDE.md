@@ -23,7 +23,8 @@ any two can fight, and an armature in a .blend's `Export` collection exported wi
 clips. The script is run by hand and its .blend committed, and a test fails when the .blend is not
 what the script writes: rerun it and commit the result with the change to it.
 
-Unlike the house style, the fighters are smooth-shaded: they are what the player looks at the whole
+The look is an anime's: low-poly, coloured by vertex, cel-shaded and inked. The stages are
+flat-shaded, but the fighters are smooth-shaded: they are what the player looks at the whole
 time, and a body of flat strips reads as blocked in. Each part is lofted through a few cross-sections
 with more eased in between (`through`), and only edges sharper than `SHARP_ANGLE` -- a sole, a hem,
 a strap -- are creased. Faces are laid on the measured skull (`on_head`), fists are curled fingers

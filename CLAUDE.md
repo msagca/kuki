@@ -110,10 +110,11 @@ engine: a shader that does not compile fails the build.
 ## What the engine is for
 
 One kind of game, described in `games/CLAUDE.md`: played in sessions and replayed without end (only
-settings and bindings persist), multiplayer with rollback, many-input controls answered at once,
-low-poly in an anime or cozy style. A feature serves that kind or is not added, and when a choice is
-open, the simpler design that runs faster wins. Nothing that adds latency between a press and the
-picture (frames queued ahead, smoothed input) is done by default.
+settings and bindings persist), multiplayer with rollback, many-input controls answered at once. How
+a game looks is not part of it: that is chosen with the user for each game. A feature serves that
+kind or is not added, and when a choice is open, the simpler design that runs faster wins. Nothing
+that adds latency between a press and the picture (frames queued ahead, smoothed input) is done by
+default.
 
 ## Design principles
 
@@ -149,7 +150,7 @@ game shows are in `games/CLAUDE.md`.
   gives way when the frame is over its budget.
 - **What only the picture needs can be turned down and off.** Work that changes how the game looks
   but not how it plays is a graphics setting with an off, its levels trading looks for time (steps,
-  resolution, which lights count). Looks are faithful to the style, not to physics. Its default
+  resolution, which lights count). Looks are faithful to the game's style, not to physics. Its default
   suits the player's machine (a short benchmark at first start, or known hardware), not the highest.
 - **Every frame fits the budget, from the first.** At most 16 ms of CPU and 16 ms of GPU, so 60 fps
   in a Release build on the reference machine (RTX 3070, i5-3470) -- including the frames that open
@@ -181,14 +182,14 @@ game shows are in `games/CLAUDE.md`.
   game uses it: parameterized so a game sets it up rather than copies it, optional, and deciding
   nothing about the game. Added when a game needs it, not ahead.
 - **Keep what games commonly need.** Something is removed for what it is, not for having no user
-  here yet: an editor's leftover, a realistic renderer's term the style does not show, or a second
-  way of doing what another already does. What games of the kind commonly reach for stays, unused
-  or not, since removing it only means writing it again: picking what is under the pointer, an
-  orthographic camera, a model made in a modelling tool and imported with its textures. Removing
-  something says in its issue why no likely game needs it.
-- **The house style is a default, not a limit.** Content made by code, low-poly and coloured by
-  vertex (below) is what these games choose. It decides how a game is made, not what the engine can
-  load: a game may bring a detailed model that code could not make well, such as its main
+  here yet: an editor's leftover, or a second way of doing what another already does. What games of
+  the kind commonly reach for stays, unused or not, since removing it only means writing it again:
+  picking what is under the pointer, an orthographic camera, a model made in a modelling tool and
+  imported with its textures. Removing something says in its issue why no likely game needs it.
+- **Each game's look is the user's choice.** There is no house style: whether a game is low-poly or
+  detailed, cel-shaded or physically based, flat or textured is asked before a new game draws
+  anything, never assumed or taken from another game, and the answer is written in the game's
+  `CLAUDE.md`. A game may bring a detailed model that code could not make well, such as its main
   character, and the engine imports and draws it.
 - **Rules are deterministic and windowless.** A game's rules are its `Tick`, in files compiled into
   its tests (`duel_sim.cpp`, `terrain.cpp`): the same state and buttons, or seed, give the same
@@ -210,12 +211,10 @@ game shows are in `games/CLAUDE.md`.
   worth its stale files and its second path. CI may cache it to speed a test, never in place of the
   code. Committed is only what code cannot make (an imported model) or a hand-run script wrote, and
   LFS holds only that.
-- **Low-poly, coloured by vertex.** Flat-shaded, built with `MeshBuilder` or a script, unless a
-  game's `CLAUDE.md` says otherwise. **Vary instances, not variants**: one mesh and material with
-  per-instance transforms and parameters (a tint) is one pool and one draw; each new mesh or
-  material is another.
-- **Curved where life is curved.** Low-poly is about few faces, not about corners. What people know by
-  its curve -- a road and its kerbs, a river, a railway, a shore -- has a smooth edge, cut into pieces
+- **Vary instances, not variants.** One mesh and material with per-instance transforms and
+  parameters (a tint) is one pool and one draw; each new mesh or material is another.
+- **Curved where life is curved.** However few faces a game's look allows, what people know by its
+  curve -- a road and its kerbs, a river, a railway, a shore -- has a smooth edge, cut into pieces
   short enough that no corner shows from where it is seen, and no shorter. The curve is in the data
   the rules read and not only in the picture, so that what stands beside it or moves along it follows
   the same line.

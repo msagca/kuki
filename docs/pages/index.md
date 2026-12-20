@@ -1,13 +1,13 @@
 ---
 title: Kuki
-description: A game engine in C++23 for multiplayer games played in sessions, with rollback networking and a low-poly look.
+description: A game engine in C++23 for multiplayer games played in sessions, with rollback networking.
 ---
 
 # Kuki
 
 A game engine written in C++23 for one kind of game: played in sessions and replayed without end,
-multiplayer with rollback, driven by many inputs answered at once, and drawn low-poly in an anime or
-cozy style.
+multiplayer with rollback, and driven by many inputs answered at once. How a game looks is its own,
+from low-poly and cel-shaded to detailed and physically based.
 
 <div class="grid cards" markdown>
 
