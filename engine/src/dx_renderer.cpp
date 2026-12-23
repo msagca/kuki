@@ -4433,8 +4433,8 @@ auto DXRenderer::RenderScene(std::span<std::string> inputs, std::span<std::strin
   for (const auto skinned : {false, true})
     for (const auto blended : {false, true})
       if (skinned || blended)
-        pipelines.GetScenePipeline(context->GetDevice(), TargetFormatToRTVDXGI(target.desc.format), samples, skinned, blended, views, field);
-  const auto pipeline = pipelines.GetScenePipeline(context->GetDevice(), TargetFormatToRTVDXGI(target.desc.format), samples, false, false, views, field);
+        pipelines.GetScenePipeline(context->GetDevice(), TargetFormatToRTVDXGI(target.desc.format), samples, skinned, blended, views, field, false);
+  const auto pipeline = pipelines.GetScenePipeline(context->GetDevice(), TargetFormatToRTVDXGI(target.desc.format), samples, false, false, views, field, false);
   if (!pipeline || !*pipeline)
     return;
   sceneDrawn = true;
@@ -4524,6 +4524,36 @@ auto DXRenderer::RenderScene(std::span<std::string> inputs, std::span<std::strin
   };
   BindSceneRoot();
   auto drawnInstances = 0;
+  // What light wanders under is drawn by a pipeline of its own (`PSScatter`), so that nothing else pays
+  // for it. Asked for the first time such a surface is drawn, which until it is made is shaded as any
+  // other: a game with no skin never makes it.
+  const auto Scatters = [this](const DXMaterial *material) {
+    if (!material || !GetSkinScattering())
+      return false;
+    const auto &scatter = material->fallback.scatter;
+    return std::max({scatter.r, scatter.g, scatter.b}) > .0f;
+  };
+  // Each variant looked up once a frame, as looking one up makes its name.
+  std::array<std::optional<const DXPipeline *>, 8> variants;
+  const DXPipeline *boundPipeline{};
+  const auto BindPipelineFor = [&](const DXMaterial *material, const bool skinned, const bool blended) {
+    const auto Get = [&](const bool scatters) {
+      auto &variant = variants[(skinned ? 1u : 0u) | (blended ? 2u : 0u) | (scatters ? 4u : 0u)];
+      if (!variant)
+        variant = pipelines.GetScenePipeline(context->GetDevice(), TargetFormatToRTVDXGI(target.desc.format), samples, skinned, blended, views, field, scatters);
+      return *variant;
+    };
+    const auto *wanted = Scatters(material) ? Get(true) : nullptr;
+    if (!wanted || !*wanted)
+      wanted = Get(false);
+    if (!wanted || !*wanted)
+      return false;
+    if (wanted != boundPipeline) {
+      commandList->SetPipelineState(wanted->pipelineState.Get());
+      boundPipeline = wanted;
+    }
+    return true;
+  };
   const auto ApplyMaterial = [&](const DXMaterial *material) {
     DXSceneConstants constants{};
     const auto fallback = material ? material->fallback : MaterialFallback{};
@@ -4542,6 +4572,11 @@ auto DXRenderer::RenderScene(std::span<std::string> inputs, std::span<std::strin
     constants.style[1] = yield.sway;
     constants.style[2] = yield.waves;
     constants.style[3] = yield.height;
+    if (Scatters(material)) {
+      const auto scatter = glm::max(fallback.scatter, glm::vec3(.0f));
+      memcpy(constants.scatter, glm::value_ptr(scatter), sizeof(scatter));
+      constants.scatter[3] = 1.f;
+    }
     commandList->SetGraphicsRoot32BitConstants(0, sizeof(DXSceneConstants) / sizeof(uint32_t), &constants, 0);
     D3D12_GPU_DESCRIPTOR_HANDLE materialTable{hasTable ? material->textureTableGPU : fallbackMaterialTable.ptr};
     commandList->SetGraphicsRootDescriptorTable(2, materialTable);
@@ -4581,23 +4616,22 @@ auto DXRenderer::RenderScene(std::span<std::string> inputs, std::span<std::strin
     opaqueOrder.emplace_back(Distance(draw), &draw);
   }
   if (const auto skinnedDraws = PrepareSkinned(*scene); !skinnedDraws.empty()) {
-    if (const auto skinnedPipeline = pipelines.GetScenePipeline(context->GetDevice(), TargetFormatToRTVDXGI(target.desc.format), samples, true, false, views, field); skinnedPipeline && *skinnedPipeline) {
-      commandList->SetPipelineState(skinnedPipeline->pipelineState.Get());
-      for (const auto &draw : skinnedDraws) {
-        if (draw.visible == 0)
-          continue;
-        if (Blended(draw.material)) {
-          deferred.push_back({draw.mesh, draw.material, draw.instances, draw.bones, draw.tints, draw.visible, true, glm::distance(draw.position, camera->transform.position)});
-          continue;
-        }
-        ApplyMaterial(draw.material);
-        commandList->SetGraphicsRootShaderResourceView(5, draw.instances);
-        commandList->SetGraphicsRootShaderResourceView(6, draw.bones);
-        commandList->SetGraphicsRootShaderResourceView(12, draw.tints);
-        DrawMesh(draw.mesh, draw.visible);
-        drawnInstances += static_cast<int>(draw.visible);
-        ++drawnFigures;
+    for (const auto &draw : skinnedDraws) {
+      if (draw.visible == 0)
+        continue;
+      if (Blended(draw.material)) {
+        deferred.push_back({draw.mesh, draw.material, draw.instances, draw.bones, draw.tints, draw.visible, true, glm::distance(draw.position, camera->transform.position)});
+        continue;
       }
+      if (!BindPipelineFor(draw.material, true, false))
+        continue;
+      ApplyMaterial(draw.material);
+      commandList->SetGraphicsRootShaderResourceView(5, draw.instances);
+      commandList->SetGraphicsRootShaderResourceView(6, draw.bones);
+      commandList->SetGraphicsRootShaderResourceView(12, draw.tints);
+      DrawMesh(draw.mesh, draw.visible);
+      drawnInstances += static_cast<int>(draw.visible);
+      ++drawnFigures;
     }
   }
   // Opaque pools front to back, by the same distance the see-through ones are sorted by, and after
@@ -4617,9 +4651,10 @@ auto DXRenderer::RenderScene(std::span<std::string> inputs, std::span<std::strin
   std::sort(opaqueOrder.begin(), opaqueOrder.end(), [](const auto &first, const auto &second) { return first.first < second.first; });
   // The entities the prepass drew, culled once for the camera; here first if the prepass is left out.
   CullCamera(*camera, nullptr);
-  commandList->SetPipelineState(pipeline->pipelineState.Get());
   for (const auto &[distance, poolDraw] : opaqueOrder) {
     const auto &draw = *poolDraw;
+    if (!BindPipelineFor(draw.material, false, false))
+      continue;
     ApplyMaterial(draw.material);
     commandList->SetGraphicsRootShaderResourceView(5, draw.matrices);
     commandList->SetGraphicsRootShaderResourceView(6, draw.matrices);
@@ -4636,15 +4671,11 @@ auto DXRenderer::RenderScene(std::span<std::string> inputs, std::span<std::strin
   if (!deferred.empty()) {
     BindSceneRoot();
     std::sort(deferred.begin(), deferred.end(), [](const DXDeferredDraw &first, const DXDeferredDraw &second) { return first.depth > second.depth; });
-    const DXPipeline *current{};
+    // The sky bound a pipeline of its own in between.
+    boundPipeline = nullptr;
     for (const auto &draw : deferred) {
-      const auto deferredPipeline = pipelines.GetScenePipeline(context->GetDevice(), TargetFormatToRTVDXGI(target.desc.format), samples, draw.skinned, true, views, field);
-      if (!deferredPipeline || !*deferredPipeline)
+      if (!BindPipelineFor(draw.material, draw.skinned, true))
         continue;
-      if (deferredPipeline != current) {
-        commandList->SetPipelineState(deferredPipeline->pipelineState.Get());
-        current = deferredPipeline;
-      }
       ApplyMaterial(draw.material);
       commandList->SetGraphicsRootShaderResourceView(5, draw.instances);
       commandList->SetGraphicsRootShaderResourceView(6, draw.bones);

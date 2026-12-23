@@ -157,13 +157,16 @@ auto DXPipelineCache::GetSceneRootSignature(ID3D12Device *device) -> ID3D12RootS
     return nullptr;
   return sceneRootSignature.Get();
 }
-auto DXPipelineCache::GetScenePipeline(ID3D12Device *device, const DXGI_FORMAT format, const uint32_t samples, const bool skinned, const bool blended, const bool views, const bool field) -> const DXPipeline * {
+auto DXPipelineCache::GetScenePipeline(ID3D12Device *device, const DXGI_FORMAT format, const uint32_t samples, const bool skinned, const bool blended, const bool views, const bool field, const bool scatters) -> const DXPipeline * {
   if (!device)
     return nullptr;
-  // The debug views' shader has the field's lookup in it either way, so `field` makes no variant of it.
+  // The debug views' shader has the field's lookup and the scattering in it either way, so neither makes
+  // a variant of it.
   const char *pixelEntry = "PSMain";
   if (views)
     pixelEntry = "PSDebug";
+  else if (scatters)
+    pixelEntry = field ? "PSScatterField" : "PSScatter";
   else if (field)
     pixelEntry = "PSField";
   const auto variant = std::string(skinned ? "sceneSkinned" : "scene") + (blended ? "Blended" : "") + pixelEntry;

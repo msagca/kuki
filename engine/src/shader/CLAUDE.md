@@ -81,8 +81,16 @@ to it, and to have room for two, as another may set out for it in that very step
 `scene.hlsl` shades in `Shade`, with what only some frames need folded in or out by literals at its
 entry points, never by a branch on a constant the compiler cannot see through: `PSMain` has neither
 the probe field's lookup nor the debug views, `PSField` has the lookup for a graph that traces a
-field (`RenderPass::ProbeTrace`), and `PSDebug` has both, while a debug view is up.
+field (`RenderPass::ProbeTrace`), `PSScatter` and `PSScatterField` are the two for a material with
+`scatter`, and `PSDebug` has all of it, while a debug view is up.
 `DXPipelineCache::GetScenePipeline` chooses among them.
+
+A surface light wanders under (`u_scatter`, from `MaterialFallback::scatter`) has its diffuse blurred by
+`ScatteredCosine`, whose fit `PrepareScatter` works out once a pixel into statics, and the light it is in
+its own way of added by `ThroughContribution`, its thickness read off the shadow map (`ScatterThroughMap`).
+Both are only in the entry points that scatter (`PSScatter`, `PSScatterField`; `PSDebug` branches), by a
+literal, so nothing else pays for them; `BindPipelineFor` picks them by the material. The way through and the blur meet at the line
+between lit and shaded: change one and look at the other there.
 
 `SkyViewUV` (where a direction falls in the sky-view table) is kept word for word in
 `atmosphere.hlsl` and `skybox.hlsl`: change both, or the background is drawn from the wrong

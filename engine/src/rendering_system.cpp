@@ -365,6 +365,7 @@ auto RenderingSystem::Update(float deltaTime) -> void {
     activeRenderer->SetLightingQuality(lightingQuality);
     activeRenderer->SetFogQuality(fogQuality);
     activeRenderer->SetFogLamps(fogLamps);
+    activeRenderer->SetSkinScattering(skinScattering);
     activeRenderer->SetSerializedPassTiming(serialPassesFlag || timingsShown);
     // From the active camera, so that switching cameras switches the view. The renderer keeps
     // reading its own member, which is now a copy of whichever camera is currently looking.
@@ -489,6 +490,11 @@ auto RenderingSystem::SetFogLamps(const bool lamps) -> void {
   fogLamps = lamps;
   if (activeRenderer)
     activeRenderer->SetFogLamps(lamps);
+}
+auto RenderingSystem::SetSkinScattering(const bool scattering) -> void {
+  skinScattering = scattering;
+  if (activeRenderer)
+    activeRenderer->SetSkinScattering(scattering);
 }
 auto RenderingSystem::GetAntiAliasingOverride() const -> std::optional<AntiAliasingMode> {
   return antiAliasingOverride;
