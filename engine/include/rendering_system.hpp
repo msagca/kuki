@@ -114,6 +114,8 @@ public:
   /// lighting quality is. See `FogQuality`.
   auto SetFogQuality(const FogQuality) -> void;
   auto SetFogLamps(const bool) -> void;
+  /// @brief Whether light wanders under the surfaces that let it in (`MaterialFallback::scatter`).
+  auto SetSkinScattering(const bool) -> void;
   auto SetAntiAliasingOverride(const std::optional<AntiAliasingMode>) -> void;
   /// @brief What the active backend can do, or none of it when there is no renderer yet.
   auto GetCapabilities() const -> RendererCapabilities;
@@ -169,6 +171,7 @@ private:
   LightingQuality lightingQuality{LightingQuality::High};
   FogQuality fogQuality{FogQuality::Medium};
   bool fogLamps{true};
+  bool skinScattering{true};
   /// @brief Whether the passes run one at a time, for `--serial-passes` or while the Timings readout
   /// shows. See `Renderer::SetSerializedPassTiming`.
   bool serialPassesFlag{};

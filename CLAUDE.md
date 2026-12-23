@@ -369,8 +369,9 @@ one, and never holds the `Scene` itself.
 Direct3D 12 (`DXRenderer`) sits behind `GraphicsContext` and `Renderer`, its passes ordered by a
 `RenderGraph` that `RenderingSystem` builds (`engine/CLAUDE.md`; shaders in
 `engine/src/shader/CLAUDE.md`). A game reaches it only through components and scene singletons: a
-material's `toon` and `Stylization` for the cel look, `Sky` (a flat colour, a gradient or an
-atmosphere, behind the scene and lighting it), `Wind`, `ScreenEffects` (written every
+material's `toon` and `Stylization` for the cel look, its `scatter` for skin (`SKIN_SCATTER`), `Sky`
+(a flat colour, a gradient or an atmosphere, behind the scene and lighting it), `Wind`,
+`ScreenEffects` (written every
 frame for flashes, impact frames, speed lines and smears, never saved), `IndirectLighting` (the
 sky's share, and the ground's albedo the sun and sky bounce off), and a light's `pulse`: a flicker
 or a flash a probe field does not follow, where a graph traces one. The graph `RenderingSystem`

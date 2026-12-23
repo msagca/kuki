@@ -31,6 +31,7 @@ A [material](../api/material_fallback.md#materialfallback) is a few numbers:
 | `roughness` | From a mirror to chalk. |
 | `toon` | How far the surface is cel shaded. |
 | `sway`, `waves` | How much the wind bends it, or makes it heave like water. |
+| `scatter` | How far light wanders under it before it comes out, a distance for each colour. |
 
 A model made in a modelling tool can bring textures for these. Most of a game's own meshes have one
 white material and colour in their vertices, so one material draws them all.
@@ -82,6 +83,37 @@ flowchart LR
   bins --> walk["A pixel walks its tile's bits within its bin's range"]
   tiles --> walk
 ```
+
+## Skin
+
+Light that enters skin comes out again a little way off, and red light goes furthest. A material with
+[`scatter`](../api/material_fallback.md#materialfallback) is shaded so, by the distances of Burley's diffusion
+profile: [`SKIN_SCATTER`](../api/material_fallback.md) for skin, others for wax or marble. Two things
+come of it, both worked out as the surface is shaded, with no pass of their own, so a figure drawn
+see-through has them too:
+
+- **The line between lit and shaded is soft, and reddens.** On a ball, light that has gone a
+  millimetre under the surface has gone some way round it, further the smaller the ball. So the
+  diffuse light is blurred over an angle, the distance times how tightly the body curves there, which
+  is read off how the normal turns from one pixel to the next. The blur is a spherical Gaussian for each
+  colour, and what it gives is a fitted formula, not a table.
+- **What is thin glows with the light behind it.** The shadow map holds where the light met the body, so
+  the way from there to the pixel is what it came through. An ear lets some red through, and a chest
+  nothing. It takes a light with a shadow: the sun, or a spot light that has one.
+
+```mermaid
+flowchart LR
+  normal["How fast the normal turns"] --> blur["Blur the cosine, a width for each colour"]
+  scatter["Material's scatter"] --> blur
+  map["Shadow map"] --> thick["How thick the body is towards the light"]
+  scatter --> through["Light that came through"]
+  thick --> through
+  blur --> lit((+))
+  through --> lit
+```
+
+The mesh has to be smooth-shaded and fine enough that its normals turn evenly. "Light under the skin" on the
+graphics page turns it off.
 
 ## Shadows
 
@@ -169,6 +201,22 @@ Materials and lights:
   SIGGRAPH 2017: the bins and tiles the lights are found through.
 - Q. Meyer et al., ["On Floating-Point Normal Vectors"](https://doi.org/10.1111/j.1467-8659.2010.01737.x), 2010: how a
   light's direction is packed.
+
+Skin:
+
+- B. Burley, ["Extending the Disney BRDF to a BSDF with Integrated Subsurface Scattering"](https://blog.selfshadow.com/publications/s2015-shading-course/),
+  SIGGRAPH 2015: the diffusion profile.
+- E. Golubev,
+  ["Efficient Screen-Space Subsurface Scattering Using Burley's Normalized Diffusion in Real-Time"](https://advances.realtimerendering.com/s2018/index.htm),
+  SIGGRAPH 2018: how much of it comes through a body of a given thickness.
+- E. Penner,
+  ["Pre-Integrated Skin Shading"](https://advances.realtimerendering.com/s2011/index.html), SIGGRAPH 2011: the blur
+  by how tightly the body curves.
+- M. Pettineo,
+  ["Approximating Subsurface Scattering With Spherical Gaussians"](https://therealmjp.github.io/posts/sss-sg/), 2018:
+  that blur as a spherical Gaussian, with S. Hill's fit of the light one gives.
+- J. Jimenez et al., ["Real-Time Realistic Skin Translucency"](https://doi.org/10.1109/MCG.2010.39), 2010: the
+  thickness read off the shadow map.
 
 Shadows:
 

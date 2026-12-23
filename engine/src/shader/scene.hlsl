@@ -127,6 +127,9 @@ cbuffer DrawConstants : register(b0) {
   // (`z`). See `MaterialFallback::toon`, `sway` and `waves`; the last two are read by the vertex
   // shader, which is why these constants are visible to it.
   float4 u_style;
+  // How far light wanders under the surface before it leaves, a colour each, and one in `w` where it
+  // does at all. See `MaterialFallback::scatter`.
+  float4 u_scatter;
 };
 cbuffer FrameConstants : register(b1) {
   float4x4 u_viewProjection;
@@ -986,12 +989,148 @@ float SpotShadowAmount(uint index, float sourceRadius, float3 worldPosition, flo
   float search = clamp(spread * (positionLight.w - nearest) / max(nearest, EPSILON), SHADOW_MIN_RADIUS, SHADOW_MAX_RADIUS);
   return PenumbraShadowAmount(int(index), projected, gradient, texel, pixel, search, spread, depthLine, true);
 }
+// The diffuse of a surface light wanders under: `max(cosine, 0)` blurred over the curve of the body,
+// each colour as far as it goes.
+//
+// On a ball, light that comes out a distance `s` from where it went in has gone `s / r` round it, so
+// how far the shading is blurred is an angle: the distance times the curvature. That blur is taken
+// as a spherical Gaussian about the light's direction, as wide as Burley's profile (whose variance
+// along an axis is seven times its distance squared), and the light such a lobe gives a surface is
+// Hill's fit. Nothing is looked up, so any material scatters by its own distance and no table is
+// made at launch. The three numbers of the fit depend on the surface alone, so they are worked out
+// once a pixel (`PrepareScatter`) and each light costs a few multiplications.
+//
+// `s_scatters` is set once, by `Shade`, from a literal at every entry point but the debug views', so
+// all of this is folded out of the shader of a surface light does not enter.
+static bool s_scatters = false;
+static float3 s_scatterScale = 1.0;
+static float3 s_scatterBias = 0.0;
+static float3 s_scatterEdge = 0.0;
+// How tightly the body curves at the pixel, in turns of the normal (radians) a unit.
+static float s_curvature = 0.0;
+// The narrowest and widest the blur may be, as a variance. Under the first the fit divides nought by
+// nought, and past the second the lobe is wider than the fit holds for.
+static const float SCATTER_MIN_VARIANCE = 1.0e-5;
+static const float SCATTER_MAX_VARIANCE = 0.5;
+void PrepareScatter(float curvature) {
+  s_curvature = max(curvature, 1.0e-2);
+  float3 angle = u_scatter.rgb * curvature;
+  float3 variance = clamp(7.0 * angle * angle, SCATTER_MIN_VARIANCE, SCATTER_MAX_VARIANCE);
+  float3 once = exp(-1.0 / variance);
+  float3 twice = once * once;
+  s_scatterScale = 1.0 + 2.0 * twice - variance;
+  s_scatterBias = (once - twice) * variance - twice;
+  s_scatterEdge = sqrt(1.0 - s_scatterScale);
+}
+float3 ScatteredCosine(float cosine) {
+  float near = 0.36 * cosine;
+  float3 edge = s_scatterEdge / (4.0 * 0.36);
+  float3 sum = near + edge;
+  float3 lit = select(abs(near) <= edge, sum * sum / s_scatterEdge, saturate(cosine).xxx);
+  return max(s_scatterScale * lit + s_scatterBias, 0.0);
+}
+float3 DiffuseCosine(float cosine) {
+  if (!s_scatters)
+    return max(cosine, 0.0);
+  return ScatteredCosine(cosine);
+}
+// How much of the light that went in on the far side comes out here, through `thickness` of the body:
+// Burley's profile summed over the plane it went in by (Golubev, "Efficient Screen-Space Subsurface
+// Scattering Using Burley's Normalized Diffusion in Real-Time", 2018).
+float3 ScatterThrough(float thickness) {
+  float3 depth = thickness / max(u_scatter.rgb, EPSILON);
+  return 0.25 * (exp(-depth) + 3.0 * exp(-depth / 3.0));
+}
+// The same read off a shadow map, which holds where the light met the body: the way from there to here
+// is what it had to come through (Jimenez et al., "Real-Time Realistic Skin Translucency", 2010).
+//
+// Four taps, the light through each averaged rather than the thickness, whose mean beside an outline is
+// a thickness found nowhere.
+static const int SCATTER_TAPS = 4;
+static const float SCATTER_TAP_RADIUS = 1.5;
+// How many texels inside the outline the light sees the map says anything of how thick the body is.
+static const float SCATTER_TRUST = 3.0;
+// The thickness at a tap, from what the map says (`met`, how far the light went in the body) and how the
+// body curves.
+//
+// Just past the line between lit and shaded the light skims the outline: a texel to one side it misses
+// the body, and a texel to the other it has gone through a centimetre of it. Read off the map there, the
+// thickness is noise, and drew a torn bright band down every face. But so close to the outline the body
+// is as good as a ball of its own curvature, whose chord is known, so within `SCATTER_TRUST` texels of the
+// outline that is the thickness, unless what the map holds is further off than the ball could be, which
+// is something else in the way: a nose over a cheek.
+float ScatterThickness(float met, float cosine, float texelWorld) {
+  float chord = 2.0 * saturate(-cosine) / s_curvature;
+  float inside = (1.0 - sqrt(saturate(1.0 - cosine * cosine))) / s_curvature;
+  float unsure = SCATTER_TRUST * texelWorld;
+  float ball = chord + 2.0 * sqrt(2.0 * unsure / s_curvature);
+  return lerp(met, chord, saturate(2.0 - inside / unsure) * saturate(2.0 - met / ball));
+}
+float3 ScatterThroughMap(int layer, float3 projected, float2 texel, float2 pixel, float cosine, float texelWorld, float worldPerDepth, float2 depthLine, bool perspective) {
+  float rotation = ShadowRotation(pixel);
+  float receiver = perspective ? depthLine.y / (projected.z - depthLine.x) : projected.z * worldPerDepth;
+  float3 through = 0.0;
+  for (int i = 0; i < SCATTER_TAPS; ++i) {
+    float mapDepth = ShadowMapDepth(layer, projected.xy + ShadowDisc(i, SCATTER_TAPS, rotation) * (SCATTER_TAP_RADIUS * texel));
+    float met = perspective ? depthLine.y / (mapDepth - depthLine.x) : mapDepth * worldPerDepth;
+    through += ScatterThrough(ScatterThickness(max(receiver - met, 0.0), cosine, texelWorld));
+  }
+  return through / SCATTER_TAPS;
+}
+// Where the map is asked about: stepped out of the surface on the side the light meets, as a shadow is,
+// and into it on the far side, where a step out could miss the body.
+float3 ScatterSamplePosition(float3 worldPosition, float3 N, float cosine, float texelWorld) {
+  return worldPosition + N * (sign(cosine) * SHADOW_NORMAL_OFFSET * texelWorld * sqrt(saturate(1.0 - cosine * cosine)));
+}
+float3 SunScatterThrough(float3 worldPosition, float3 N, float3 L, float2 pixel) {
+  float2 size;
+  g_shadowMap.GetDimensions(size.x, size.y);
+  float2 texel = 1.0 / size;
+  float cosine = dot(N, L);
+  uint count = min(u_sunShadowCascades.x, MAX_SHADOW_CASCADES);
+  for (uint i = 0; i < count; ++i) {
+    float4x4 lightViewProjection = u_sunShadowViewProjection[i];
+    float texelWorld = ShadowTexelWorldSize(lightViewProjection, worldPosition, size);
+    float3 projected = ProjectToShadowMap(mul(lightViewProjection, float4(ScatterSamplePosition(worldPosition, N, cosine, texelWorld), 1.0)));
+    float4 tile = u_sunShadowTiles[i];
+    float2 inset = i + 1 == count ? 0.0 : SHADOW_MAX_RADIUS * texel;
+    if (projected.z < 0.0 || projected.z > 1.0 || any(projected.xy < tile.xy + inset) || any(projected.xy > tile.zw - inset))
+      continue;
+    s_sunTile = float4(tile.xy + 0.5 * texel, tile.zw - 0.5 * texel);
+    return ScatterThroughMap(-1, projected, texel, pixel, cosine, texelWorld, 1.0 / max(length(lightViewProjection[2].xyz), EPSILON), 0.0, false);
+  }
+  return 0.0;
+}
+float3 SpotScatterThrough(uint index, float3 worldPosition, float3 N, float3 L, float2 pixel) {
+  if (index >= u_flags.y)
+    return 0.0;
+  float3 size;
+  g_spotShadowMap.GetDimensions(size.x, size.y, size.z);
+  float4x4 lightViewProjection = u_spotLightViewProjection[index];
+  float cosine = dot(N, L);
+  float texelWorld = ShadowTexelWorldSize(lightViewProjection, worldPosition, size.xy);
+  float4 positionLight = mul(lightViewProjection, float4(ScatterSamplePosition(worldPosition, N, cosine, texelWorld), 1.0));
+  float3 projected = ProjectToShadowMap(positionLight);
+  if (positionLight.w <= 0.0 || OutsideShadowMap(projected))
+    return 0.0;
+  // As in `SpotShadowAmount`.
+  float2 depthLine;
+  depthLine.x = dot(lightViewProjection[2].xyz, lightViewProjection[3].xyz) / max(dot(lightViewProjection[3].xyz, lightViewProjection[3].xyz), EPSILON);
+  depthLine.y = positionLight.z - depthLine.x * positionLight.w;
+  return ScatterThroughMap(int(index), projected, 1.0 / size.xy, pixel, cosine, texelWorld, 0.0, depthLine, true);
+}
+// What a light in the body's own way still gives: what went in where the light met it and came
+// through. Along the line between lit and shaded the way through is short and this takes over from the
+// blurred diffuse, which the shadow would otherwise cut off at the very place it is meant to soften.
+float3 ThroughContribution(float3 L, float3 radiance, float3 through, float3 A, float3 N, float M) {
+  return (0.96 * (1.0 - M) / PI) * A * radiance * through * ScatteredCosine(abs(dot(N, L)));
+}
 // A light's diffuse from the way `L` and its highlight from the way `LS`, which differ for a line or
 // rectangle: lit from its place nearest the point, and seen in a mirror at its place nearest the ray
 // the view reflects to (`ShadeAreaLamp`).
 float3 DirectContribution(float3 L, float3 LS, float3 radiance, float3 F0, float3 A, float3 N, float M, float R, float3 V) {
   float3 H = normalize(V + LS);
-  float NdotL = max(dot(N, L), 0.0);
+  float3 NdotL = DiffuseCosine(dot(N, L));
   float NdotLS = max(dot(N, LS), 0.0);
   float NDF = DistributionGGX(N, H, R);
   float G = GeometrySmith(N, V, LS, R);
@@ -1108,6 +1247,8 @@ void ShadeSpotLamp(Lamp lamp, float3 worldPosition, float3 GN, float2 pixel, flo
   uint layer = LampShadowLayer(lamp);
   float shadow = layer != NO_SHADOW_LAYER ? LampShadowStrength(lamp) * SpotShadowAmount(layer, LampSourceRadius(lamp), worldPosition, GN, L, pixel) : 0.0;
   Lo += (1.0 - shadow) * DirectContribution(L, radiance, F0, A, N, M, R, V);
+  if (s_scatters && shadow > 0.0)
+    Lo += shadow * ThroughContribution(L, radiance, SpotScatterThrough(layer, worldPosition, GN, L, pixel), A, N, M);
   if (toon > 0.0)
     LoToon += ToonContribution(L, radiance, 1.0 - shadow, A, N, V, R, cel);
 }
@@ -1133,8 +1274,13 @@ void ShadeLamp(Lamp lamp, float3 worldPosition, float3 ray, float3 GN, float2 pi
 // its octree walks, quad reads and eight corners in the shader of every game that has no field, and
 // sized the shader's registers for them. With it the branch stays, as the field can be turned off
 // while the game runs and is not ready until its first trace.
-PSOutput Shade(PSInput input, bool views, bool field) {
+//
+// `scatters` too: whether light wanders under this surface. A branch on `u_scatter.w` that no pixel of
+// the duel's alley took cost its scene pass 0.43 ms of 2.75 at 2560x1377, so what scatters is drawn with
+// a pipeline of its own.
+PSOutput Shade(PSInput input, bool views, bool field, bool scatters) {
   PSOutput output;
+  s_scatters = scatters;
   if (!KeptByDither(input.position.xy, input.dither))
     discard;
   bool useAlbedo = (u_textureMask & 0x1) != 0;
@@ -1189,6 +1335,15 @@ PSOutput Shade(PSInput input, bool views, bool field) {
   float3 reflectDirection = reflect(-V, N);
   // What an index of refraction of 1.5 reflects head on, which is near enough every dielectric.
   float3 F0 = lerp(0.04.xxx, A.rgb, M);
+  // How tightly the body curves here: how far its normal turns for a step along it. Of the
+  // interpolated normal, not a normal map's, whose pores are far smaller than what light crosses.
+  if (s_scatters) {
+    float3 turnX = ddx(GN);
+    float3 turnY = ddy(GN);
+    float3 stepX = ddx(input.worldPosition);
+    float3 stepY = ddy(input.worldPosition);
+    PrepareScatter(sqrt((dot(turnX, turnX) + dot(turnY, turnY)) / max(dot(stepX, stepX) + dot(stepY, stepY), EPSILON * EPSILON)));
+  }
   float NdotV = max(dot(N, V), 0.0);
   float3 F = FresnelSchlickRoughness(NdotV, F0, R);
   float3 kD = (1.0 - F) * (1.0 - M);
@@ -1240,6 +1395,8 @@ PSOutput Shade(PSInput input, bool views, bool field) {
     float intensity = u_directionalIntensity.x;
     float shadow = DirectionalShadowAmount(input.worldPosition, GN, L, input.position.xy);
     Lo += (1.0 - shadow) * DirectContribution(L, u_directionalColor.rgb * intensity, F0, A.rgb, N, M, R, V);
+    if (s_scatters && shadow > 0.0)
+      Lo += shadow * ThroughContribution(L, u_directionalColor.rgb * intensity, SunScatterThrough(input.worldPosition, GN, L, input.position.xy), A.rgb, N, M);
     if (toon > 0.0) {
       LoToon += ToonContribution(L, u_directionalColor.rgb * intensity, 1.0 - shadow, A.rgb, N, V, R, cel);
       sunCel = cel;
@@ -1346,15 +1503,22 @@ PSOutput Shade(PSInput input, bool views, bool field) {
   return output;
 }
 PSOutput PSMain(PSInput input) {
-  return Shade(input, false, false);
+  return Shade(input, false, false, false);
+}
+// A surface light wanders under (`MaterialFallback::scatter`), without a probe field and with one.
+PSOutput PSScatter(PSInput input) {
+  return Shade(input, false, false, true);
+}
+PSOutput PSScatterField(PSInput input) {
+  return Shade(input, false, true, true);
 }
 // The scene of a graph that traces a probe field (`RenderPass::ProbeTrace`).
 PSOutput PSField(PSInput input) {
-  return Shade(input, false, true);
+  return Shade(input, false, true, false);
 }
 // The scene shaded with the debug views in, which the pipeline is made with while one is selected.
 // With the field's lookup too, for the views that show it; where no field is traced it answers
 // nothing, by `u_probeCounts.w`, and the views show the ground's bounce.
 PSOutput PSDebug(PSInput input) {
-  return Shade(input, true, true);
+  return Shade(input, true, true, u_scatter.w != 0.0);
 }

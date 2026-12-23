@@ -175,6 +175,9 @@ struct DXSceneConstants {
   /// @brief How far the surface is cel shaded, bends in the wind and heaves with the waves, then how
   /// tall what bends is. A row of its own so the block stays whole float4 rows, as the HLSL side packs it.
   float style[4]{};
+  /// @brief How far light wanders under the surface, a colour each (`MaterialFallback::scatter`), and
+  /// one in the fourth for a surface it does in, nought for the rest.
+  float scatter[4]{};
 };
 /// @brief Root constants for the fullscreen post-processing pipelines.
 ///
@@ -756,9 +759,10 @@ public:
   /// `views` takes the pixel shader with the lighting debug views in it, `PSDebug`, which is asked
   /// for only while one is selected; `PSMain` has them compiled out. `field` takes `PSField`, with
   /// the probe field's lookup in it, for a graph that traces one (`RenderPass::ProbeTrace`); `PSMain`
-  /// has no lookup, so a game without a field does not carry one. See `Shade` in scene.hlsl. None
+  /// has no lookup, so a game without a field does not carry one. `scatters` takes `PSScatter` or
+  /// `PSScatterField`, for a material with `MaterialFallback::scatter`. See `Shade` in scene.hlsl. None
   /// has a default: a call that left `field` out would draw a game's field away unseen.
-  auto GetScenePipeline(ID3D12Device *, const DXGI_FORMAT, const uint32_t, const bool skinned, const bool blended, const bool views, const bool field) -> const DXPipeline *;
+  auto GetScenePipeline(ID3D12Device *, const DXGI_FORMAT, const uint32_t, const bool skinned, const bool blended, const bool views, const bool field, const bool scatters) -> const DXPipeline *;
   /// @brief Returns a fullscreen post-processing pipeline for a target format, building it once.
   ///
   /// Post passes take no vertex buffer: the vertex shader generates a single oversized triangle

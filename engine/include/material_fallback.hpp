@@ -1,4 +1,5 @@
 #pragma once
+#include <glm/ext/vector_float3.hpp>
 #include <glm/vec4.hpp>
 #include <material_type.hpp>
 #include <texture_content.hpp>
@@ -12,10 +13,10 @@ namespace kuki {
 /// `alphaCutoff` is only consulted when `alphaMode` is `Mask`, and the fourth component of `albedo`
 /// is only consulted at all when `alphaMode` is not `Opaque`.
 ///
-/// There is nothing for light passing through a surface (glTF's transmission and volume): a
-/// see-through surface is blended by its alpha. Nor is there a specular colour: `roughness` and
-/// `metalness` say all of a highlight that the cel look keeps, and the dielectric reflectance at
-/// normal incidence is the usual 0.04.
+/// Light that enters a surface and leaves it close by is `scatter`'s. There is nothing for seeing
+/// through one (glTF's transmission and volume): a see-through surface is blended by its alpha. Nor
+/// is there a specular colour: `roughness` and `metalness` say all of a highlight that the cel look
+/// keeps, and the dielectric reflectance at normal incidence is the usual 0.04.
 struct MaterialFallback {
   glm::vec4 albedo{1.f};
   glm::vec4 emissive{.0f};
@@ -52,7 +53,24 @@ struct MaterialFallback {
   /// so two pieces of the sea laid side by side heave as one. A wave is only as fine as the mesh it
   /// moves: the sea wants triangles about a unit across.
   float waves{.0f};
+  /// @brief How far light wanders under the surface before it comes out again, in scene units and a
+  /// distance for each colour: skin (`SKIN_SCATTER`), wax, marble. Nought, the default, is a surface
+  /// that light leaves where it met it.
+  ///
+  /// The scattering distance of Burley's diffusion profile. Red goes furthest in skin, which is what
+  /// makes it look alive rather than painted: the line between lit and shaded is soft and reddens
+  /// where the body curves tightly (a nose, a knuckle), and an ear or a finger with the light behind
+  /// it glows. The first needs any light, and the second one that casts a shadow, whose map says how
+  /// thick the body is there.
+  ///
+  /// The mesh is to be smooth-shaded, as how tightly it curves is read off its normals. A larger
+  /// distance than a material truly has shows the effect from further off. Read only by the physical
+  /// half of the shading, so not by a surface whose `toon` is one.
+  glm::vec3 scatter{.0f};
 };
+/// @brief `MaterialFallback::scatter` for skin, in a scene whose unit is a metre: three quarters of a
+/// millimetre for red, a third for green and a fifth for blue.
+inline constexpr glm::vec3 SKIN_SCATTER{.00076f, .00032f, .0002f};
 /// @brief The least `MaterialFallback::sway` of what is not stiff: below it the wind bends a thing near its
 /// tip and rocks it slowly, as it does a tree, and from it on along its length and quickly.
 inline constexpr float STIFF_SWAY = .06f;

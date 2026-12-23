@@ -270,6 +270,13 @@ public:
   auto SetFogLamps(const bool lamps) -> void {
     fogLamps = lamps;
   }
+  /// @brief Whether a material's `scatter` is read. Without it skin is shaded as any other surface.
+  auto GetSkinScattering() const -> bool {
+    return skinScattering;
+  }
+  auto SetSkinScattering(const bool scattering) -> void {
+    skinScattering = scattering;
+  }
   /// @brief Which step of the shading the scene pass writes out instead of the finished pixel.
   ///
   /// Not a pass and not a target: every one of these is an intermediate inside the pixel shader, and
@@ -314,6 +321,7 @@ protected:
   LightingQuality lightingQuality{LightingQuality::High};
   FogQuality fogQuality{FogQuality::Medium};
   bool fogLamps{true};
+  bool skinScattering{true};
   /// @brief Held here for the same reason as the two above, and deliberately not saved with them.
   ///
   /// A tone mapping curve is a preference and belongs in the config; a debug view is a thing you are

@@ -349,6 +349,7 @@ auto SettingsMenu::ApplyGraphics() -> void {
     rendering->SetLightingQuality(graphics.lighting);
     rendering->SetTimingsShown(graphics.showTimings);
     rendering->SetScreenshotContent(graphics.screenshot);
+    rendering->SetSkinScattering(graphics.skinScattering);
     if (rendering->GetCapabilities().volumetrics) {
       rendering->SetPassEnabled(RenderPass::VolumetricFog, graphics.volumetrics);
       rendering->SetPassEnabled(RenderPass::VolumetricScatter, graphics.volumetrics);
@@ -452,6 +453,7 @@ auto SettingsMenu::SaveGraphics() -> void {
   config.ambientOcclusion = graphics.ambientOcclusion;
   config.depthOfField = graphics.depthOfField;
   config.secondaryMotion = graphics.secondaryMotion;
+  config.skinScattering = graphics.skinScattering;
   config.lighting = graphics.lighting;
   config.showFrameRate = graphics.showFrameRate;
   config.showTimings = graphics.showTimings;
@@ -513,6 +515,7 @@ auto SettingsMenu::AddGraphicsEntries() -> void {
   if (capabilities.depthOfField)
     Flag("Depth of field", &EngineConfig::depthOfField);
   Flag("Secondary motion", &EngineConfig::secondaryMotion);
+  Flag("Light under the skin", &EngineConfig::skinScattering);
   AddChoice(SettingsPage::Graphics, "Performance", {{"Off"}, {"Frame rate"}, {"Timings"}}, [this] { return graphics.showTimings ? size_t{2} : graphics.showFrameRate ? size_t{1}
                                                                                                                                          : size_t{0}; }, [this](const size_t index) {
     graphics.showFrameRate = index == 1;
