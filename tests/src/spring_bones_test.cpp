@@ -1,4 +1,6 @@
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <glm/geometric.hpp>
 #include <gtest/gtest.h>
 #include <spring_bones.hpp>
@@ -87,4 +89,55 @@ TEST(SpringBones, HoldsStillWhileNoTimePasses) {
   const auto before = joint.position;
   StepSpring(joint, JOINT, REST, LENGTH, {.gravity = .0f}, {}, .0f);
   EXPECT_EQ(joint.position, before);
+}
+// Flesh on a runner, not hair: it lies as the pose has it at any speed, in frames of any length.
+TEST(SpringBones, CarriedLiesStillOnABodyThatMovesEvenly) {
+  SpringJoint joint;
+  const SpringChain chain{.stiffness = .2f, .drag = .3f, .gravity = .0f, .carried = true};
+  auto from = JOINT;
+  StepSpring(joint, from, REST, LENGTH, chain, {}, FRAME);
+  for (auto frame = 0; frame < 120; ++frame) {
+    const auto seconds = FRAME * (frame % 3 == 0 ? 1.7f : .6f);
+    from.x += 8.f * seconds;
+    const auto rest = REST + (from - JOINT);
+    StepSpring(joint, from, rest, LENGTH, chain, {}, seconds);
+    ASSERT_NEAR(glm::length(joint.position - rest), .0f, 1e-3f) << frame;
+  }
+}
+TEST(SpringBones, CarriedSwingsOnWhenTheBodyStopsAndSettles) {
+  SpringJoint joint;
+  const SpringChain chain{.stiffness = .2f, .drag = .3f, .gravity = .0f, .carried = true};
+  auto from = JOINT;
+  for (auto frame = 0; frame < 30; ++frame) {
+    from.x += 1.f * FRAME;
+    StepSpring(joint, from, REST + (from - JOINT), LENGTH, chain, {}, FRAME);
+  }
+  const auto rest = REST + (from - JOINT);
+  auto furthest = .0f;
+  for (auto frame = 0; frame < 20; ++frame) {
+    StepSpring(joint, from, rest, LENGTH, chain, {}, FRAME);
+    furthest = std::max(furthest, joint.position.x - rest.x);
+  }
+  EXPECT_GT(furthest, .01f);
+  Swing(joint, from, rest, chain, FRAME, 120);
+  EXPECT_NEAR(glm::length(joint.position - rest), .0f, 1e-3f);
+}
+TEST(SpringBones, SwingsNoFurtherThanItsLimit) {
+  for (const auto carried : {false, true}) {
+    SpringJoint joint;
+    const SpringChain chain{.stiffness = .05f, .drag = .05f, .gravity = .0f, .carried = carried, .limit = 10.f};
+    auto from = JOINT;
+    auto furthest = .0f;
+    for (auto frame = 0; frame < 90; ++frame) {
+      // Thrown one way and then the other, far harder than the spring could hold.
+      from.x += (frame / 15 % 2 ? -5.f : 5.f) * FRAME;
+      const auto rest = REST + (from - JOINT);
+      StepSpring(joint, from, rest, LENGTH, chain, {}, FRAME);
+      EXPECT_NEAR(glm::length(joint.position - from), LENGTH, 1e-4f);
+      const auto angle = glm::degrees(std::acos(std::min(glm::dot(glm::normalize(rest - from), glm::normalize(joint.position - from)), 1.f)));
+      EXPECT_LE(angle, 10.1f);
+      furthest = std::max(furthest, angle);
+    }
+    EXPECT_GT(furthest, 9.f);
+  }
 }

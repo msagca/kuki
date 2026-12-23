@@ -30,7 +30,8 @@ never saved into it; a goal's `target` is saved as an entity index and resolved 
 Spring chains (`SpringChain`, up to `MAX_SPRING_CHAINS`, and `SpringCollider` spheres;
 `spring_bones.hpp`) are swung after the goals by `ApplySpringBones`, their joints kept in the rig
 (`SpringJoint`, found again only when the chains' names change) and restored to the pose as
-`IKHeld` is. They are drawing only, read from the frame's length, and the graphics page's
+`IKHeld` is. A `carried` chain is flesh: slowed by the body and not the air, and stepped from the joint's
+speed, so an even movement does not swing it. They are drawing only, read from the frame's length, and the graphics page's
 "Secondary motion" (`EngineConfig::secondaryMotion`) turns them off (`UndoSpringBones`). The
 bone-space helpers both share are in `internal/bone_space.hpp`.
 

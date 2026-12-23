@@ -78,13 +78,67 @@ namespace {
       joint.position = sphere.centre + out * clear;
     }
   }
+  /// @brief Brings the end back to within `limit` degrees of the pose, on the side it had swung to.
+  auto KeepWithin(SpringJoint &joint, const glm::vec3 &from, const glm::vec3 &rest, const float length, const float limit) -> void {
+    if (limit >= 180.f || length <= EPSILON)
+      return;
+    const auto posed = (rest - from) / length;
+    const auto swung = (joint.position - from) / length;
+    const auto most = glm::radians(std::max(limit, .0f));
+    const auto along = glm::dot(posed, swung);
+    if (along >= std::cos(most))
+      return;
+    const auto aside = swung - posed * along;
+    const auto distance = glm::length(aside);
+    joint.position = distance > EPSILON ? from + (posed * std::cos(most) + aside / distance * std::sin(most)) * length : rest;
+  }
+  /// @brief A carried chain's step, worked out beside the moving joint: a change of the joint's speed is
+  /// the end's to catch up with, and an even speed is nothing to it.
+  auto StepCarried(SpringJoint &joint, const glm::vec3 &from, const glm::vec3 &rest, const float length, const SpringChain &chain, const std::span<const SpringSphere> spheres, const float seconds) -> void {
+    const auto carry = (from - joint.joint) / seconds;
+    joint.swing -= carry - joint.carry;
+    joint.carry = carry;
+    joint.position += from - joint.joint;
+    const auto steps = std::max(1, static_cast<int>(std::ceil(seconds / STEP - 1e-3f)));
+    const auto step = seconds / static_cast<float>(steps);
+    const auto share = step / STEP;
+    const auto keep = std::pow(1.f - std::clamp(chain.drag, .0f, 1.f), share);
+    // As a push on the speed, `stiffness` in a sixtieth, so it swings as fast in shorter steps.
+    const auto pull = std::clamp(chain.stiffness, .0f, 1.f) / STEP * share;
+    const glm::vec3 fall{.0f, -chain.gravity * step, .0f};
+    for (auto i = 0; i < steps; ++i) {
+      joint.swing = joint.swing * keep + (rest - joint.position) * pull + fall;
+      const auto before = joint.position;
+      joint.position += joint.swing * step;
+      PushOut(joint, rest, chain.radius, spheres);
+      KeepLength(joint, from, rest, length);
+      KeepWithin(joint, from, rest, length, chain.limit);
+      // What the length, the limit or a sphere stopped is gone from its speed too.
+      joint.swing = (joint.position - before) / step;
+    }
+    joint.previous = joint.position;
+  }
 } // namespace
 auto StepSpring(SpringJoint &joint, const glm::vec3 &from, const glm::vec3 &rest, const float length, const SpringChain &chain, const std::span<const SpringSphere> spheres, const float seconds) -> void {
   if (!joint.settled) {
     joint.position = rest;
     joint.previous = rest;
     joint.settled = true;
+    joint.joint = from;
+    joint.carry = joint.swing = glm::vec3(.0f);
+    joint.paced = false;
   }
+  if (chain.carried && seconds > .0f) {
+    // How fast the joint goes is not known until it has been seen in two places, and to take it for
+    // standing still until then would be a jolt.
+    if (!joint.paced)
+      joint.carry = (from - joint.joint) / seconds;
+    joint.paced = joint.paced || from != joint.joint;
+    StepCarried(joint, from, rest, length, chain, spheres, seconds);
+    joint.joint = from;
+    return;
+  }
+  joint.joint = from;
   if (seconds > .0f) {
     const auto steps = std::max(1, static_cast<int>(std::ceil(seconds / STEP - 1e-3f)));
     const auto step = seconds / static_cast<float>(steps);
@@ -98,11 +152,13 @@ auto StepSpring(SpringJoint &joint, const glm::vec3 &from, const glm::vec3 &rest
       joint.position += moving + (rest - joint.position) * pull + fall;
       PushOut(joint, rest, chain.radius, spheres);
       KeepLength(joint, from, rest, length);
+      KeepWithin(joint, from, rest, length, chain.limit);
     }
     return;
   }
   PushOut(joint, rest, chain.radius, spheres);
   KeepLength(joint, from, rest, length);
+  KeepWithin(joint, from, rest, length, chain.limit);
 }
 auto ApplySpringBones(Application &app, const EntityID self, const Animator &animator, Rig &rig, const ModelAsset &model, const float seconds) -> void {
   if (const auto key = ChainsKey(animator); key != rig.springKey) {
@@ -143,7 +199,6 @@ auto ApplySpringBones(Application &app, const EntityID self, const Animator &ani
     const auto length = glm::length(rest - from);
     if (joint.settled && glm::length(from - joint.joint) > TELEPORT)
       joint.settled = false;
-    joint.joint = from;
     StepSpring(joint, from, rest, length, animator.springs[joint.chain], spheres, seconds);
     const auto posed = rest - from;
     const auto swung = joint.position - from;

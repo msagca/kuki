@@ -89,6 +89,13 @@ flowchart LR
   turn --> next["The next bone down"]
 ```
 
+Hair loses its speed to the air, so it trails behind a character who runs on evenly. What is part of the
+body -- flesh, a heavy belly, a pouch strapped tight -- loses it to the body instead: carried along evenly
+it lies as the pose has it, and a start, a stop, a turn or a landing sets it swinging. Such a chain is
+`carried`, and its `limit` is the furthest it swings from the pose, in degrees, however hard the landing.
+It takes a bone turning deep under the skin, with the skin over it weighted partly to it, and a bone after
+it to mark where it ends.
+
 It is stepped a sixtieth of a second at a time whatever the frame rate, so a chain swings alike at
 30 and at 144 frames a second. A figure that moves further in one frame than any blow carries it has
 been put somewhere, not carried there, and its chains start again from the pose. Like the goals, the
