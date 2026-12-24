@@ -70,6 +70,8 @@ float Planar(float distance) {
 }
 // The pixel with its line drawn over it, from the resolved colour `base`.
 float4 Ink(int2 pixel, float4 base) {
+  if (u_inkThickness <= 0.0)
+    return base;
   float centreDepth = g_second.Load(int3(pixel, 0)).r;
   // The sky has nothing to outline, and its outline against the scene is drawn on the scene's side.
   if (centreDepth >= 1.0)
@@ -119,17 +121,31 @@ float4 PSInk(PSInput input) : SV_TARGET {
   int2 pixel = int2(input.position.xy);
   return Ink(pixel, g_source.Load(int3(pixel, 0)));
 }
-// The resolve and the ink in one: the samples averaged, as a hardware resolve of a float target
-// averages them, and the average inked. Saves the full-size target the two passes used to hand the
-// resolved picture through.
+// Light as the tone curve further on will show it, near enough, and back: by its logarithm.
+float3 Seen(float3 light) {
+  return log2(1.0 + max(light, 0.0) * 64.0);
+}
+float3 Unseen(float3 seen) {
+  return (exp2(seen) - 1.0) / 64.0;
+}
+// The resolve and the ink in one: the samples averaged, and the average inked. Saves the full-size
+// target the two passes used to hand the resolved picture through.
+//
+// Averaged as they will be seen, and not as light, which is how a hardware resolve of a float target
+// averages them: before a bright floor a pixel a dark thing half covers is then half as bright, which the
+// curve shows as nearly the floor. An edge there is as jagged as with one sample, and what is thinner than
+// a pixel is gone from some and black in others.
 float4 PSInkResolve(PSInput input) : SV_TARGET {
   int2 pixel = int2(input.position.xy);
   uint width, height, samples;
   g_multisampled.GetDimensions(width, height, samples);
   float4 sum = 0.0;
-  for (uint i = 0; i < samples; ++i)
-    sum += g_multisampled.Load(pixel, i);
-  return Ink(pixel, sum / float(samples));
+  for (uint i = 0; i < samples; ++i) {
+    float4 found = g_multisampled.Load(pixel, i);
+    sum += float4(Seen(found.rgb), found.a);
+  }
+  sum /= float(samples);
+  return Ink(pixel, float4(Unseen(sum.rgb), sum.a));
 }
 float Hash(float2 p) {
   p = frac(p * float2(123.34, 456.21));

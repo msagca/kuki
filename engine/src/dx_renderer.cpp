@@ -2405,9 +2405,15 @@ auto DXRenderer::ApplyInk(std::span<std::string> inputs, std::span<std::string> 
   auto scene = Internal(app).GetScene();
   const auto *style = scene ? scene->Entities().GetAny<Stylization>() : nullptr;
   const auto *camera = scene ? scene->GetActiveCamera() : nullptr;
+  // Resolved by the shader that inks it where the scene is multisampled, and read as it is where
+  // anti-aliasing is off and the scene has a sample a pixel.
+  const auto sceneIt = inputs.empty() ? nameToTarget.end() : nameToTarget.find(inputs[0]);
+  const auto multisampled = sceneIt != nameToTarget.end() && sceneIt->second.desc.samples > 1;
   // No lines over a debug view, which is a picture of a number: a line across it would be a second
-  // number nobody asked for. Nor with no camera to say what the depth means, or nothing to draw.
-  if (!style || !camera || style->inkThickness <= .0f || lightingDebugView != LightingDebugView::None) {
+  // number nobody asked for, and so would an average taken as the eye sees it. Nor with no camera to
+  // say what the depth means.
+  const auto lined = style && style->inkThickness > .0f;
+  if (!camera || lightingDebugView != LightingDebugView::None || (!lined && !multisampled)) {
     BypassCopy(inputs, outputs);
     return;
   }
@@ -2422,16 +2428,15 @@ auto DXRenderer::ApplyInk(std::span<std::string> inputs, std::span<std::string> 
   const auto DEFAULT_HALF_FOV = glm::radians(Camera{}.fov * .5f);
   if (camera->type == CameraType::Orthographic)
     constants.orthoDistance = std::max(camera->orthoSize, 1.0e-3f) / std::tan(DEFAULT_HALF_FOV);
-  constants.inkThickness = style->inkThickness;
-  constants.inkDepthThreshold = std::max(style->inkDepthThreshold, 1.0e-3f);
-  constants.inkCreaseThreshold = std::max(style->inkCreaseThreshold, .0f);
-  constants.inkFadeDistance = std::max(style->inkFadeDistance, 1.0e-3f);
-  memcpy(constants.inkColor, glm::value_ptr(style->inkColor), sizeof(constants.inkColor));
-  constants.inkTint = std::clamp(style->inkTint, .0f, 1.f);
-  // Resolved by the shader that inks it where the scene is multisampled, and read as it is where
-  // anti-aliasing is off and the scene has a sample a pixel.
-  const auto sceneIt = inputs.empty() ? nameToTarget.end() : nameToTarget.find(inputs[0]);
-  const auto multisampled = sceneIt != nameToTarget.end() && sceneIt->second.desc.samples > 1;
+  // Left at no thickness, the shader only resolves.
+  if (lined) {
+    constants.inkThickness = style->inkThickness;
+    constants.inkDepthThreshold = std::max(style->inkDepthThreshold, 1.0e-3f);
+    constants.inkCreaseThreshold = std::max(style->inkCreaseThreshold, .0f);
+    constants.inkFadeDistance = std::max(style->inkFadeDistance, 1.0e-3f);
+    memcpy(constants.inkColor, glm::value_ptr(style->inkColor), sizeof(constants.inkColor));
+    constants.inkTint = std::clamp(style->inkTint, .0f, 1.f);
+  }
   if (!DrawStylizePass(inputs, outputs, multisampled ? "PSInkResolve" : "PSInk", constants, nullptr, multisampled))
     BypassCopy(inputs, outputs);
 }

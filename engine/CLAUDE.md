@@ -109,7 +109,8 @@ a frame the sky (or, for an atmosphere, the sun) changed: the skybox, the clouds
 sample the table, and the scene pass lights by the harmonics. Its tables are made once and the
 pass only orders on them, so nothing waits on the GPU. Before
 the scene pass, `AmbientOcclusion` finds the creases in the depth prepass, and the scene pass
-scales its indirect light by it. After the scene pass: `Ink` (the resolve, then the lines),
+scales its indirect light by it. After the scene pass: `Ink` (the resolve, its samples averaged as the tone
+curve will show them so that dark edges before something bright stay smooth, then the lines),
 `PlanarReflection`, `Particles`, the fog (`VolumetricScatter` lights a volume of cells over the view, as
 large as `FogQuality` sets them, from the sun and every lamp the light grid gives a cell, and adds
 them up along depth; `VolumetricFog` reads each pixel's air out of it at its depth and lays it, the
