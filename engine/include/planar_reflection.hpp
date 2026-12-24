@@ -1,4 +1,5 @@
 #pragma once
+#include <glm/ext/vector_float3.hpp>
 namespace kuki {
 /// @brief A level surface that mirrors what stands on it: a street after rain, a polished floor, a
 /// pond. Reflected in screen space, so it mirrors only what is on the screen.
@@ -14,9 +15,13 @@ namespace kuki {
 /// rain lands in it, for as long as `ripples` says it is raining.
 ///
 /// What leaves the screen is not reflected: a ray that walks off the top of the picture finds
-/// nothing and fades out rather than inventing a sky. That limit is what screen space costs, and
-/// a stage is arranged so the street mirrors the buildings in front of the camera, not the sky
-/// behind it.
+/// `beyond`, one colour for all that is out of sight. That limit is what screen space costs. On a dark
+/// street nothing is a fair answer, and a stage is arranged so the street mirrors the buildings in front
+/// of the camera; a pale floor under lamps wants the colour of the ceiling, or a dark figure's
+/// reflection is no darker than the floor round it.
+///
+/// Sharp where a thing stands on the surface and softer the higher it is, as a floor that is not quite a
+/// mirror shows it (`blur`). Traced and softened at half the picture's size, and laid over it at the whole.
 ///
 /// A scene singleton, and saved: how wet the ground is belongs to the scene.
 struct PlanarReflection {
@@ -32,7 +37,10 @@ struct PlanarReflection {
   /// patches a unit, about.
   float puddleCoverage{.5f};
   float puddleScale{.35f};
-  /// @brief How blurred the reflection is, from mirror at nought to a smear at one.
+  /// @brief What a ray that finds nothing on the screen is taken to have found, linear.
+  glm::vec3 beyond{.0f};
+  /// @brief How blurred the reflection is, from mirror at nought to a smear at one: how wide the rays off
+  /// one point spread, so it grows with how far off what they find is.
   float blur{.25f};
   /// @brief How hard the rain disturbs the puddles, and how many places it lands per unit.
   float ripples{.0f};

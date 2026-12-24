@@ -2336,11 +2336,19 @@ auto DXRenderer::ApplyPlanarReflection(std::span<std::string> inputs, std::span<
   DXRenderTarget *source{};
   DXRenderTarget *depth{};
   DXRenderTarget *destination{};
-  const auto pipeline = pipelines.GetReflectionPipeline(context->GetDevice(), outputs.empty() ? DXGI_FORMAT_UNKNOWN : [&] {
-    auto it = nameToTarget.find(outputs[0]);
-    return it == nameToTarget.end() ? DXGI_FORMAT_UNKNOWN : TargetFormatToRTVDXGI(it->second.desc.format);
-  }());
-  if (!pipeline || !*pipeline || !BindFullscreenInputs(inputs, outputs, source, depth, destination) || !depth) {
+  const auto Find = [&](const size_t index) -> DXRenderTarget * {
+    auto it = index < outputs.size() ? nameToTarget.find(outputs[index]) : nameToTarget.end();
+    return it == nameToTarget.end() || !it->second.resource || it->second.srvIndex == DXDescriptorHeap::InvalidIndex || it->second.rtvIndex == DXDescriptorHeap::InvalidIndex ? nullptr : &it->second;
+  };
+  auto *result = Find(0);
+  auto *traced = Find(1);
+  auto *softened = Find(2);
+  const auto Pipeline = [&](const DXRenderTarget *target, const char *entryPoint) { return target ? pipelines.GetReflectionPipeline(context->GetDevice(), TargetFormatToRTVDXGI(target->desc.format), entryPoint) : nullptr; };
+  const auto *trace = Pipeline(traced, "PSTrace");
+  const auto *soften = Pipeline(softened, "PSSoften");
+  const auto *reflect = Pipeline(result, "PSReflect");
+  auto *fallback = EnsureDummyTexture();
+  if (!trace || !*trace || !soften || !*soften || !reflect || !*reflect || !fallback || !BindFullscreenInputs(inputs, outputs, source, depth, destination) || !depth) {
     BypassCopy(inputs, outputs);
     return;
   }
@@ -2365,14 +2373,33 @@ auto DXRenderer::ApplyPlanarReflection(std::span<std::string> inputs, std::span<
   constants.time = stylizeTime;
   constants.texelSize[0] = 1.f / static_cast<float>(std::max(destination->desc.width, 1));
   constants.texelSize[1] = 1.f / static_cast<float>(std::max(destination->desc.height, 1));
-  commandList->SetGraphicsRootSignature(pipeline->rootSignature.Get());
-  commandList->SetPipelineState(pipeline->pipelineState.Get());
-  commandList->SetGraphicsRoot32BitConstants(0, sizeof(DXReflectionConstants) / sizeof(uint32_t), &constants, 0);
-  commandList->SetGraphicsRootDescriptorTable(1, source->srvGPU);
-  commandList->SetGraphicsRootDescriptorTable(2, depth->srvGPU);
-  commandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-  commandList->IASetVertexBuffers(0, 0, nullptr);
-  commandList->DrawInstanced(3, 1, 0, 0);
+  memcpy(constants.beyond, glm::value_ptr(surface->beyond), sizeof(constants.beyond));
+  constants.pixelsPerSlope = std::abs(camera->transform.projection[1][1]) * .5f * static_cast<float>(traced->desc.height);
+  constants.traceTexelSize[0] = 1.f / static_cast<float>(std::max(traced->desc.width, 1));
+  constants.traceTexelSize[1] = 1.f / static_cast<float>(std::max(traced->desc.height, 1));
+  const auto Draw = [&](const DXPipeline &pipeline, const D3D12_GPU_DESCRIPTOR_HANDLE reflection, DXRenderTarget &target) {
+    Transition(target, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    const auto rtv = context->GetRTVHeap().GetCPUHandle(target.rtvIndex);
+    commandList->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
+    const auto viewport = CD3DX12_VIEWPORT(.0f, .0f, static_cast<float>(target.desc.width), static_cast<float>(target.desc.height));
+    const auto scissor = CD3DX12_RECT(0, 0, static_cast<LONG>(target.desc.width), static_cast<LONG>(target.desc.height));
+    commandList->RSSetViewports(1, &viewport);
+    commandList->RSSetScissorRects(1, &scissor);
+    commandList->SetGraphicsRootSignature(pipeline.rootSignature.Get());
+    commandList->SetPipelineState(pipeline.pipelineState.Get());
+    commandList->SetGraphicsRoot32BitConstants(0, sizeof(DXReflectionConstants) / sizeof(uint32_t), &constants, 0);
+    commandList->SetGraphicsRootDescriptorTable(1, source->srvGPU);
+    commandList->SetGraphicsRootDescriptorTable(2, depth->srvGPU);
+    commandList->SetGraphicsRootDescriptorTable(3, reflection);
+    commandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    commandList->IASetVertexBuffers(0, 0, nullptr);
+    commandList->DrawInstanced(3, 1, 0, 0);
+  };
+  Draw(*trace, fallback->srvGPU, *traced);
+  Transition(*traced, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+  Draw(*soften, traced->srvGPU, *softened);
+  Transition(*softened, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+  Draw(*reflect, softened->srvGPU, *destination);
 }
 auto DXRenderer::ApplyInk(std::span<std::string> inputs, std::span<std::string> outputs) -> void {
   auto scene = Internal(app).GetScene();

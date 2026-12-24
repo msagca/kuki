@@ -252,7 +252,7 @@ struct DXStylizeConstants {
   float depthTerms[4]{};
 };
 static_assert(sizeof(DXStylizeConstants) == 160, "DXStylizeConstants must stay ten float4 rows to match the HLSL cbuffer");
-/// @brief Root constants for the planar reflection pass, read by `reflect.hlsl`. Twelve float4 rows.
+/// @brief Root constants for the planar reflection pass, read by `reflect.hlsl`. Fourteen float4 rows.
 struct DXReflectionConstants {
   float viewProjection[16]{};
   float inverseViewProjection[16]{};
@@ -269,8 +269,14 @@ struct DXReflectionConstants {
   float maxDistance{};
   float time{};
   float texelSize[2]{};
+  float beyond[3]{};
+  /// @brief How many of the traced picture's pixels something as tall as it is far off takes up.
+  float pixelsPerSlope{};
+  /// @brief The traced picture's texel, half the size of the picture's.
+  float traceTexelSize[2]{};
+  float padding[2]{};
 };
-static_assert(sizeof(DXReflectionConstants) == 192, "DXReflectionConstants must stay twelve float4 rows to match the HLSL cbuffer");
+static_assert(sizeof(DXReflectionConstants) == 224, "DXReflectionConstants must stay fourteen float4 rows to match the HLSL cbuffer");
 /// @brief Root constants for the ambient occlusion and its blur, read by `occlusion.hlsl`. Seven
 /// float4 rows; `horizontal` says which way a blur runs and is ignored by the estimate.
 struct DXOcclusionConstants {
@@ -779,7 +785,7 @@ public:
   /// @brief Returns the planar reflection pipeline for a target format, building it once. The stylize
   /// passes' bindings -- a picture and a depth -- with a larger block of constants, which is the
   /// only reason it is not one of them: two matrices do not fit beside the ink's settings.
-  auto GetReflectionPipeline(ID3D12Device *, const DXGI_FORMAT) -> const DXPipeline *;
+  auto GetReflectionPipeline(ID3D12Device *, const DXGI_FORMAT, const std::string &entryPoint) -> const DXPipeline *;
   /// @brief Returns one of the ambient occlusion pipelines for a target format, building it once.
   /// `entryPoint` is `PSOcclusion` or `PSOcclusionBlur`; both bind the depth and the estimate.
   auto GetOcclusionPipeline(ID3D12Device *, const DXGI_FORMAT, const char *entryPoint) -> const DXPipeline *;

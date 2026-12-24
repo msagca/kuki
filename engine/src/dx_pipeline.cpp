@@ -348,7 +348,10 @@ auto DXPipelineCache::GetReflectionRootSignature(ID3D12Device *device) -> ID3D12
   sourceRange.Init(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 0);
   CD3DX12_DESCRIPTOR_RANGE depthRange{};
   depthRange.Init(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 1);
-  CD3DX12_ROOT_PARAMETER parameters[3]{};
+  CD3DX12_DESCRIPTOR_RANGE traceRange{};
+  traceRange.Init(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 2);
+  CD3DX12_ROOT_PARAMETER parameters[4]{};
+  parameters[3].InitAsDescriptorTable(1, &traceRange, D3D12_SHADER_VISIBILITY_PIXEL);
   parameters[0].InitAsConstants(sizeof(DXReflectionConstants) / sizeof(uint32_t), 0, 0, D3D12_SHADER_VISIBILITY_PIXEL);
   parameters[1].InitAsDescriptorTable(1, &sourceRange, D3D12_SHADER_VISIBILITY_PIXEL);
   parameters[2].InitAsDescriptorTable(1, &depthRange, D3D12_SHADER_VISIBILITY_PIXEL);
@@ -367,10 +370,10 @@ auto DXPipelineCache::GetReflectionRootSignature(ID3D12Device *device) -> ID3D12
     return nullptr;
   return reflectionRootSignature.Get();
 }
-auto DXPipelineCache::GetReflectionPipeline(ID3D12Device *device, const DXGI_FORMAT format) -> const DXPipeline * {
+auto DXPipelineCache::GetReflectionPipeline(ID3D12Device *device, const DXGI_FORMAT format, const std::string &entryPoint) -> const DXPipeline * {
   if (!device)
     return nullptr;
-  const auto key = MakeKey(format, 0) ^ std::hash<std::string>{}("reflection");
+  const auto key = MakeKey(format, 0) ^ std::hash<std::string>{}("reflection " + entryPoint);
   if (auto it = pipelines.find(key); it != pipelines.end())
     return Poll(key, it->second);
   auto &pipeline = pipelines[key];
@@ -379,7 +382,7 @@ auto DXPipelineCache::GetReflectionPipeline(ID3D12Device *device, const DXGI_FOR
     return nullptr;
   pipeline.rootSignature = reflectionRootSignature;
   const auto vertexShader = FindShader("reflect", "VSMain");
-  const auto pixelShader = FindShader("reflect", "PSReflect");
+  const auto pixelShader = FindShader("reflect", entryPoint.c_str());
   if (!vertexShader.BytecodeLength || !pixelShader.BytecodeLength)
     return nullptr;
   D3D12_GRAPHICS_PIPELINE_STATE_DESC desc{};
@@ -397,7 +400,7 @@ auto DXPipelineCache::GetReflectionPipeline(ID3D12Device *device, const DXGI_FOR
   desc.NumRenderTargets = 1;
   desc.RTVFormats[0] = format;
   desc.SampleDesc.Count = 1;
-  return Submit(device, key, pipeline, desc, "reflection pipeline");
+  return Submit(device, key, pipeline, desc, std::format("reflection pipeline: {}", entryPoint));
 }
 auto DXPipelineCache::GetFullscreenRootSignature(ID3D12Device *device, ComPtr<ID3D12RootSignature> &signature, const uint32_t constantDwords, const char *name) -> ID3D12RootSignature * {
   if (signature)

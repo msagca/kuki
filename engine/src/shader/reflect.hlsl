@@ -2,7 +2,11 @@
 // plane casts a ray up off it, bent by the ripples, and walks it through the depth buffer until it
 // passes behind something on the screen. What it finds there is the reflection.
 //
-// Mirrors DXReflectionConstants in dx_pipeline.hpp, eleven float4 rows.
+// Three draws. `PSTrace` finds it at half the picture's size, and how far off it was; `PSSoften` spreads
+// each over as many pixels as a surface that rough would at that distance; `PSReflect` lays it over the
+// picture. Softened after it is found and not by casting more rays, since the walk is what costs.
+//
+// Mirrors DXReflectionConstants in dx_pipeline.hpp, fourteen float4 rows.
 cbuffer ReflectionConstants : register(b0) {
   float4x4 u_viewProjection;
   float4x4 u_inverseViewProjection;
@@ -19,9 +23,14 @@ cbuffer ReflectionConstants : register(b0) {
   float u_maxDistance;
   float u_time;
   float2 u_texelSize;
+  float3 u_beyond;
+  float u_pixelsPerSlope;
+  float2 u_traceTexelSize;
+  float2 u_padding;
 };
 Texture2D g_source : register(t0);
 Texture2D<float> g_depth : register(t1);
+Texture2D g_reflection : register(t2);
 SamplerState g_sampler : register(s0);
 struct PSInput {
   float4 position : SV_POSITION;
@@ -92,25 +101,32 @@ float3 Project(float3 world) {
   float3 ndc = clip.xyz / clip.w;
   return float3(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5, ndc.z);
 }
-float4 PSReflect(PSInput input) : SV_TARGET {
+// What the plane is like at a point: whether it is there at all, how wet, and which way it faces.
+struct Surface {
+  float3 position;
+  float3 normal;
+  float puddle;
+  bool there;
+};
+Surface SurfaceAt(float2 uv) {
+  Surface surface;
+  float depth = SceneDepth(uv);
+  surface.position = WorldPosition(uv, depth);
+  surface.there = depth < 1.0 && abs(surface.position.y - u_height) <= u_tolerance;
+  surface.puddle = smoothstep(1.0 - u_puddleCoverage - 0.06, 1.0 - u_puddleCoverage + 0.06, Puddles(surface.position.xz * u_puddleScale));
+  float2 slope = u_ripples * surface.puddle * Ripples(surface.position.xz * u_rippleDensity, u_time) * 0.05;
+  surface.normal = normalize(float3(-slope.x, 1.0, -slope.y));
+  return surface;
+}
+// What the ray off this pixel of the plane finds, and how far off; less than nought off the plane.
+float4 PSTrace(PSInput input) : SV_TARGET {
   float2 uv = input.texture0;
-  float4 base = g_source.SampleLevel(g_sampler, uv, 0);
-  float depth = g_depth.SampleLevel(g_sampler, uv, 0);
-  if (depth >= 1.0)
-    return base;
-  float3 position = WorldPosition(uv, depth);
-  if (abs(position.y - u_height) > u_tolerance)
-    return base;
-  float puddle = smoothstep(1.0 - u_puddleCoverage - 0.06, 1.0 - u_puddleCoverage + 0.06, Puddles(position.xz * u_puddleScale));
-  float wetness = lerp(u_dryReflectance, 1.0, puddle);
-  float2 slope = u_ripples * puddle * Ripples(position.xz * u_rippleDensity, u_time) * 0.05;
-  float3 normal = normalize(float3(-slope.x, 1.0, -slope.y));
-  float3 view = normalize(position - u_cameraPosition);
-  float3 ray = reflect(view, normal);
-  // Schlick's Fresnel for water, which is most of why a wet street is a mirror when looked along and
-  // nearly black when looked down at.
-  float cosine = saturate(dot(-view, normal));
-  float fresnel = 0.02 + 0.98 * pow(1.0 - cosine, 5.0);
+  Surface surface = SurfaceAt(uv);
+  if (!surface.there)
+    return float4(0.0, 0.0, 0.0, -1.0);
+  float3 position = surface.position;
+  float3 normal = surface.normal;
+  float3 ray = reflect(normalize(position - u_cameraPosition), normal);
   // Steps that grow as they go, so the ray is fine near the surface, where a figure's feet meet their
   // reflection, and coarse where it crosses open street -- but never longer on the screen than
   // MAX_STRIDE pixels. A step allowed to grow past what a thin thing is wide on the screen, a figure's
@@ -119,6 +135,9 @@ float4 PSReflect(PSInput input) : SV_TARGET {
   // The cap bounds the work by how far the ray crosses the screen, which it leaves soon on the way
   // up, rather than by how far it travels.
   const float MAX_STRIDE = 8.0;
+  // How thick a thing is taken to be. More than a limb, and a ray that passes behind one held out level
+  // lands on it all the same, which hangs a curtain under it.
+  const float THICKNESS = 0.25;
   float step = 0.05;
   float travelled = 0.0;
   float3 marched = position + normal * 0.01;
@@ -154,7 +173,7 @@ float4 PSReflect(PSInput input) : SV_TARGET {
       }
       float3 landed = Project(back);
       float3 surface = WorldPosition(landed.xy, SceneDepth(landed.xy));
-      if (distance(surface, back) < 0.6 + step) {
+      if (distance(surface, back) < THICKNESS + step) {
         hit = landed.xy;
         found = 1.0;
         break;
@@ -166,19 +185,79 @@ float4 PSReflect(PSInput input) : SV_TARGET {
     step *= 1.18;
   }
   if (found <= 0.0)
-    return base;
-  // Faded where the ray nearly left the picture, so the reflection's edge is never a hard line.
+    return float4(u_beyond, u_maxDistance);
+  // Faded into what is beyond where the ray nearly left the picture, so that no line shows where the
+  // screen's edge stops it.
   float2 edge = min(hit, 1.0 - hit);
-  float fade = saturate(min(edge.x, edge.y) * 12.0) * saturate(1.0 - travelled / u_maxDistance);
-  // Blurred by a few taps across the line of the ray, wider the further the reflected thing is.
-  float spread = u_blur * saturate(travelled / 6.0) * 0.012 + u_texelSize.y;
-  float3 reflected = g_source.SampleLevel(g_sampler, hit, 0).rgb * 0.4;
-  reflected += g_source.SampleLevel(g_sampler, hit + float2(spread, 0.0), 0).rgb * 0.15;
-  reflected += g_source.SampleLevel(g_sampler, hit - float2(spread, 0.0), 0).rgb * 0.15;
-  reflected += g_source.SampleLevel(g_sampler, hit + float2(0.0, spread * 2.0), 0).rgb * 0.15;
-  reflected += g_source.SampleLevel(g_sampler, hit - float2(0.0, spread * 2.0), 0).rgb * 0.15;
-  float amount = u_strength * wetness * lerp(0.35, 1.0, fresnel) * fade;
+  float fade = smoothstep(0.0, 0.12, min(edge.x, edge.y)) * saturate(1.0 - travelled / u_maxDistance);
+  float3 reflected = g_source.SampleLevel(g_sampler, hit, 0).rgb;
+  return float4(lerp(u_beyond, reflected, fade), travelled);
+}
+// How many of the traced picture's pixels a thing is spread over, that far from the plane and with the
+// plane that far from the eye. The spread is an angle, so it is wide in the world where the thing is far
+// from the plane and small on the screen where the two together are far from the eye.
+float Spread(float travelled, float away) {
+  const float WIDEST = 0.12;
+  return min(u_blur * WIDEST * travelled / max(travelled + away, 0.01) * u_pixelsPerSlope, 48.0);
+}
+float4 PSSoften(PSInput input) : SV_TARGET {
+  float2 uv = input.texture0;
+  int2 pixel = int2(input.position.xy);
+  float4 middle = g_reflection.Load(int3(pixel, 0));
+  if (middle.a < 0.0)
+    return 0.0;
+  float3 position = WorldPosition(uv, SceneDepth(uv));
+  float away = distance(position, u_cameraPosition);
+  float reach = max(Spread(middle.a, away), 1.0);
+  // Longer along the line of sight than across it, as every rough floor draws a lamp out into a streak: the
+  // more so the flatter it is looked along.
+  float cosine = saturate((u_cameraPosition.y - position.y) / max(away, 0.01));
+  float2 stretch = float2(1.0, lerp(2.2, 1.0, cosine));
+  // A disc of samples, turned at each pixel by a share of a round that differs from its neighbours', so
+  // that what is too few of them shows as a grain the laying over smooths, and not as copies of the thing.
+  const int SAMPLES = 20;
+  const float GOLDEN = 2.39996323;
+  float turn = frac(52.9829189 * frac(dot(float2(pixel), float2(0.06711056, 0.00583715)))) * 6.2831853;
+  float3 sum = middle.rgb;
+  float weights = 1.0;
+  [loop] for (int i = 0; i < SAMPLES; ++i) {
+    float radius = sqrt((i + 0.5) / SAMPLES) * reach;
+    float angle = i * GOLDEN + turn;
+    float2 offset = float2(cos(angle), sin(angle)) * radius * stretch;
+    int2 at = int2(round(float2(pixel) + offset));
+    float4 found = g_reflection.Load(int3(clamp(at, int2(0, 0), int2(1.0 / u_traceTexelSize) - 1), 0));
+    // Only from the plane, and only what is itself spread that far: a foot on the floor is sharp, and is not
+    // smeared over by the pixels beside it that see far past it.
+    float weight = found.a < 0.0 ? 0.0 : saturate(Spread(found.a, away) - radius + 1.0);
+    sum += found.rgb * weight;
+    weights += weight;
+  }
+  return float4(sum / weights, 1.0);
+}
+float4 PSReflect(PSInput input) : SV_TARGET {
+  float2 uv = input.texture0;
+  float4 base = g_source.SampleLevel(g_sampler, uv, 0);
+  Surface surface = SurfaceAt(uv);
+  if (!surface.there)
+    return base;
+  // Four samples a texel or so apart: up from half size, and the grain of the softening with it. None is taken
+  // from off the plane, where there is nought and nothing to weigh.
+  float4 reflection = 0.0;
+  reflection += g_reflection.SampleLevel(g_sampler, uv + u_traceTexelSize * float2(-0.75, -0.25), 0);
+  reflection += g_reflection.SampleLevel(g_sampler, uv + u_traceTexelSize * float2(0.25, -0.75), 0);
+  reflection += g_reflection.SampleLevel(g_sampler, uv + u_traceTexelSize * float2(0.75, 0.25), 0);
+  reflection += g_reflection.SampleLevel(g_sampler, uv + u_traceTexelSize * float2(-0.25, 0.75), 0);
+  // A sliver of the plane that half as many pixels had none of.
+  if (reflection.a < 0.01)
+    return base;
+  float3 reflected = reflection.rgb / reflection.a;
+  // Schlick's Fresnel for water, which is most of why a wet street is a mirror when looked along and
+  // nearly black when looked down at.
+  float cosine = saturate(dot(normalize(u_cameraPosition - surface.position), surface.normal));
+  float fresnel = 0.02 + 0.98 * pow(1.0 - cosine, 5.0);
+  float wetness = lerp(u_dryReflectance, 1.0, surface.puddle);
+  float amount = u_strength * wetness * lerp(0.35, 1.0, fresnel);
   // Over the surface, which a puddle darkens as it covers it: water hides what is under it.
-  float3 surfaceColour = base.rgb * (1.0 - 0.45 * puddle * u_strength);
+  float3 surfaceColour = base.rgb * (1.0 - 0.45 * surface.puddle * u_strength);
   return float4(surfaceColour + reflected * amount, base.a);
 }
