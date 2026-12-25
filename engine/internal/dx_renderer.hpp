@@ -172,6 +172,8 @@ struct DXDeferredDraw {
   uint32_t count{};
   bool skinned{};
   float depth{};
+  /// @brief Stands for every figure that is fading, which are drawn together (`DXRenderer::RenderScene`).
+  bool fading{};
 };
 /// @brief One skinned pool, every figure in it an instance of one draw, already in the frame's
 /// instance arena.
@@ -196,6 +198,9 @@ struct DXSkinnedDraw {
   uint32_t visible{};
   /// @brief Where its figures are named in `skinnedEntities`, in the order they are drawn, for a pick.
   uint32_t firstEntity{};
+  /// @brief Whether these are the pool's fading figures (`Tint`), which the scene pass draws see-through and every other as
+  /// it draws the rest. They are a draw of their own, after that of the pool's others.
+  bool fading{};
 };
 /// @brief One emitter's particles on the GPU, and the little the processor keeps about them.
 ///
@@ -580,9 +585,11 @@ private:
   std::vector<glm::mat4> skinWorlds;
   std::vector<Tint> skinTints;
   /// @brief One pool's figures as found, in the pool's order, before the seen ones are put first:
-  /// each one's bones, and whether the camera sees it.
+  /// each one's bones, whether the camera sees it, whether it is fading, and where it is.
   std::vector<glm::mat4> rowPalettes;
   std::vector<uint8_t> rowSeen;
+  std::vector<uint8_t> rowFading;
+  std::vector<BoundingBox> rowBounds;
   /// @brief One figure's bones in the world, its bounds measured from.
   std::vector<glm::mat4> boneWorlds;
   bool skinnedUploaded{};
@@ -1088,7 +1095,7 @@ private:
   /// transform composed with the bone's offset, which is what takes a vertex from its bind pose
   /// into the posed skeleton.
   ///
-  /// One draw a skinned pool. A figure is culled by bounds taken from its bones (`PosedBounds`), not
+  /// One draw a skinned pool, and a second for its figures that are fading. A figure is culled by bounds taken from its bones (`PosedBounds`), not
   /// by its pool's, which say where the mesh is in its bind pose and not where the bones have put
   /// it; the seen figures are put first (`DXSkinnedDraw`).
   ///

@@ -39,6 +39,9 @@ So many copies of one thing, varied by where they stand, how large they are and 
 tinted with ([`Tint`](../api/tint.md#tint)), cost one draw. Each new mesh or material is another. See
 [`pool.hpp`](../api/pool.md).
 
+A figure with bones is faded by the same tint: give all its parts an alpha below one, and it is seen through as
+one thing, with no part showing through another.
+
 ## Queries
 
 ```cpp

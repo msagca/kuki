@@ -21,6 +21,15 @@
 namespace kuki {
 /// @brief Number of texture slots a material's descriptor table holds, one per `TextureContent`.
 inline constexpr uint32_t MATERIAL_TEXTURE_SLOTS = 6;
+/// @brief How the scene pass lays a surface over what is drawn already.
+enum class SceneBlend : uint8_t {
+  /// Over it whole, writing its depth.
+  Opaque,
+  /// By its alpha, both its faces, and hiding nothing.
+  Blended,
+  /// By its alpha, but only the nearest of it, whose depth is there already (`DXPipelineCache::GetFadeDepthPipeline`).
+  Fading
+};
 /// @brief One point, spot, line or rectangle light as the shaders read it from the frame's light
 /// buffer, in the light grid's order (`LightGrid`). Laid out as `Lamp` in `lamps.hlsli`, sixteen
 /// bytes a row.
@@ -768,7 +777,10 @@ public:
   /// has no lookup, so a game without a field does not carry one. `scatters` takes `PSScatter` or
   /// `PSScatterField`, for a material with `MaterialFallback::scatter`. See `Shade` in scene.hlsl. None
   /// has a default: a call that left `field` out would draw a game's field away unseen.
-  auto GetScenePipeline(ID3D12Device *, const DXGI_FORMAT, const uint32_t, const bool skinned, const bool blended, const bool views, const bool field, const bool scatters) -> const DXPipeline *;
+  auto GetScenePipeline(ID3D12Device *, const DXGI_FORMAT, const uint32_t, const bool skinned, const SceneBlend, const bool views, const bool field, const bool scatters) -> const DXPipeline *;
+  /// @brief Lays down the depth of a figure that is fading, and no colour, by the scene pass's own vertex stage, so
+  /// that `SceneBlend::Fading` finds exactly the depths it left.
+  auto GetFadeDepthPipeline(ID3D12Device *, const DXGI_FORMAT, const uint32_t samples) -> const DXPipeline *;
   /// @brief Returns a fullscreen post-processing pipeline for a target format, building it once.
   ///
   /// Post passes take no vertex buffer: the vertex shader generates a single oversized triangle

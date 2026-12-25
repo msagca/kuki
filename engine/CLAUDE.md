@@ -147,6 +147,14 @@ bones in one buffer after their count (`skin.hlsli`), each figure culled by boun
 first so a pass drawn from the camera draws a prefix and a shadow all of them. The tint is multiplied into the vertex
 colour in the scene pass alone.
 
+A skinned pool is two draws while any of its figures fades: an opaque material's with a `Tint` alpha
+below one (`DXSkinnedDraw::fading`). Those are not picked, but stay in the depth prepass and in the
+shadows, so what is laid over the picture by that depth (the floor's reflection, the fog) takes them
+for the figure they are and the floor seen through one has no reflection. The scene pass draws them
+among the blended as one entry: the depth of all their parts first (`GetFadeDepthPipeline`), then
+colour only where it is nearest (`SceneBlend::Fading`), so a figure is seen through as one thing.
+Two that fade hide one another where they cross.
+
 The sun's map is fitted once a frame by `FitShadowCascades` (`internal/shadow_cascades.hpp`, tested
 windowless): whole round the scene where that is as fine as its first cascade would be, and
 otherwise in `MAX_SHADOW_CASCADES` quarters of the one target, each drawn from the pools that
