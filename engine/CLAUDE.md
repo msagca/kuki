@@ -217,8 +217,8 @@ made only its root then). Nothing is drawn in place of what is still loading.
 Meshes and textures are uploaded by the queue too, a mesh a page of upload memory a step
 (`UPLOAD_PAGE_BYTES`): one is not drawn until it is there, and one changed is drawn as it was. To
 change one thing for another with nothing between, poll `Application::PrepareAsset` on the new one
-and swap when it is true, as the duel does its stages and fighters. A mesh in a pool made
-`PoolSettings::dynamic` is uploaded at once when it changes, so a highlight keeps up with the pointer.
+and swap when it is true, as when a player changes character or scenery in the middle of play. A mesh
+in a pool made `PoolSettings::dynamic` is uploaded at once when it changes, so a highlight keeps up with the pointer.
 
 The last step of a `MeshAsset`'s upload empties its `mesh` (`DXRenderer::DropSource`), unless it
 `keepsMesh`, so nothing may read a `MeshAsset`'s vertices once it has been drawn: what is needed later is

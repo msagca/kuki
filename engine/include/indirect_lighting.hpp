@@ -5,7 +5,7 @@ namespace kuki {
 /// @brief Every value the indirect lighting is shaped by, as a component on an entity.
 ///
 /// A scene singleton rather than a setting of the renderer's, because it is the scene's: a game
-/// builds one with the values its scene wants (the frontier's sky is brighter than the default),
+/// builds one with the values its scene wants (a sky brighter than the default, say),
 /// `RenderingSystem::Update` hands it to whichever backend is running, and
 /// `SettingsMenu::AddLightingEntries` lists its values for a game that tunes them while it runs.
 ///

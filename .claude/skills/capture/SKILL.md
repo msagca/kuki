@@ -14,13 +14,13 @@ quits.
 | What | Target | Executable |
 |---|---|---|
 | chess | `KukiChess` | `build/games/chess/KukiChess.exe` |
-| duel | `KukiDuel` | `build/games/duel/KukiDuel.exe` |
-| frontier | `KukiFrontier` | `build/games/frontier/KukiFrontier.exe` |
+| the template's game | `MyGame` | `build/template/game/MyGame.exe` |
+| any other game | `Kuki<Name>` | `build/games/<name>/Kuki<Name>.exe` |
 
 The engine is linked into the game, so building the game builds whatever of the engine changed.
 
 ```bash
-cmake --build --preset Debug --target KukiFrontier
+cmake --build --preset Debug --target KukiChess
 ```
 
 If `build/` is not configured, `cmake --preset Debug` first. The build prints the executable's path
@@ -32,17 +32,13 @@ Give an absolute path in the session's scratchpad, never one in the repository, 
 run is a few seconds.
 
 ```bash
-build/games/frontier/KukiFrontier.exe --capture "<scratchpad>/frontier.png" --seed 7 --demo
+build/games/chess/KukiChess.exe --capture "<scratchpad>/chess.png" --capture-ui none
 ```
 
 What sets up the picture (`--help` on any executable lists everything it reads):
 
-- frontier: `--seed <n>` (same seed, same map), `--layer cells|resources|movement|building`,
-  `--distance <6..70>` (camera distance), `--demo` (a path, buildings, workers and soldiers),
-  `--stores <wood,food,gold>` (what is in the piles, 0 to 55 each).
-- duel: `--stage alley|temple|rooftop|shrine`, `--no-flash`, `--no-ik`, `--seed <n>` (same seed,
-  same two fighters, which are otherwise drawn at random). It opens in a fight, where the opponent
-  comes at a player who does nothing.
+- a game's own flags, which its `CLAUDE.md` explains: what to show, and for a game that draws its
+  scene at random a `--seed <n>`, without which two captures are not of the same thing.
 - any: `--capture-frame <n>` for a later or earlier frame -- later for something that settles
   (probes, clouds), earlier to catch a start-up state.
 - any game: `--settings game|graphics|controls` to capture the settings menu open on that page.
@@ -66,7 +62,7 @@ is judged from a video. `--record <file.mp4>` records `--record-frames <n>` fram
 seconds) and quits:
 
 ```bash
-build/games/frontier/KukiFrontier.exe --record "<scratchpad>/frontier.mp4" --record-frames 180 --seed 7 --demo
+build/games/chess/KukiChess.exe --record "<scratchpad>/chess.mp4" --record-frames 180
 ```
 
 - It needs `ffmpeg` on the `PATH` (piped to, never linked); without it the run says so and exits 1.
@@ -81,5 +77,5 @@ build/games/frontier/KukiFrontier.exe --record "<scratchpad>/frontier.mp4" --rec
 The Read tool cannot open a video. To look at one, pull frames out with ffmpeg and read the PNG:
 
 ```bash
-ffmpeg -v error -y -i "<scratchpad>/frontier.mp4" -vf "select='eq(n\,0)+eq(n\,90)+eq(n\,179)',scale=640:-1,tile=3x1" -frames:v 1 "<scratchpad>/frames.png"
+ffmpeg -v error -y -i "<scratchpad>/chess.mp4" -vf "select='eq(n\,0)+eq(n\,90)+eq(n\,179)',scale=640:-1,tile=3x1" -frames:v 1 "<scratchpad>/frames.png"
 ```

@@ -261,8 +261,8 @@ endfunction()
 # Makes `<target>Test`, an executable beside the game's, whose cases ctest finds by running it.
 # Nothing when KUKI_BUILD_TESTS is off, so a game calls this unconditionally.
 #
-# What is tested is a game's rules, which know nothing of a window or a scene -- the duel's
-# `duel_sim.cpp`, the frontier's `terrain.cpp` -- so those sources are compiled in as they are, and
+# What is tested is a game's rules, which know nothing of a window or a scene -- chess's
+# `board.cpp` -- so those sources are compiled in as they are, and
 # not the game's others, which hold its systems and its `main`. Only `KukiEngine` is linked, as the
 # game itself is given, so a test can reach nothing the game could not.
 #
