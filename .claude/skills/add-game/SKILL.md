@@ -11,9 +11,8 @@ how a new game should start. Below, `<name>` is the directory and namespace (the
 
 A game kept in a repository of its own starts with `kuki new <game_name>` instead (`cli/`): the
 repository, the engine pinned as its submodule, and the template renamed for the game, already
-building. The steps below are the same there, with `game/` in place of `games/<name>/`; the rules
-(step 6) are tested by the same call, once the repository's own `CMakeLists.txt` turns
-`KUKI_BUILD_TESTS` on and calls `enable_testing()`.
+building, with a `Test` preset and a workflow that runs it on every push. The steps below are the same
+there, with `game/` in place of `games/<name>/`.
 
 Before anything else, ask the user how the game should look, unless they have said: how detailed its
 shapes are (low-poly or not), how they are shaded (cel-shaded and inked, soft, physically based) and

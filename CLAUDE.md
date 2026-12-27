@@ -89,8 +89,10 @@ engine: a shader that does not compile fails the build.
   (`games/CLAUDE.md`).
 - `template/` -- a game as a repository of its own, copied out by `kuki new`: kuki is the submodule
   external/kuki, added with `add_subdirectory`, and then builds only its engine. Its placeholders
-  `MyGame`, `my_game` and `My Game` are renamed by `RenameTemplate`. Its `game/` is built here with
-  the games, so it cannot drift from `cmake/KukiGame.cmake`. Neither that file nor the engine's
+  `MyGame`, `my_game` and `My Game` are renamed by `RenameTemplate`, and `.clang-format` and
+  `.gitattributes` are copied from kuki's root. Its `game/` is built here with
+  the games, so it cannot drift from `cmake/KukiGame.cmake`; its workflow uses kuki's
+  `.github/actions/blender`. Neither that file nor the engine's
   CMake may name `CMAKE_SOURCE_DIR`/`CMAKE_BINARY_DIR` (the game's there); kuki's root is
   `Kuki_SOURCE_DIR`.
 - `cli/` -- `kuki` (`KukiCli`), on the PATH: `new <game_name>` makes a game's repository, `update`

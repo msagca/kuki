@@ -118,6 +118,15 @@ if(Python3_Interpreter_FOUND)
 else()
   message(STATUS "No Python, so Docs.NamesExist is not registered")
 endif()
+# A game in a repository of its own, configured as far as declaring its tests; see the project. Told
+# that CMake is its Blender, which is only looked at and never run, so it needs none.
+add_test(
+  NAME OutsideGame.Configures
+  COMMAND
+    ${CMAKE_COMMAND} --fresh -S "${CMAKE_CURRENT_SOURCE_DIR}/outside_game" -B
+    "${CMAKE_CURRENT_BINARY_DIR}/outside_game" -G "${CMAKE_GENERATOR}"
+    "-DKUKI_BLENDER_EXECUTABLE=${CMAKE_COMMAND}"
+)
 # Discovered when the tests are run and not when the binary links, so a build runs no test program
 # to list its cases.
 #

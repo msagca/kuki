@@ -16,4 +16,8 @@ if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/external/kuki/CMakeLists.txt")
   )
 endif()
 add_subdirectory(external/kuki)
+# For the tests `kuki_add_game_tests` makes when KUKI_BUILD_TESTS is on, as the `Test` preset turns it:
+# CTest reads a directory's tests only where testing was enabled above it. Enabled either way, since
+# the presets share `build/`, and a list of tests left from the last one would be run otherwise.
+enable_testing()
 add_subdirectory(game)

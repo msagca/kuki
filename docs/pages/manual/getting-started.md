@@ -27,7 +27,8 @@ kuki new my-game
 ```
 
 It holds a Git repository, the engine pinned as a submodule under `external/`, and a small game
-named after the folder, which already builds. Nothing is committed; the first commit is yours.
+named after the folder, which already builds. Models, pictures and fonts go to Git LFS, as
+`.gitattributes` lists. Nothing is committed; the first commit is yours.
 
 Go into it:
 
@@ -54,6 +55,28 @@ kuki run
 The game shows a box turning on a green floor. Press ++r++ to turn it the other way, and ++escape++
 for the settings menu, where every control can be rebound.
 
+## Test the game
+
+Build the game with its tests and run them:
+
+```bash
+cmake --workflow Test
+```
+
+A new game has none, and the workflow passes. Tests are [GoogleTest](https://google.github.io/googletest/)
+cases in a folder `tests` beside the game's `src`, over the rules that need no window. They are declared
+in `game/CMakeLists.txt`, with the sources they test:
+
+```cmake
+kuki_add_game_tests(
+  MyGame
+  SOURCES tests/rules_test.cpp src/rules.cpp
+)
+```
+
+On GitHub, `.github/workflows/build-and-test.yml` does the same on every push. It fetches Blender only
+for a game that has a `.blend` model.
+
 ## Keep the engine up to date
 
 Move the engine to its latest `main`:
@@ -69,6 +92,7 @@ Then build, run and commit.
 | File | What it holds |
 | --- | --- |
 | `CMakeLists.txt` | Adds the engine, then the game. |
+| `CMakePresets.json` | The `Debug`, `Release` and `Test` presets, each with a workflow of its name. |
 | `game/CMakeLists.txt` | The game's target, made by `kuki_add_game`, and anything particular to the game. |
 | `game/include/my_game_world.hpp` | The game's components and archetypes, and its `World`. |
 | `game/include/my_game.hpp`, `game/src/my_game.cpp` | The application, its systems in order, and the setup that registers the controls, makes the assets and builds the scene. |
