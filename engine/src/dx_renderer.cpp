@@ -2336,11 +2336,19 @@ auto DXRenderer::ApplyPlanarReflection(std::span<std::string> inputs, std::span<
   DXRenderTarget *source{};
   DXRenderTarget *depth{};
   DXRenderTarget *destination{};
-  const auto pipeline = pipelines.GetReflectionPipeline(context->GetDevice(), outputs.empty() ? DXGI_FORMAT_UNKNOWN : [&] {
-    auto it = nameToTarget.find(outputs[0]);
-    return it == nameToTarget.end() ? DXGI_FORMAT_UNKNOWN : TargetFormatToRTVDXGI(it->second.desc.format);
-  }());
-  if (!pipeline || !*pipeline || !BindFullscreenInputs(inputs, outputs, source, depth, destination) || !depth) {
+  const auto Find = [&](const size_t index) -> DXRenderTarget * {
+    auto it = index < outputs.size() ? nameToTarget.find(outputs[index]) : nameToTarget.end();
+    return it == nameToTarget.end() || !it->second.resource || it->second.srvIndex == DXDescriptorHeap::InvalidIndex || it->second.rtvIndex == DXDescriptorHeap::InvalidIndex ? nullptr : &it->second;
+  };
+  auto *result = Find(0);
+  auto *traced = Find(1);
+  auto *softened = Find(2);
+  const auto Pipeline = [&](const DXRenderTarget *target, const char *entryPoint) { return target ? pipelines.GetReflectionPipeline(context->GetDevice(), TargetFormatToRTVDXGI(target->desc.format), entryPoint) : nullptr; };
+  const auto *trace = Pipeline(traced, "PSTrace");
+  const auto *soften = Pipeline(softened, "PSSoften");
+  const auto *reflect = Pipeline(result, "PSReflect");
+  auto *fallback = EnsureDummyTexture();
+  if (!trace || !*trace || !soften || !*soften || !reflect || !*reflect || !fallback || !BindFullscreenInputs(inputs, outputs, source, depth, destination) || !depth) {
     BypassCopy(inputs, outputs);
     return;
   }
@@ -2365,22 +2373,47 @@ auto DXRenderer::ApplyPlanarReflection(std::span<std::string> inputs, std::span<
   constants.time = stylizeTime;
   constants.texelSize[0] = 1.f / static_cast<float>(std::max(destination->desc.width, 1));
   constants.texelSize[1] = 1.f / static_cast<float>(std::max(destination->desc.height, 1));
-  commandList->SetGraphicsRootSignature(pipeline->rootSignature.Get());
-  commandList->SetPipelineState(pipeline->pipelineState.Get());
-  commandList->SetGraphicsRoot32BitConstants(0, sizeof(DXReflectionConstants) / sizeof(uint32_t), &constants, 0);
-  commandList->SetGraphicsRootDescriptorTable(1, source->srvGPU);
-  commandList->SetGraphicsRootDescriptorTable(2, depth->srvGPU);
-  commandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-  commandList->IASetVertexBuffers(0, 0, nullptr);
-  commandList->DrawInstanced(3, 1, 0, 0);
+  memcpy(constants.beyond, glm::value_ptr(surface->beyond), sizeof(constants.beyond));
+  constants.pixelsPerSlope = std::abs(camera->transform.projection[1][1]) * .5f * static_cast<float>(traced->desc.height);
+  constants.traceTexelSize[0] = 1.f / static_cast<float>(std::max(traced->desc.width, 1));
+  constants.traceTexelSize[1] = 1.f / static_cast<float>(std::max(traced->desc.height, 1));
+  const auto Draw = [&](const DXPipeline &pipeline, const D3D12_GPU_DESCRIPTOR_HANDLE reflection, DXRenderTarget &target) {
+    Transition(target, D3D12_RESOURCE_STATE_RENDER_TARGET);
+    const auto rtv = context->GetRTVHeap().GetCPUHandle(target.rtvIndex);
+    commandList->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
+    const auto viewport = CD3DX12_VIEWPORT(.0f, .0f, static_cast<float>(target.desc.width), static_cast<float>(target.desc.height));
+    const auto scissor = CD3DX12_RECT(0, 0, static_cast<LONG>(target.desc.width), static_cast<LONG>(target.desc.height));
+    commandList->RSSetViewports(1, &viewport);
+    commandList->RSSetScissorRects(1, &scissor);
+    commandList->SetGraphicsRootSignature(pipeline.rootSignature.Get());
+    commandList->SetPipelineState(pipeline.pipelineState.Get());
+    commandList->SetGraphicsRoot32BitConstants(0, sizeof(DXReflectionConstants) / sizeof(uint32_t), &constants, 0);
+    commandList->SetGraphicsRootDescriptorTable(1, source->srvGPU);
+    commandList->SetGraphicsRootDescriptorTable(2, depth->srvGPU);
+    commandList->SetGraphicsRootDescriptorTable(3, reflection);
+    commandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    commandList->IASetVertexBuffers(0, 0, nullptr);
+    commandList->DrawInstanced(3, 1, 0, 0);
+  };
+  Draw(*trace, fallback->srvGPU, *traced);
+  Transition(*traced, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+  Draw(*soften, traced->srvGPU, *softened);
+  Transition(*softened, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+  Draw(*reflect, softened->srvGPU, *destination);
 }
 auto DXRenderer::ApplyInk(std::span<std::string> inputs, std::span<std::string> outputs) -> void {
   auto scene = Internal(app).GetScene();
   const auto *style = scene ? scene->Entities().GetAny<Stylization>() : nullptr;
   const auto *camera = scene ? scene->GetActiveCamera() : nullptr;
+  // Resolved by the shader that inks it where the scene is multisampled, and read as it is where
+  // anti-aliasing is off and the scene has a sample a pixel.
+  const auto sceneIt = inputs.empty() ? nameToTarget.end() : nameToTarget.find(inputs[0]);
+  const auto multisampled = sceneIt != nameToTarget.end() && sceneIt->second.desc.samples > 1;
   // No lines over a debug view, which is a picture of a number: a line across it would be a second
-  // number nobody asked for. Nor with no camera to say what the depth means, or nothing to draw.
-  if (!style || !camera || style->inkThickness <= .0f || lightingDebugView != LightingDebugView::None) {
+  // number nobody asked for, and so would an average taken as the eye sees it. Nor with no camera to
+  // say what the depth means.
+  const auto lined = style && style->inkThickness > .0f;
+  if (!camera || lightingDebugView != LightingDebugView::None || (!lined && !multisampled)) {
     BypassCopy(inputs, outputs);
     return;
   }
@@ -2395,16 +2428,15 @@ auto DXRenderer::ApplyInk(std::span<std::string> inputs, std::span<std::string> 
   const auto DEFAULT_HALF_FOV = glm::radians(Camera{}.fov * .5f);
   if (camera->type == CameraType::Orthographic)
     constants.orthoDistance = std::max(camera->orthoSize, 1.0e-3f) / std::tan(DEFAULT_HALF_FOV);
-  constants.inkThickness = style->inkThickness;
-  constants.inkDepthThreshold = std::max(style->inkDepthThreshold, 1.0e-3f);
-  constants.inkCreaseThreshold = std::max(style->inkCreaseThreshold, .0f);
-  constants.inkFadeDistance = std::max(style->inkFadeDistance, 1.0e-3f);
-  memcpy(constants.inkColor, glm::value_ptr(style->inkColor), sizeof(constants.inkColor));
-  constants.inkTint = std::clamp(style->inkTint, .0f, 1.f);
-  // Resolved by the shader that inks it where the scene is multisampled, and read as it is where
-  // anti-aliasing is off and the scene has a sample a pixel.
-  const auto sceneIt = inputs.empty() ? nameToTarget.end() : nameToTarget.find(inputs[0]);
-  const auto multisampled = sceneIt != nameToTarget.end() && sceneIt->second.desc.samples > 1;
+  // Left at no thickness, the shader only resolves.
+  if (lined) {
+    constants.inkThickness = style->inkThickness;
+    constants.inkDepthThreshold = std::max(style->inkDepthThreshold, 1.0e-3f);
+    constants.inkCreaseThreshold = std::max(style->inkCreaseThreshold, .0f);
+    constants.inkFadeDistance = std::max(style->inkFadeDistance, 1.0e-3f);
+    memcpy(constants.inkColor, glm::value_ptr(style->inkColor), sizeof(constants.inkColor));
+    constants.inkTint = std::clamp(style->inkTint, .0f, 1.f);
+  }
   if (!DrawStylizePass(inputs, outputs, multisampled ? "PSInkResolve" : "PSInk", constants, nullptr, multisampled))
     BypassCopy(inputs, outputs);
 }
@@ -2898,8 +2930,11 @@ auto DXRenderer::PrepareSkinned(Scene &scene) -> std::span<const DXSkinnedDraw> 
     // seen ones put first, so a pass drawn from the camera draws a prefix of the instances.
     rowPalettes.resize(rows * boneCount);
     rowSeen.resize(rows);
-    auto seen = 0u;
-    BoundingBox seenBounds;
+    rowFading.resize(rows);
+    rowBounds.resize(rows);
+    auto fading = false;
+    // What is see-through or cut out already has a use of its own for the alpha.
+    const auto opaque = !pool.material || pool.material->fallback.alphaMode == AlphaMode::Opaque;
     for (size_t row = 0; row < rows; ++row) {
       const auto id = pool.table->entities[row];
       const Rig *rig{};
@@ -2930,50 +2965,61 @@ auto DXRenderer::PrepareSkinned(Scene &scene) -> std::span<const DXSkinnedDraw> 
       // or a bone not found, which the identity leaves at the mesh's own place.
       const auto bounds = posed && !reach.empty() ? PosedBounds(boneWorlds, reach) : BoundingBox{};
       const auto visible = !camera || !bounds || IntersectsFrustum(*camera, bounds);
-      if (visible) {
-        ++seen;
-        if (bounds) {
-          seenBounds.min = glm::min(seenBounds.min, bounds.min);
-          seenBounds.max = glm::max(seenBounds.max, bounds.max);
-        } else {
-          const auto origin = glm::vec3(worlds->components[row].matrix[3]);
-          seenBounds.min = glm::min(seenBounds.min, origin);
-          seenBounds.max = glm::max(seenBounds.max, origin);
-        }
-      }
+      const auto origin = glm::vec3(worlds->components[row].matrix[3]);
+      rowBounds[row] = bounds ? bounds : BoundingBox{origin, origin};
       rowSeen[row] = visible ? 1 : 0;
+      rowFading[row] = opaque && tints && tints->components[row].color.a < 1.f ? 1 : 0;
+      fading = fading || rowFading[row];
     }
     // Reserved for the pool in one go, so the arena grows once rather than part way through it.
-    const auto paletteBytes = (1 + rows * boneCount) * sizeof(glm::mat4);
-    EnsureInstanceCapacity(instanceCursor + rows * (sizeof(glm::mat4) + sizeof(Tint)) + paletteBytes + 3 * D3D12_RAW_UAV_SRV_BYTE_ALIGNMENT);
-    const auto [palette, bonesAddress] = ReserveUpload(paletteBytes);
-    if (!palette)
-      continue;
-    DXSkinnedDraw draw{.mesh = pool.mesh, .material = pool.material, .bones = bonesAddress, .count = static_cast<uint32_t>(rows), .visible = seen, .firstEntity = static_cast<uint32_t>(skinnedEntities.size())};
-    // The count, and then each figure's bones written where the GPU reads them, the seen first and
-    // each group in the pool's order, so a figure keeps its place among its own from frame to frame.
-    const auto header = glm::mat4(.0f);
-    const auto bones = static_cast<uint32_t>(boneCount);
-    std::memcpy(palette, &header, sizeof(header));
-    std::memcpy(palette, &bones, sizeof(bones));
-    auto *written = palette + sizeof(glm::mat4);
-    skinWorlds.clear();
-    skinTints.clear();
-    for (const auto group : {uint8_t{1}, uint8_t{0}})
+    EnsureInstanceCapacity(instanceCursor + rows * (sizeof(glm::mat4) + sizeof(Tint)) + (2 + rows * boneCount) * sizeof(glm::mat4) + 6 * D3D12_RAW_UAV_SRV_BYTE_ALIGNMENT);
+    // The fading ones apart, as an instance is found by its number from the start of what is bound.
+    for (const auto fades : {uint8_t{0}, uint8_t{1}}) {
+      if (fades && !fading)
+        break;
+      auto count = 0u, seen = 0u;
+      BoundingBox seenBounds;
       for (size_t row = 0; row < rows; ++row) {
-        if (rowSeen[row] != group)
+        if (rowFading[row] != fades)
           continue;
-        skinnedEntities.push_back(pool.table->entities[row]);
-        skinWorlds.push_back(worlds->components[row].matrix);
-        skinTints.push_back(tints ? tints->components[row] : Tint{});
-        std::memcpy(written, rowPalettes.data() + row * boneCount, boneCount * sizeof(glm::mat4));
-        written += boneCount * sizeof(glm::mat4);
+        ++count;
+        if (!rowSeen[row])
+          continue;
+        ++seen;
+        seenBounds.min = glm::min(seenBounds.min, rowBounds[row].min);
+        seenBounds.max = glm::max(seenBounds.max, rowBounds[row].max);
       }
-    draw.position = seenBounds ? (seenBounds.min + seenBounds.max) * .5f : glm::vec3(worlds->components.front().matrix[3]);
-    draw.instances = AllocateInstances(skinWorlds);
-    draw.tints = AllocateUpload(skinTints.data(), skinTints.size() * sizeof(Tint));
-    if (draw.instances && draw.tints)
-      skinnedDraws.push_back(draw);
+      if (count == 0)
+        continue;
+      const auto [palette, bonesAddress] = ReserveUpload((1 + count * boneCount) * sizeof(glm::mat4));
+      if (!palette)
+        continue;
+      DXSkinnedDraw draw{.mesh = pool.mesh, .material = pool.material, .bones = bonesAddress, .count = count, .visible = seen, .firstEntity = static_cast<uint32_t>(skinnedEntities.size()), .fading = fades != 0};
+      // The count, and then each figure's bones written where the GPU reads them, the seen first and
+      // each group in the pool's order, so a figure keeps its place among its own from frame to frame.
+      const auto header = glm::mat4(.0f);
+      const auto bones = static_cast<uint32_t>(boneCount);
+      std::memcpy(palette, &header, sizeof(header));
+      std::memcpy(palette, &bones, sizeof(bones));
+      auto *written = palette + sizeof(glm::mat4);
+      skinWorlds.clear();
+      skinTints.clear();
+      for (const auto group : {uint8_t{1}, uint8_t{0}})
+        for (size_t row = 0; row < rows; ++row) {
+          if (rowSeen[row] != group || rowFading[row] != fades)
+            continue;
+          skinnedEntities.push_back(pool.table->entities[row]);
+          skinWorlds.push_back(worlds->components[row].matrix);
+          skinTints.push_back(tints ? tints->components[row] : Tint{});
+          std::memcpy(written, rowPalettes.data() + row * boneCount, boneCount * sizeof(glm::mat4));
+          written += boneCount * sizeof(glm::mat4);
+        }
+      draw.position = seenBounds ? (seenBounds.min + seenBounds.max) * .5f : glm::vec3(worlds->components.front().matrix[3]);
+      draw.instances = AllocateInstances(skinWorlds);
+      draw.tints = AllocateUpload(skinTints.data(), skinTints.size() * sizeof(Tint));
+      if (draw.instances && draw.tints)
+        skinnedDraws.push_back(draw);
+    }
   }
   return skinnedDraws;
 }
@@ -2992,6 +3038,9 @@ auto DXRenderer::DrawSkinnedDepth(Scene &scene, const DXPipeline *restore, const
     // does not either: `DrawPoolDepth` leaves those out of the same passes.
     if (draw.material && draw.material->fallback.alphaMode == AlphaMode::Blend)
       continue;
+    // One that is fading is in all of them. The scene pass has a depth of its own to see through it by, and what reads this one
+    // draws over the picture: with the figure left out, its pixels were taken for the floor behind and had the floor's
+    // reflection laid over them, and its own reflection and shadow went at once instead of fading.
     const auto instances = seen ? draw.visible : draw.count;
     if (instances == 0)
       continue;
@@ -4431,10 +4480,10 @@ auto DXRenderer::RenderScene(std::span<std::string> inputs, std::span<std::strin
   const auto views = lightingDebugView != LightingDebugView::None;
   const auto field = std::ranges::find(inputs, "ProbeField") != inputs.end();
   for (const auto skinned : {false, true})
-    for (const auto blended : {false, true})
-      if (skinned || blended)
-        pipelines.GetScenePipeline(context->GetDevice(), TargetFormatToRTVDXGI(target.desc.format), samples, skinned, blended, views, field, false);
-  const auto pipeline = pipelines.GetScenePipeline(context->GetDevice(), TargetFormatToRTVDXGI(target.desc.format), samples, false, false, views, field, false);
+    for (const auto blend : {SceneBlend::Opaque, SceneBlend::Blended})
+      if (skinned || blend == SceneBlend::Blended)
+        pipelines.GetScenePipeline(context->GetDevice(), TargetFormatToRTVDXGI(target.desc.format), samples, skinned, blend, views, field, false);
+  const auto pipeline = pipelines.GetScenePipeline(context->GetDevice(), TargetFormatToRTVDXGI(target.desc.format), samples, false, SceneBlend::Opaque, views, field, false);
   if (!pipeline || !*pipeline)
     return;
   sceneDrawn = true;
@@ -4534,13 +4583,13 @@ auto DXRenderer::RenderScene(std::span<std::string> inputs, std::span<std::strin
     return std::max({scatter.r, scatter.g, scatter.b}) > .0f;
   };
   // Each variant looked up once a frame, as looking one up makes its name.
-  std::array<std::optional<const DXPipeline *>, 8> variants;
+  std::array<std::optional<const DXPipeline *>, 12> variants;
   const DXPipeline *boundPipeline{};
-  const auto BindPipelineFor = [&](const DXMaterial *material, const bool skinned, const bool blended) {
+  const auto BindPipelineFor = [&](const DXMaterial *material, const bool skinned, const SceneBlend blend) {
     const auto Get = [&](const bool scatters) {
-      auto &variant = variants[(skinned ? 1u : 0u) | (blended ? 2u : 0u) | (scatters ? 4u : 0u)];
+      auto &variant = variants[(skinned ? 1u : 0u) + (scatters ? 2u : 0u) + 4u * static_cast<size_t>(blend)];
       if (!variant)
-        variant = pipelines.GetScenePipeline(context->GetDevice(), TargetFormatToRTVDXGI(target.desc.format), samples, skinned, blended, views, field, scatters);
+        variant = pipelines.GetScenePipeline(context->GetDevice(), TargetFormatToRTVDXGI(target.desc.format), samples, skinned, blend, views, field, scatters);
       return *variant;
     };
     const auto *wanted = Scatters(material) ? Get(true) : nullptr;
@@ -4554,7 +4603,7 @@ auto DXRenderer::RenderScene(std::span<std::string> inputs, std::span<std::strin
     }
     return true;
   };
-  const auto ApplyMaterial = [&](const DXMaterial *material) {
+  const auto ApplyMaterial = [&](const DXMaterial *material, const bool fading = false) {
     DXSceneConstants constants{};
     const auto fallback = material ? material->fallback : MaterialFallback{};
     memcpy(constants.albedo, glm::value_ptr(fallback.albedo), sizeof(constants.albedo));
@@ -4566,7 +4615,8 @@ auto DXRenderer::RenderScene(std::span<std::string> inputs, std::span<std::strin
     constants.textureMask = hasTable ? static_cast<uint32_t>(fallback.textureMask.to_ulong()) : 0u;
     constants.unlit = material && material->type == MaterialType::Unlit ? 1u : 0u;
     constants.alphaCutoff = fallback.alphaCutoff;
-    constants.alphaMode = static_cast<uint32_t>(fallback.alphaMode);
+    // As `ALPHA_MODE_FADE` in scene.hlsl, which no material has.
+    constants.alphaMode = fading ? 3u : static_cast<uint32_t>(fallback.alphaMode);
     constants.style[0] = std::clamp(fallback.toon, .0f, 1.f);
     const auto yield = YieldOf(fallback);
     constants.style[1] = yield.sway;
@@ -4602,6 +4652,8 @@ auto DXRenderer::RenderScene(std::span<std::string> inputs, std::span<std::strin
     return worlds && !worlds->components.empty() ? glm::distance(glm::vec3(worlds->components.front().matrix[3]), camera->transform.position) : .0f;
   };
   std::vector<DXDeferredDraw> deferred;
+  // Those that fade are one entry among the see-through, as far as the nearest of them.
+  std::optional<float> fades;
   auto drawnPools = 0;
   auto drawnFigures = 0;
   opaqueOrder.clear();
@@ -4623,7 +4675,12 @@ auto DXRenderer::RenderScene(std::span<std::string> inputs, std::span<std::strin
         deferred.push_back({draw.mesh, draw.material, draw.instances, draw.bones, draw.tints, draw.visible, true, glm::distance(draw.position, camera->transform.position)});
         continue;
       }
-      if (!BindPipelineFor(draw.material, true, false))
+      if (draw.fading) {
+        const auto distance = glm::distance(draw.position, camera->transform.position);
+        fades = std::min(fades.value_or(distance), distance);
+        continue;
+      }
+      if (!BindPipelineFor(draw.material, true, SceneBlend::Opaque))
         continue;
       ApplyMaterial(draw.material);
       commandList->SetGraphicsRootShaderResourceView(5, draw.instances);
@@ -4653,7 +4710,7 @@ auto DXRenderer::RenderScene(std::span<std::string> inputs, std::span<std::strin
   CullCamera(*camera, nullptr);
   for (const auto &[distance, poolDraw] : opaqueOrder) {
     const auto &draw = *poolDraw;
-    if (!BindPipelineFor(draw.material, false, false))
+    if (!BindPipelineFor(draw.material, false, SceneBlend::Opaque))
       continue;
     ApplyMaterial(draw.material);
     commandList->SetGraphicsRootShaderResourceView(5, draw.matrices);
@@ -4668,13 +4725,52 @@ auto DXRenderer::RenderScene(std::span<std::string> inputs, std::span<std::strin
   // turns the covered samples away before they are shaded. It comes before the see-through pools,
   // which blend over it.
   DrawSkybox(*camera, target);
+  if (fades)
+    deferred.push_back({.skinned = true, .depth = *fades, .fading = true});
   if (!deferred.empty()) {
     BindSceneRoot();
     std::sort(deferred.begin(), deferred.end(), [](const DXDeferredDraw &first, const DXDeferredDraw &second) { return first.depth > second.depth; });
     // The sky bound a pipeline of its own in between.
     boundPipeline = nullptr;
+    // A figure that fades is seen through as one thing and not part by part: an arm in front of a chest hides it as ever, and
+    // what shows through is what was drawn before them. So all their parts lay their depth down first, and then only what is
+    // nearest is drawn. Two that fade and cross hide one another for the same reason.
+    const auto DrawFading = [&] {
+      const auto *depth = pipelines.GetFadeDepthPipeline(context->GetDevice(), TargetFormatToRTVDXGI(target.desc.format), samples);
+      const auto figures = PrepareSkinned(*scene);
+      const auto Bind = [&](const DXSkinnedDraw &draw) {
+        commandList->SetGraphicsRootShaderResourceView(5, draw.instances);
+        commandList->SetGraphicsRootShaderResourceView(6, draw.bones);
+        commandList->SetGraphicsRootShaderResourceView(12, draw.tints);
+      };
+      // Whole until the two pipelines are made, which is a few frames, once.
+      const auto *over = depth && *depth ? pipelines.GetScenePipeline(context->GetDevice(), TargetFormatToRTVDXGI(target.desc.format), samples, true, SceneBlend::Fading, views, field, false) : nullptr;
+      const auto ready = over && *over;
+      if (ready) {
+        commandList->SetPipelineState(depth->pipelineState.Get());
+        boundPipeline = nullptr;
+        for (const auto &draw : figures)
+          if (draw.fading && draw.visible > 0) {
+            Bind(draw);
+            DrawMesh(draw.mesh, draw.visible);
+          }
+      }
+      for (const auto &draw : figures) {
+        if (!draw.fading || draw.visible == 0 || !BindPipelineFor(draw.material, true, ready ? SceneBlend::Fading : SceneBlend::Opaque))
+          continue;
+        ApplyMaterial(draw.material, ready);
+        Bind(draw);
+        DrawMesh(draw.mesh, draw.visible);
+        drawnInstances += static_cast<int>(draw.visible);
+        ++drawnFigures;
+      }
+    };
     for (const auto &draw : deferred) {
-      if (!BindPipelineFor(draw.material, draw.skinned, true))
+      if (draw.fading) {
+        DrawFading();
+        continue;
+      }
+      if (!BindPipelineFor(draw.material, draw.skinned, SceneBlend::Blended))
         continue;
       ApplyMaterial(draw.material);
       commandList->SetGraphicsRootShaderResourceView(5, draw.instances);
@@ -4911,7 +5007,7 @@ auto DXRenderer::DrawPick(Scene &scene, const DXRenderTarget &prepass) -> void {
   }
   commandList->SetPipelineState(skinnedPipeline->pipelineState.Get());
   for (const auto &draw : PrepareSkinned(scene)) {
-    if (draw.visible == 0 || (draw.material && draw.material->fallback.alphaMode == AlphaMode::Blend))
+    if (draw.visible == 0 || draw.fading || (draw.material && draw.material->fallback.alphaMode == AlphaMode::Blend))
       continue;
     const auto number = static_cast<uint32_t>(frame.firstOfDraw.size()) + 1;
     frame.firstOfDraw.push_back(static_cast<uint32_t>(frame.entities.size()));

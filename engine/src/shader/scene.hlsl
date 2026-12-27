@@ -1,6 +1,8 @@
 static const uint ALPHA_MODE_OPAQUE = 0;
 static const uint ALPHA_MODE_MASK = 1;
 static const uint ALPHA_MODE_BLEND = 2;
+// An opaque material's entity that is fading (`Tint`): by the entity's alpha and never the texture's, which means nothing here.
+static const uint ALPHA_MODE_FADE = 3;
 static const float EPSILON = 1.0e-6;
 static const float PI = 3.14159265359;
 static const uint MAX_SPOT_SHADOW_LIGHTS = KUKI_MAX_SPOT_SHADOW_LIGHTS;
@@ -1296,7 +1298,7 @@ PSOutput Shade(PSInput input, bool views, bool field, bool scatters) {
   A *= input.color;
   if (u_alphaMode == ALPHA_MODE_MASK && A.a < u_alphaCutoff)
     discard;
-  float alpha = u_alphaMode == ALPHA_MODE_OPAQUE ? 1.0 : A.a;
+  float alpha = u_alphaMode == ALPHA_MODE_OPAQUE ? 1.0 : u_alphaMode == ALPHA_MODE_FADE ? input.color.a : A.a;
   if (u_unlit != 0) {
     // Nothing here took part in the lighting at all. Under a debug view its albedo would be a colour
     // on the screen meaning something entirely different from every other colour on the screen.

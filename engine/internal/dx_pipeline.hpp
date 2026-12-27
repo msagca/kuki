@@ -21,6 +21,15 @@
 namespace kuki {
 /// @brief Number of texture slots a material's descriptor table holds, one per `TextureContent`.
 inline constexpr uint32_t MATERIAL_TEXTURE_SLOTS = 6;
+/// @brief How the scene pass lays a surface over what is drawn already.
+enum class SceneBlend : uint8_t {
+  /// Over it whole, writing its depth.
+  Opaque,
+  /// By its alpha, both its faces, and hiding nothing.
+  Blended,
+  /// By its alpha, but only the nearest of it, whose depth is there already (`DXPipelineCache::GetFadeDepthPipeline`).
+  Fading
+};
 /// @brief One point, spot, line or rectangle light as the shaders read it from the frame's light
 /// buffer, in the light grid's order (`LightGrid`). Laid out as `Lamp` in `lamps.hlsli`, sixteen
 /// bytes a row.
@@ -252,7 +261,7 @@ struct DXStylizeConstants {
   float depthTerms[4]{};
 };
 static_assert(sizeof(DXStylizeConstants) == 160, "DXStylizeConstants must stay ten float4 rows to match the HLSL cbuffer");
-/// @brief Root constants for the planar reflection pass, read by `reflect.hlsl`. Twelve float4 rows.
+/// @brief Root constants for the planar reflection pass, read by `reflect.hlsl`. Fourteen float4 rows.
 struct DXReflectionConstants {
   float viewProjection[16]{};
   float inverseViewProjection[16]{};
@@ -269,8 +278,14 @@ struct DXReflectionConstants {
   float maxDistance{};
   float time{};
   float texelSize[2]{};
+  float beyond[3]{};
+  /// @brief How many of the traced picture's pixels something as tall as it is far off takes up.
+  float pixelsPerSlope{};
+  /// @brief The traced picture's texel, half the size of the picture's.
+  float traceTexelSize[2]{};
+  float padding[2]{};
 };
-static_assert(sizeof(DXReflectionConstants) == 192, "DXReflectionConstants must stay twelve float4 rows to match the HLSL cbuffer");
+static_assert(sizeof(DXReflectionConstants) == 224, "DXReflectionConstants must stay fourteen float4 rows to match the HLSL cbuffer");
 /// @brief Root constants for the ambient occlusion and its blur, read by `occlusion.hlsl`. Seven
 /// float4 rows; `horizontal` says which way a blur runs and is ignored by the estimate.
 struct DXOcclusionConstants {
@@ -762,7 +777,10 @@ public:
   /// has no lookup, so a game without a field does not carry one. `scatters` takes `PSScatter` or
   /// `PSScatterField`, for a material with `MaterialFallback::scatter`. See `Shade` in scene.hlsl. None
   /// has a default: a call that left `field` out would draw a game's field away unseen.
-  auto GetScenePipeline(ID3D12Device *, const DXGI_FORMAT, const uint32_t, const bool skinned, const bool blended, const bool views, const bool field, const bool scatters) -> const DXPipeline *;
+  auto GetScenePipeline(ID3D12Device *, const DXGI_FORMAT, const uint32_t, const bool skinned, const SceneBlend, const bool views, const bool field, const bool scatters) -> const DXPipeline *;
+  /// @brief Lays down the depth of a figure that is fading, and no colour, by the scene pass's own vertex stage, so
+  /// that `SceneBlend::Fading` finds exactly the depths it left.
+  auto GetFadeDepthPipeline(ID3D12Device *, const DXGI_FORMAT, const uint32_t samples) -> const DXPipeline *;
   /// @brief Returns a fullscreen post-processing pipeline for a target format, building it once.
   ///
   /// Post passes take no vertex buffer: the vertex shader generates a single oversized triangle
@@ -779,7 +797,7 @@ public:
   /// @brief Returns the planar reflection pipeline for a target format, building it once. The stylize
   /// passes' bindings -- a picture and a depth -- with a larger block of constants, which is the
   /// only reason it is not one of them: two matrices do not fit beside the ink's settings.
-  auto GetReflectionPipeline(ID3D12Device *, const DXGI_FORMAT) -> const DXPipeline *;
+  auto GetReflectionPipeline(ID3D12Device *, const DXGI_FORMAT, const std::string &entryPoint) -> const DXPipeline *;
   /// @brief Returns one of the ambient occlusion pipelines for a target format, building it once.
   /// `entryPoint` is `PSOcclusion` or `PSOcclusionBlur`; both bind the depth and the estimate.
   auto GetOcclusionPipeline(ID3D12Device *, const DXGI_FORMAT, const char *entryPoint) -> const DXPipeline *;

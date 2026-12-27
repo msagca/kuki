@@ -189,12 +189,15 @@ auto RenderingSystem::Start() -> void {
   // The name the picture goes by from here, moved on by each pass in the chain the graph holds.
   std::string picture = "SceneInked";
   // A wet street or a polished floor, mirrored by walking rays through the same
-  // depth the ink was found in.
+  // depth the ink was found in: traced at half size, softened, and laid over the
+  // picture, which is why it has two targets of its own besides.
   if (Has(RenderPass::PlanarReflection)) {
     graphBuilder.BeginPass(RenderPass::PlanarReflection)
       .AddInput(picture)
       .AddInput("SceneDepth")
       .AddOutput("SceneReflected", {.width = screenWidth, .height = screenHeight, .samples = 1})
+      .AddOutput("ReflectionTraced", {.width = bloomWidth, .height = bloomHeight, .samples = 1}, TargetSizing::ViewportHalf)
+      .AddOutput("ReflectionSoftened", {.width = bloomWidth, .height = bloomHeight, .samples = 1}, TargetSizing::ViewportHalf)
       .EndPass();
     picture = "SceneReflected";
   }

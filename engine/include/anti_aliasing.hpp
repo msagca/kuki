@@ -6,9 +6,10 @@ namespace kuki {
 /// The order is load-bearing: `EnumTraits<AntiAliasingMode>` names these by index, so inserting one
 /// in the middle changes what an existing selection means.
 ///
-/// Multisampling is the only method here because it is the only one the pipeline has: the
-/// `AntiAliasing` pass is a resolve of the multisampled scene target rather than a filter with an
-/// opinion, on both backends. A post-process method -- an edge-detecting filter, or a temporal
+/// Multisampling is the only method here because it is the only one the pipeline has. The samples
+/// of a pixel are averaged as they will be seen, on a logarithmic curve, and not as light: a plain
+/// average of a thin dark edge and the bright floor behind it is as bright as the floor, and the
+/// edge is lost. A post-process method -- an edge-detecting filter, or a temporal
 /// accumulation -- would be a different pass rather than a different value of this, which is why
 /// this enumerates sample counts and not techniques.
 enum class AntiAliasingMode : uint8_t {

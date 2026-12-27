@@ -220,7 +220,7 @@ namespace {
     air.ground.dryReflectance = .22f;
     air.ground.puddleCoverage = .45f;
     air.ground.puddleScale = .32f;
-    air.ground.blur = .45f;
+    air.ground.blur = .06f;
     air.ground.ripples = 1.f;
     air.ground.rippleDensity = 2.2f;
     air.ground.maxDistance = 40.f;

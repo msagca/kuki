@@ -24,7 +24,7 @@ figure's outline. Fog comes before the bloom, so a shaft of light glows.
 | Effect | Component | How it works |
 | --- | --- | --- |
 | Outlines | [`Stylization`](../api/stylization.md#stylization) | Drawn where the depth jumps, or folds sharply. |
-| Reflections | [`PlanarReflection`](../api/planar_reflection.md#planarreflection) | Rays walked through the depth of the picture, for one level surface: a lake or a wet street. |
+| Reflections | [`PlanarReflection`](../api/planar_reflection.md#planarreflection) | Rays walked through the depth of the picture, for one level surface: a lake, a wet street or a polished floor. Sharp where a thing stands on it and softer with height, and what is off the screen is one colour the game gives. |
 | Particles | [`ParticleEmitter`](../api/particle_emitter.md#particleemitter) | Moved and drawn on the graphics card, thousands to an emitter. |
 | Clouds | [`VolumetricClouds`](../api/volumetric_clouds.md#volumetricclouds) | A layer of noise marched through at half size. |
 | Fog and shafts | [`VolumetricFog`](../api/volumetric_fog.md#volumetricfog) | Air in a volume of cells over the view, each lit by the sun, through its shadow map, and by every lamp that reaches it. |

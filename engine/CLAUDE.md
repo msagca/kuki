@@ -30,7 +30,8 @@ never saved into it; a goal's `target` is saved as an entity index and resolved 
 Spring chains (`SpringChain`, up to `MAX_SPRING_CHAINS`, and `SpringCollider` spheres;
 `spring_bones.hpp`) are swung after the goals by `ApplySpringBones`, their joints kept in the rig
 (`SpringJoint`, found again only when the chains' names change) and restored to the pose as
-`IKHeld` is. They are drawing only, read from the frame's length, and the graphics page's
+`IKHeld` is. A `carried` chain is flesh: slowed by the body and not the air, and stepped from the joint's
+speed, so an even movement does not swing it. They are drawing only, read from the frame's length, and the graphics page's
 "Secondary motion" (`EngineConfig::secondaryMotion`) turns them off (`UndoSpringBones`). The
 bone-space helpers both share are in `internal/bone_space.hpp`.
 
@@ -108,7 +109,8 @@ a frame the sky (or, for an atmosphere, the sun) changed: the skybox, the clouds
 sample the table, and the scene pass lights by the harmonics. Its tables are made once and the
 pass only orders on them, so nothing waits on the GPU. Before
 the scene pass, `AmbientOcclusion` finds the creases in the depth prepass, and the scene pass
-scales its indirect light by it. After the scene pass: `Ink` (the resolve, then the lines),
+scales its indirect light by it. After the scene pass: `Ink` (the resolve, its samples averaged as the tone
+curve will show them so that dark edges before something bright stay smooth, then the lines),
 `PlanarReflection`, `Particles`, the fog (`VolumetricScatter` lights a volume of cells over the view, as
 large as `FogQuality` sets them, from the sun and every lamp the light grid gives a cell, and adds
 them up along depth; `VolumetricFog` reads each pixel's air out of it at its depth and lays it, the
@@ -144,6 +146,14 @@ bones in one buffer after their count (`skin.hlsli`), each figure culled by boun
 (`PosedBounds`, from the reach `MeasureBoneReach` took when the mesh was uploaded), the seen ones
 first so a pass drawn from the camera draws a prefix and a shadow all of them. The tint is multiplied into the vertex
 colour in the scene pass alone.
+
+A skinned pool is two draws while any of its figures fades: an opaque material's with a `Tint` alpha
+below one (`DXSkinnedDraw::fading`). Those are not picked, but stay in the depth prepass and in the
+shadows, so what is laid over the picture by that depth (the floor's reflection, the fog) takes them
+for the figure they are and the floor seen through one has no reflection. The scene pass draws them
+among the blended as one entry: the depth of all their parts first (`GetFadeDepthPipeline`), then
+colour only where it is nearest (`SceneBlend::Fading`), so a figure is seen through as one thing.
+Two that fade hide one another where they cross.
 
 The sun's map is fitted once a frame by `FitShadowCascades` (`internal/shadow_cascades.hpp`, tested
 windowless): whole round the scene where that is as fine as its first cascade would be, and

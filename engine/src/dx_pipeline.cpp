@@ -157,7 +157,7 @@ auto DXPipelineCache::GetSceneRootSignature(ID3D12Device *device) -> ID3D12RootS
     return nullptr;
   return sceneRootSignature.Get();
 }
-auto DXPipelineCache::GetScenePipeline(ID3D12Device *device, const DXGI_FORMAT format, const uint32_t samples, const bool skinned, const bool blended, const bool views, const bool field, const bool scatters) -> const DXPipeline * {
+auto DXPipelineCache::GetScenePipeline(ID3D12Device *device, const DXGI_FORMAT format, const uint32_t samples, const bool skinned, const SceneBlend blend, const bool views, const bool field, const bool scatters) -> const DXPipeline * {
   if (!device)
     return nullptr;
   // The debug views' shader has the field's lookup and the scattering in it either way, so neither makes
@@ -169,7 +169,7 @@ auto DXPipelineCache::GetScenePipeline(ID3D12Device *device, const DXGI_FORMAT f
     pixelEntry = field ? "PSScatterField" : "PSScatter";
   else if (field)
     pixelEntry = "PSField";
-  const auto variant = std::string(skinned ? "sceneSkinned" : "scene") + (blended ? "Blended" : "") + pixelEntry;
+  const auto variant = std::string(skinned ? "sceneSkinned" : "scene") + (blend == SceneBlend::Blended ? "Blended" : blend == SceneBlend::Fading ? "Fading" : "") + pixelEntry;
   const auto key = MakeKey(format, samples) ^ std::hash<std::string>{}(variant);
   if (auto it = pipelines.find(key); it != pipelines.end())
     return Poll(key, it->second);
@@ -203,7 +203,7 @@ auto DXPipelineCache::GetScenePipeline(ID3D12Device *device, const DXGI_FORMAT f
   desc.RasterizerState.MultisampleEnable = samples > 1 ? TRUE : FALSE;
   desc.BlendState = CD3DX12_BLEND_DESC(D3D12_DEFAULT);
   desc.DepthStencilState = CD3DX12_DEPTH_STENCIL_DESC(D3D12_DEFAULT);
-  if (blended) {
+  if (blend != SceneBlend::Opaque) {
     auto &target = desc.BlendState.RenderTarget[0];
     target.BlendEnable = TRUE;
     target.SrcBlend = D3D12_BLEND_SRC_ALPHA;
@@ -213,7 +213,10 @@ auto DXPipelineCache::GetScenePipeline(ID3D12Device *device, const DXGI_FORMAT f
     target.DestBlendAlpha = D3D12_BLEND_INV_SRC_ALPHA;
     target.BlendOpAlpha = D3D12_BLEND_OP_ADD;
     desc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
-    desc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+    if (blend == SceneBlend::Fading)
+      desc.DepthStencilState.DepthFunc = D3D12_COMPARISON_FUNC_LESS_EQUAL;
+    else
+      desc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
   }
   desc.DSVFormat = DXGI_FORMAT_D32_FLOAT;
   desc.SampleMask = UINT_MAX;
@@ -221,7 +224,48 @@ auto DXPipelineCache::GetScenePipeline(ID3D12Device *device, const DXGI_FORMAT f
   desc.NumRenderTargets = 1;
   desc.RTVFormats[0] = format;
   desc.SampleDesc.Count = samples > 0 ? samples : 1;
-  return Submit(device, key, pipeline, desc, std::format("{} {} scene pipeline{} (format {}, {}x MSAA)", skinned ? "skinned" : "static", blended ? "blended" : "opaque", views ? " with debug views" : "", static_cast<int>(format), samples));
+  return Submit(device, key, pipeline, desc, std::format("{} {} scene pipeline{} (format {}, {}x MSAA)", skinned ? "skinned" : "static", blend == SceneBlend::Opaque ? "opaque" : blend == SceneBlend::Blended ? "blended" : "fading", views ? " with debug views" : "", static_cast<int>(format), samples));
+}
+auto DXPipelineCache::GetFadeDepthPipeline(ID3D12Device *device, const DXGI_FORMAT format, const uint32_t samples) -> const DXPipeline * {
+  if (!device)
+    return nullptr;
+  const auto key = MakeKey(format, samples) ^ std::hash<std::string>{}("sceneSkinnedFadeDepth");
+  if (auto it = pipelines.find(key); it != pipelines.end())
+    return Poll(key, it->second);
+  auto &pipeline = pipelines[key];
+  auto *rootSignature = GetSceneRootSignature(device);
+  if (!rootSignature)
+    return nullptr;
+  pipeline.rootSignature = sceneRootSignature;
+  const auto vertexShader = FindShader("scene", "VSSkinned");
+  if (!vertexShader.BytecodeLength)
+    return nullptr;
+  const D3D12_INPUT_ELEMENT_DESC inputLayout[]{
+    {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, offsetof(Vertex, position), D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
+    {"NORMAL", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, offsetof(Vertex, normal), D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
+    {"TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, offsetof(Vertex, texture), D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
+    {"TANGENT", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, offsetof(Vertex, tangent), D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
+    {"COLOR", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, offsetof(Vertex, color), D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
+    {"BLENDINDICES", 0, DXGI_FORMAT_R32G32B32A32_SINT, 0, offsetof(Vertex, boneIds), D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
+    {"BLENDWEIGHT", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 0, offsetof(Vertex, boneWeights), D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
+  };
+  D3D12_GRAPHICS_PIPELINE_STATE_DESC desc{};
+  desc.InputLayout = {inputLayout, _countof(inputLayout)};
+  desc.pRootSignature = rootSignature;
+  desc.VS = vertexShader;
+  desc.RasterizerState = CD3DX12_RASTERIZER_DESC(D3D12_DEFAULT);
+  desc.RasterizerState.FrontCounterClockwise = TRUE;
+  desc.RasterizerState.MultisampleEnable = samples > 1 ? TRUE : FALSE;
+  desc.BlendState = CD3DX12_BLEND_DESC(D3D12_DEFAULT);
+  desc.BlendState.RenderTarget[0].RenderTargetWriteMask = 0;
+  desc.DepthStencilState = CD3DX12_DEPTH_STENCIL_DESC(D3D12_DEFAULT);
+  desc.DSVFormat = DXGI_FORMAT_D32_FLOAT;
+  desc.SampleMask = UINT_MAX;
+  desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+  desc.NumRenderTargets = 1;
+  desc.RTVFormats[0] = format;
+  desc.SampleDesc.Count = samples > 0 ? samples : 1;
+  return Submit(device, key, pipeline, desc, std::format("fading figures' depth pipeline (format {}, {}x MSAA)", static_cast<int>(format), samples));
 }
 auto DXPipelineCache::GetPostRootSignature(ID3D12Device *device) -> ID3D12RootSignature * {
   if (postRootSignature)
@@ -348,7 +392,10 @@ auto DXPipelineCache::GetReflectionRootSignature(ID3D12Device *device) -> ID3D12
   sourceRange.Init(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 0);
   CD3DX12_DESCRIPTOR_RANGE depthRange{};
   depthRange.Init(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 1);
-  CD3DX12_ROOT_PARAMETER parameters[3]{};
+  CD3DX12_DESCRIPTOR_RANGE traceRange{};
+  traceRange.Init(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 2);
+  CD3DX12_ROOT_PARAMETER parameters[4]{};
+  parameters[3].InitAsDescriptorTable(1, &traceRange, D3D12_SHADER_VISIBILITY_PIXEL);
   parameters[0].InitAsConstants(sizeof(DXReflectionConstants) / sizeof(uint32_t), 0, 0, D3D12_SHADER_VISIBILITY_PIXEL);
   parameters[1].InitAsDescriptorTable(1, &sourceRange, D3D12_SHADER_VISIBILITY_PIXEL);
   parameters[2].InitAsDescriptorTable(1, &depthRange, D3D12_SHADER_VISIBILITY_PIXEL);
@@ -367,10 +414,10 @@ auto DXPipelineCache::GetReflectionRootSignature(ID3D12Device *device) -> ID3D12
     return nullptr;
   return reflectionRootSignature.Get();
 }
-auto DXPipelineCache::GetReflectionPipeline(ID3D12Device *device, const DXGI_FORMAT format) -> const DXPipeline * {
+auto DXPipelineCache::GetReflectionPipeline(ID3D12Device *device, const DXGI_FORMAT format, const std::string &entryPoint) -> const DXPipeline * {
   if (!device)
     return nullptr;
-  const auto key = MakeKey(format, 0) ^ std::hash<std::string>{}("reflection");
+  const auto key = MakeKey(format, 0) ^ std::hash<std::string>{}("reflection " + entryPoint);
   if (auto it = pipelines.find(key); it != pipelines.end())
     return Poll(key, it->second);
   auto &pipeline = pipelines[key];
@@ -379,7 +426,7 @@ auto DXPipelineCache::GetReflectionPipeline(ID3D12Device *device, const DXGI_FOR
     return nullptr;
   pipeline.rootSignature = reflectionRootSignature;
   const auto vertexShader = FindShader("reflect", "VSMain");
-  const auto pixelShader = FindShader("reflect", "PSReflect");
+  const auto pixelShader = FindShader("reflect", entryPoint.c_str());
   if (!vertexShader.BytecodeLength || !pixelShader.BytecodeLength)
     return nullptr;
   D3D12_GRAPHICS_PIPELINE_STATE_DESC desc{};
@@ -397,7 +444,7 @@ auto DXPipelineCache::GetReflectionPipeline(ID3D12Device *device, const DXGI_FOR
   desc.NumRenderTargets = 1;
   desc.RTVFormats[0] = format;
   desc.SampleDesc.Count = 1;
-  return Submit(device, key, pipeline, desc, "reflection pipeline");
+  return Submit(device, key, pipeline, desc, std::format("reflection pipeline: {}", entryPoint));
 }
 auto DXPipelineCache::GetFullscreenRootSignature(ID3D12Device *device, ComPtr<ID3D12RootSignature> &signature, const uint32_t constantDwords, const char *name) -> ID3D12RootSignature * {
   if (signature)
