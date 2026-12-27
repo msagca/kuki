@@ -362,12 +362,11 @@ else()
     "${CMAKE_CURRENT_BINARY_DIR}/tests/CTestTestfile.cmake"
   )
 endif()
-# What Visual Studio runs on F5: the frontier, the game made entirely in code and the one a new
-# game is modelled on, when the games are built.
-if(WIN32 AND TARGET KukiFrontier)
+# What Visual Studio runs on F5, when the games are built.
+if(WIN32 AND TARGET KukiChess)
   set_property(
     DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-    PROPERTY VS_STARTUP_PROJECT "KukiFrontier"
+    PROPERTY VS_STARTUP_PROJECT "KukiChess"
   )
 endif()
 # installer

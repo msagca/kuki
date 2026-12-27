@@ -42,11 +42,10 @@ struct SettingsOption {
 ///
 /// Why it is the engine's and not each game's. Every game wants the same three things from it --
 /// somewhere to change what it offers, somewhere to change how it is drawn, and somewhere to change
-/// its keys -- and a game that drew its own options on the scene, as chess did, spent the screen on
-/// them for the whole of every match. A key printed along the bottom of the picture, as the frontier
-/// did, is a key that cannot be changed without that line becoming a lie. So hints are gone from the
-/// scenes and the keys are listed here instead, by what their bindings are called, rebindable, and
-/// always telling the truth about themselves.
+/// its keys -- and a game that draws its own options on the scene spends the screen on them for the
+/// whole of every match. A key printed along the bottom of the picture is a key that cannot be
+/// changed without that line becoming a lie. So the keys are listed here and not on the scene, by
+/// what their bindings are called, rebindable, and always telling the truth about themselves.
 ///
 /// While it is open the game hears nothing: the keys, the buttons, the wheel and the typed
 /// characters are kept from the input manager, and whatever the game was holding is let go of as it
@@ -150,7 +149,7 @@ private:
   ///
   /// Kept rather than acted on where it arrives, because it arrives inside `glfwPollEvents`, and what
   /// an entry does -- restarting a match, building a map -- is not something to do in the middle of
-  /// the input dispatch. The duel defers its own keys for the same reason.
+  /// the input dispatch.
   struct Event {
     enum class Kind : uint8_t {
       Key,

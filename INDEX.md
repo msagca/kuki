@@ -50,7 +50,7 @@ Code is in `engine/include/` (what a game sees), `engine/src/` (how it is done) 
 | Making a game with the `kuki` command | [Getting started](docs/pages/manual/getting-started.md), [cli/](cli/README.md) |
 | Building the engine, presets, tests | [Building Kuki](docs/pages/manual/building.md) |
 | The template of a new game | [template/](template/README.md) |
-| The games | [chess](games/chess), [duel](games/duel), [frontier](games/frontier) |
+| The games | [games/](games), a folder each |
 | The tests | [tests/](tests) for the engine, each game's own in its folder |
 | The documentation site | [docs/](docs) |
 | A function or a type by name | The [API reference](https://msagca.github.io/kuki/api/) |
@@ -62,8 +62,7 @@ Code is in `engine/include/` (what a game sees), `engine/src/` (how it is done) 
 | [CLAUDE.md](CLAUDE.md) | What nearly every change needs: building, design principles, conventions |
 | [engine/CLAUDE.md](engine/CLAUDE.md) | The engine's internals |
 | [engine/src/shader/CLAUDE.md](engine/src/shader/CLAUDE.md) | The shaders |
-| [games/CLAUDE.md](games/CLAUDE.md) | What a game is, and how one is made |
-| [games/duel/CLAUDE.md](games/duel/CLAUDE.md), [games/frontier/CLAUDE.md](games/frontier/CLAUDE.md) | One game each |
+| [games/CLAUDE.md](games/CLAUDE.md) | What a game is, and how one is made; a game's own is in its folder |
 | [docs/CLAUDE.md](docs/CLAUDE.md) | The documentation site |
 | [.claude/skills/](.claude/skills) | Steps for adding a binding, a component, a game, a pass and the like |
 

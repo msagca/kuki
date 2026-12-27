@@ -25,3 +25,10 @@ kuki_add_blender_models(
   "${CMAKE_CURRENT_SOURCE_DIR}/src/model/chess.blend"
   model
 )
+# The models against the names `SetupChess` loads them by. See `kuki_add_blender_check`.
+kuki_add_blender_check(
+  ChessModels.Names
+  "${CMAKE_CURRENT_SOURCE_DIR}/src/model/chess.blend"
+  "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_models.py"
+  ARGS "${CMAKE_CURRENT_SOURCE_DIR}/src/chess.cpp"
+)

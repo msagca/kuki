@@ -1,0 +1,32 @@
+name: Build and test
+# Builds the game with its engine and runs its tests, on every push: `cmake --workflow Test`, a step at
+# a time so a failure says which.
+on:
+  push:
+    branches: ["**"]
+env:
+  # The Blender the game's .blend files are saved with. A .blend saved by a newer Blender may not open
+  # in an older one, so this moves when they are saved by a newer one.
+  BLENDER_VERSION: "5.3.0"
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+    steps:
+      # The engine is a submodule with submodules of its own. LFS holds the game's binary assets and the
+      # engine's.
+      - uses: actions/checkout@v7
+        with:
+          lfs: true
+          submodules: recursive
+      # Exports the game's .blend models while it builds and runs its checks of them. Some 425 MB, so
+      # only for a game that has a .blend.
+      - uses: ./external/kuki/.github/actions/blender
+        if: hashFiles('game/**/*.blend') != ''
+        with:
+          version: ${{ env.BLENDER_VERSION }}
+      - name: Configure
+        run: cmake --preset Test
+      - name: Build
+        run: cmake --build --preset Test
+      - name: Test
+        run: ctest --preset Test

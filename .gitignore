@@ -38,6 +38,7 @@ Makefile
 [Tt]esting/
 [Xx]64/
 [Xx]86/
+__pycache__/
 _deps/
 compile_commands.json
 install_manifest.txt

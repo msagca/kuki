@@ -261,14 +261,14 @@ endfunction()
 # Makes `<target>Test`, an executable beside the game's, whose cases ctest finds by running it.
 # Nothing when KUKI_BUILD_TESTS is off, so a game calls this unconditionally.
 #
-# What is tested is a game's rules, which know nothing of a window or a scene -- the duel's
-# `duel_sim.cpp`, the frontier's `terrain.cpp` -- so those sources are compiled in as they are, and
+# What is tested is a game's rules, which know nothing of a window or a scene -- chess's
+# `board.cpp` -- so those sources are compiled in as they are, and
 # not the game's others, which hold its systems and its `main`. Only `KukiEngine` is linked, as the
 # game itself is given, so a test can reach nothing the game could not.
 #
-# The same call in a repository of its own, whose top-level CMakeLists.txt sets KUKI_BUILD_TESTS
-# (kuki then builds googletest, and none of its own tests) and calls `enable_testing()`, without
-# which ctest finds nothing.
+# The same call in a repository of its own, whose `Test` preset turns KUKI_BUILD_TESTS on (kuki then
+# builds googletest, and none of its own tests) and whose top-level CMakeLists.txt calls
+# `enable_testing()`, without which ctest finds nothing. `template/` has both.
 function(kuki_add_game_tests target)
   if(NOT KUKI_BUILD_TESTS)
     return()
@@ -316,7 +316,16 @@ unset(_kuki_blender_dirs)
 # directory standing for everything in it. CI runs such a test only when the push changed one of
 # its paths: they are slow beside the rest -- a model's script is run again -- and change with a
 # model, not with the code. Written afresh at every configure, by the functions that declare them.
-set(KUKI_BLENDER_TEST_INPUTS "${Kuki_BINARY_DIR}/blender_test_inputs.txt")
+#
+# In the cache, as KUKI_ICON is, because those functions run in the scope of whoever calls them: a
+# game in a repository of its own is beside kuki's directory and not below it, and an ordinary
+# variable set here would be empty there (`tests/outside_game/`).
+set(
+  KUKI_BLENDER_TEST_INPUTS
+  "${Kuki_BINARY_DIR}/blender_test_inputs.txt"
+  CACHE INTERNAL
+  "What each test run by Blender reads"
+)
 file(WRITE "${KUKI_BLENDER_TEST_INPUTS}" "")
 # Labels a test run by Blender and records what it reads. See KUKI_BLENDER_TEST_INPUTS.
 function(_kuki_blender_test name)

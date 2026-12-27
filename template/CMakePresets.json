@@ -7,7 +7,8 @@
       "hidden": true,
       "binaryDir": "${sourceDir}/build",
       "cacheVariables": {
-        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+        "KUKI_BUILD_TESTS": "OFF"
       }
     },
     {
@@ -19,11 +20,25 @@
       "name": "Release",
       "inherits": "Base",
       "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
+    },
+    {
+      "name": "Test",
+      "inherits": "Debug",
+      "cacheVariables": { "KUKI_BUILD_TESTS": "ON" }
     }
   ],
   "buildPresets": [
     { "name": "Debug", "configurePreset": "Debug", "configuration": "Debug" },
-    { "name": "Release", "configurePreset": "Release", "configuration": "Release" }
+    { "name": "Release", "configurePreset": "Release", "configuration": "Release" },
+    { "name": "Test", "configurePreset": "Test", "configuration": "Debug" }
+  ],
+  "testPresets": [
+    {
+      "name": "Test",
+      "configurePreset": "Test",
+      "configuration": "Debug",
+      "output": { "outputOnFailure": true }
+    }
   ],
   "workflowPresets": [
     {
@@ -38,6 +53,14 @@
       "steps": [
         { "type": "configure", "name": "Release" },
         { "type": "build", "name": "Release" }
+      ]
+    },
+    {
+      "name": "Test",
+      "steps": [
+        { "type": "configure", "name": "Test" },
+        { "type": "build", "name": "Test" },
+        { "type": "test", "name": "Test" }
       ]
     }
   ]

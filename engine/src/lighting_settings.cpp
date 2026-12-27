@@ -84,7 +84,7 @@ auto SettingsMenu::AddLightingEntries(const SettingsPage target) -> void {
       if (auto *view = app.GetCamera())
         view->probeDebugView = static_cast<ProbeDebugView>(index); }, camera);
   // Back to what the scene was built with, which is a game's own choice of values and not the
-  // engine's defaults: the frontier's sky is brighter than the default on purpose.
+  // engine's defaults: a sky may be brighter than the default on purpose.
   const auto *built = app.GetSceneSingleton<IndirectLighting>();
   AddAction(target, "Reset lighting", [this, start = built ? *built : IndirectLighting{}] {
     if (auto *lighting = app.GetSceneSingleton<IndirectLighting>())
