@@ -10,6 +10,7 @@
 #include <light.hpp>
 #include <light_type.hpp>
 #include <material_asset.hpp>
+#include <planar_reflection.hpp>
 #include <props.hpp>
 #include <settings_menu.hpp>
 #include <sky.hpp>
@@ -75,6 +76,10 @@ auto AmbienceSystem::Sun() -> void {
   sun->intensity = 1.2f + 2.4f * std::clamp(height * 2.f, .0f, 1.f);
   if (auto *lighting = app.GetSceneSingleton<IndirectLighting>())
     lighting->ambient = Mix({.12f, .08f, .12f}, {.16f, .17f, .2f}, height * 2.f);
+  // The sky over the sea, which is off the screen from up here: what a ray off the water finds that meets no land. It dims with
+  // the sun as the sky does. Left black, the sea is a tenth darker than it is lit to be, for want of anything to mirror.
+  if (auto *water = app.GetSceneSingleton<PlanarReflection>())
+    water->beyond = Mix({}, {.07f, .25f, .4f}, height * 2.f);
   if (auto *sky = app.GetSceneSingleton<Sky>())
     sky->atmosphere.sunIntensity = 6.f + 8.f * std::clamp(height * 2.f, .0f, 1.f);
 }

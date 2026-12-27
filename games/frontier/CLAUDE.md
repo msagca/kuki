@@ -84,7 +84,7 @@ focused on the middle of the picture, softens the near and far edges so the map 
 a table.
 
 The sea is opaque on purpose: `PlanarReflection` reads the depth prepass, which has no see-through
-surfaces.
+surfaces. What it mirrors off the screen is `PlanarReflection::beyond`, a sky that `AmbienceSystem` dims with the sun.
 
 `--seed`, `--weather`, `--layer` (cells, resources, movement, building), `--distance` (6 to 70) and
 `--demo` (a path, a few buildings and everyone they have room for) set up what a `--capture` shows, and `--stores <wood,food,gold>`
