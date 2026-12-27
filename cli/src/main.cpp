@@ -159,8 +159,12 @@ auto New(const std::span<const std::string> arguments) -> int {
     return Abandon("the engine at " + engine + " has no template/ -- it is older than `kuki new`");
   if (!CopyTemplate(from, root, *name))
     return Abandon("could not copy the template");
-  // The engine's formatting, so the game's code reads as the engine's does.
-  fs::copy_file(root / ENGINE_PATH / ".clang-format", root / ".clang-format", fs::copy_options::overwrite_existing, error);
+  // The engine's formatting, so the game's code reads as the engine's does, and its list of what goes
+  // to Git LFS: before the first `git add`, since a binary asset once in plain git is only taken out
+  // of it by rewriting the history.
+  for (const auto *file : {".clang-format", ".gitattributes"})
+    if (!fs::copy_file(root / ENGINE_PATH / file, root / file, fs::copy_options::overwrite_existing, error))
+      return Abandon(std::string("could not copy the engine's ") + file);
   if (Run(Git({"add", "--all"}), root) != 0)
     return Abandon("could not stage the new files");
   std::printf("\n%s is ready, staged and not committed. Next:\n\n  cd %s\n  kuki build\n  kuki run\n", name->pascal.c_str(), name->directory.c_str());

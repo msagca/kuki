@@ -266,9 +266,9 @@ endfunction()
 # not the game's others, which hold its systems and its `main`. Only `KukiEngine` is linked, as the
 # game itself is given, so a test can reach nothing the game could not.
 #
-# The same call in a repository of its own, whose top-level CMakeLists.txt sets KUKI_BUILD_TESTS
-# (kuki then builds googletest, and none of its own tests) and calls `enable_testing()`, without
-# which ctest finds nothing.
+# The same call in a repository of its own, whose `Test` preset turns KUKI_BUILD_TESTS on (kuki then
+# builds googletest, and none of its own tests) and whose top-level CMakeLists.txt calls
+# `enable_testing()`, without which ctest finds nothing. `template/` has both.
 function(kuki_add_game_tests target)
   if(NOT KUKI_BUILD_TESTS)
     return()
