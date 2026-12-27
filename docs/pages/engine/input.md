@@ -5,7 +5,7 @@ of them.
 
 ```mermaid
 flowchart LR
-  key["Key: H"] --> binding["Binding: Duel.Left"]
+  key["Key: H"] --> binding["Binding: MyGame.Left"]
   pad["Pad: D-pad Left"] --> binding
   binding --> pressed["IsBindingPressed, once a frame"]
   binding --> mask["ButtonMask, once a tick"]
@@ -31,7 +31,7 @@ Every game is played from a gamepad as well as from the keyboard, so a binding n
 ([`GamepadButton`](../api/key.md#gamepadbutton)) beside its keys:
 
 ```cpp
-app.RegisterButton("Duel.Punch", Key::D, GamepadButton::X, "Punch");
+app.RegisterButton("MyGame.Punch", Key::D, GamepadButton::X, "Punch");
 ```
 
 A binding registered without one does not compile. A pad has nineteen inputs for a game to give, and a
@@ -43,7 +43,7 @@ goes without, and says so
 ([`KeyboardShortcut`](../api/key.md#keyboardshortcut)):
 
 ```cpp
-app.RegisterBinding("Frontier.NewMap", Key::F5, KeyboardShortcut{}, "New map");
+app.RegisterBinding("MyGame.NewMap", Key::F5, KeyboardShortcut{}, "New map");
 ```
 
 Every pad is read in the same standard layout, with the names printed on an Xbox pad, whatever pad
@@ -109,7 +109,7 @@ still names each action once. Each player has their own keys and pad for it, and
 The second player's keys are the game's to name, as keys the first player does not use:
 
 ```cpp
-app.SetPlayerKeys("Duel.Punch", 1, Key::Keypad1);
+app.SetPlayerKeys("MyGame.Punch", 1, Key::Keypad1);
 ```
 
 Their pad's button is the first player's, pressed on their own pad. A key belongs to one player,

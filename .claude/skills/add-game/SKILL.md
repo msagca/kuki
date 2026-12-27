@@ -5,9 +5,9 @@ description: Checklist for adding a new game to Kuki under games/ -- the CMake t
 
 # Add a game
 
-The frontier (`games/frontier/`) is the one to copy: everything in it is made in code, which is how
-a new game should start. Below, `<name>` is the directory and namespace (`frontier`), `<Name>` the
-class (`Frontier`).
+The template's game (`template/game/`) is the one to copy: everything in it is made in code, which is
+how a new game should start. Below, `<name>` is the directory and namespace (the template's `my_game`),
+`<Name>` the class (its `MyGame`).
 
 A game kept in a repository of its own starts with `kuki new <game_name>` instead (`cli/`): the
 repository, the engine pinned as its submodule, and the template renamed for the game, already
@@ -16,7 +16,7 @@ there, with `game/` in place of `games/<name>/`.
 
 Before anything else, ask the user how the game should look, unless they have said: how detailed its
 shapes are (low-poly or not), how they are shaded (cel-shaded and inked, soft, physically based) and
-coloured (by vertex or textured), and its mood. The frontier is copied for how it is put together,
+coloured (by vertex or textured), and its mood. The template is copied for how it is put together,
 not for its look.
 
 1. `games/<name>/CMakeLists.txt` -- `project(Kuki<Name>)`, a glob of `src/*.cpp`, and
@@ -30,7 +30,7 @@ not for its look.
 2. `games/<name>/include/<name>_world.hpp` -- the game's archetypes and `using <Name>World = kuki::World<...>`,
    all in `namespace <name>`. A game's component is a plain struct, declared with
    `KUKI_COMPONENT(<name>::Type, index)` at global scope after its definition, indices from 0 and
-   the game's own (`frontier_world.hpp`). The engine's archetypes (`CameraObject`, `MeshObject`,
+   the game's own (`my_game_world.hpp`). The engine's archetypes (`CameraObject`, `MeshObject`,
    `LightObject`, ...) come with every world and are not listed.
 3. `games/<name>/include/<name>.hpp` -- the application class,
    `SystemApplication<<Name>World, <Name>'s systems..., kuki::RenderingSystem>`, in the order they
@@ -56,12 +56,12 @@ not for its look.
    engine's and the renderer's add up to more than `FRAME_BUDGET_MS`. Check a run with
    `--budget-check 900`.
 6. Rules that decide anything -- the state a tick changes, a map from a seed -- go in a windowless
-   file of their own (`terrain.cpp`, `duel_sim.cpp`) with no `Application` in it, and are tested
+   file of their own (chess's `board.cpp`) with no `Application` in it, and are tested
    beside the game: gtest cases in `games/<name>/tests/`, and in the game's `CMakeLists.txt`
    `kuki_add_game_tests(${PROJECT_NAME} SOURCES <the tests> <the rules' sources>)`, which makes
-   `Kuki<Name>Test` when the tests are on (the frontier's is the one to copy). `tests/` is the
-   engine's and the CLI's, and names no game.
-7. `games/<name>/CLAUDE.md` -- what the game is, the look the user chose, what is in it and where,
+   `Kuki<Name>Test` when the tests are on (`games/chess/CMakeLists.txt` is the one to copy). `tests/`
+   is the engine's and the CLI's, and names no game.
+7. A `CLAUDE.md` in the game's folder -- what the game is, the look the user chose, what is in it and where,
    its systems' shares of the frame budget (the root `CLAUDE.md`), and the flags that set up what a
    `--capture` shows. How things are, not plans: those are issues.
 8. Build the game: `cmake --build --preset Debug --target Kuki<Name>`. Then look at it with the

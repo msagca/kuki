@@ -5,9 +5,9 @@ it is used:
 
 - `INDEX.md` says where everything is: the page that explains a subject and the code that does it. Look
   there before searching.
-- `engine/`, `engine/src/shader/`, `games/`, `games/duel/`, `games/frontier/` and `docs/` have a
-  `CLAUDE.md` of their own: the engine's internals, the shaders, what a game is and how one is made,
-  each game, and the documentation site.
+- `engine/`, `engine/src/shader/`, `games/` and `docs/` have a `CLAUDE.md` of their own: the engine's
+  internals, the shaders, what a game is and how one is made, and the documentation site. So has a
+  game, in its folder, with more to say than what every game shares.
 - Recipes are skills in `.claude/skills/`: `capture`, `add-game`, `add-binding`,
   `add-graphics-setting`, `add-engine-component`, `add-render-pass`, `add-compile-fail-check`,
   `update-docs`.
@@ -194,7 +194,7 @@ game shows are in `games/CLAUDE.md`.
   `CLAUDE.md`. A game may bring a detailed model that code could not make well, such as its main
   character, and the engine imports and draws it.
 - **Rules are deterministic and windowless.** A game's rules are its `Tick`, in files compiled into
-  its tests (`duel_sim.cpp`, `terrain.cpp`): the same state and buttons, or seed, give the same
+  its tests (chess's `board.cpp`): the same state and buttons, or seed, give the same
   result on every machine, which rollback and shared maps stand on. No clock, `<random>`
   distribution, unordered iteration or anything drawn reaches a rule.
 - **Every game plays from the keyboard alone, and from a gamepad alone.** Every action is a named binding
@@ -208,7 +208,7 @@ game shows are in `games/CLAUDE.md`.
 - **Refuse mistakes at compile time**, by a `static_assert` or constraint whose message says what to
   do instead, each with a check in `tests/compile_fail/`.
 - **Content is made by code, on the player's machine** -- `MeshBuilder`, the generators, or a script
-  run by hand (`games/duel/tools/make_fighter.py`) -- not modelled by hand, so a change is a
+  run by hand (as `tools/icon/make_icon.py` is) -- not modelled by hand, so a change is a
   readable diff and variety is a seed. Code the game runs beats a script: it makes its output in
   memory at every start, never committed or installed, and making it is loading, held to the frame
   budget. How a model gets to the player is settled by the launch: one a script writes to a file is
@@ -245,11 +245,11 @@ Its public surface is what a game calls and only that; what the engine's own cod
 `ApplicationInternal` (`internal/application_internal.hpp`, used as `Internal(app).Assets()`).
 
 `SystemApplication<World, Systems...>` names the archetypes and the systems in order:
-`SystemApplication<DuelWorld, AnimationSystem, NetworkSystem, DuelSystem, RenderingSystem>`.
+`SystemApplication<ChessWorld, GameManager, OrbitCameraSystem, StressSystem, RenderingSystem>`.
 `RenderingSystem` is required. Every system's `Start` runs before the application's (where a game
 loads assets and builds its scene) and every `PostStart` after it. There are no scripts.
 The engine's cameras are systems a game lists and sets up with its own bindings and numbers:
-`StrategyCameraSystem` (the frontier's) and `OrbitCameraSystem` (chess's). So is the weather,
+`StrategyCameraSystem` (over a map) and `OrbitCameraSystem` (round a point, chess's). So is the weather,
 `WeatherSystem`, told which `Weather` to play and whenever it changes.
 
 Command-line flags are declared: a system lists `static constexpr std::array FLAGS` of `Flag`
@@ -323,8 +323,8 @@ entity's archetype at compile time
 `World::Game`, refuses an archetype the world does not declare; entities made at run time come from
 `World::Create<A>`, which refuses one too. There is no unchecked creation. An entity is its
 `EntityID` and has no name: code keeps the ids it makes (the builder's `.Id()`) and finds the rest
-by query. `World::Instantiate<Root>(app, asset)` places a model: a root entity (`ModelRoot`, or a
-game's own like the duel's `Figure`) with `ModelNodeObject`/`MeshObject` children in the model's
+by query. `World::Instantiate<Root>(app, asset)` places a model: a root entity (`ModelRoot`, or an
+archetype of the game's own) with `ModelNodeObject`/`MeshObject` children in the model's
 pools, its rig finding them by the model's node each was made for.
 
 `ForEach<Q...>` visits archetypes with every required component; `Optional<T>` gives a

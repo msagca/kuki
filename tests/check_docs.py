@@ -15,12 +15,13 @@ What is checked is everything between backticks outside fenced code blocks:
 - A path (it has a `/` or a file extension) must be a file or directory in git. With a `/`, it is
   resolved against the document's own directory, the repository's root and `engine/` (where
   `include/...` and `internal/...` are written from) -- not matched against the end of any path,
-  which would let `tools/x.py` in the root pass for `games/duel/tools/x.py`. Without one it is a bare
+  which would let `tools/x.py` in the root pass for `games/chess/tools/x.py`. Without one it is a bare
   name, as headers are included, and may be anywhere. A `<placeholder>` matches one path segment
   and `*` a glob. A path the build writes (under `build/`) is not checked; a file name the code
   writes or reads at run time (`kuki.config.json`) passes if the code spells it.
 - Anything else is split into identifiers, and each one of three letters or more must appear as a
-  whole word in a tracked source file (C++, HLSL, Python, CMake, JSON, YAML, `.clang-format`).
+  whole word in a tracked source file (C++, HLSL, Python, CMake, JSON, YAML, TOML,
+  `.clang-format`).
   A span that is another program's command (`gh issue list`) or flag (`-spirv`) is skipped. Prose is not a source
   file, so a name surviving only in another CLAUDE.md does not count.
 
@@ -43,7 +44,7 @@ import sys
 from pathlib import Path, PurePosixPath
 
 REPO = Path(__file__).resolve().parents[1]
-SOURCE_SUFFIXES = {".hpp", ".cpp", ".h", ".hlsl", ".py", ".cmake", ".json", ".yml", ".yaml", ".in", ".txt"}
+SOURCE_SUFFIXES = {".hpp", ".cpp", ".h", ".hlsl", ".py", ".cmake", ".json", ".yml", ".yaml", ".toml", ".in", ".txt"}
 # Configuration with no suffix to go by, whose keys the conventions name (`ColumnLimit`).
 SOURCE_NAMES = {"CMakeLists.txt", ".clang-format", ".clang-tidy", ".gitattributes", ".gitmodules"}
 # Spans that are a command of another program, whose words are that program's and not the repo's.
