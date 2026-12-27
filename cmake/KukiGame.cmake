@@ -316,7 +316,16 @@ unset(_kuki_blender_dirs)
 # directory standing for everything in it. CI runs such a test only when the push changed one of
 # its paths: they are slow beside the rest -- a model's script is run again -- and change with a
 # model, not with the code. Written afresh at every configure, by the functions that declare them.
-set(KUKI_BLENDER_TEST_INPUTS "${Kuki_BINARY_DIR}/blender_test_inputs.txt")
+#
+# In the cache, as KUKI_ICON is, because those functions run in the scope of whoever calls them: a
+# game in a repository of its own is beside kuki's directory and not below it, and an ordinary
+# variable set here would be empty there (`tests/outside_game/`).
+set(
+  KUKI_BLENDER_TEST_INPUTS
+  "${Kuki_BINARY_DIR}/blender_test_inputs.txt"
+  CACHE INTERNAL
+  "What each test run by Blender reads"
+)
 file(WRITE "${KUKI_BLENDER_TEST_INPUTS}" "")
 # Labels a test run by Blender and records what it reads. See KUKI_BLENDER_TEST_INPUTS.
 function(_kuki_blender_test name)
