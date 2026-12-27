@@ -198,8 +198,11 @@ def svg(layers: dict[str, str], detailed: bool, crop: tuple[int, int, int, int] 
     features = eye(EYES[0], detailed, "eye-l") + eye(EYES[1], detailed, "eye-r") + nose() + (whiskers() if detailed else "")
     out = [
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">',
-        '<defs><clipPath id="tile"><rect width="512" height="512" rx="112"/></clipPath></defs>',
-        '<g clip-path="url(#tile)">',
+        # A mask, not a clip: a clip is applied to each layer by itself, so along the tile's edge, where
+        # a pixel is half covered, the orange tile showed through the fur drawn over it as a thin line.
+        # A mask is applied once, to the finished drawing.
+        '<defs><mask id="tile" maskUnits="userSpaceOnUse" x="0" y="0" width="512" height="512"><rect width="512" height="512" rx="112" fill="#FFFFFF"/></mask></defs>',
+        '<g mask="url(#tile)">',
         f'<rect width="512" height="512" fill="{p["tile"]}"/>',
     ]
     if detailed:
