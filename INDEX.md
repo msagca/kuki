@@ -50,7 +50,7 @@ Code is in `engine/include/` (what a game sees), `engine/src/` (how it is done) 
 | Making a game with the `kuki` command | [Getting started](docs/pages/manual/getting-started.md), [cli/](cli/README.md) |
 | Building the engine, presets, tests | [Building Kuki](docs/pages/manual/building.md) |
 | The template of a new game | [template/](template/README.md) |
-| The games | [games/](games), a folder each |
+| The games | [games/](games), a folder each; [duel](https://github.com/msagca/duel) and [frontier](https://github.com/msagca/frontier), in repositories of their own |
 | The tests | [tests/](tests) for the engine, each game's own in its folder |
 | The documentation site | [docs/](docs) |
 | A function or a type by name | The [API reference](https://msagca.github.io/kuki/api/) |
