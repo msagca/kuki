@@ -1068,7 +1068,17 @@ float ScatterThickness(float met, float cosine, float texelWorld) {
   float ball = chord + 2.0 * sqrt(2.0 * unsure / s_curvature);
   return lerp(met, chord, saturate(2.0 - inside / unsure) * saturate(2.0 - met / ball));
 }
+// How far a surface may face the light, as a cosine, for what shades it still to be its own body.
+//
+// Light comes through from the far side, which faces away. Just on the near side of that line the map
+// is still not sure of it, and there it has to fade and not stop. A surface that plainly faces the
+// light is shaded by something else, such as cloth hung over it, whose distance is not a thickness
+// of the body: read as one, a wide sleeve a hand's breadth over an arm lit the skin under it.
+static const float SCATTER_FACES = 0.2;
 float3 ScatterThroughMap(int layer, float3 projected, float2 texel, float2 pixel, float cosine, float texelWorld, float worldPerDepth, float2 depthLine, bool perspective) {
+  float turned = saturate(1.0 - cosine / SCATTER_FACES);
+  if (turned <= 0.0)
+    return 0.0;
   float rotation = ShadowRotation(pixel);
   float receiver = perspective ? depthLine.y / (projected.z - depthLine.x) : projected.z * worldPerDepth;
   float3 through = 0.0;
@@ -1077,7 +1087,7 @@ float3 ScatterThroughMap(int layer, float3 projected, float2 texel, float2 pixel
     float met = perspective ? depthLine.y / (mapDepth - depthLine.x) : mapDepth * worldPerDepth;
     through += ScatterThrough(ScatterThickness(max(receiver - met, 0.0), cosine, texelWorld));
   }
-  return through / SCATTER_TAPS;
+  return through * (turned / SCATTER_TAPS);
 }
 // Where the map is asked about: stepped out of the surface on the side the light meets, as a shadow is,
 // and into it on the far side, where a step out could miss the body.
