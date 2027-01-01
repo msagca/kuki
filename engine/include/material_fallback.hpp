@@ -67,6 +67,18 @@ struct MaterialFallback {
   /// distance than a material truly has shows the effect from further off. Read only by the physical
   /// half of the shading, so not by a surface whose `toon` is one.
   glm::vec3 scatter{.0f};
+  /// @brief Whether the surface is strands of hair or fur, from nought, the default, to one, and how much light comes
+  /// through them from behind.
+  ///
+  /// A strand shines as a glass thread does and not as a sheet: along its length, in a line across the strands that
+  /// runs over the whole head, white where light is turned back at its surface and in the strand's own colour, a
+  /// little further along, where it has been through it. With the light behind, it glows at its edges. `albedo` is the
+  /// colour of a single strand, which looks darker than the whole does, and `roughness` how smooth it is along: a
+  /// third for hair that is well kept, two thirds for fur.
+  ///
+  /// The mesh's tangents are to lie along the strands. Read only by the physical half of the shading, and instead of
+  /// `scatter` where a material has both.
+  float strands{.0f};
 };
 /// @brief `MaterialFallback::scatter` for skin, in a scene whose unit is a metre: three quarters of a
 /// millimetre for red, a third for green and a fifth for blue.

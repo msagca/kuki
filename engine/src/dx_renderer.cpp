@@ -4482,8 +4482,8 @@ auto DXRenderer::RenderScene(std::span<std::string> inputs, std::span<std::strin
   for (const auto skinned : {false, true})
     for (const auto blend : {SceneBlend::Opaque, SceneBlend::Blended})
       if (skinned || blend == SceneBlend::Blended)
-        pipelines.GetScenePipeline(context->GetDevice(), TargetFormatToRTVDXGI(target.desc.format), samples, skinned, blend, views, field, false);
-  const auto pipeline = pipelines.GetScenePipeline(context->GetDevice(), TargetFormatToRTVDXGI(target.desc.format), samples, false, SceneBlend::Opaque, views, field, false);
+        pipelines.GetScenePipeline(context->GetDevice(), TargetFormatToRTVDXGI(target.desc.format), samples, skinned, blend, views, field, SceneSurface::Plain);
+  const auto pipeline = pipelines.GetScenePipeline(context->GetDevice(), TargetFormatToRTVDXGI(target.desc.format), samples, false, SceneBlend::Opaque, views, field, SceneSurface::Plain);
   if (!pipeline || !*pipeline)
     return;
   sceneDrawn = true;
@@ -4573,28 +4573,30 @@ auto DXRenderer::RenderScene(std::span<std::string> inputs, std::span<std::strin
   };
   BindSceneRoot();
   auto drawnInstances = 0;
-  // What light wanders under is drawn by a pipeline of its own (`PSScatter`), so that nothing else pays
-  // for it. Asked for the first time such a surface is drawn, which until it is made is shaded as any
-  // other: a game with no skin never makes it.
-  const auto Scatters = [this](const DXMaterial *material) {
-    if (!material || !GetSkinScattering())
-      return false;
+  // What light wanders under, and strands, are drawn by pipelines of their own (`PSScatter`, `PSStrands`), so that
+  // nothing else pays for them. Asked for the first time such a surface is drawn, which until it is made is shaded as
+  // any other: a game with no skin and no hair never makes them.
+  const auto SurfaceOf = [this](const DXMaterial *material) {
+    if (!material)
+      return SceneSurface::Plain;
+    if (material->fallback.strands > .0f)
+      return SceneSurface::Strands;
     const auto &scatter = material->fallback.scatter;
-    return std::max({scatter.r, scatter.g, scatter.b}) > .0f;
+    return GetSkinScattering() && std::max({scatter.r, scatter.g, scatter.b}) > .0f ? SceneSurface::Scattering : SceneSurface::Plain;
   };
   // Each variant looked up once a frame, as looking one up makes its name.
-  std::array<std::optional<const DXPipeline *>, 12> variants;
+  std::array<std::optional<const DXPipeline *>, 18> variants;
   const DXPipeline *boundPipeline{};
   const auto BindPipelineFor = [&](const DXMaterial *material, const bool skinned, const SceneBlend blend) {
-    const auto Get = [&](const bool scatters) {
-      auto &variant = variants[(skinned ? 1u : 0u) + (scatters ? 2u : 0u) + 4u * static_cast<size_t>(blend)];
+    const auto Get = [&](const SceneSurface surface) {
+      auto &variant = variants[(skinned ? 1u : 0u) + 2u * static_cast<size_t>(surface) + 6u * static_cast<size_t>(blend)];
       if (!variant)
-        variant = pipelines.GetScenePipeline(context->GetDevice(), TargetFormatToRTVDXGI(target.desc.format), samples, skinned, blend, views, field, scatters);
+        variant = pipelines.GetScenePipeline(context->GetDevice(), TargetFormatToRTVDXGI(target.desc.format), samples, skinned, blend, views, field, surface);
       return *variant;
     };
-    const auto *wanted = Scatters(material) ? Get(true) : nullptr;
+    const auto *wanted = Get(SurfaceOf(material));
     if (!wanted || !*wanted)
-      wanted = Get(false);
+      wanted = Get(SceneSurface::Plain);
     if (!wanted || !*wanted)
       return false;
     if (wanted != boundPipeline) {
@@ -4622,7 +4624,10 @@ auto DXRenderer::RenderScene(std::span<std::string> inputs, std::span<std::strin
     constants.style[1] = yield.sway;
     constants.style[2] = yield.waves;
     constants.style[3] = yield.height;
-    if (Scatters(material)) {
+    if (const auto surface = SurfaceOf(material); surface == SceneSurface::Strands) {
+      constants.scatter[0] = std::clamp(fallback.strands, .0f, 1.f);
+      constants.scatter[3] = 2.f;
+    } else if (surface == SceneSurface::Scattering) {
       const auto scatter = glm::max(fallback.scatter, glm::vec3(.0f));
       memcpy(constants.scatter, glm::value_ptr(scatter), sizeof(scatter));
       constants.scatter[3] = 1.f;
@@ -4744,7 +4749,7 @@ auto DXRenderer::RenderScene(std::span<std::string> inputs, std::span<std::strin
         commandList->SetGraphicsRootShaderResourceView(12, draw.tints);
       };
       // Whole until the two pipelines are made, which is a few frames, once.
-      const auto *over = depth && *depth ? pipelines.GetScenePipeline(context->GetDevice(), TargetFormatToRTVDXGI(target.desc.format), samples, true, SceneBlend::Fading, views, field, false) : nullptr;
+      const auto *over = depth && *depth ? pipelines.GetScenePipeline(context->GetDevice(), TargetFormatToRTVDXGI(target.desc.format), samples, true, SceneBlend::Fading, views, field, SceneSurface::Plain) : nullptr;
       const auto ready = over && *over;
       if (ready) {
         commandList->SetPipelineState(depth->pipelineState.Get());

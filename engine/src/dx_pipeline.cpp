@@ -157,15 +157,17 @@ auto DXPipelineCache::GetSceneRootSignature(ID3D12Device *device) -> ID3D12RootS
     return nullptr;
   return sceneRootSignature.Get();
 }
-auto DXPipelineCache::GetScenePipeline(ID3D12Device *device, const DXGI_FORMAT format, const uint32_t samples, const bool skinned, const SceneBlend blend, const bool views, const bool field, const bool scatters) -> const DXPipeline * {
+auto DXPipelineCache::GetScenePipeline(ID3D12Device *device, const DXGI_FORMAT format, const uint32_t samples, const bool skinned, const SceneBlend blend, const bool views, const bool field, const SceneSurface surface) -> const DXPipeline * {
   if (!device)
     return nullptr;
-  // The debug views' shader has the field's lookup and the scattering in it either way, so neither makes
+  // The debug views' shader has the field's lookup and every kind of surface in it either way, so neither makes
   // a variant of it.
   const char *pixelEntry = "PSMain";
   if (views)
     pixelEntry = "PSDebug";
-  else if (scatters)
+  else if (surface == SceneSurface::Strands)
+    pixelEntry = field ? "PSStrandsField" : "PSStrands";
+  else if (surface == SceneSurface::Scattering)
     pixelEntry = field ? "PSScatterField" : "PSScatter";
   else if (field)
     pixelEntry = "PSField";

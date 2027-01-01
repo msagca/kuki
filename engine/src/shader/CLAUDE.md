@@ -82,7 +82,7 @@ to it, and to have room for two, as another may set out for it in that very step
 entry points, never by a branch on a constant the compiler cannot see through: `PSMain` has neither
 the probe field's lookup nor the debug views, `PSField` has the lookup for a graph that traces a
 field (`RenderPass::ProbeTrace`), `PSScatter` and `PSScatterField` are the two for a material with
-`scatter`, and `PSDebug` has all of it, while a debug view is up.
+`scatter`, `PSStrands` and `PSStrandsField` the two for one with `strands`, and `PSDebug` has all of it, while a debug view is up.
 `DXPipelineCache::GetScenePipeline` chooses among them.
 
 A surface light wanders under (`u_scatter`, from `MaterialFallback::scatter`) has its diffuse blurred by
@@ -91,6 +91,11 @@ its own way of added by `ThroughContribution`, its thickness read off the shadow
 Both are only in the entry points that scatter (`PSScatter`, `PSScatterField`; `PSDebug` branches), by a
 literal, so nothing else pays for them; `BindPipelineFor` picks them by the material. The way through and the blur meet at the line
 between lit and shaded: change one and look at the other there.
+
+A surface of strands (`MaterialFallback::strands`) is lit by `StrandContribution` in the place of `DirectContribution`'s
+sheet: off a strand's surface, through it and back off its far side, each a bell about the strand, which lies along the
+mesh's tangent, and a soft part by the mesh's normal for what goes from strand to strand. What is around it is mirrored
+by the normal that faces the eye about the strand.
 
 `SkyViewUV` (where a direction falls in the sky-view table) is kept word for word in
 `atmosphere.hlsl` and `skybox.hlsl`: change both, or the background is drawn from the wrong
