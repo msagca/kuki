@@ -131,6 +131,7 @@ cbuffer DrawConstants : register(b0) {
   float4 u_style;
   // How far light wanders under the surface before it leaves, a colour each, and one in `w` where it
   // does at all. See `MaterialFallback::scatter`.
+  // A surface of strands has how much light comes through them in `x` (`MaterialFallback::strands`).
   float4 u_scatter;
 };
 cbuffer FrameConstants : register(b1) {
@@ -1137,10 +1138,61 @@ float3 SpotScatterThrough(uint index, float3 worldPosition, float3 N, float3 L, 
 float3 ThroughContribution(float3 L, float3 radiance, float3 through, float3 A, float3 N, float M) {
   return (0.96 * (1.0 - M) / PI) * A * radiance * through * ScatteredCosine(abs(dot(N, L)));
 }
+// Whether the surface is strands, by a literal at every entry point as `s_scatters` is, and which way they lie.
+static bool s_strands = false;
+static float3 s_strandAlong = 0.0;
+// How much of the light that comes from `sines`, added up, a strand turns back along itself: a bell about the cone that a
+// perfect thread would turn it into, as wide as the strand is rough.
+float StrandCone(float width, float offset) {
+  return exp(-0.5 * offset * offset / (width * width)) / (sqrt(2.0 * PI) * width);
+}
+float StrandFresnel(float cosine) {
+  float out_ = 1.0 - saturate(cosine);
+  float squared = out_ * out_;
+  return 0.0465 + 0.9535 * squared * squared * out_;
+}
+// A light on a strand of hair, a thread of glass with colour in it (Marschner and others, "Light Scattering from Human Hair
+// Fibers", 2003), in the closed fits of Karis, "Physically Based Hair Shading in Unreal" (2016), with no table to look up:
+// what its surface turns back, which is white and shifted to the root by the scales of it, what goes through, which is seen
+// with the light behind, and what comes back from its far side, coloured and shifted the other way. What goes from strand
+// to strand besides is lit as a soft body of hair is, by the mesh's normal and round its edge.
+float3 StrandContribution(float3 L, float3 LD, float3 radiance, float3 A, float3 N, float R, float3 V) {
+  const float SCALES = 0.035;
+  float3 T = s_strandAlong;
+  float3 colour = clamp(A, 0.0005, 0.995);
+  float sineL = dot(T, L);
+  float sineV = dot(T, V);
+  float cosineHalf = cos(0.5 * abs(asin(clamp(sineV, -1.0, 1.0)) - asin(clamp(sineL, -1.0, 1.0))));
+  float3 aroundL = L - sineL * T;
+  float3 aroundV = V - sineV * T;
+  float around = dot(aroundL, aroundV) / sqrt(dot(aroundL, aroundL) * dot(aroundV, aroundV) + 0.0001);
+  float halfRound = sqrt(saturate(0.5 + 0.5 * around));
+  float sines = sineL + sineV;
+  float rough = max(R * R, 0.02);
+  // Off its surface.
+  float shift = 2.0 * sin(-2.0 * SCALES) * (cos(2.0 * SCALES) * halfRound * sqrt(saturate(1.0 - sineV * sineV)) + sin(-2.0 * SCALES) * sineV);
+  float surface = StrandCone(max(rough * 1.414 * halfRound, 0.02), sines - shift) * 0.25 * halfRound * StrandFresnel(sqrt(saturate(0.5 + 0.5 * dot(V, L))));
+  float3 given = surface;
+  // Through it.
+  float bent = 1.0 / (1.19 / cosineHalf + 0.36 * cosineHalf);
+  float across = halfRound * (1.0 + bent * (0.6 - 0.8 * around));
+  float passes = 1.0 - StrandFresnel(cosineHalf * sqrt(saturate(1.0 - across * across)));
+  float3 dyed = pow(colour, 0.5 * sqrt(saturate(1.0 - across * across * bent * bent)) / cosineHalf);
+  given += StrandCone(0.5 * rough, sines - SCALES) * exp(-3.65 * around - 3.98) * passes * passes * dyed * u_scatter.x;
+  // And back off its far side.
+  float turned = StrandFresnel(cosineHalf * 0.5);
+  given += StrandCone(2.0 * rough, sines - 4.0 * SCALES) * exp(17.0 * around - 16.78) * (1.0 - turned) * (1.0 - turned) * turned * pow(colour, 0.8 / cosineHalf);
+  // From one to the next.
+  float3 facing = normalize(N + 0.5 * normalize(V - sineV * T));
+  float soft = saturate((dot(facing, LD) + 0.4) / 1.96);
+  return (given * saturate(dot(N, L) * 2.0 + 1.0) + 1.6 * colour * (soft / PI)) * radiance;
+}
 // A light's diffuse from the way `L` and its highlight from the way `LS`, which differ for a line or
 // rectangle: lit from its place nearest the point, and seen in a mirror at its place nearest the ray
 // the view reflects to (`ShadeAreaLamp`).
 float3 DirectContribution(float3 L, float3 LS, float3 radiance, float3 F0, float3 A, float3 N, float M, float R, float3 V) {
+  if (s_strands)
+    return StrandContribution(LS, L, radiance, A, N, R, V);
   float3 H = normalize(V + LS);
   float3 NdotL = DiffuseCosine(dot(N, L));
   float NdotLS = max(dot(N, LS), 0.0);
@@ -1289,10 +1341,11 @@ void ShadeLamp(Lamp lamp, float3 worldPosition, float3 ray, float3 GN, float2 pi
 //
 // `scatters` too: whether light wanders under this surface. A branch on `u_scatter.w` that no pixel of
 // the duel's alley took cost its scene pass 0.43 ms of 2.75 at 2560x1377, so what scatters is drawn with
-// a pipeline of its own.
-PSOutput Shade(PSInput input, bool views, bool field, bool scatters) {
+// a pipeline of its own. And `strands`, whether it is hair or fur, for the same reason.
+PSOutput Shade(PSInput input, bool views, bool field, bool scatters, bool strands) {
   PSOutput output;
   s_scatters = scatters;
+  s_strands = strands;
   if (!KeptByDither(input.position.xy, input.dither))
     discard;
   bool useAlbedo = (u_textureMask & 0x1) != 0;
@@ -1344,7 +1397,11 @@ PSOutput Shade(PSInput input, bool views, bool field, bool scatters) {
   float R = useRoughness ? g_roughness.Sample(g_sampler, input.texture0).g : u_surface.z;
   float M = useMetalness ? g_metalness.Sample(g_sampler, input.texture0).b : u_surface.x;
   float3 V = normalize(u_viewPosition.xyz - input.worldPosition);
-  float3 reflectDirection = reflect(-V, N);
+  // A strand mirrors what is around it as a thread does that faces the eye all round.
+  if (s_strands)
+    s_strandAlong = normalize(input.tangent);
+  float3 mirror = s_strands ? normalize(N + normalize(V - dot(V, s_strandAlong) * s_strandAlong)) : N;
+  float3 reflectDirection = reflect(-V, mirror);
   // What an index of refraction of 1.5 reflects head on, which is near enough every dielectric.
   float3 F0 = lerp(0.04.xxx, A.rgb, M);
   // How tightly the body curves here: how far its normal turns for a step along it. Of the
@@ -1515,22 +1572,29 @@ PSOutput Shade(PSInput input, bool views, bool field, bool scatters) {
   return output;
 }
 PSOutput PSMain(PSInput input) {
-  return Shade(input, false, false, false);
+  return Shade(input, false, false, false, false);
 }
 // A surface light wanders under (`MaterialFallback::scatter`), without a probe field and with one.
 PSOutput PSScatter(PSInput input) {
-  return Shade(input, false, false, true);
+  return Shade(input, false, false, true, false);
 }
 PSOutput PSScatterField(PSInput input) {
-  return Shade(input, false, true, true);
+  return Shade(input, false, true, true, false);
+}
+// A surface of strands (`MaterialFallback::strands`), the same two ways.
+PSOutput PSStrands(PSInput input) {
+  return Shade(input, false, false, false, true);
+}
+PSOutput PSStrandsField(PSInput input) {
+  return Shade(input, false, true, false, true);
 }
 // The scene of a graph that traces a probe field (`RenderPass::ProbeTrace`).
 PSOutput PSField(PSInput input) {
-  return Shade(input, false, true, false);
+  return Shade(input, false, true, false, false);
 }
 // The scene shaded with the debug views in, which the pipeline is made with while one is selected.
 // With the field's lookup too, for the views that show it; where no field is traced it answers
 // nothing, by `u_probeCounts.w`, and the views show the ground's bounce.
 PSOutput PSDebug(PSInput input) {
-  return Shade(input, true, true, u_scatter.w != 0.0);
+  return Shade(input, true, true, u_scatter.w == 1.0, u_scatter.w == 2.0);
 }

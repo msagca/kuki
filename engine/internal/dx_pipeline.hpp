@@ -30,6 +30,14 @@ enum class SceneBlend : uint8_t {
   /// By its alpha, but only the nearest of it, whose depth is there already (`DXPipelineCache::GetFadeDepthPipeline`).
   Fading
 };
+/// @brief What light does at a surface, each with a pixel shader of its own so that nothing pays for another's.
+enum class SceneSurface : uint8_t {
+  Plain,
+  /// It wanders under it (`MaterialFallback::scatter`).
+  Scattering,
+  /// It is strands of hair or fur (`MaterialFallback::strands`).
+  Strands
+};
 /// @brief One point, spot, line or rectangle light as the shaders read it from the frame's light
 /// buffer, in the light grid's order (`LightGrid`). Laid out as `Lamp` in `lamps.hlsli`, sixteen
 /// bytes a row.
@@ -774,10 +782,10 @@ public:
   /// `views` takes the pixel shader with the lighting debug views in it, `PSDebug`, which is asked
   /// for only while one is selected; `PSMain` has them compiled out. `field` takes `PSField`, with
   /// the probe field's lookup in it, for a graph that traces one (`RenderPass::ProbeTrace`); `PSMain`
-  /// has no lookup, so a game without a field does not carry one. `scatters` takes `PSScatter` or
-  /// `PSScatterField`, for a material with `MaterialFallback::scatter`. See `Shade` in scene.hlsl. None
+  /// has no lookup, so a game without a field does not carry one. `surface` takes `PSScatter` or
+  /// `PSStrands`, or either with the field, by the material. See `Shade` in scene.hlsl. None
   /// has a default: a call that left `field` out would draw a game's field away unseen.
-  auto GetScenePipeline(ID3D12Device *, const DXGI_FORMAT, const uint32_t, const bool skinned, const SceneBlend, const bool views, const bool field, const bool scatters) -> const DXPipeline *;
+  auto GetScenePipeline(ID3D12Device *, const DXGI_FORMAT, const uint32_t, const bool skinned, const SceneBlend, const bool views, const bool field, const SceneSurface surface) -> const DXPipeline *;
   /// @brief Lays down the depth of a figure that is fading, and no colour, by the scene pass's own vertex stage, so
   /// that `SceneBlend::Fading` finds exactly the depths it left.
   auto GetFadeDepthPipeline(ID3D12Device *, const DXGI_FORMAT, const uint32_t samples) -> const DXPipeline *;
