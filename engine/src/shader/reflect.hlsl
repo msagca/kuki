@@ -108,14 +108,35 @@ struct Surface {
   float puddle;
   bool there;
 };
+// How far the prepass's depth is pushed back, at the most (`DepthBias` and `SlopeScaledDepthBias` in
+// dx_pipeline.cpp): a thousand steps of a float of one, and so many times what it changes by in a pixel.
+static const float PREPASS_BIAS = 1000.0 / 8388608.0;
+static const float PREPASS_SLOPE_BIAS = 1.5;
+// Where the line of sight through a point of the screen meets the plane.
+float3 PlaneAt(float2 uv) {
+  float3 along = WorldPosition(uv, 0.5) - u_cameraPosition;
+  return u_cameraPosition + along * ((u_height - u_cameraPosition.y) / (abs(along.y) > 1.0e-7 ? along.y : 1.0e-7));
+}
 Surface SurfaceAt(float2 uv) {
   Surface surface;
   float depth = SceneDepth(uv);
   surface.position = WorldPosition(uv, depth);
   surface.there = depth < 1.0 && abs(surface.position.y - u_height) <= u_tolerance;
+  // The prepass writes what it draws a little too deep, so that the scene pass covers it, and how far that puts
+  // the plane below itself grows with the square of the distance. So a pixel is also on it where its depth is
+  // the plane's own but for that, and either way it is taken to be on it and not under it.
+  float3 plane = PlaneAt(uv);
+  float expected = Project(plane).z;
+  if (depth < 1.0 && dot(plane - u_cameraPosition, surface.position - u_cameraPosition) > 0.0) {
+    float2 slope = abs(float2(Project(PlaneAt(uv + float2(u_texelSize.x, 0.0))).z, Project(PlaneAt(uv + float2(0.0, u_texelSize.y))).z) - expected);
+    float under = depth - expected;
+    surface.there = surface.there || (under >= 0.0 && under <= 1.1 * (PREPASS_BIAS + PREPASS_SLOPE_BIAS * max(slope.x, slope.y)));
+    if (surface.there)
+      surface.position = plane;
+  }
   surface.puddle = smoothstep(1.0 - u_puddleCoverage - 0.06, 1.0 - u_puddleCoverage + 0.06, Puddles(surface.position.xz * u_puddleScale));
-  float2 slope = u_ripples * surface.puddle * Ripples(surface.position.xz * u_rippleDensity, u_time) * 0.05;
-  surface.normal = normalize(float3(-slope.x, 1.0, -slope.y));
+  float2 waves = u_ripples * surface.puddle * Ripples(surface.position.xz * u_rippleDensity, u_time) * 0.05;
+  surface.normal = normalize(float3(-waves.x, 1.0, -waves.y));
   return surface;
 }
 // What the ray off this pixel of the plane finds, and how far off; less than nought off the plane.
